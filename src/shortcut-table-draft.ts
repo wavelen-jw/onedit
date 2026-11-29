@@ -36,16 +36,21 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
   bindModalNavigation(form, dialog);
   return {show(next:typeof mode,tracks?:typeof exactTracks){if(actions.blocked()||dialog.open)return;const p=editor.selection.focus;
     if(p.kind!=='cell'||nested(p))throw Error('일반 표의 셀을 선택하세요.');
-    if(next==='cell-split'&&editor.selection.kind!=='cells')throw Error('F5로 나눌 셀 블록을 먼저 선택하세요.');
+    const split = next === "cell-split" ? editor.tableSplitDraftTarget().merged : undefined;
+    const merged = next !== "cell-split" && editor.tableTrackDraftProfile() === "merged";
     target=editor.capture();mode=next;title.textContent=next==='cell-split'?'셀 나누기':next==='table-add'?'줄/칸 추가하기':'줄/칸 지우기';dialog.setAttribute('aria-label',title.textContent);
-    status.textContent=next==='table-delete'?'지정한 줄이나 칸을 내용과 함께 지웁니다.':'병합 없는 일반 표에서 선택의 첫 셀을 기준으로 적용합니다.';
+    count.max = merged ? "1" : "16";
+    status.textContent = next === "table-delete" ? "지정한 줄이나 칸을 내용과 함께 지웁니다."
+      : merged ? "선택한 셀을 기준으로 줄이나 칸 하나를 추가합니다."
+      : split ? "기존 셀의 경계를 보존할 수 있는 줄·칸 수로 나눕니다."
+      : "선택한 첫 셀을 기준으로 적용합니다.";
     exactTracks=tracks;
     axis.replaceChildren(...(tracks?
       [...(tracks.row?[new Option('선택한 '+tracks.row+'줄','row')]:[]),...(tracks.col?[new Option('선택한 '+tracks.col+'칸','col')]:[])]
       :[new Option('줄','row'),new Option('칸','col')]));
     if(tracks)status.textContent='선택한 줄이나 칸을 내용과 함께 지울까요?';
     ok.textContent=next==='table-delete'?'지우기':next==='table-add'?'추가':'나누기';
-    count.value=rows.value='1';cols.value='2';after.value='true';equal.checked=true;
+    count.value='1';rows.value=String(split?.rows??1);cols.value=String(split?.cols??2);after.value='true';equal.checked=true;
     fields.replaceChildren(...(next==='cell-split'?[label('줄 수',rows),label('칸 수',cols),label('줄 높이를 같게',equal)]:[label('줄/칸',axis),...(tracks?[]:[label('개수',count)]),...(next==='table-add'?[label('위치',after)]:[])]));
     doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);(next==='cell-split'?rows:axis).focus();},dispose(){guard.close();dialog.remove();}};
 }

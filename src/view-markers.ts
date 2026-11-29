@@ -51,7 +51,7 @@ export function toggleViewMarker(a: RhwpAdapter, id: ViewMarker) {
 }
 // Called before the existing SVG renderer, including Undo/Redo/cold document swaps.
 export function applyViewMarkers(a: RhwpAdapter, target = a) {
-  if (!choices.has(a)) choices.set(a, new Map([["paragraph-marks", true]]));
+  if (!choices.has(a)) choices.set(a, new Map([["paragraph-marks", true], ["transparent-borders", false]]));
   for (const [id, enabled] of choices.get(a) ?? []) {
     const item = definition(id);
     if (viewMarkerState(target, id) !== enabled) { target.invalidateUpdateReads();target.doc[item.set](enabled); }

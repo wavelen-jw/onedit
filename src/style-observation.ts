@@ -1,8 +1,8 @@
 import type { RhwpAdapter } from "./adapter.js";
 import { type Position, nested } from "./model.js";
 
-// Internal Studio bridge only. The Command's styleTargets guard owns admission;
-// in particular, the ordinary-cell mutation branch remains unreachable in UI.
+// Callers own selection admission. Style commands and outline steps have
+// different selection scopes but share the same paragraph owner checks.
 function target(a: RhwpAdapter, p: Position) {
   a.validate(p);
   if (nested(p)) throw Error("중첩 셀 스타일 적용은 미지원입니다");
@@ -93,28 +93,27 @@ export function applyStyleAt(
 ) {
   target(a, p);
   a.assertEditable(p);
-  if (resetDirect && p.kind !== "body")
-    throw Error("NOT_SUPPORTED: 스타일 기본값 초기화는 본문 문단만 지원합니다.");
-  if (
-    resetDirect &&
-    (typeof a.doc.setParaShapeId !== "function" ||
-      typeof a.doc.setCharShapeId !== "function")
-  )
+  const setter = p.kind === "body" ? "setParaShapeId" : "setCellParaShapeId";
+  const charSetter = p.kind === "body" ? "setCharShapeId" : "setCharShapeIdInCell";
+  if (resetDirect && (typeof a.doc[setter] !== "function" || typeof a.doc[charSetter] !== "function"))
     throw Error("NOT_SUPPORTED: 설치 Core의 스타일 참조 복원 API가 필요합니다.");
   if (p.kind === "body") a.call("applyStyle", p.sec, p.para, id);
   else
     a.call("applyCellStyle", p.sec, p.para, p.control, p.cell, p.cellPara, id);
   let actual = observeStyle(a, p);
   if (resetDirect) {
-    // Only explicit reset consumes the existing native ID-restoration APIs.
-    // Never reinterpret getter JSON (display units) as formatting properties.
-    if (!actual.paragraphMatchesDefault)
-      a.call("setParaShapeId", p.sec, p.para, actual.defaults.paragraph.paraShapeId);
-    if (actual.differingCharacterRuns)
-      a.call(
-        "setCharShapeId", p.sec, p.para, 0,
-        Array.from(a.text(p)).length, actual.defaults.character.charShapeId,
-      );
+    // Use existing definition IDs, not a lossy conversion of display values.
+    if (!actual.paragraphMatchesDefault) {
+      const shapeId = actual.defaults.paragraph.paraShapeId;
+      if (p.kind === "body") a.call("setParaShapeId", p.sec, p.para, shapeId);
+      else a.call("setCellParaShapeId", p.sec, p.para, p.control, p.cell, p.cellPara, shapeId);
+    }
+    if (actual.differingCharacterRuns) {
+      const length = Array.from(a.text(p)).length;
+      const charId = actual.defaults.character.charShapeId;
+      if (p.kind === "body") a.call("setCharShapeId", p.sec, p.para, 0, length, charId);
+      else a.call("setCharShapeIdInCell", p.sec, p.para, p.control, p.cell, p.cellPara, 0, length, charId);
+    }
     actual = observeStyle(a, p);
     if (!actual.paragraphMatchesDefault || actual.differingCharacterRuns)
       throw Error("스타일 기본값 초기화가 실제 문단·글자 참조에 반영되지 않았습니다.");

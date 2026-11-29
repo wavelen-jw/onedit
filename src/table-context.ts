@@ -1,17 +1,18 @@
 import { rowColumnItem, rowColumnMenuGroups } from "./table-menu-items.js";
 import { contextMenuAnchor, placeSubmenu, showContextMenuAt } from "./context-menu-placement.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
-import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset, withMenuDemand} from "./active-workset.js";
 import { cellDialogFor, cellDialogMode } from "./cell-dialog-command.js";
+import { cellParagraphTableBoxes, selectsCellParagraphTable } from "./cell-paragraph-table.js";
 import {readFormatPresentation} from './typing-format-presentation.js';
-import { contextRow } from "./context-row.js";
+import { contextRow, syncContextSeparators } from "./context-row.js";
 import {registerPopupLifetime} from './menu-lifetime.js';
 import type { EditAction } from "./integration/a-edit-menu.js";
 import type { Interaction } from "./interaction.js";
+import type { NavigationRect } from "./adapter.js";
 import { sameContainer, sameTable, type Position, type Selection } from "./model.js";
 import { pagePoint } from "./integration/a-view-menu.js";
-import { tableItems, tableMenuState } from "./integration/a-table-menu.js";
+import { tableMenuState } from "./integration/a-table-menu.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
 
 export function keepTableContextSelection(selection: Selection, hit: Position, selectedCells: number[]) {
@@ -36,7 +37,7 @@ export function tableContextKey(e: Pick<KeyboardEvent, "key" | "shiftKey" | "ctr
 
 /** A second presentation of the existing menu buttons, not another mutation route. */
 export function mountTableContext(doc: Document, editor: Interaction, busy: () => boolean,
-  select: (p: Position) => void, restoreFocus: () => void, feedback: (reason: string) => void,
+  select: (p: Position, rect?: NavigationRect) => void, restoreFocus: () => void, feedback: (reason: string) => void,
   edit: {
     state: () => Map<string, string>;
     invoke: (id: EditAction, target: ReturnType<Interaction["capture"]>) => void;
@@ -44,7 +45,17 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const pages = doc.getElementById("pages")!, input = doc.getElementById("input")!, win = doc.defaultView!;
   const popup = doc.createElement("div"); popup.id = "table-context-menu"; popup.hidden = true;
   popup.setAttribute("role", "menu"); popup.setAttribute("aria-label", "표 바로 가기 메뉴"); doc.body.append(popup);
-  type Item={button:HTMLButtonElement;source:()=>HTMLButtonElement|null;table?:string;edit?:EditAction;format?:string;held?:string};
+  type Scope = "cell" | "range" | "table" | "paragraph-table";
+  type Item = {
+    button: HTMLButtonElement;
+    source: () => HTMLButtonElement | null;
+    table?: string;
+    edit?: EditAction;
+    format?: string;
+    scopes: readonly Scope[];
+  };
+  const allScopes: readonly Scope[] = ["cell", "range", "table"];
+  const cellScopes: readonly Scope[] = ["cell", "range"];
   const cellCommand = cellDialogFor(doc);
   const items=new Map<string,Item>(),submenus=new Map<HTMLButtonElement,HTMLElement>();
   let captured:ReturnType<Interaction["capture"]>|undefined;
@@ -52,22 +63,23 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const close=(focus=false)=>{closeSubmenus();popup.hidden=true;captured=undefined;if(focus)restoreFocus();};
   const current=()=>{try{return !!captured&&sameTableContextTarget(captured,editor.capture());}catch{return false;}};
   const item=(parent:HTMLElement,id:string,label:string,options:Omit<Item,"button">,key="")=>{
-    const button=doc.createElement("button"),text=doc.createElement("span"),shortcut=doc.createElement("kbd");
-    button.type="button";button.setAttribute("role","menuitem");text.textContent=label;shortcut.textContent=key;button.append(text,shortcut);
+    const button=doc.createElement("button");
+    button.type="button";button.setAttribute("role","menuitem");
     if(options.table)button.dataset.tableContextAction=options.table;
     else if(options.edit)button.dataset.tableContextClipboard=options.edit;
     else button.dataset.tableContextFormat=id;
     contextRow(button,id,label,key);parent.append(button);items.set(id,{button,...options});
     const mode = options.table && cellDialogMode(options.table);
-    if (mode) cellCommand?.bind(button, mode, label, true);
     button.onclick=()=>{
+      if(!current()){close(true);feedback("문서·리비전·선택이 바뀌었습니다. 표 메뉴를 다시 여세요.");return;}
+      sync();
+      if (!captured || busy() || button.disabled) return;
       if (mode && cellCommand) {
-        if (captured) cellCommand.open(mode, captured, () => close());
+        cellCommand.open(mode, captured, () => close());
         return;
       }
-      if(!current()){close(true);feedback("문서·리비전·선택이 바뀌었습니다. 표 메뉴를 다시 여세요.");return;}
-      sync();const entry=items.get(id)!,source=entry.source();
-      if(!captured||busy()||button.disabled||!source||(!activeWorkset(doc)&&source.disabled))return;
+      const entry=items.get(id)!,source=entry.source();
+      if(!source||(!activeWorkset(doc)&&source.disabled))return;
       if(activeWorkset(doc)&&(entry.edit||entry.table&&tableCommands||entry.format&&source.dataset.formatAction&&tableCommands)){
         const target=captured;close();
         if(entry.edit)edit.invoke(entry.edit,target);
@@ -93,73 +105,110 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
     button.type="button";button.setAttribute("role","menuitem");button.setAttribute("aria-haspopup","menu");button.setAttribute("aria-expanded","false");name.textContent=label;arrow.textContent="›";arrow.setAttribute("aria-hidden","true");button.append(name,arrow);
     panel.className="table-context-submenu";panel.id=`table-context-submenu-${submenus.size}`;panel.hidden=true;panel.setAttribute("role","menu");panel.setAttribute("aria-label",label);button.setAttribute("aria-controls",panel.id);popup.append(button,panel);submenus.set(button,panel);return panel;
   };
-  const table=(parent:HTMLElement,id:string,label:string,key="")=>item(parent,id,label,{table:id,source:()=>doc.querySelector(`#table-menu [data-table-action="${id}"]`)},key);
-  const editItem=(parent:HTMLElement,id:EditAction,label:string,key="")=>item(parent,"edit-"+id,label,{edit:id,source:()=>doc.querySelector(`#edit-menu [data-edit-action="${id}"]`)},key);
-  editItem(popup,"cut","오려 두기","Ctrl+X");editItem(popup,"copy","복사하기","Ctrl+C");editItem(popup,"clear","셀 내용 지우기");editItem(popup,"delete","선택 내용 지우기","Delete");editItem(popup,"paste","붙이기","Ctrl+V");
-  const paste=submenu("선택하여 붙이기");editItem(paste,"paste-special","텍스트만 붙이기","Ctrl+Shift+V");
-  separator();
-  for(const [id,label,key]of [["character","글자 모양…","Alt+L"],["paragraph","문단 모양…","Alt+T"],["paragraph-lists","글머리표 및 문단 번호…",""]])
-    item(popup,"format-"+id,label,{format:id,source:()=>doc.querySelector(`#format-menu [data-format-action="${id}"]`)},key);
-  item(popup,'character-map','문자표…',{source:()=>{const root=doc.querySelector('#insert-menu');root?.dispatchEvent(new Event('rhwp:menu-opening'));return root?.querySelector<HTMLButtonElement>('[data-remaining-entry=character-map]')??null;}},'Ctrl+F10');
+  const table = (parent: HTMLElement, id: string, label: string, key = "", scopes = allScopes) =>
+    item(parent, id, label, {table: id, scopes, source: () => doc.querySelector(`#table-menu [data-table-action="${id}"]`)}, key);
+  const editItem = (id: EditAction, label: string, key = "", scopes = allScopes, itemId = "edit-" + id) =>
+    item(popup, itemId, label, {edit: id, scopes, source: () => doc.querySelector(`#edit-menu [data-edit-action="${id}"]`)}, key);
 
-  separator();const properties=table(popup,"properties","표/셀 속성…");
-  const border=submenu("셀 테두리/배경");table(border,"border-properties","셀 테두리/배경…");
-  table(border,'block-border','하나의 셀처럼 · 테두리…','B');
-  table(border,'block-background','하나의 셀처럼 · 배경…','F');
-  separator();table(popup,"merge","셀 합치기","M · F5 블록");const split=table(popup,"split-dialog","셀 나누기…","S");
-  const add = submenu("줄/칸 추가하기");
-  const remove = submenu("줄/칸 지우기");
-  for (const [panel, ids] of [[add, rowColumnMenuGroups.add], [remove, rowColumnMenuGroups.remove]] as const) {
+  table(popup, "properties", "표/셀 속성…");
+  table(popup, "table-transpose", "표 뒤집기 · 줄/칸 전치…", "", ["cell", "table"]);
+  table(popup, "border-properties", "셀 테두리·배경…", "", ["cell"]);
+  table(popup, "block-border", "범위 테두리·배경…", "B", ["range"]);
+  table(popup, "table-object-line", "표 개체 테두리…", "L", ["table"]);
+  separator();
+  editItem("cut", "잘라내기", "Ctrl+X");
+  editItem("copy", "복사", "Ctrl+C");
+  editItem("paste", "붙이기", "Ctrl+V", cellScopes);
+  editItem("paste-special", "텍스트만 붙이기", "Ctrl+Shift+V", cellScopes);
+  editItem("clear", "셀 내용 지우기", "", cellScopes);
+  editItem("delete", "표 지우기", "Delete", ["table"]);
+  editItem("delete", "선택 내용 지우기", "Ctrl+E", ["paragraph-table"], "edit-delete-paragraph");
+  separator();
+  const order = submenu("순서");
+  table(order, "control-front", "맨 앞으로", "Shift+Page Up", ["table"]);
+  table(order, "control-stepForward", "앞으로", "", ["table"]);
+  table(order, "control-back", "맨 뒤로", "Shift+Page Down", ["table"]);
+  table(order, "control-stepBackward", "뒤로", "", ["table"]);
+  const placement = submenu("배치");
+  table(placement, "control-inFrontOfText", "글 앞으로", "Shift+Home", ["table"]);
+  table(placement, "control-behindText", "글 뒤로", "Shift+End", ["table"]);
+  separator();
+  table(popup, "merge", "셀 합치기", "M", ["range"]);
+  table(popup, "split", "병합 셀 나누기", "", ["cell"]);
+  table(popup, "split-dialog", "셀 나누기…", "S", ["cell"]);
+  table(popup, "range-size", "선택 범위 크기 조절…", "", ["range"]);
+  const rowsAndColumns = submenu("줄·칸 편집");
+  for (const ids of [rowColumnMenuGroups.add, rowColumnMenuGroups.remove]) {
     for (const id of ids) {
-      const { label, key } = rowColumnItem(id);
-      table(panel, id, label, key);
+      const {label, key} = rowColumnItem(id);
+      table(rowsAndColumns, id, label, key, ["cell"]);
     }
   }
-  separator();const more=submenu("선택·이동·크기 도구");
-  for(const id of ["select","text","object","previous","next","width-plus","width-minus","height-plus","height-minus","select-columns","leave","control-front","control-back","control-inFrontOfText","control-behindText"]){const entry=tableItems.find(x=>x.id===id)!;table(more,id,entry.label,entry.key);}
 
-  table(popup,'table-transpose','표 뒤집기 · 줄/칸 전치…','T');table(popup,'table-object-line','표 개체 테두리…','L');table(popup,'table-object-background','표 개체 채우기…','C');
-  item(popup,'caption','캡션 넣기·내용 추가…',{source:()=>doc.querySelector<HTMLButtonElement>('#insert-menu [data-remaining-entry=caption]'),format:'caption'},'Ctrl+N,C');
-  const propertySlot=doc.createComment("cell-properties-position");properties.before(propertySlot);
-  const extraButton=[...submenus].find(([,panel])=>panel===more)![0];
+  separator();
+  for (const [id, label, key] of [["character", "글자 모양…", "Alt+L"], ["paragraph", "문단 모양…", "Alt+T"]])
+    item(popup, "format-" + id, label, {format: id, scopes: ["cell"],
+      source: () => doc.querySelector(`#format-menu [data-format-action="${id}"]`)}, key);
+
   const sync=()=>{
-    if(activeWorkset(doc)&&!captured)return;
     if(captured&&(busy()||!current()))close();
-    if(captured)doc.getElementById('insert-menu')?.dispatchEvent(new Event('rhwp:menu-opening'));
-    // A closed popup has no visible format projection. Opening/captured-owner
-    // checks above and every action retain their fresh source validation.
     const opener=doc.querySelector<HTMLButtonElement>("[data-table-context-launch]");
     if(opener){opener.disabled=busy()||editor.selection.focus.kind!=="cell";opener.title=opener.disabled?"표 셀에 커서를 놓고 입력·대화상자를 마친 후 사용하세요":"Shift+F10 · 표 바로 가기 메뉴";}
     if (!captured) return;
-    const tableStates=tableMenuState(editor,busy(),true,!!cellCommand),editStates=edit.state(),formatStates=formatMenuState(editor,busy(),undefined,kind=>readFormatPresentation(editor,kind));
-    for(const entry of items.values()){
-      if (entry.table && cellDialogMode(entry.table) && cellCommand) { entry.button.hidden = false; continue; }
-      const source=entry.source();let why=entry.held|| (entry.table?tableStates.get(entry.table):entry.edit?editStates.get(entry.edit):entry.format?formatStates.get(entry.format)?.reason:"")||"";
-      if(!why)why=!source?"기존 메뉴 연결이 없습니다":
-        activeWorkset(doc)&&(entry.table||entry.edit||entry.format)?"":source.disabled?source.title||"현재 선택에서는 사용할 수 없습니다":"";
-      const feedback = why ? editorFeedbackText(why) : "";
-      entry.button.disabled=!!why;entry.button.title=feedback||(activeWorkset(doc)&&(entry.table||entry.edit||entry.format)?entry.button.textContent:source?.title)||entry.button.textContent||"";entry.button.setAttribute("aria-disabled",String(!!why));entry.button.setAttribute("aria-description",feedback);
-      // Caret has nothing to cut/copy/delete. Block and object keep their own
-      // real clipboard/edit verdicts rather than pretending to be cell text.
-      entry.button.hidden=(!source||!!entry.held)|| (entry.edit?["cut","copy","delete"].includes(entry.edit)&&editor.selection.kind==="caret"||entry.edit==="delete"&&editor.selection.kind==="cells"||entry.edit==="clear"&&editor.selection.kind!=="cells":false);
+
+    const selection = editor.selection;
+    const {kind, focus} = selection;
+    const selectedCells = kind === "cells" ? editor.cells() : [];
+    const scope: Scope = selectsCellParagraphTable(selection) ? "paragraph-table"
+      : kind === "table" ? "table" : selectedCells.length > 1 ? "range" : "cell";
+    const cell = scope === "cell" && focus.kind === "cell"
+      ? selectedCells[0] ?? editor.adapter.cells(focus).find(box => box.cellIdx === focus.cell) : undefined;
+    const merged = !!cell && (cell.rowSpan > 1 || cell.colSpan > 1);
+    const direct = activeWorkset(doc);
+    const tableStates = tableMenuState(editor, false, false, !!cellCommand);
+    const floatingTable = scope === "table" && !tableStates.get("control-inFrontOfText");
+    const editStates = edit.state();
+    const formats = scope === "cell"
+      ? formatMenuState(editor, false, undefined, kind => readFormatPresentation(editor, kind)) : undefined;
+    for (const entry of items.values()) {
+      const {button, table, edit, format, scopes} = entry;
+      let available = scopes.includes(scope) && (edit !== "clear" || kind === "cells") &&
+        (table !== "split" || merged) && (!table?.startsWith("control-") || floatingTable);
+      if (available) {
+        const mode = table && cellDialogMode(table);
+        if (mode && cellCommand)
+          available = !cellCommand.reason(mode);
+        else {
+          const source = entry.source();
+          const reason = table ? tableStates.get(table) : edit ? editStates.get(edit) : formats?.get(format!)?.reason;
+          available = !!source && !reason && (direct || !source.disabled);
+        }
+      }
+      button.hidden = button.disabled = !available;
     }
-    const object=editor.selection.kind==="table";
-    for(const entry of items.values())if(object&&entry.button.parentElement===popup&&!["properties","table-transpose","table-object-line","table-object-background"].includes(entry.table??"")&&!["cut","copy","delete"].includes(entry.edit??"")&&entry.format!=="caption")entry.button.hidden=true;
-    for(const [button,panel]of submenus){button.hidden=object&&panel!==more;if(button.hidden){panel.hidden=true;button.setAttribute("aria-expanded","false");}}
-    for(const hr of popup.querySelectorAll<HTMLElement>(":scope>hr"))hr.hidden=object;
-    if(object){if(popup.firstElementChild!==properties)popup.prepend(properties);}
-    else if(properties.previousSibling!==propertySlot)propertySlot.after(properties);
-    extraButton.querySelector("span")!.textContent=object?"표 선택·이동·크기 도구":"선택·이동·크기 도구";
-    properties.querySelector(".context-label")!.textContent=editor.selection.kind==="table"?"개체 속성 · 표/셀…":"표/셀 속성…";
-    split.querySelector(".context-label")!.textContent="셀 나누기…";
-    popup.dataset.selectionKind=editor.selection.kind;
-    cellCommand?.publish(popup);
+
+    // The dialog covers the same add/remove actions when the current grid supports it.
+    for (const ids of [rowColumnMenuGroups.add, rowColumnMenuGroups.remove]) {
+      if (!items.get(ids[0])!.button.hidden) for (const id of ids.slice(1)) {
+        const {button} = items.get(id)!;
+        button.hidden = button.disabled = true;
+      }
+    }
+    for (const [button, panel] of submenus) {
+      button.hidden = !enabled(panel).length;
+      if (button.hidden) {
+        panel.hidden = true;
+        button.setAttribute("aria-expanded", "false");
+      }
+    }
+    syncContextSeparators(popup);
+    popup.dataset.selectionKind = kind;
   };
   const enabled=(menu:HTMLElement)=>Array.from(menu.children).filter((n):n is HTMLButtonElement=>n instanceof HTMLButtonElement&&!n.hidden&&!n.disabled);
   const focus=(button?:HTMLButtonElement)=>{button?.focus({preventScroll:true});button?.scrollIntoView({block:"nearest"});};
   const position = (button: HTMLButtonElement, panel: HTMLElement) => placeSubmenu(button, popup, panel);
   const openSubmenu = (button: HTMLButtonElement, explicit = false) => {
-    if (busy() || !current()) return;
+    if (busy() || !current() || button.hidden) return;
     const panel = submenus.get(button)!;
     if (!explicit && !panel.hidden) return;
     panel.hidden = false;
@@ -178,21 +227,36 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const open=(x:number,y:number)=>{
     if(busy()||editor.selection.focus.kind!=="cell")return;
     for(const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open], #table-tools"))menu.open=false;
-    captured=editor.capture();sync();showContextMenuAt(popup, x, y);
-    doc.dispatchEvent(new Event("rhwp:table-context"));focus(enabled(popup)[0]);
+    captured=editor.capture();
+    sync();
+    const first = enabled(popup)[0];
+    if (!captured || !first) { close(true); return; }
+    showContextMenuAt(popup, x, y);
+    doc.dispatchEvent(new Event("rhwp:table-context"));focus(first);
   };
   const openKeyboard=()=>{
     if(busy()||editor.selection.focus.kind!=="cell")return;
-    try{const rect=editor.adapter.rect(editor.selection.focus),page=pages.querySelector<HTMLElement>(`[data-page="${rect.pageIndex}"]`);if(!page)return;open(...contextMenuAnchor(page, rect.x, rect.y + rect.height));}catch(error){close(true);feedback(String(error));}
+    try{const rect=editor.cursorRect(),page=pages.querySelector<HTMLElement>(`[data-page="${rect.pageIndex}"]`);if(!page)return;open(...contextMenuAnchor(page, rect.x, rect.y + rect.height));}catch(error){close(true);feedback(String(error));}
   };
   const pointer=(e:PointerEvent)=>{if(e.button===2){e.preventDefault();e.stopPropagation();}};
   const context=(e:MouseEvent)=>{
     if(busy()){e.preventDefault();return;}
     try{
       const page=(e.target as Element).closest<HTMLElement>(".page");if(!page)return;
-      const point=pagePoint(page,e.clientX,e.clientY),pageIndex=Number(page.dataset.page),hit=editor.adapter.hit(pageIndex,point.x,point.y);
-      if(hit.kind!=="cell"||!editor.adapter.cells(hit).some(b=>b.cellIdx===hit.cell&&b.pageIndex===pageIndex&&point.x>=b.x&&point.x<=b.x+b.w&&point.y>=b.y&&point.y<=b.y+b.h))return;
-      e.preventDefault();e.stopImmediatePropagation();if(!keepTableContextSelection(editor.selection,hit,editor.cells().map(c=>c.cellIdx)))select(hit);open(e.clientX,e.clientY);
+      const point=pagePoint(page,e.clientX,e.clientY),pageIndex=Number(page.dataset.page);
+      const {position: hit, rect, repeatedHeader}=editor.adapter.hitWithRect(pageIndex,point.x,point.y);
+      const selection = editor.selection;
+      const insideSelectedTable = selectsCellParagraphTable(selection) &&
+        cellParagraphTableBoxes(editor.adapter, selection).some(b => b.pageIndex === pageIndex &&
+          point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height);
+      if (hit.kind !== "cell") return;
+      if (!insideSelectedTable && !editor.adapter.cells(hit).some(b => b.cellIdx === hit.cell &&
+          b.pageIndex === pageIndex && point.x >= b.x && point.x <= b.x + b.w &&
+          point.y >= b.y && point.y <= b.y + b.h)) return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if (!repeatedHeader && !insideSelectedTable &&
+          !keepTableContextSelection(selection,hit,editor.cells().map(c=>c.cellIdx))) select(hit,rect);
+      open(e.clientX,e.clientY);
     }catch(error){e.preventDefault();close();feedback(String(error));}
   };
   const key=(e:KeyboardEvent)=>{
@@ -225,10 +289,12 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
       // Text double clicks keep their current text/cell editing route. Only
       // table lines or cell background are an object-properties entrance.
       if (editor.adapter.runs(index).some(r => r.text.trim() && xy.x >= r.x && xy.x < r.x+r.w && xy.y >= r.y && xy.y < r.y+r.h)) return;
-      const hit = editor.adapter.hit(index, xy.x, xy.y);
+      const {position: hit, rect, repeatedHeader, nestedRepeatedHeader} = editor.adapter.hitWithRect(index, xy.x, xy.y);
+      if (nestedRepeatedHeader) return;
       if (hit.kind !== "cell" || !editor.adapter.cells(hit).some(b => b.pageIndex === index && b.cellIdx === hit.cell && xy.x >= b.x && xy.x <= b.x+b.w && xy.y >= b.y && xy.y <= b.y+b.h)) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      select(hit); close();
+      if (repeatedHeader) return;
+      select(hit, rect); close();
       cellCommand?.open("properties");
     } catch (error) { e.preventDefault(); feedback(String(error)); }
   };

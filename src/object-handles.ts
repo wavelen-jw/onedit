@@ -143,7 +143,7 @@ function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:C
 
 export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged:()=>void;focus:()=>void;properties:()=>void|string;context:(x:number,y:number)=>void;error:(e:unknown)=>void}){
   const doc=pages.ownerDocument,win=doc.defaultView!,viewport=doc.getElementById('viewport')!;
-  const status=doc.createElement('div');status.className='object-move-status';status.setAttribute('role','status');status.hidden=true;viewport.append(status);
+  const status=doc.createElement('div');status.className='object-move-status';status.setAttribute('role','status');status.hidden=true;viewport.after(status);
   let items:Item[]=[],catalog:Item[]=[],catalogKey='',signature='',frame=0,task=0;
   let catalogDoc:RhwpAdapter['doc']|undefined;
   type Surface={index:number;page:HTMLElement|null;ink:Element|null;pending?:string;width?:string;height?:string};

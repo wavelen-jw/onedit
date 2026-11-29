@@ -1,7 +1,8 @@
 import type {RhwpAdapter} from './adapter.js';
-import {ordered,type Selection} from './model.js';
+import {crossSectionBounds,ordered,type Position,type Selection} from './model.js';
+import type {CursorListRow} from './cursor-model-memo.js';
 export function wholeBodySection(a:RhwpAdapter,s:Selection){
- if(s.kind!=='text'||s.anchor.kind!=='body'||s.focus.kind!=='body')return;
+ if(s.kind!=='text'||s.anchor.kind!=='body'||s.focus.kind!=='body'||s.anchor.sec!==s.focus.sec)return;
  const [from,to]=ordered(s.anchor,s.focus);
  if(from.sec===to.sec&&from.para===0&&from.offset===0&&to.para===a.doc.getParagraphCount(from.sec)-1&&to.offset===a.length(to))return{from,to};
 }
@@ -12,10 +13,14 @@ export function prepareWholeBodyDelete(a:RhwpAdapter,s:Selection){
  const range=wholeBodySection(a,s);if(!range)throw Error('전체 본문 범위가 아닙니다.');
  const {from,to}=range;
  for(let para=0;para<=to.para;para++)a.assertEditable({...from,para});
- const controls=a.call<any[]>('getControls');
+ const controls=a.call<RootControl[]>('getControls');
  const base=Array.from({length:from.sec},(_,n)=>a.doc.getParagraphCount(n)).reduce((a,b)=>a+b,0);
  if(to.para===0&&to.offset===0&&!controls.some(c=>c.list===0&&c.para===base&&['gso','tbl','eqed','fn','en'].includes(c.ctrlId)))return;
- if(controls.some(c=>c.list===0&&c.para>=base&&c.para<=base+to.para&&c.props?.Lock))throw Error('보호된 개체가 포함된 본문은 삭제할 수 없습니다.');
+ const bodyControls=controls.filter(c=>c.list===0&&c.para>=base&&c.para<=base+to.para);
+ if(bodyControls.some(c=>c.props?.Lock))throw Error('보호된 개체가 포함된 본문은 삭제할 수 없습니다.');
+ // Full-section deletion also removes floating controls left at the
+ // endpoint. Check the table and every descendant before the transaction.
+ assertDeletableTables(a,from.sec,base,bodyControls.filter(c=>c.ctrlId==='tbl'));
  return()=>{
   a.call('deleteBodyBlock',from.sec,0,0,to.para,to.offset);
   if(a.doc.getParagraphCount(from.sec)!==1||a.length(from)!==0)throw Error('전체 본문 삭제 후 빈 문단을 확인할 수 없습니다.');
@@ -25,4 +30,142 @@ export function prepareWholeBodyDelete(a:RhwpAdapter,s:Selection){
   if(after.some(c=>c.list===0&&c.para===base&&['gso','tbl','eqed','fn','en'].includes(c.ctrlId)))throw Error('전체 삭제 후 본문 개체가 남아 작업을 취소했습니다.');
   a.validate(from);return{kind:'caret' as const,focus:{...from,offset:0}};
  };
+}
+
+type BodyPosition = Extract<Position, {kind: 'body'}>;
+
+export function crossSectionTextSegments(a: RhwpAdapter, s: Selection): [BodyPosition, BodyPosition][] | undefined {
+  const range = crossSectionBounds(s);
+  if (!range) return;
+  const [from, to] = range;
+  return Array.from({ length: to.sec - from.sec + 1 }, (_, i) => {
+    const sec = from.sec + i;
+    const first = sec === from.sec ? from : { ...from, sec, para: 0, offset: 0 };
+    const last = sec === to.sec ? to : { ...first, para: a.count(first) - 1, offset: 0 };
+    if (sec !== to.sec) last.offset = a.length(last);
+    return [first, last];
+  });
+}
+
+export function prepareCrossSectionDelete(a: RhwpAdapter, s: Selection): () => Selection {
+  const range = crossSectionBounds(s);
+  if (!range || typeof a.doc.deleteBodySectionRange !== "function")
+    throw Error("이 문서에서 구역 간 지우기를 지원하지 않습니다.");
+  const [from, to] = range;
+  a.assertEditable(from);
+  a.assertEditable(to);
+  const sectionCount = a.doc.getSectionCount();
+  const mergedText = Array.from(a.text(from)).slice(0, a.textOffset(from)).join("") +
+    Array.from(a.text(to)).slice(a.textOffset(to)).join("");
+  return () => {
+    const result = a.call("deleteBodySectionRange", from.sec, from.para, from.offset, to.sec, to.para, to.offset);
+    if (result.sectionIdx !== from.sec || result.paraIdx !== from.para || result.bodyLogicalOffset !== from.offset ||
+        a.doc.getSectionCount() !== sectionCount - (to.sec - from.sec) || a.text(from) !== mergedText)
+      throw Error("구역 간 지우기 결과를 확인할 수 없습니다.");
+    a.validate(from);
+    return { kind: "caret", focus: from };
+  };
+}
+type RootControl = {
+  list: number;
+  para: number;
+  controlIndex: number;
+  ctrlId: string;
+  userDesc: string;
+  props?: {Lock?: number; TreatAsChar?: number};
+};
+
+const deletableBodyControls = new Set(['tbl', 'gso', 'eqed', 'fn', 'en', 'atno']);
+
+function partitionBoundary(a: RhwpAdapter, p: BodyPosition, controls: RootControl[]) {
+  const positions = a.call<number[]>('getControlTextPositions', p.sec, p.para);
+  let inlineSlots = 0;
+  const before: RootControl[] = [], after: RootControl[] = [];
+  for (const control of controls) {
+    if (!deletableBodyControls.has(control.ctrlId)) continue;
+    const textOffset = positions[control.controlIndex];
+    if (!Number.isSafeInteger(textOffset) || textOffset < 0 || control.ctrlId === 'eqed')
+      throw Error('블록 경계에 있는 개체의 정확한 위치를 확인할 수 없습니다.');
+    // The native block API counts inline slots and locates floating anchors at
+    // the corresponding body text boundary. A control at the end is excluded.
+    const offset = textOffset + inlineSlots;
+    (offset < p.offset ? before : after).push(control);
+    if (control.props?.TreatAsChar || control.ctrlId === 'fn' || control.ctrlId === 'en') inlineSlots++;
+  }
+  return {before, after};
+}
+
+function assertDeletableTables(a: RhwpAdapter, section: number, base: number, tables: RootControl[]) {
+  if (!tables.length) return;
+  const {lists} = a.call<{lists: CursorListRow[]}>('getCursorModel');
+  const children = new Map<number, CursorListRow[]>();
+  for (const row of lists) {
+    if (!row.isCell || row.row === undefined || row.sectionIndex !== section) continue;
+    const group = children.get(row.hostListId);
+    if (group) group.push(row);
+    else children.set(row.hostListId, [row]);
+  }
+  const roots = children.get(0) ?? [];
+  for (const table of tables) {
+    const host = table.para - base;
+    const cells = roots.filter(row => row.hostPara === host && row.controlIndex === table.controlIndex);
+    if (!cells.length || cells.length !== cells[0].cellCount)
+      throw Error('블록에 포함된 표의 셀 범위를 확인할 수 없습니다.');
+    // The list model visits parent cells before their children. Check the
+    // selected table's descendants without consulting unrelated cells.
+    for (let i = 0; i < cells.length; i++) {
+      const row = cells[i], position = a.listPosition(row, lists);
+      if (position.kind !== 'cell') throw Error('블록의 표 셀 소유 위치를 확인할 수 없습니다.');
+      a.assertEditable(position);
+      if (position.ancestors?.length &&
+          a.call('getCellPropertiesByPath', section, host, a.path(position), row.cellIndex).cellProtect)
+        throw Error('보호된 셀이 포함된 표는 삭제할 수 없습니다.');
+      const nested = children.get(row.listId);
+      if (nested) cells.push(...nested);
+    }
+  }
+}
+
+// Admit deletion of a body block containing floating tables through the
+// existing native block splice. Other editing commands keep their own guards.
+export function prepareBodyTableDelete(a: RhwpAdapter, s: Selection): (() => Selection) | undefined {
+  if (s.kind !== 'text' || s.anchor.kind !== 'body' || s.focus.kind !== 'body') return;
+  const [from, to] = ordered(s.anchor, s.focus) as [BodyPosition, BodyPosition];
+  if (from.para === to.para && from.offset === to.offset) return;
+  let base = 0;
+  for (let section = 0; section < from.sec; section++) base += a.doc.getParagraphCount(section);
+  const start = base + from.para, end = base + to.para;
+  const readControls = () => a.call<RootControl[]>('getControls').filter(c => c.list === 0);
+  const controls = readControls().filter(c => c.para >= start && c.para <= end);
+  if (!controls.some(c => c.ctrlId === 'tbl' && c.props?.TreatAsChar === 0))
+    throw Error('블록에 포함된 부동 표의 소유 위치를 확인할 수 없습니다.');
+
+  a.assertEditable(from);
+  // The native splice keeps first-paragraph document definitions. Refuse a
+  // range that would silently lose later definitions such as headers/columns.
+  if (controls.some(c => c.para > start && !deletableBodyControls.has(c.ctrlId)))
+    throw Error('구역·단·머리말 등 문서 설정을 포함한 블록은 삭제할 수 없습니다.');
+  const first = controls.filter(c => c.para === start);
+  const last = start === end ? first : controls.filter(c => c.para === end);
+  const prefix = partitionBoundary(a, from, first);
+  const suffix = partitionBoundary(a, to, last);
+  const preserved = new Set([...first.filter(c => !deletableBodyControls.has(c.ctrlId)), ...prefix.before, ...suffix.after]);
+  const removed = controls.filter(c => !preserved.has(c));
+  if (removed.some(c => c.props?.Lock)) throw Error('보호된 개체가 포함된 블록은 삭제할 수 없습니다.');
+  assertDeletableTables(a, from.sec, base, removed.filter(c => c.ctrlId === 'tbl'));
+
+  const startText = a.textOffset(from), endText = a.textOffset(to);
+  const mergedText = Array.from(a.text(from)).slice(0, startText).join('') +
+    Array.from(a.text(to)).slice(endText).join('');
+  const paragraphCount = a.doc.getParagraphCount(from.sec) - (to.para - from.para);
+  const identity = (rows: RootControl[]) => JSON.stringify(rows.map(c => [c.ctrlId, c.userDesc, c.props]));
+  const expectedControls = identity([...first.filter(c => !deletableBodyControls.has(c.ctrlId) || prefix.before.includes(c)), ...suffix.after]);
+  return () => {
+    a.call('deleteBodyBlock', from.sec, from.para, from.offset, to.para, to.offset);
+    if (a.doc.getParagraphCount(from.sec) !== paragraphCount || a.text(from) !== mergedText ||
+        identity(readControls().filter(c => c.para === start)) !== expectedControls)
+      throw Error('블록 삭제 뒤 남아야 할 본문이나 개체가 달라 원문을 복원했습니다.');
+    a.validate(from);
+    return {kind: 'caret', focus: {...from}};
+  };
 }

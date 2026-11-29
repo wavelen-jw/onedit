@@ -2,7 +2,13 @@ import {PassiveOwnerBatchRetired} from './passive-owner-batch.js';
 import type {RhwpAdapter} from './adapter.js';
 import {copy,nested,samePosition,sameTable,type Position,type Props,type Selection} from './model.js';
 export function selectedTableObject(a:RhwpAdapter,s:Selection,transpose=false, prepareBatch?:(focus:Position)=>((page:number)=> (()=>boolean)|undefined)|undefined, allowCaret=false){
-  if((s.kind!=='table' && !(allowCaret && (s.kind==='caret' || (s.kind==='cells' || s.kind==='text') && sameTable(s.anchor,s.focus))))||s.focus.kind!=='cell'||nested(s.focus))throw Error('본문의 일반 표 개체 한 개를 선택하세요. 셀 블록·중첩 표는 기존 별도 명령을 사용하세요.');
+  const caret = s.kind === 'caret' && (transpose || allowCaret);
+  const range = allowCaret && (s.kind === 'cells' || s.kind === 'text') && sameTable(s.anchor, s.focus);
+  if ((!caret && !range && s.kind !== 'table') || s.focus.kind !== 'cell' || nested(s.focus)) {
+    throw Error(transpose
+      ? '본문의 일반 표 안에 커서를 놓거나 표 개체를 선택하세요.'
+      : '본문의 일반 표 개체 한 개를 선택하세요. 셀 블록·중첩 표는 기존 별도 명령을 사용하세요.');
+  }
   const p=s.focus;a.validate(p);a.assertEditable(p);
   let global=p.para;for(let sec=0;sec<p.sec;sec++)global+=a.doc.getParagraphCount(sec);
   const row=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===p.control);
@@ -24,11 +30,23 @@ export function selectedTableObject(a:RhwpAdapter,s:Selection,transpose=false, p
   if(!batched)for(const c of cells)a.assertEditable({...p,cell:c.cellIdx,cellPara:0,offset:0});
   if(transpose){
     if(row.props?.SizeProtect||raw.sizeProtect)throw Error('크기가 고정된 표는 전치하지 않습니다.');
-    if(cells.some(c=>c.rowSpan!==1||c.colSpan!==1))throw Error('줄/칸 전치는 병합 없는 일반 표에서 지원합니다. 기존 표를 유지합니다.');
   }
   return {p,raw,cells,row};
 }
 const sides=['Left','Right','Top','Bottom'] as const;
+function transposedAppearance(props: Record<string, unknown>, flipMargins: boolean, flipBorders = true) {
+  const expected = {...props};
+  for (const [prefix, flip] of [['border', flipBorders], ['padding', flipMargins]] as const) {
+    if (!flip) continue;
+    const sourceSides = ['Top', 'Bottom', 'Left', 'Right'];
+    for (const [i, side] of sides.entries()) {
+      const key = prefix + side;
+      if (key in props) expected[key] = props[prefix + sourceSides[i]];
+    }
+  }
+  delete expected.borderFillId;
+  return expected;
+}
 export function tableObjectDelta(props:Props){
   if(Object.keys(props).some(k=>k!=='background'&&!/^border(Left|Right|Top|Bottom)\.(type|width|color)$/.test(k)))throw Error('표 개체의 방향별 테두리·단색 배경만 지원합니다.');
   const patch:Record<string,unknown>={};
@@ -41,6 +59,7 @@ export function tableObjectDelta(props:Props){
 }
 export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|'format'|'pagination',props:Props={}){
   const {p,cells,raw,row}=selectedTableObject(a,s,action==='transpose',undefined,action==='pagination'),patch=action==='format'?tableObjectDelta(props):undefined;
+  const flipMargins = action === 'transpose' && props.flipMargins === true;
   if (action === 'pagination') {
     const {treatAsChar, pageBreak} = props;
     if (typeof treatAsChar !== 'boolean' || (!treatAsChar && pageBreak !== 0 && pageBreak !== 1 && pageBreak !== 2))
@@ -66,15 +85,37 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
   // Unknown/collapsed wrap variants are refused, never guessed.
   const controls=action==='format'?a.call('getControls'):undefined;
   if(patch){const wrap=['Square','TopAndBottom','BehindText','InFrontOfText'][row.props.TextWrap];if(!wrap||wrap!==raw.textWrap)throw Error('표 배치의 두 기존 조회가 일치하지 않아 원본을 유지합니다.');patch.textWrap=wrap;}
-  const before=cells.map(c=>({c,props:a.cellProps({...p,cell:c.cellIdx}),text:Array.from({length:a.count({...p,cell:c.cellIdx})},(_,cellPara)=>a.text({...p,cell:c.cellIdx,cellPara,offset:0}))}));
+  const cellProps = (cell:number) => action === 'transpose'
+    ? a.call('getCellOwnProperties',p.sec,p.para,p.control,cell)
+    : a.cellProps({...p,cell});
+  const before=cells.map(c=>({c,props:cellProps(c.cellIdx),text:Array.from({length:a.count({...p,cell:c.cellIdx})},(_,cellPara)=>a.text({...p,cell:c.cellIdx,cellPara,offset:0}))}));
   return ()=>{
     selectedTableObject(a,s,action==='transpose');
-    if(action==='transpose')a.call('transposeTableCellsInPlace',p.sec,p.para,p.control);
+    let preservedCellBorderIds: number[] = [];
+    if(action==='transpose'){
+      const receipt = a.call<{preservedCellBorderIds:number[]}>('transposeTableCellsInPlace',p.sec,p.para,p.control,flipMargins);
+      if (!Array.isArray(receipt.preservedCellBorderIds) || receipt.preservedCellBorderIds.some(id => !Number.isSafeInteger(id) || id <= 0))
+        throw Error('표 뒤집기의 보존 테두리 정의를 확인할 수 없습니다.');
+      preservedCellBorderIds = receipt.preservedCellBorderIds;
+      const now = a.call('getTableProperties',p.sec,p.para,p.control);
+      const expected = transposedAppearance(raw, flipMargins);
+      delete now.tableWidth; delete now.tableHeight; delete now.borderFillId;
+      delete expected.tableWidth; delete expected.tableHeight;
+      if (JSON.stringify(now) !== JSON.stringify(expected))
+        throw Error('표 뒤집기 후 테두리나 여백이 일치하지 않습니다.');
+    }
     else a.call('setTableProperties',p.sec,p.para,p.control,JSON.stringify(patch));
     const after=a.cells(p);if(after.length!==cells.length)throw Error('표 변경 후 셀 개수가 다릅니다. 변경을 취소합니다.');
     for(const old of before){const c=after.find(c=>action==='transpose'?c.row===old.c.col&&c.col===old.c.row:c.cellIdx===old.c.cellIdx);if(!c)throw Error('변경한 셀의 정확한 주소를 확인할 수 없습니다.');
-      const now=a.cellProps({...p,cell:c.cellIdx}),expected={...old.props};
-      if(action==='transpose'){delete expected.width;delete expected.height;delete now.width;delete now.height;}
+      const now=cellProps(c.cellIdx);
+      const expected=action==='transpose'
+        ?transposedAppearance(old.props,flipMargins && old.props.applyInnerMargin === true,!preservedCellBorderIds.includes(old.props.borderFillId))
+        :{...old.props};
+      if(action==='transpose'){
+        if(c.rowSpan!==old.c.colSpan||c.colSpan!==old.c.rowSpan)throw Error('표 뒤집기 후 병합 범위가 일치하지 않습니다. 변경을 취소합니다.');
+        delete now.borderFillId;
+        delete expected.width;delete expected.height;delete now.width;delete now.height;
+      }
       else{delete expected.borderFillId;delete now.borderFillId;for(const [k,v]of Object.entries(patch!))if(k!=='textWrap')expected[k]=v;if(patch!.fillType==='none')Object.assign(expected,{fillColor:'#ffffff',patternColor:'#000000',patternType:0});}
       if(JSON.stringify(now)!==JSON.stringify(expected))throw Error('표 변경 결과가 요청한 속성 또는 비대상 속성과 다릅니다. 변경을 취소합니다.');
       const text=Array.from({length:a.count({...p,cell:c.cellIdx})},(_,cellPara)=>a.text({...p,cell:c.cellIdx,cellPara,offset:0}));if(JSON.stringify(text)!==JSON.stringify(old.text))throw Error('표 변경 중 셀 내용이 달라졌습니다. 변경을 취소합니다.');

@@ -2,6 +2,7 @@ import type { Interaction } from "./interaction.js";
 import type { Command, Props } from "./model.js";
 import type { ParagraphListChange } from "./paragraph-lists.js";
 import { paragraphAdjustmentCommand, type ParagraphAdjustment } from "./paragraph-adjustments.js";
+import { cellPhysicalBorderKey } from "./cell-block-scope.js";
 import { editTarget } from "./edit-target.js";
 import type { formatInputGuard } from "./integration/a-format-input-guard.js";
 
@@ -20,6 +21,7 @@ export function submitFormatDraft(
   execute: (command:Command,target:ReturnType<Interaction["capture"]>)=>void = (command,target)=>editor.execute(command,target),
   localCellCapture = false,
   tablePlacement?: Extract<Command, {type: "table-object"}>,
+  physicalBorders = false,
 ) {
   if (!guard.ready() || submittingFormats.has(guard)) return false;
   const target = editTarget(editor, captured, {
@@ -38,6 +40,8 @@ export function submitFormatDraft(
         : list ? { type: "paragraph-list", list, props }
         : tablePlacement && !Object.keys(props).length ? tablePlacement
         : kind === "cell" && cellBlock ? { type: kind, props, cellScope: "block" }
+        : kind === "cell" && physicalBorders && Object.keys(props).some(key => cellPhysicalBorderKey.test(key))
+          ? {type: kind, props, cellScope: "physical"}
         : { type: kind, props };
       target.apply(capture => execute(command, capture));
     }

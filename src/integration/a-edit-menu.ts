@@ -2,14 +2,14 @@ import { sameFormatTarget } from "./a-format-input-guard.js";
 import { editorFeedbackText } from "../editor-feedback-text.js";
 import { activeWorkset, activeMenuDemand, withMenuDemand } from "../active-workset.js";
 import { mountDropdownKeys } from "../workspace-menu-navigation.js";
-import { selectedCutObject } from "../object-clipboard.js";
 import { mountEditTools } from "../edit-tools.js";
 import { mountBodyContext } from "../body-context.js";
 import { formatCopySelectionReason } from "../format-copy.js";
 import { clipboardSupport } from "../clipboard-ui-state.js";
+import { checkCellParagraphTableEdit, selectsCellParagraphTable } from "../cell-paragraph-table.js";
 import { pastePolicyHelp } from "../paste-result-ui.js";
 import type { Interaction } from "../interaction.js";
-import { nested, samePosition } from "../model.js";
+import { crossSectionBounds, nested, samePosition } from "../model.js";
 export const editItems = [
   ["undo", "되돌리기", "Ctrl+Z"],
   ["redo", "다시 실행", "Ctrl+Shift+Z / Ctrl+Y"],
@@ -32,24 +32,27 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
   readTargets = () => editor.targets(),
   validate = (position:Parameters<Interaction["adapter"]["validate"]>[0]) => editor.adapter.validate(position),
   textOnly = (position:Parameters<Interaction["adapter"]["assertTextOnly"]>[0]) => editor.adapter.assertTextOnly(position)) {
-  if (onlyHistory && busy) return new Map<EditAction, string>([
-    ["undo", "입력 또는 클립보드 처리 중"], ["redo", "입력 또는 클립보드 처리 중"],
+  if (onlyHistory) return new Map<EditAction, string>([
+    ["undo", editor.history.commandReason(false, busy)], ["redo", editor.history.commandReason(true, busy)],
   ]);
   let invalid = "",
     write = "";
+  const s = editor.selection, cross = crossSectionBounds(s);
   try {
-    validate(editor.selection.focus);
-    readTargets();
+    if (cross) for (const position of cross) validate(position);
+    else { validate(s.focus); readTargets(); }
   } catch (e) {
     invalid = String(e);
   }
   try {
-    checkEditable(editor.selection.focus);
-    for (const t of readTargets()) checkEditable(t.p);
+    if (cross) for (const position of cross) checkEditable(position);
+    else {
+      checkEditable(s.focus);
+      for (const t of readTargets()) checkEditable(t.p);
+    }
   } catch (e) {
     write = String(e);
   }
-  const s = editor.selection;
   // Object clipboard admission must not borrow targets()' text-format error.
   // Still validate the actual selection/path; stale selections are not allowed.
   let objectSelectionError = "";
@@ -57,34 +60,40 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
     try { editor.capture(); } catch (e) { objectSelectionError = String(e); }
   }
   const selected =
-    !onlyHistory && s.kind !== "caret" &&
+    s.kind !== "caret" &&
     (s.kind !== "text" ||
       !samePosition(s.anchor, s.focus) ||
       clipboardSupport(editor, "copy").structuredSelection);
   const nestedObject = s.kind === "table" && nested(s.focus);
   return new Map(
-    (onlyHistory ? editItems.slice(0, 2) : editItems).map(([id, , shortcut]) => {
+    editItems.map(([id]) => {
+    // History restores a recorded document state and its recorded selection.
+    if (id === "undo" || id === "redo") return [id, editor.history.commandReason(id === "redo", busy)];
     if (s.kind === "object" && ["copy", "cut", "paste", "paste-special"].includes(id))
       return [id, busy ? "입력 또는 클립보드 처리 중" : objectSelectionError ||
         clipboardSupport(editor, id === "paste-special" ? "paste" : id as "copy" | "cut" | "paste").reason || ""];
-    // Picture history restores document snapshots, not text-format targets.
-    // Keep all text/clipboard and protected/stale object admission unchanged.
-    if (s.kind === "object" && (id === "undo" || id === "redo")) {
-      let reason = busy ? "입력 또는 클립보드 처리 중" : "";
-      if (!reason) try {
-        editor.adapter.assertEditable(s.focus);
-        selectedCutObject(editor.adapter, s);
-      } catch (e) { reason = String(e); }
-      if (!reason && !(id === "undo" ? editor.history.undoStack : editor.history.redoStack).length)
-        reason = id === "undo" ? "되돌릴 작업 없음" : "다시 실행할 작업 없음";
-      return [id, reason];
-    }
       let reason =
         busy
             ? "입력 또는 클립보드 처리 중"
             : invalid;
       if (!reason && !["copy", "all", "block", "find", "replace"].includes(id))
         reason = write;
+      if (!reason && cross) {
+        if (["cut", "copy", "clear", "format-copy"].includes(id))
+          reason = "구역 간 선택에는 편집 메뉴의 지우기를 사용할 수 있습니다.";
+        if ((id === "paste" || id === "paste-special") && typeof editor.adapter.doc.deleteBodySectionRange !== "function")
+          reason = "이 문서에서 구역을 넘는 선택에 붙여넣을 수 없습니다.";
+      }
+      if (!reason && cross && id === "format-paste") {
+        try {
+          for (const target of editor.formatSelectionTargets(s)) {
+            checkEditable(target.p);
+            textOnly(target.p);
+          }
+        } catch (error) {
+          reason = String(error);
+        }
+      }
       if (!reason && ["copy", "cut", "delete"].includes(id) && !selected)
         reason = "영역을 선택하세요";
       if (!reason && ["copy", "cut", "paste", "paste-special"].includes(id))
@@ -92,10 +101,14 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
           clipboardSupport(editor, id === "paste-special" ? "paste" : id as "copy" | "cut" | "paste").reason ?? "";
       if (!reason && ["cut", "delete"].includes(id) && nestedObject)
         reason = "중첩 표 객체 삭제·대체 미지원";
-      if (!reason && ["cut", "delete", "clear"].includes(id)) {
+      if (!reason && !cross && ["cut", "delete", "clear"].includes(id)) {
         try {
-          for (const t of editor.targets())
-            if (t.p.kind === "cell") textOnly(t.p);
+          if (id === "delete" && selectsCellParagraphTable(s)) {
+            checkCellParagraphTableEdit(editor.adapter, s, checkEditable);
+          } else {
+            for (const t of editor.targets())
+              if (t.p.kind === "cell") textOnly(t.p);
+          }
         } catch (e) {
           reason = String(e);
         }
@@ -105,10 +118,6 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
       if (!reason && id === "format-paste" && !["text", "cells"].includes(s.kind)) reason = "모양을 적용할 블록을 선택하세요";
       if (!reason && id === "clear" && s.kind !== "cells")
         reason = "F5 셀 블록을 선택하세요";
-      if (!reason && id === "undo" && !editor.history.undoStack.length)
-        reason = "되돌릴 작업 없음";
-      if (!reason && id === "redo" && !editor.history.redoStack.length)
-        reason = "다시 실행할 작업 없음";
       return [id, reason];
     }),
   );
@@ -126,9 +135,12 @@ export function mountEditMenu(
     mirrors = new Map<EditAction, HTMLButtonElement>();
   let captured: ReturnType<Interaction["capture"]> | undefined;
   let bodyContext: ReturnType<typeof mountBodyContext> | undefined;
+  const extraReason=(id:EditAction)=>id==="format-paste"?context?.formatPasteReason?.()??"":"";
+  const reasonFor=(id:EditAction,states:ReadonlyMap<EditAction,string>)=>states.get(id)||extraReason(id);
   // Menu and direct toolbox share one admission/target check and dispatcher.
   const invoke = (id: EditAction, target = captured) => {
-    const reason = (activeWorkset(root.ownerDocument)?extraReason(id):"") || editMenuState(editor,busy()).get(id);
+    const states = editMenuState(editor,busy());
+    const reason = activeWorkset(root.ownerDocument) ? reasonFor(id,states) : states.get(id);
     const source = buttons.get(id)!;
     if(reason || (!activeWorkset(root.ownerDocument) && source.disabled)) { feedback(reason || source.title); refresh(); return; }
     const now = editor.capture();
@@ -137,13 +149,11 @@ export function mountEditMenu(
     }
     root.open = false; run(id); refresh();
   };
-  const extraReason=(id:EditAction)=>id==="format-paste"?context?.formatPasteReason?.()??"":"";
   const project = (states: ReadonlyMap<EditAction, string>) => {
     if(!activeMenuDemand(root))return;
     for (const [id, label] of editItems) {
       const b = buttons.get(id)!;
-      const extra = id === "format-paste" ? context?.formatPasteReason?.() : "";
-      const reason = extra || states.get(id);
+      const reason = reasonFor(id,states);
       b.disabled = !!reason;
       b.title = reason ? editorFeedbackText(reason) : id === "paste" ? pastePolicyHelp.source : id === "paste-special" ? pastePolicyHelp.text : label;
       if (id === "block") b.setAttribute("aria-pressed", String(editor.block));
@@ -231,7 +241,7 @@ export function mountEditMenu(
     project,
     // Context-menu mirrors can reopen before passive panel projection catches
     // up after clipboardBusy. Refresh the same admission, never bypass it.
-    liveState:()=>{const states=editMenuState(editor,busy());const extra=extraReason("format-paste");if(extra)states.set("format-paste",extra);return states;},
+    liveState:()=>{const states=editMenuState(editor,busy());states.set("format-paste",reasonFor("format-paste",states));return states;},
     invokeCurrent:invoke,
     invoke: (id: EditAction, target: ReturnType<Interaction["capture"]>) => { refresh(); invoke(id, target); },
     dispose: () => { root.removeEventListener("rhwp:menu-opening",opening); disposeDropdown(); tools.dispose(); bodyContext?.dispose(); },

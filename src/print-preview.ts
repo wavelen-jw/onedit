@@ -33,7 +33,7 @@ export function printSnapshot(a: RhwpAdapter, range: string) {
       width: info.width,
       height: info.height,
       margins:{left:info.marginLeft,right:info.marginRight,top:info.marginTop,bottom:info.marginBottom},
-      svg: renderHftSvg(a,page,a.doc.renderPageSvg(page)),
+      svg: renderHftSvg(a,page,a.doc.renderPageSvgWithProfile(page, "print")),
     };
   }));
   if (a.documentId !== id || a.revision !== revision)

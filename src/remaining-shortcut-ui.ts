@@ -3,7 +3,7 @@ import {editorFeedbackText} from './editor-feedback-text.js';
 import {autofillPlan} from './table-autofill.js';
 import {captionTarget} from './captions.js';
 import {calculationPlan,type TableCalculation} from './table-calculation.js';
-import {noteInsertion,noteCatalog,noteView,type NoteKind} from './notes.js';
+import {noteInsertion,noteCatalog,noteView,sameNote,noteAtCaret,type NoteKind,type NoteTarget} from './notes.js';
 import {groupCandidates,pageHideTarget,hideKeys} from './group-hide.js';
 import type {Interaction} from './interaction.js';
 import {formatInputGuard,sameFormatTarget} from './integration/a-format-input-guard.js';
@@ -75,19 +75,118 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
  const group=make('object-group','개체 묶기');group.ok.textContent='묶기';group.note.textContent='함께 묶을 사각형을 선택하세요.';
  dialogs.set('object-group',()=>{const rows=groupCandidates(editor.adapter,editor.selection),selected=editor.selection;group.body.replaceChildren();const checks=rows.map(r=>{const input=doc.createElement('input');input.type='checkbox';input.checked=selected.kind==='object'&&r.target.control===selected.control;input.dataset.groupControl=String(r.target.control);field(group.body,`문단 ${r.target.para+1} · 개체 ${r.target.control+1} · 사각형 (${r.props.width/100} × ${r.props.height/100}pt)`,input);return input;});group.open(()=>editor.execute({type:'remaining-edit',change:{kind:'object-group',targets:rows.filter((_,i)=>checks[i].checked).map(r=>r.target)}},group.target),checks[0]);});
  for(const kind of ['footnote','endnote']as const){const entry=make(kind,kind==='footnote'?'각주 넣기':'미주 넣기'),text=doc.createElement('textarea');text.rows=5;field(entry.body,'새 주석 내용',text);entry.note.textContent='커서 위치에 주석 번호와 내용을 넣습니다.';dialogs.set(kind,()=>{noteInsertion(editor.adapter,editor.selection);text.value='';entry.open(()=>editor.execute({type:'remaining-edit',change:{kind:'note-create',note:kind,text:text.value}},entry.target),text);});}
- const notes=make('notes-edit','각주·미주에 내용 추가'),owner=doc.createElement('select'),paragraph=doc.createElement('select'),existing=doc.createElement('textarea'),addition=doc.createElement('textarea');existing.readOnly=true;existing.rows=4;addition.rows=3;field(notes.body,'주석',owner);field(notes.body,'주석 문단',paragraph);field(notes.body,'현재 내용 (읽기 전용)',existing);field(notes.body,'문단 끝에 덧붙일 내용',addition);notes.ok.textContent='추가';notes.note.textContent='선택한 주석 문단 끝에 줄바꿈 없이 덧붙입니다. 기존 내용과 번호는 유지됩니다.';let rows:ReturnType<typeof noteCatalog>=[],view:ReturnType<typeof noteView>|undefined;
- const read=()=>{const row=rows[Number(owner.value)];if(!row)throw Error('주석을 고르세요.');view=noteView(editor.adapter,row.target);paragraph.replaceChildren(...view.texts.map((_,i)=>new Option(String(i+1),String(i))));paragraph.value='0';paragraph.dataset.previous='0';existing.value=view.texts[0];addition.value='';};owner.onchange=()=>{try{if(addition.value)throw Error('입력한 초안을 적용하거나 취소한 뒤 대상을 바꾸세요.');read();}catch(e){notes.status.textContent=editorFeedbackText(e);owner.value=String(rows.findIndex(r=>JSON.stringify(r.target)===JSON.stringify(view?.target)));}};paragraph.onchange=()=>{if(addition.value){notes.status.textContent='초안을 비운 뒤 문단을 바꾸세요.';paragraph.value=paragraph.dataset.previous??'0';return;}paragraph.dataset.previous=paragraph.value;existing.value=view?.texts[Number(paragraph.value)]??'';};
- dialogs.set('notes-edit',()=>{rows=noteCatalog(editor.adapter);if(!rows.length)throw Error('현재 문서에 본문 각주·미주가 없습니다.');owner.replaceChildren(...rows.map((r,i)=>new Option(`${r.target.kind==='footnote'?'각주':'미주'} ${r.number} · 문단 ${r.target.para+1}`,String(i))));owner.value='0';read();notes.open(()=>{if(!view)throw Error('주석 대상이 없습니다.');editor.execute({type:'remaining-edit',change:{kind:'note-append',target:view.target,paragraph:Number(paragraph.value),expected:view,text:addition.value}},notes.target);},addition);});
+ const notes = make('notes-edit','각주·미주 편집');
+ const owner = doc.createElement('select'), paragraph = doc.createElement('select'), noteText = doc.createElement('textarea');
+ const alignment = doc.createElement('select'), fontSize = doc.createElement('input'), bold = doc.createElement('select');
+ noteText.rows = 4;
+ for (const [value,label] of [['','기존 정렬 유지'],['left','왼쪽'],['center','가운데'],['right','오른쪽'],['justify','양쪽']])
+  alignment.add(new Option(label,value));
+ fontSize.type = 'number'; fontSize.min = '1'; fontSize.max = '200'; fontSize.step = '0.1';
+ fontSize.placeholder = '기존 크기 유지';
+ for (const [value,label] of [['','기존 굵기 유지'],['true','굵게'],['false','보통']]) bold.add(new Option(label,value));
+ field(notes.body,'주석',owner); field(notes.body,'주석 문단',paragraph); field(notes.body,'내용',noteText);
+ field(notes.body,'정렬',alignment); field(notes.body,'글자 크기 (pt)',fontSize); field(notes.body,'굵기',bold);
+ notes.ok.textContent = '적용';
+ let rows: ReturnType<typeof noteCatalog> = [], view: ReturnType<typeof noteView> | undefined;
+ let initialText = '', currentOwner = '0', currentParagraph = '0';
+ const hasDraft = () => noteText.value !== initialText || !!(alignment.value || fontSize.value || bold.value);
+ const readNoteParagraph = () => {
+  const index = Number(paragraph.value);
+  const start = view?.editableFrom[index];
+  const text = view?.texts[index] ?? '';
+  initialText = start == null ? text : [...text].slice(start).join('');
+  noteText.value = initialText;
+  alignment.value = fontSize.value = bold.value = '';
+  for (const element of [noteText,alignment,fontSize,bold,notes.ok]) element.disabled = start == null;
+  notes.note.textContent = start == null
+   ? '필드나 개체가 포함된 주석 문단은 읽을 수 있습니다.'
+   : '한 문단의 내용과 모양을 바꿉니다. 주석 번호는 유지됩니다.';
+  notes.status.textContent = '';
+  currentParagraph = paragraph.value;
+ };
+ const readNote = (index = 0) => {
+  const row = rows[Number(owner.value)];
+  if (!row) throw Error('주석을 고르세요.');
+  view = noteView(editor.adapter,row.target);
+  paragraph.replaceChildren(...view.texts.map((_,i)=>new Option(String(i+1),String(i))));
+  paragraph.value = String(index < view.texts.length ? index : 0);
+  currentOwner = owner.value;
+  readNoteParagraph();
+ };
+ owner.onchange = () => {
+  if (hasDraft()) { owner.value = currentOwner; notes.status.textContent = '적용하거나 취소한 뒤 다른 주석을 선택하세요.'; return; }
+  readNote();
+ };
+ paragraph.onchange = () => {
+  if (hasDraft()) { paragraph.value = currentParagraph; notes.status.textContent = '적용하거나 취소한 뒤 다른 문단을 선택하세요.'; return; }
+  readNoteParagraph();
+ };
+ const openNote = (preferred?: NoteTarget, index = 0) => {
+  rows = noteCatalog(editor.adapter);
+  if (!rows.length) throw Error('현재 문서에 각주·미주가 없습니다.');
+  const requested = preferred ?? noteAtCaret(editor.adapter,editor.selection,rows);
+  const at = requested ? rows.findIndex(({target}) => sameNote(target,requested)) : 0;
+  if (at < 0) throw Error('클릭한 각주의 편집 대상을 확인할 수 없습니다.');
+  owner.replaceChildren(...rows.map(({target,number},i) =>
+   new Option(`${target.kind==='footnote'?'각주':'미주'} ${number} · 문단 ${target.para+1}`,String(i))));
+  owner.value = String(at);
+  readNote(index);
+  notes.open(() => {
+   if (!view) throw Error('주석 대상이 없습니다.');
+   editor.execute({type:'remaining-edit',change:{
+    kind:'note-edit',target:view.target,paragraph:Number(paragraph.value),expected:view,text:noteText.value,
+    alignment:alignment.value || undefined,fontSize:fontSize.value ? Math.round(Number(fontSize.value)*100) : undefined,
+    bold:bold.value ? bold.value === 'true' : undefined,
+   }},notes.target);
+  },noteText.disabled ? owner : noteText);
+ };
+ dialogs.set('notes-edit',openNote);
+ const noteClick = (event: Event) => {
+  if (actions.blocked()) return;
+  const {target,index} = (event as CustomEvent<{target:NoteTarget;index:number}>).detail;
+  try { openNote(target,index); } catch(error) { actions.error(error); }
+ };
+ doc.addEventListener('rhwp:edit-note-at',noteClick);
+ disposers.push(()=>doc.removeEventListener('rhwp:edit-note-at',noteClick));
  const cap=make('caption','캡션 넣기·내용 추가'),capText=doc.createElement('textarea'),capExisting=doc.createElement('textarea'),capParagraph=doc.createElement('select');capText.rows=3;capExisting.rows=3;capExisting.readOnly=true;field(cap.body,'캡션 문단',capParagraph);field(cap.body,'현재 캡션 (읽기 전용)',capExisting);field(cap.body,'캡션에 덧붙일 내용',capText);cap.note.textContent='선택한 그림·표·글상자에 캡션을 넣거나 기존 캡션 끝에 덧붙입니다.';cap.ok.textContent='적용';
  dialogs.set('caption',()=>{const view=captionTarget(editor.adapter,editor.selection);capText.value='';capParagraph.replaceChildren(...(view.props.hasCaption?view.paragraphs:[{text:''}]).map((p,i)=>new Option(String(i+1),String(i))));capParagraph.value='0';capParagraph.dataset.previous='0';capExisting.value=view.paragraphs[0]?.text??'새 캡션에 자동 번호가 붙습니다.';capParagraph.onchange=()=>{if(capText.value){cap.status.textContent='초안을 비운 뒤 문단을 바꾸세요.';capParagraph.value=capParagraph.dataset.previous??'0';return;}capParagraph.dataset.previous=capParagraph.value;capExisting.value=view.paragraphs[Number(capParagraph.value)]?.text??'';};cap.open(()=>editor.execute({type:'remaining-edit',change:{kind:'caption',target:view.target,expected:view,paragraph:Number(capParagraph.value),text:capText.value}},cap.target),capText);});
  const show=(kind:RemainingDialog)=>{if(actions.blocked())return;try{dialogs.get(kind)?.();}catch(e){actions.error(e);actions.focus();}};
  const entries:[string,string,string,RemainingDialog][]=[['#insert-menu [data-insert-held="m"]','캡션 넣기·내용 추가…','Ctrl+N,C','caption'],['#page-menu [data-page-held="i"]','감추기…','Ctrl+N,S','page-hide'],['#insert-menu [data-insert-held="c"]','문자표…','Ctrl+F10','character-map'],['#insert-menu [data-insert-held="s"]','수식…','Ctrl+N,M','equation']];
  for(const[selector,label,key,kind]of entries){const b=doc.querySelector<HTMLButtonElement>(selector);if(!b)continue;const original=b.cloneNode(true);b.replaceChildren(doc.createTextNode(label));b.disabled=false;b.setAttribute('aria-disabled','false');b.dataset.remainingEntry=kind;b.removeAttribute('data-insert-held');b.removeAttribute('data-page-held');const k=doc.createElement('kbd');k.textContent=key;if(key.startsWith('Ctrl+N'))browserShortcutScope(k,'new-window');b.append(k);b.onclick=()=>show(kind);buttons.push(b);disposers.push(()=>b.replaceWith(original));}
  for(const[kind,label,key]of[['split-table','표 나누기…','Ctrl+N,A'],['join-table','표 붙이기…','Ctrl+N,Z']]as const){const panel=doc.querySelector<HTMLElement>('#table-menu [data-table-panel]')!;const b=button(label,()=>show(kind)),k=doc.createElement('kbd');k.textContent=key;browserShortcutScope(k,'new-window');b.setAttribute('role','menuitem');b.dataset.remainingEntry=kind;b.append(k);panel.insertBefore(b,panel.querySelector('#table-supported-menu'));buttons.push(b);disposers.push(()=>b.remove());}
- for(const[kind,label,key]of [['footnote','각주 넣기…','Ctrl+N,N'],['endnote','미주 넣기…','Ctrl+N,E'],['notes-edit','각주·미주 내용 추가…','']]as const){const b=button(label,()=>show(kind));b.dataset.remainingEntry=kind;b.setAttribute('role','menuitem');if(key){const k=doc.createElement('kbd');k.textContent=key;browserShortcutScope(k,'new-window');b.append(k);}doc.querySelector('#insert-menu>div')?.append(b);buttons.push(b);disposers.push(()=>b.remove());}
+ for(const[kind,label,key]of [['footnote','각주 넣기…','Ctrl+N,N'],['endnote','미주 넣기…','Ctrl+N,E'],['notes-edit','각주·미주 편집…','']]as const){const b=button(label,()=>show(kind));b.dataset.remainingEntry=kind;b.setAttribute('role','menuitem');if(key){const k=doc.createElement('kbd');k.textContent=key;browserShortcutScope(k,'new-window');b.append(k);}doc.querySelector('#insert-menu>div')?.append(b);buttons.push(b);disposers.push(()=>b.remove());}
  const groupEntry=button('개체 묶기…',()=>show('object-group'));groupEntry.dataset.remainingEntry='object-group';groupEntry.setAttribute('role','menuitem');const groupKey=doc.createElement('kbd');groupKey.textContent='G';groupEntry.append(groupKey);doc.querySelector('#edit-menu>div')?.append(groupEntry);buttons.push(groupEntry);disposers.push(()=>groupEntry.remove());
- const sync=()=>{for(const b of buttons){const kind=b.dataset.remainingEntry as RemainingDialog;let why='';try{if(actions.blocked())throw Error('입력·저장·대화상자를 마친 뒤 실행하세요.');if(kind==='character-map')characterMapAdmission(editor);else if(kind==='equation')equationTarget(editor.adapter,editor.selection);else if(kind==='caption')captionTarget(editor.adapter,editor.selection);else if(kind==='footnote'||kind==='endnote')noteInsertion(editor.adapter,editor.selection);else if(kind==='notes-edit'){if(!noteCatalog(editor.adapter).length)throw Error('현재 문서에 본문 각주·미주가 없습니다.');}else if(kind==='page-hide')pageHideTarget(editor.adapter,editor.selection);else if(kind==='object-group')groupCandidates(editor.adapter,editor.selection);else tablePartTarget(editor.adapter,editor.selection,kind==='split-table'?'split':'join');}catch(e){why=editorFeedbackText(e);}b.disabled=!!why;b.title=why;b.setAttribute('aria-disabled',String(!!why));}};
- for(const root of doc.querySelectorAll<HTMLDetailsElement>('#insert-menu,#page-menu,#table-menu,#edit-menu')){const opening=()=>{if(root.open)sync();};root.addEventListener('toggle',opening);root.addEventListener('rhwp:menu-opening',sync);disposers.push(()=>{root.removeEventListener('toggle',opening);root.removeEventListener('rhwp:menu-opening',sync);});}
+ const sync = (entries: readonly HTMLButtonElement[] = buttons) => {
+  for (const button of entries) {
+   const kind = button.dataset.remainingEntry as RemainingDialog;
+   let why = '';
+   try {
+    if (actions.blocked()) throw Error('입력·저장·대화상자를 마친 뒤 실행하세요.');
+    if (kind === 'character-map') characterMapAdmission(editor);
+    else if (kind === 'equation') equationTarget(editor.adapter, editor.selection);
+    else if (kind === 'caption') captionTarget(editor.adapter, editor.selection);
+    else if (kind === 'footnote' || kind === 'endnote') noteInsertion(editor.adapter, editor.selection);
+    else if (kind === 'notes-edit') {
+     if (!noteCatalog(editor.adapter).length) throw Error('현재 문서에 각주·미주가 없습니다.');
+    } else if (kind === 'page-hide') pageHideTarget(editor.adapter, editor.selection);
+    else if (kind === 'object-group') groupCandidates(editor.adapter, editor.selection);
+    else tablePartTarget(editor.adapter, editor.selection, kind === 'split-table' ? 'split' : 'join');
+   } catch (error) { why = editorFeedbackText(error); }
+   button.disabled = !!why;
+   button.title = why;
+   button.setAttribute('aria-disabled', String(!!why));
+  }
+ };
+ for (const root of doc.querySelectorAll<HTMLDetailsElement>('#insert-menu,#page-menu,#table-menu,#edit-menu')) {
+  const demand = () => sync(buttons.filter(button => root.contains(button)));
+  const opening = () => { if (root.open) demand(); };
+  root.addEventListener('toggle', opening);
+  root.addEventListener('rhwp:menu-opening', demand);
+  disposers.push(() => {
+   root.removeEventListener('toggle', opening);
+   root.removeEventListener('rhwp:menu-opening', demand);
+  });
+ }
  const shortcut=(e:Event)=>{if((e as CustomEvent).detail==='object-group')show('object-group');if((e as CustomEvent).detail==='table-autofill')show('table-autofill');};doc.addEventListener('rhwp:shortcut-ui',shortcut);disposers.push(()=>doc.removeEventListener('rhwp:shortcut-ui',shortcut));
  const sequence=(e:Event)=>show((e as CustomEvent<RemainingDialog>).detail);doc.addEventListener('rhwp:remaining-open',sequence);disposers.push(()=>doc.removeEventListener('rhwp:remaining-open',sequence));
  return{show,dispose(){for(const d of disposers)d();}};

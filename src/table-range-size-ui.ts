@@ -6,12 +6,23 @@ import {sameTable, type Command} from './model.js';
 import {UnsupportedTableOperation} from './table-capability.js';
 import {hasNativeTrackResize} from './table-track-resize.js';
 
-export function tableRangeSizeReason(editor: Interaction) {
+export function tableRangeSizeReason(editor: Interaction, axis = 'row') {
   if(!hasNativeTrackResize(editor.adapter))return '이 버전에서는 선택 범위의 크기를 직접 조절할 수 없습니다.';
   const s=editor.selection;
-  if(s.kind!=='cells'||s.phase!==2||s.anchor.kind!=='cell'||s.focus.kind!=='cell'||
-      s.anchor.cell===s.focus.cell||!sameTable(s.anchor,s.focus))
-    return '같은 표에서 F5를 두 번 누른 뒤 방향키로 여러 셀을 선택하세요.';
+  if(s.kind!=='cells'||(s.phase!==1&&s.phase!==2)||s.anchor.kind!=='cell'||s.focus.kind!=='cell'||
+      !sameTable(s.anchor,s.focus))
+    return '표에서 조절할 셀을 선택하세요.';
+  try {
+    const selected = editor.cells(s);
+    if (!selected.length) return '셀 선택이 만료되었습니다.';
+    for (const cell of selected) {
+      const target = { ...s.focus, cell: cell.cellIdx, cellPara: 0, offset: 0 };
+      if (axis === 'row' && !target.ancestors?.length) editor.adapter.assertTableRowSizeTarget(target, true);
+      else editor.adapter.assertEditableForPresentation(target);
+    }
+  } catch (error) {
+    return editorFeedbackText(error);
+  }
   return '';
 }
 
@@ -21,7 +32,7 @@ export function explicitTableRangeCommand(axis: string, input: string): Extract<
   const delta=Math.round(Number(input)*100);
   if(!delta||!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)
     throw Error('0이 아닌 유효한 변경량을 입력하세요.');
-  return {type:'resize',nativeTrackKeys:true,nativeTrackRequired:true,
+  return {type:'resize',nativeTrackKeys:true,nativeTrackRequired:true,nativeTrackMenu:true,
     width:axis==='column'?delta:0,height:axis==='row'?delta:0};
 }
 
@@ -56,7 +67,7 @@ export function mountTableRangeSize(doc: Document, editor: Interaction,
           editor.currentSelectionGeneration!==captured.generation||!sameFormatTarget(captured.target,live)||
           JSON.stringify(captured.target.paths)!==JSON.stringify(live.paths))
         throw Error('문서나 선택이 바뀌었습니다. 범위를 다시 선택하세요.');
-      const reason=tableRangeSizeReason(editor);
+      const reason=tableRangeSizeReason(editor, axis.value);
       if(reason)throw Error(reason);
       const command=explicitTableRangeCommand(axis.value,delta.value);
       const revision=editor.adapter.revision;

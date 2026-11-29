@@ -16,8 +16,11 @@ function paperBoundary(a:RhwpAdapter,s:Selection){
   const p=s.focus;a.validate(p);a.assertEditable(p);
   if(typeof a.doc.breakAtCursor!=='function')throw Error('현재 Core의 구역 나누기 연결이 없습니다.');
   let root=p.para;for(let sec=0;sec<p.sec;sec++)root+=a.doc.getParagraphCount(sec);
-  const scalar=a.textOffset(p),stops=a.call<number[]>('getCaretStops',0,root),stream=stops[scalar],bounds=a.call<{start:number;end:number}>('getParaBounds',0,root);
-  if(stops.length!==[...a.text(p)].length+1||!Number.isSafeInteger(stream)||stops.indexOf(stream)!==scalar||![bounds.start,bounds.end].every(Number.isSafeInteger)||stream<bounds.start||stream>bounds.end)
+  const scalar=a.textOffset(p),stops=a.call<number[]>('getCaretStops',0,root),stream=stops[scalar],bounds=a.call<{start:number;end:number;selectStart:number}>('getParaBounds',0,root);
+  // An end-anchored footer can inflate the navigation start. The first
+  // visible caret stop is safe when the native selection origin agrees.
+  const verifiedStart=scalar===0&&stream===bounds.selectStart;
+  if(stops.length!==[...a.text(p)].length+1||!Number.isSafeInteger(stream)||stops.indexOf(stream)!==scalar||![bounds.start,bounds.end,bounds.selectStart].every(Number.isSafeInteger)||(!verifiedStart&&stream<bounds.start)||stream>bounds.end)
     throw Error('구역을 나눌 실제 본문 문자 경계를 확인할 수 없습니다.');
   const edge=stream>=bounds.end&&bounds.end>0?root+1:stream<=bounds.start?root:root+1;
   let total=0;for(let sec=0;sec<a.doc.getSectionCount();sec++)total+=a.doc.getParagraphCount(sec);
@@ -45,12 +48,13 @@ export function preparePaper(a:RhwpAdapter,s:Selection,change:PaperChange){
   if(scope==='new-section'){
     const boundary=paperBoundary(a,s);
     return()=>{
-      const result=a.call<{ok:boolean;para:number;pos:number;reason?:string}>('breakAtCursor',0,boundary.root,boundary.stream,'section');
+      const result=a.call<{ok:boolean;para:number;pos:number;sectionStart:number;reason?:string}>('breakAtCursor',0,boundary.root,boundary.stream,'paper-section');
       if(result.ok!==true)throw Error(result.reason||'새 구역을 만들지 못해 원문을 유지합니다.');
-      // The request boundary owns the delta. The returned cursor may follow
-      // original text into the NEXT section when an occupied start is split.
-      const target=physicalParagraph(a,boundary.edge),starts=a.call<number[]>('getSectionStarts');
-      if(target.start!==boundary.edge||!starts.includes(boundary.edge))throw Error('새 구역 경계와 실제 용지 주소가 일치하지 않습니다.');
+      // At an explicit page break the original section may keep an empty
+      // page. Apply only at the physical section boundary reported by Core.
+      if(result.sectionStart!==boundary.edge&&result.sectionStart!==boundary.edge+1)throw Error('새 구역 경계가 요청한 문단에서 벗어났습니다.');
+      const target=physicalParagraph(a,result.sectionStart),starts=a.call<number[]>('getSectionStarts');
+      if(target.start!==result.sectionStart||!starts.includes(result.sectionStart))throw Error('새 구역 경계와 실제 용지 주소가 일치하지 않습니다.');
       const{sec,next,patch}=plan(target.sec);
       if(Object.keys(patch).length)a.call('setPageDef',sec,JSON.stringify(patch));
       if(JSON.stringify(a.call('getPageDef',sec))!==JSON.stringify(next))throw Error('새 구역 용지 설정 재조회가 요청과 다릅니다.');
@@ -79,17 +83,20 @@ export function fontCycleCommand(state:FormatState,choices:readonly string[],sco
   const props:Props={[key]:list[index]};return {type:'char' as const,props};
 }
 
+export function firstBodyPosition(a: RhwpAdapter, runs: Run[], contains: (point: ReturnType<RhwpAdapter["rect"]>) => boolean) {
+  const body = runs.map(run => a.position(run, run.charStart))
+    .filter(p => p.kind === "body")
+    .sort((a,b) => a.sec-b.sec || a.para-b.para || a.offset-b.offset);
+  return body.find(p => contains(a.rect(p)));
+}
+
 export function columnPosition(a:RhwpAdapter,p:Position,lines:{page:number;y:number;runs:Run[]}[],direction:-1|1):Position{
   a.validate(p);if(p.kind!=='body')throw Error('단 이동은 본문 커서에서 지원합니다. 셀·개체 대상은 유지합니다.');
   const caret=a.rect(p),info=a.readLayout('getPageInfo',caret.pageIndex),cols=info.columns;
   if(!Array.isArray(cols)||cols.some((c:any)=>!Number.isFinite(c.x)||!Number.isFinite(c.width)||c.width<=0))throw Error('현재 쪽의 단 경계를 조회할 수 없습니다.');
   const index=cols.findIndex((c:any)=>caret.x>=c.x-.1&&caret.x<=c.x+c.width+.1);if(index<0)throw Error('현재 커서의 단을 확인할 수 없습니다.');
   const target=cols[index+direction];if(!target)return {...p};
-  const x=target.x+Math.min(Math.max(0,caret.x-cols[index].x),target.width);
   const runs=lines.filter(l=>l.page===caret.pageIndex).flatMap(l=>l.runs).filter(r=>r.cellIdx===undefined&&r.secIdx===p.sec&&r.x>=target.x-.1&&r.x<target.x+target.width);
-  if(!runs.length)return {...p};
-  const run=runs.reduce((best,r)=>Math.abs(r.y-caret.y)<Math.abs(best.y-caret.y)?r:best,runs[0]);
-  const row=runs.filter(r=>Math.abs(r.y-run.y)<1);let best:Position|undefined,distance=Infinity;
-  for(const r of row)for(let i=0;i<r.charX.length;i++){const d=Math.abs(r.x+r.charX[i]-x);if(d<distance){const next=a.position(r,r.charStart+i);a.validate(next);if(next.kind!=='body'||next.sec!==p.sec)throw Error('도착 단의 본문 소유 경로가 다릅니다.');best=next;distance=d;}}
-  return best??{...p};
+  return firstBodyPosition(a,runs,r=>r.pageIndex===caret.pageIndex&&r.x>=target.x-.1&&r.x<target.x+target.width)
+    ?? {...p};
 }

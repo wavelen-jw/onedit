@@ -5,7 +5,7 @@ import { f3WordRange } from './f3-word-range.js';
 
 // Read-only lowering of existing root-list word/caret queries. The accepted
 // F3 helper stays unchanged; in particular its missing-tab-start guard remains.
-export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1): Position {
+export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1, stopAtHardBreak=false): Position {
   a.validate(p);
   if (p.kind === 'cell') return cellWordPosition(a,p,direction);
   if (p.kind !== 'body') throw Error('단어 이동은 본문 텍스트에서 사용하세요. 셀·개체 선택은 유지됩니다.');
@@ -35,7 +35,14 @@ export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1): Po
   // This value is only an oracle: NEVER use it as a replacement destination.
   if (target !== whitespaceWordStart(chars, offset, direction))
     throw Error('Core 단어 시작 경계가 누락되거나 일치하지 않습니다. 기존 선택을 유지합니다.');
-  const position: Position = {...p, offset:a.logical(p,target)};
+  // The word stream treats a hard break as whitespace. Ctrl movement also
+  // stops immediately before that break, but a soft visual wrap adds no stop.
+  const hardBreak = !stopAtHardBreak ? -1 : direction > 0
+    ? chars.findIndex((ch,i)=>ch==='\n'&&i>offset&&i<target)
+    : chars.findLastIndex((ch,i)=>ch==='\n'&&i<offset&&i>target);
+  if (hardBreak >= 0 && uniqueStop(hardBreak) === undefined)
+    throw Error('강제 줄바꿈의 정확한 커서 위치를 확인할 수 없습니다.');
+  const position: Position = {...p, offset:a.logical(p,hardBreak >= 0 ? hardBreak : target)};
   a.validate(position);
   return position;
 }

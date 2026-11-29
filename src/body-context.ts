@@ -1,9 +1,8 @@
 import { contextMenuAnchor, showContextMenuAt } from "./context-menu-placement.js";
-import { editorFeedbackText } from "./editor-feedback-text.js";
 import { subscribeWhileOpen } from "./ui-demand-lifetime.js";
 import { activeWorkset } from "./active-workset.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
-import { contextRow } from "./context-row.js";
+import { contextRow, syncContextSeparators } from "./context-row.js";
 import {registerPopupLifetime} from './menu-lifetime.js';
 import type { Interaction } from "./interaction.js";
 import type { EditAction } from "./integration/a-edit-menu.js";
@@ -46,21 +45,17 @@ export function mountBodyContext(doc: Document, editor: Interaction, busy: () =>
   };
   const eligible = () => (editor.selection.kind === "caret" || editor.selection.kind === "text") && editor.selection.focus.kind === "body";
   const sync = () => {
-    if(activeWorkset(doc)&&!captured)return;
-    const editStates=activeWorkset(doc)?readEditState():undefined;
-    const formats=activeWorkset(doc)?formatMenuState(editor,busy()):undefined;
-    if (captured && (busy() || !valid() || !eligible())) close();
-    for (const [id,{button, source}] of items) {
+    if (!captured) return;
+    if (busy() || !valid() || !eligible()) { close(); return; }
+    const direct = activeWorkset(doc);
+    const editStates = direct ? readEditState() : undefined;
+    const formats = direct ? formatMenuState(editor, false) : undefined;
+    for (const [id, {button, source, edit}] of items) {
       const original = source();
-      const why=editStates ? (id==="character"||id==="paragraph" ? formats?.get(id)?.reason : editStates.get(id as EditAction)) : undefined;
-      button.disabled = busy() || !original || (editStates?!!why:original.disabled);
-      button.hidden = !original || ['cut','copy','delete'].includes(id)&&editor.selection.kind==='caret';
-      const labels:Record<string,[string,string]>={undo:['실행 취소','Ctrl+Z'],redo:['다시 실행','Ctrl+Y'],cut:['오려두기','Ctrl+X'],copy:['복사','Ctrl+C'],paste:['붙이기','Ctrl+V'],delete:['지우기','Delete'],all:['전체 선택','Ctrl+A'],find:['찾기','Ctrl+F'],replace:['바꾸기','Ctrl+H'],character:['글자 모양…','Alt+L'],paragraph:['문단 모양…','Alt+T']};
-      const [label,key]=labels[id];contextRow(button,id,label,key);
-      button.title = !original ? "기존 메뉴 연결이 없습니다."
-        : why ? editorFeedbackText(why) : editStates ? original.textContent || id : original.title;
-      button.setAttribute("aria-disabled", String(button.disabled));
+      const reason = edit ? editStates?.get(edit) : formats?.get(id)?.reason;
+      button.hidden = button.disabled = !original || (direct ? !!reason : original.disabled);
     }
+    syncContextSeparators(popup);
   };
   const activate = (id: string) => {
     if (!valid()) { close(true); feedback("문서·리비전·선택이 바뀌었습니다. 본문 메뉴를 다시 여세요."); return; }
@@ -72,24 +67,40 @@ export function mountBodyContext(doc: Document, editor: Interaction, busy: () =>
     else if(activeWorkset(doc)&&formatInvoke)formatInvoke(id,target);
     else source.click(); // Existing format entry captures the same, revalidated selection.
   };
-  for (const [heading, ids] of [
-    ["편집", ["undo", "redo", "cut", "copy", "paste", "delete"]],
-    ["선택·찾기", ["all", "find", "replace"]],
-    ["서식", ["character", "paragraph"]],
-  ] as const) {
-    const label = doc.createElement("div"); label.textContent = heading; label.setAttribute("role", "presentation"); popup.append(label);
-    for (const id of ids) {
-      const button = doc.createElement("button"); button.type = "button"; button.dataset.bodyContextAction = id; button.setAttribute("role", "menuitem");
+  const groups = [
+    [["cut", "잘라내기", "Ctrl+X"], ["copy", "복사", "Ctrl+C"],
+      ["paste", "붙이기", "Ctrl+V"], ["paste-special", "텍스트만 붙이기", "Ctrl+Shift+V"]],
+    [["undo", "실행 취소", "Ctrl+Z"], ["redo", "다시 실행", "Ctrl+Y"]],
+    [["character", "글자 모양…", "Alt+L"], ["paragraph", "문단 모양…", "Alt+T"]],
+  ] as const;
+  for (const [index, group] of groups.entries()) {
+    if (index) {
+      const separator = doc.createElement("hr");
+      separator.setAttribute("role", "separator");
+      popup.append(separator);
+    }
+    for (const [id, label, key] of group) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.dataset.bodyContextAction = id;
+      button.setAttribute("role", "menuitem");
       const edit = id === "character" || id === "paragraph" ? undefined : id;
-      items.set(id, {button, edit, source: () => edit ? sources.get(edit)! : doc.getElementById(id) as HTMLButtonElement | null});
-      button.onclick = () => activate(id); popup.append(button);
+      items.set(id, {button, edit, source: () => edit
+        ? sources.get(edit) ?? null : doc.getElementById(id) as HTMLButtonElement | null});
+      contextRow(button, id, label, key);
+      button.onclick = () => activate(id);
+      popup.append(button);
     }
   }
   const open = (x: number, y: number) => {
     if (busy() || !eligible()) return;
     for (const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]")) menu.open = false;
-    captured = editor.capture(); sync(); showContextMenuAt(popup, x, y);
-    [...items.values()].find(i => !i.button.disabled&&!i.button.hidden)?.button.focus();
+    captured = editor.capture();
+    sync();
+    const first = [...items.values()].find(({button}) => !button.hidden)?.button;
+    if (!captured || !first) { close(true); return; }
+    showContextMenuAt(popup, x, y);
+    first.focus({preventScroll: true});
   };
   const openKeyboard = () => {
     if (busy() || !eligible()) return;
@@ -134,7 +145,6 @@ export function mountBodyContext(doc: Document, editor: Interaction, busy: () =>
   };
   const disposeLifetime=registerPopupLifetime(doc,{root:popup,close:()=>close(),focus:restoreFocus});
   const resized = () => close(popup.contains(doc.activeElement));
-  const blurred = () => close();
   const observer = new MutationObserver(sync); if(!activeWorkset(doc))observer.observe(doc.body, {subtree:true, attributes:true, attributeFilter:["open"]});
   win.addEventListener("keydown", key, true);
   pages.addEventListener("pointerdown", pointer, true); pages.addEventListener("contextmenu", context);

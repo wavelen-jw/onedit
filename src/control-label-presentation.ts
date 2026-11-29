@@ -1,6 +1,7 @@
 import type { RhwpAdapter } from "./adapter.js";
 const NS = "http://www.w3.org/2000/svg";
 type Box = {x:number;y:number;w:number;h:number};
+type Label = Box & {text:string;fontSize:number};
 const round = (n:number) => Math.round(n*10)/10;
 const intersects = (a:Box,b:Box) => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
 // Fixed existing ShapeMarker producer labels; empty-field guides are not these.
@@ -15,7 +16,8 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
   const runs=a.runs(page) as (Box & {text:string;charStart?:number;fontSize?:number;textColor?:string})[];
   const labels=runs.filter(r=>!Object.hasOwn(r,"charStart") && r.textColor?.toLowerCase()==="#ff0000" &&
     marker.test(r.text) && r.fontSize!>0 && [r.x,r.y,r.w,r.h,r.fontSize].every(Number.isFinite));
-  if(!labels.length)return;
+  const tableLabels=svg.querySelectorAll<SVGTextElement>('text[data-table-control-marker="true"]');
+  if(!labels.length&&!tableLabels.length)return;
   const info=a.readLayout("getPageInfo",page),obstacles:Box[]=runs.filter(r=>Object.hasOwn(r,"charStart"));
   for(const c of a.call("getPageControlLayout",page).controls??[])if([c.x,c.y,c.w,c.h].every(Number.isFinite))obstacles.push(c);
   const bands=[
@@ -28,9 +30,40 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
   // only reparents its existing nodes; no new text nodes are introduced.
   // Keep the per-label ancestry/geometry checks after each move, but do not
   // query/read every body glyph again for each separate control label.
-  const starts=[...svg.querySelectorAll<SVGTextElement>('text')].filter(first=>
-    first.textContent==="["&&first.getAttribute('fill')?.toLowerCase()==="#ff0000");
+  const starts=labels.length?[...svg.querySelectorAll<SVGTextElement>('text')].filter(first=>
+    first.textContent==="["&&first.getAttribute('fill')?.toLowerCase()==="#ff0000"):[];
   let moved=0,unresolved=0;
+
+  const place = (run:Label,nodes:SVGElement[],x:number,y:number,baselineOffset=0) => {
+    let placed:Box|undefined,scale=1;
+    for(const band of bands){
+      const s=Math.min(1,12/run.fontSize,band.w/(run.w+4)),w=(run.w+4)*s,h=(run.h+4)*s;
+      const start=Math.max(band.top,Math.min(band.bottom-h,run.y));
+      for(let i=0;i<Math.ceil((band.bottom-band.top)/(h+4));i++){
+        for(const yy of i?[start+i*(h+4),start-i*(h+4)]:[start]){
+          if(yy<band.top||yy+h>band.bottom)continue;
+          for(let column=0;column<Math.floor((band.w+4)/(w+4));column++){
+            const b={x:band.x+column*(w+4),y:yy,w,h};
+            if(obstacles.some(o=>intersects(b,o)))continue;
+            placed=b;scale=s;break;
+          }
+          if(placed)break;
+        }
+        if(placed)break;
+      }
+      if(placed)break;
+    }
+    if(!placed){unresolved++;return;}
+    const g=svg.ownerDocument.createElementNS(NS,'g');g.dataset.controlLabel=run.text;
+    g.dataset.controlOrigin=JSON.stringify({x:run.x,y:run.y,w:run.w,h:run.h});
+    g.setAttribute('role','img');g.setAttribute('aria-label','조판 부호 '+run.text);
+    g.setAttribute('pointer-events','none');
+    const tx=placed.x-scale*x+2*scale,ty=placed.y+scale*(2+baselineOffset-y);
+    g.setAttribute('transform',`translate(${tx},${ty}) scale(${scale})`);
+    const title=svg.ownerDocument.createElementNS(NS,'title');title.textContent=run.text;g.append(title,...nodes);svg.append(g);
+    obstacles.push(placed);moved++;
+  };
+
   for(const run of labels){
     const candidates:{nodes:SVGElement[];x:number;y:number}[]=[];
     for(const first of starts){
@@ -56,32 +89,19 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
       candidates.push({nodes,x,y:run.y});
     }
     if(candidates.length!==1){unresolved++;continue;}
-    const {nodes,x,y}=candidates[0];let placed:Box|undefined,scale=1;
-    for(const band of bands){
-      const s=Math.min(1,12/run.fontSize!,band.w/(run.w+4)),w=(run.w+4)*s,h=(run.h+4)*s;
-      const start=Math.max(band.top,Math.min(band.bottom-h,run.y));
-      for(let i=0;i<Math.ceil((band.bottom-band.top)/(h+4));i++){
-        for(const yy of i?[start+i*(h+4),start-i*(h+4)]:[start]){
-          if(yy<band.top||yy+h>band.bottom)continue;
-          for(let column=0;column<Math.floor((band.w+4)/(w+4));column++){
-            const b={x:band.x+column*(w+4),y:yy,w,h};
-            if(obstacles.some(o=>intersects(b,o)))continue;
-            placed=b;scale=s;break;
-          }
-          if(placed)break;
-        }
-        if(placed)break;
-      }
-      if(placed)break;
+    const {nodes,x,y}=candidates[0];
+    place({...run,fontSize:run.fontSize!},nodes,x,y);
+  }
+  for(const node of tableLabels){
+    const text=node.textContent??"";
+    const x=Number.parseFloat(node.getAttribute('x')??""),y=Number.parseFloat(node.getAttribute('y')??"");
+    const fontSize=Number.parseFloat(node.getAttribute('font-size')??"");
+    if(text!=="[표]"||!Number.isFinite(x)||!Number.isFinite(y)||!(fontSize>0&&Number.isFinite(fontSize))){
+      unresolved++;continue;
     }
-    if(!placed){unresolved++;continue;}
-    const g=svg.ownerDocument.createElementNS(NS,'g');g.dataset.controlLabel=run.text;
-    g.dataset.controlOrigin=JSON.stringify({x:run.x,y:run.y,w:run.w,h:run.h});
-    g.setAttribute('role','img');g.setAttribute('aria-label','조판 부호 '+run.text);
-    g.setAttribute('pointer-events','none');
-    g.setAttribute('transform',`translate(${placed.x-scale*x+2*scale},${placed.y-scale*y+2*scale}) scale(${scale})`);
-    const title=svg.ownerDocument.createElementNS(NS,'title');title.textContent=run.text;g.append(title,...nodes);svg.append(g);
-    obstacles.push(placed);moved++;
+    // The SVG is built off-document. Reserve a conservative font box
+    // without reading a layout-dependent glyph extent.
+    place({text,x,y:y-fontSize,w:3*fontSize,h:fontSize,fontSize},[node],x,y,fontSize);
   }
   svg.dataset.controlLabelsMoved=String(moved);svg.dataset.controlLabelsUnresolved=String(unresolved);
 }

@@ -3,6 +3,22 @@ import { createPageSvg } from "./svg-page.js";
 
 type PrintPage = {page:number;width:number;height:number;svg:string};
 
+function paperKey(page:PrintPage) {
+  return `${page.width}:${page.height}`;
+}
+
+function printPaperRules(pages:readonly PrintPage[]) {
+  const papers=new Map<string, {name:string;width:number;height:number}>();
+  for(const page of pages){
+    const key=paperKey(page);
+    if(!papers.has(key))papers.set(key,{name:`sheet${papers.size}`,width:page.width,height:page.height});
+  }
+  const mixed=papers.size>1;
+  const css=[...papers.values()].map(({name,width,height})=>
+    `@page${mixed?" "+name:""}{size:${width}px ${height}px;margin:0}`).join("");
+  return {css,name:(page:PrintPage)=>mixed?papers.get(paperKey(page))!.name:""};
+}
+
 // Font faces have document scope, unlike selectors and fragment IDs. Only
 // identical page-local face declarations may share this output document.
 // Preserve different page fonts by refusing the ambiguous composition instead
@@ -45,14 +61,16 @@ export function createPrintSurface(target:HTMLElement, pages:readonly PrintPage[
         doc=frame.contentDocument??undefined;
         if(!doc||!frame.contentWindow)throw Error("인쇄 문서에 접근할 수 없습니다.");
         const supplied=sharedPrintFonts(pages.map(p=>p.svg));
+        const paper=printPaperRules(pages);
         const layout=doc.createElement("style");
-        layout.textContent=`*{box-sizing:border-box}html,body{margin:0;padding:0}body{background:#ddd} .print-page{display:block;position:relative;overflow:hidden;background:white;margin:12px auto;break-after:page;page-break-after:always} .print-page:last-child{break-after:auto;page-break-after:auto} .print-page>svg{display:block;width:100%;height:100%} @page{size:${pages[0].width}px ${pages[0].height}px;margin:0} @media print{body{background:white}.print-page{margin:0}}`;
+        layout.textContent=`*{box-sizing:border-box}html,body{margin:0;padding:0}body{background:#ddd} .print-page{display:block;position:relative;overflow:hidden;background:white;margin:12px auto;break-after:page;page-break-after:always} .print-page:last-child{break-after:auto;page-break-after:auto} .print-page>svg{display:block;width:100%;height:100%} ${paper.css} @media print{body{background:white}.print-page{margin:0}}`;
         doc.head.append(layout);
         const images=new Set<string>();let embeddedFonts:string|undefined;
         for(let i=0;i<pages.length;i++){
           const p=pages[i],wrapper=doc.createElement("div");
           wrapper.className="print-page";wrapper.setAttribute("aria-label",`${p.page+1}쪽`);
           wrapper.style.width=p.width+"px";wrapper.style.height=p.height+"px";
+          wrapper.style.setProperty("page",paper.name(p));
           // Reuse the established parser, executable/external resource filter,
           // CSS scope and per-page/instance ID+reference validation unchanged.
           const svg=createPageSvg(supplied.pages[i],p.page,doc);

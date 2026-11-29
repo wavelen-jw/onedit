@@ -55,10 +55,25 @@ export function decodeEnvelope(wire: string, nativeHancomRange = false) {
   if (data.paragraphMode !== undefined &&
       data.paragraphMode !== "retain-target-at-body-end" && data.paragraphMode !== "retain-target-for-inline-text" && (data.paragraphMode !== "retain-target-for-native-range" || !nativeHancomRange))
     throw Error("지원하지 않는 클립보드 문단 결합 방식입니다.");
+  if (data.cellBlock !== undefined && (data.cellBlock !== "single-content" ||
+      data.scope !== undefined || data.paragraphMode !== undefined))
+    throw Error("지원하지 않는 셀 블록 클립보드 형식입니다.");
+  if (data.cellBlockContent !== undefined &&
+      (data.scope !== "nested" || data.cellBlock !== undefined || data.paragraphMode !== undefined ||
+       typeof data.cellBlockContent !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.cellBlockContent)))
+    throw Error("지원하지 않는 한 셀 클립보드 형식입니다.");
   const bytes = decode(data.payload);
   if (bytes.length > MAX_CLIPBOARD_BYTES)
     throw Error("클립보드 크기 제한을 초과했습니다.");
   return bytes;
+}
+
+export function singleCellBlockContent(wire: string): string | undefined {
+  const data = JSON.parse(wire);
+  if (data?.cellBlock !== "single-content" && data?.cellBlockContent === undefined) return;
+  decodeEnvelope(wire);
+  if (data.cellBlock === "single-content") return wire;
+  return JSON.stringify({ ...header, cellBlock: "single-content", payload: data.cellBlockContent });
 }
 export function envelopeFromHTML(html: string): string | undefined {
   if (html.length > MAX_CLIPBOARD_BYTES * 2)

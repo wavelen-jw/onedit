@@ -9,7 +9,7 @@ import { sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { pagePoint } from "./integration/a-view-menu.js";
 import { tableContextKey } from "./table-context.js";
 import { bodyContextAppShortcut } from "./body-context.js";
-import { objectContextItems, renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
+import { renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
 import { controlPoint, onControlOutline,controlClientPoint,type ControlPointer } from "./object-hit-point.js";
 import type { CellPathEntry, Selection } from "./model.js";
 import { inlineCellPictureBoxes, selectedCellPicture } from "./inline-cell-picture.js";
@@ -22,7 +22,6 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
   const win = doc.defaultView!, pages = doc.getElementById("pages")!, input = doc.getElementById("input")!;
   const popup = doc.createElement("div"); popup.id = "picture-context-menu"; popup.hidden = true;
   popup.setAttribute("role", "menu"); popup.setAttribute("aria-label", "그림 바로 가기 메뉴"); doc.body.append(popup);
-  const items = objectContextItems("picture");
   let captured: ReturnType<Interaction["capture"]> | undefined;
   let lastPointer:ControlPointer|undefined;
   const close = (focus = false) => { popup.hidden = true; captured = undefined; if (focus) actions.focus(); };
@@ -36,28 +35,16 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
   const reason = (id: string) => {
     const command = shared.get(id);
     if (command) return command.reason();
-    if (!["properties","description","delete","copy","cut"].includes(id)) return id==="placement" ? "개체 속성 기본 탭에서 지원하는 본문 배치를 변경하세요. 이 하위 메뉴는 미연결입니다." : "이 그림 명령의 UI 연결은 미지원입니다. 원본 개체를 유지합니다.";
-    if (id === "copy" || id === "cut" || id === "paste") return clipboardSupport(editor, id).reason ?? "";
+    if (id === "copy" || id === "cut") return clipboardSupport(editor, id).reason ?? "";
     if (actions.busy()) return "입력·저장·대화상자를 마친 후 사용하세요.";
-    try { editor.adapter.assertEditable(editor.selection.focus); const p=selectedPicture(editor.adapter, editor.selection);if(id==='description'&&typeof p.props.description!=='string')return '개체 설명문을 조회할 수 없습니다. 원본을 유지합니다.'; }
+    try { editor.adapter.assertEditable(editor.selection.focus); selectedPicture(editor.adapter, editor.selection); }
     catch (error) { return editorFeedbackText(error); }
     return "";
   };
   const sync = () => {
     if (!captured) return; // No per-pointer picture query while this menu is closed.
     if (actions.busy() || !valid()) { close(); return; }
-    for (const [id, label] of items) {
-      const button = buttons.get(id)!, why = reason(id);
-      button.disabled = !!why;
-      button.title = why || label;
-      if (why && (id === "inFrontOfText" || id === "behindText")) {
-        const message = why;
-        button.title = message.includes("글자처럼 취급")
-          ? "개체 속성에서 ‘글자처럼 취급’을 해제하세요."
-          : message;
-      }
-      button.setAttribute("aria-disabled", String(button.disabled));
-    }
+    for (const [id, button] of buttons) button.hidden = button.disabled = !!reason(id);
   };
   const removeSelected = (target:ReturnType<Interaction["capture"]>) => {
     editor.execute({type:"picture",change:{action:"delete"}},target);actions.changed();actions.focus();
@@ -74,7 +61,6 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
         input.dispatchEvent(new ClipboardEvent(id, { bubbles: true, cancelable: true }));
       }
       else if (id === "properties") actions.properties();
-      else if (id === "description") { actions.properties(); doc.querySelector<HTMLTextAreaElement>('#picture-dialog[open] [data-picture-description]')?.focus(); }
       else if (id === "delete") removeSelected(target);
     } catch (error) { actions.error(error); actions.focus(); }
   };
@@ -84,8 +70,10 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     editor.adapter.assertEditable(editor.selection.focus); selectedPicture(editor.adapter, editor.selection);
     for (const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]")) menu.open = false;
     captured = editor.capture(); sync(); if (!captured) return;
+    const first = [...buttons.values()].find(b => !b.hidden);
+    if (!first) { close(true); return; }
     showContextMenuAt(popup, x, y);
-    [...buttons.values()].find(b => !b.disabled)?.focus();
+    first.focus({preventScroll: true});
   };
   const cellHit = (page: HTMLElement, x: number, y: number) => {
     if(!page.querySelector(":scope > svg"))return; // Existing IME/resize surface restores SVG before hit testing.

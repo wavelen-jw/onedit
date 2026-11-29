@@ -9,10 +9,43 @@ import { inspectPreparedHancomPaste } from "./hancom-paste-adoption.js";
 import { siblingDocument, wasCreatedBlank } from "./core-runtime.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
+import { prepareHancomMixedHwpx } from "./hancom-mixed-hwpx.js";
 
 export function clipboardMarkdownPlan(data: ClipboardRead, plain: boolean) {
-  if (!plain && !data.structured && !hasClipboardMarker(data.html) && (data.markdown || !data.html))
+  if (plain || data.structured || data.image || data.mixedPicture || hasClipboardMarker(data.html)) return;
+  if (data.markdown || !data.html || htmlCarriesRawMarkdown(data.html, data.text))
     return clipboardMarkdown(data.text, data.markdown);
+}
+
+// Rich HTML takes precedence unless it is only a wrapper around the same
+// literal source. Inert parsing does not fetch an image or run clipboard HTML.
+function htmlCarriesRawMarkdown(html: string, text: string): boolean {
+  const starts = [...html.matchAll(/<!--StartFragment-->/gi)];
+  const ends = [...html.matchAll(/<!--EndFragment-->/gi)];
+  if (starts.length || ends.length) {
+    if (starts.length !== 1 || ends.length !== 1 || starts[0].index >= ends[0].index) return false;
+    html = html.slice(starts[0].index + starts[0][0].length, ends[0].index);
+  }
+  const inert = document.createElement("template");
+  inert.innerHTML = html;
+  const wrappers = new Set(["DIV", "SPAN", "PRE", "CODE", "BR"]);
+  const root = inert.content;
+  for (const element of root.querySelectorAll("*")) {
+    if (element.tagName === "META" && element.attributes.length === 1 &&
+        element.getAttribute("charset")?.toLowerCase() === "utf-8") {
+      element.remove();
+      continue;
+    }
+    if (!wrappers.has(element.tagName)) return false;
+    if (element.attributes.length && !(element.attributes.length === 1 &&
+        /^white-space:\s*(?:pre|pre-wrap|break-spaces)\s*;?\s*$/i.test(element.getAttribute("style") ?? "")))
+      return false;
+    if (element.tagName === "BR") element.replaceWith("\n");
+  }
+  // The clipboard's block wrapper can append terminal line breaks to plain
+  // text. Keep indentation and all lines within the actual Markdown source.
+  const normalize = (value: string) => value.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n").replace(/\n+$/u, "");
+  return normalize(root.textContent ?? "") === normalize(text);
 }
 
 export async function prepareClipboardPaste(
@@ -56,10 +89,16 @@ export async function prepareClipboardPaste(
           throw new PasteFormatUnavailable("한/글 링크 포함 붙여넣기를 확인하지 못했습니다.");
         })
       : undefined;
-    const bytes = qaBytes ?? whole?.bytes;
+    const bodyTarget = dest.focus.kind === "body" &&
+      (dest.kind === "caret" || dest.kind === "text" && sameContainer(dest.anchor, dest.focus));
+    const mixed = !qaBytes && !plain && !data.structured && bodyTarget && native?.trusted
+      ? prepareHancomMixedHwpx(data, () => siblingDocument(document))
+      : undefined;
+    const mixedRange = mixed && !blankTarget ? encodeHancomNativeRange(adapter, mixed) : undefined;
+    const bytes = qaBytes ?? whole?.bytes ?? (blankTarget ? mixed : undefined);
     const prepared = bytes && await inspectPreparedHancomPaste(bytes,
       linked?.expected ?? whole?.expected, !!qaBytes);
-    return { prepared, fragment };
+    return { prepared, fragment, mixedRange };
   };
   return { data, refused, plan };
 }

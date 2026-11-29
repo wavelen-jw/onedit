@@ -162,9 +162,16 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
             if(cut>0){const head=rawLines.slice(0,cut).join('\n');tail=rawLines.slice(cut).join('\n');tailOffset=Math.max(offset,itemOffset)+head.length+1;itemTokens=Lexer.lex(head.replace(/^ *([-+*]|\d+[.)]) +/,''),{gfm:true});}
           }
           const before=blocks.length;visit(itemTokens.filter((token:any)=>token.type!=='checkbox'),Math.max(offset,itemOffset),depth+1,quote,quoteGroup);
-          for(const continuation of blocks.slice(before)){
+          for(const [index, continuation] of blocks.slice(before).entries()){
             if(continuation.kind!=='paragraph'||(['quote','code','heading'].includes(continuation.role)&&!(mode==='report'&&quote&&continuation.role==='quote'))) diagnostic('COMPLEX_LIST',Math.max(offset,itemOffset),item.raw,'목록 안 표·코드·인용·제목은 아직 구조 보존을 검증하지 않았습니다.','error','차단');
-            else if(continuation.role==='body'){continuation.role='list';continuation.level=depth+1;}
+            else if(continuation.role==='body'){
+              // GFM can absorb a two-space report note into the previous dash
+              // item. Give it its existing reference preset rather than a
+              // second list marker and the parent item's spacing.
+              const note = index>0 && mode==='report' && !quote &&
+                /^\s*※\s+\S/u.test(continuation.runs.map(run=>run.text).join(''));
+              if(!note){continuation.role='list';continuation.level=depth+1;}
+            }
           }
           const first=blocks[before];
           if(!first || first.kind!=='paragraph')diagnostic('LIST_STRUCTURE',offset,item.raw,'첫 내용이 문단이 아닌 목록은 지원하지 않습니다.','error','차단');
@@ -222,7 +229,9 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
       return prefix ? consumePrefix(runs, prefix) : undefined;
     };
     for(const b of blocks){
-      if(b.kind!=='paragraph'){informalParent=false;continue;}
+      // A table can belong to the current report subitem. The next explicit
+      // heading or ordinary body paragraph owns its own hierarchy boundary.
+      if(b.kind!=='paragraph')continue;
       if(b.role==='quote')continue;
       if(b.role==='heading'){
         informalParent = false;
@@ -281,7 +290,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
         b.reportRole = nestedDash ? 'symbolDetail'
           : marker==='*'?'reference1':marker==='※'?'reference2':level===1?'body1':level===2?'body2':level===3?'reference1':'reference2';
         if(/^\d+[.)]/u.test(marker))b.prefix=b.prefix?.trimStart();
-        else if((b.reportRole==='body1'||b.reportRole==='body2'||b.reportRole==='symbolDetail')&&beginsWithDigit(b.runs))b.prefix='';
+        else if((b.reportRole==='body1'||b.reportRole==='body2'||b.reportRole==='symbolDetail')&&/^\s*\d+[.)]\s/u.test(textOf(b.runs)))b.prefix='';
         else delete b.prefix;
       }else if(b.role==='body'){
         const chapter = readRomanSection(textOf(b.runs));
@@ -302,6 +311,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
             : numberedSection === undefined ? 'subtitle' : 'subsection';
           informalParent = circle;
           if ((square || circle) && beginsWithDigit(b.runs)) b.prefix = '';
+          else if (marker === 'ㅇ') b.prefix = 'ㅇ ';
         } else {
           b.reportRole = 'text';
           informalParent = false;

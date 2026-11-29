@@ -16,7 +16,36 @@ import {copy,type Position,type Props,type Run,type Selection} from './model.js'
  * Native page/line and render frames are the authority; never fix dimensions
  * after the fact or attach imported markup. No cross-event geometry cache. */
 export function assertMarkdownSafety(a:RhwpAdapter){
-  inspectMarkdownLayout(a,false);
+  // Coordinates in getPageInfo and getPageTextLayout are independently
+  // rounded for display. Validate bounds in the same native page projection.
+  const issues: { page: number; type: string; bounds?: Rect; allowed?: Rect; owner?: LayoutNode[] }[] = [];
+  for (let page = 0; page < a.pageCount; page++) {
+    const tree: LayoutNode = a.call('getPageRenderTree', page, true);
+    const body = tree.children?.find(node => node.type === 'Body')?.bbox;
+    if (!body) {
+      issues.push({page, type:'body-frame'});
+      continue;
+    }
+    const walk = (node: LayoutNode, cell?: Rect, ancestors: LayoutNode[] = []) => {
+      const { children, ...owner } = node;
+      const path = [...ancestors, owner];
+      const box = node.bbox;
+      if (node.type === 'Table' && !within(box, body))
+        issues.push({page, type:'table', bounds:box, allowed:body, owner:path});
+      if (node.type === 'TextRun' && node.text) {
+        const line = ancestors.at(-1);
+        if (!withinTextLine(box, body, line, node.text.length))
+          issues.push({page, type:'body', bounds:box, allowed:body, owner:path});
+        if (cell && !withinTextLine(box, cell, line, node.text.length))
+          issues.push({page, type:'cell-text', bounds:box, allowed:cell, owner:path});
+      }
+      for (const child of children ?? []) walk(child, node.type === 'Cell' ? box : cell, path);
+    };
+    walk(tree);
+  }
+  if (issues.length) throw Object.assign(Error('가져온 내용이 페이지 여백이나 표 셀을 넘어갑니다. 원본 문서는 유지했습니다.'), {
+    code:'MARKDOWN_LAYOUT_UNSAFE', details:[...new Set(issues.map(issue => `page${issue.page}:${issue.type}`))], geometry:issues,
+  });
 }
 
 /** Existing HWPX only: a native Header/Footer text run can be outside the
@@ -27,9 +56,24 @@ export function existingHwpxLayoutProof(a:RhwpAdapter):string{
 }
 
 type Rect={x:number;y:number;w:number;h:number};
+type LayoutNode={type:string; bbox:Rect; text?:string; pi?:number; ci?:number; row?:number; col?:number; children?:LayoutNode[]};
 function rectValues(b:Rect){return [b.x,b.y,b.w,b.h];}
 function within(r:Rect,b:Rect){
   return r.x>=b.x&&r.y>=b.y&&r.x+r.w<=b.x+b.w&&r.y+r.h<=b.y+b.h;
+}
+function withinTextLine(run:Rect, frame:Rect, line:LayoutNode|undefined, units:number):boolean {
+  if (within(run, frame)) return true;
+  if (line?.type !== 'TextLine' || !within(line.bbox, frame) ||
+      run.x < frame.x || run.y < frame.y || run.y + run.h > frame.y + frame.h) return false;
+  const right = frame.x + frame.w, lineRight = line.bbox.x + line.bbox.w;
+  if (lineRight !== right) return false;
+  // A justified line sums distributed glyph advances before computing the
+  // final run width. Its owner already ends exactly at the frame. Allow only
+  // IEEE-754 accumulation error (one rounding per UTF-16 unit plus the two
+  // edge sums), with no pixel or HU allowance for an oversized line.
+  const edge = run.x + run.w;
+  const roundoff = (units + 2) * Number.EPSILON * Math.max(Math.abs(edge), Math.abs(right));
+  return edge - right <= roundoff;
 }
 function runKey(pi:number,text:string,b:Rect){return JSON.stringify([pi,text,...rectValues(b)]);}
 function plainPageRun(r:Run){
@@ -126,7 +170,7 @@ export function captureMarkdownBody(target:Interaction,section:number,plan:Nativ
   const {doc,adapter:a,editor,dispose}=markdownDraft(target);
   try{
     a.call('setPageDef',0,JSON.stringify(target.adapter.call('getPageDef',section)));
-    const {locations}=applyDocumentPlan(editor,plan);
+    const {locations}=applyDocumentPlan(editor,plan,plan.mode==='report');
     const end=editor.selection.focus;
     if(end.kind!=='body'||end.sec!==0)throw Error('마크다운 끝 위치를 확인할 수 없습니다.');
     return {fragment:doc.captureBodyClipboard(0,0,0,end.para,end.offset),locations};
@@ -334,7 +378,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         }
       }else if(block.kind==='merged-grid'){
         executeReportBlockSteps(editor,'text');
-        execute({type:'insert-table',inline:true,rows:block.rowCount,cols:block.colCount});
+        execute({type:'insert-table',inline:true,rows:block.rowCount,cols:block.colCount,useEmptyBodyHost:true});
         const table=copy(editor.selection.focus);
         if(table.kind!=='cell')throw Error('새 병합 격자의 표 소유자가 없습니다.');
         constructFreshMergedGrid(a,table,block,(cell,entry)=>{
@@ -348,7 +392,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         editor.point({...host,offset:inline.offset+1});
       }else{
         executeReportBlockSteps(editor,'text');
-        execute({type:'insert-table',inline:true,rows:block.rows.length,cols:block.align.length});
+        execute({type:'insert-table',inline:true,rows:block.rows.length,cols:block.align.length,useEmptyBodyHost:true});
         const table=copy(editor.selection.focus);if(table.kind!=='cell')throw Error('일반 표 삽입 결과가 셀 위치가 아닙니다.');
         const rows:string[][]=[];
         const simpleRow=(r:number)=>detached&&r<block.rows.length&&block.rows[r].every(noBreaks);

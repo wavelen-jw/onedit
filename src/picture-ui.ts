@@ -47,7 +47,10 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     width.disabled=height.disabled=false;
     if(cellPicture){description.disabled=true;description.title='일반셀 그림 설명문은 이 입구에서 변경하지 않습니다. 원본 유지';}
     note.textContent=cellPicture?cellPictureSizeNote+' 일반셀의 문자 없는 문단에 있는 단일 인라인 그림만 사용합니다. 혼합·복수·중첩 그림은 이 입구에서 지원하지 않습니다.':bodyNote;
-    width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;placement.value=initial.placement;ratio.checked=true;remove.disabled=mode==='insert'||cellPicture;message.dataset.error='false';message.textContent=cellPicture?cellPictureSizeNote:mode==='edit'?'파일을 선택하면 같은 틀의 그림을 교체합니다.':'그림 파일을 선택하세요.';
+    // Existing picture properties expose independent width and height, as in Hancom.
+    // Keep the default aspect-ratio lock when inserting a new picture.
+    ratio.checked = mode === 'insert';
+    width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;placement.value=initial.placement;remove.disabled=mode==='insert'||cellPicture;message.dataset.error='false';message.textContent=cellPicture?cellPictureSizeNote:mode==='edit'?'파일을 선택하면 같은 틀의 그림을 교체합니다.':'그림 파일을 선택하세요.';
     const layout=mode==='edit'?mountHancomObjectDialog(form,'picture',selectedPicture(editor.adapter,editor.selection).props,{title,width,height,ratio,placement,file,description,message,note,ok,cancel,remove,readOnlyReason:cellPicture?cellPictureSizeNote:undefined}):undefined;
     guard.open();showEditorDialog(dialog);if(layout)layout.focus();else file.focus();
   }catch(e){actions.error(e);}};

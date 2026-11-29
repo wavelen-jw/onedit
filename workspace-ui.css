@@ -783,7 +783,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 }
 
 #table-insert-dialog { width:440px; max-width:calc(100vw - 28px); max-height:calc(100dvh - 28px); overflow:auto; box-sizing:border-box; }
-#table-insert-form label { display:flex; align-items:center; gap:8px; margin:8px 0; }
+#table-insert-form label:not([hidden]) { display:flex; align-items:center; gap:8px; margin:8px 0; }
 #table-insert-form input[type=number] { width:70px; }
 #table-insert-form fieldset { min-width:0; border:1px solid #ccd6e4; }
 #table-insert-form p,#table-insert-form output { display:block; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
@@ -1178,14 +1178,14 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-classic #format[data-format-kind="cell"] #fields :is(.cell-border-editor,.cell-border-all-controls) > label > select {
   width: 100%;
 }
-.workspace-classic #format[data-format-kind="cell"] .cell-edge-picker {
+.workspace-classic #format[data-format-kind="cell"] :is(.cell-edge-picker,.cell-edge-presets) {
   display: flex;
   flex-wrap: wrap;
   grid-column: 1 / -1;
   gap: 4px;
   margin-bottom: 4px;
 }
-.workspace-classic #format[data-format-kind="cell"] .cell-edge-picker button {
+.workspace-classic #format[data-format-kind="cell"] :is(.cell-edge-picker,.cell-edge-presets) button {
   min-height: 31px;
   border: 1px solid #d4dce7;
   border-radius: 5px;
@@ -1194,7 +1194,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   font: inherit;
   padding: 3px 9px;
 }
-.workspace-classic #format[data-format-kind="cell"] .cell-edge-picker [aria-pressed=true] {
+.workspace-classic #format[data-format-kind="cell"] :is(.cell-edge-picker,.cell-edge-presets) [aria-pressed=true] {
   border-color: #94adf3;
   background: #edf3ff;
   color: #204aaf;
@@ -2068,7 +2068,8 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-classic #table-context-menu button:disabled { color:#68798c; }
 .workspace-classic #table-context-menu kbd { flex:none;font-size:11px;white-space:nowrap;color:#65758b; }
 .workspace-classic #table-context-menu button:focus-visible { outline:2px solid var(--ui-accent,#2677bd);outline-offset:-2px;background:#e7f1fc; }
-.workspace-classic #table-context-menu hr { border:0;border-top:1px solid #dce3ec;margin:4px 0; }
+.workspace-classic :is(#table-context-menu,#body-context-menu) hr { border:0;border-top:1px solid #dce3ec;margin:4px 0; }
+.workspace-classic :is(#body-context-menu,#picture-context-menu,#shape-context-menu) button[hidden] { display:none; }
 .workspace-classic #table-context-menu .table-context-submenu { position:fixed;z-index:61;width:min(290px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:6px;background:white;border:1px solid #9eacbd;border-radius:4px;box-shadow:0 5px 22px #172c4a35; }
 /* Shared context-menu states, including nested rows. Keep native disabled and
    aria-disabled items/separators out of actionable emphasis. */
@@ -2175,7 +2176,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .object-handle-outline.is-selected{border:2px solid #2463c5;outline:2px solid #fff;outline-offset:1px}
 .object-handle-outline.is-selected::after{content:attr(data-selection-label);position:absolute;right:0;top:-21px;padding:1px 5px;border-radius:3px;background:#2463c5;color:white;font:12px/17px system-ui;white-space:nowrap}
 .object-move-preview{position:absolute;z-index:8;box-sizing:border-box;border:2px dashed #2463c5;background:#2463c512;pointer-events:none}
-.object-move-status{position:sticky;bottom:12px;margin:0 auto;max-width:min(520px,calc(100% - 24px));width:max-content;z-index:9;padding:8px 12px;background:#fff;border:1px solid #91a8c0;border-radius:6px;color:#24425c;font-size:13px;pointer-events:none}
+.object-move-status{position:absolute;inset-inline:0;bottom:12px;margin:0 auto;max-width:min(520px,calc(100% - 24px));width:max-content;z-index:9;padding:8px 12px;background:#fff;border:1px solid #91a8c0;border-radius:6px;color:#24425c;font-size:13px;pointer-events:none}
 @media(hover:none),(pointer:coarse){.workspace-modern .object-grip{opacity:1;min-width:28px;min-height:30px}}
 @media print{.object-grip,.object-handle-outline,.object-move-preview,.object-move-status{display:none!important}}
 
@@ -2503,6 +2504,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #main-menu :is(.workspace-menu-panel,[data-menu-panel],[data-format-panel],[data-view-panel],.studio-subpanel) {padding:3px!important;}
 .workspace-modern #main-menu hr {margin:3px 4px!important;}
 .workspace-modern #main-menu button:disabled {color:#7a8390!important;opacity:1;}
+#main-menu .studio-submenu > summary[aria-disabled=true] {color:#7a8390;cursor:not-allowed;}
 .workspace-modern #main-menu [data-menu-sources][hidden] {display:none!important;}
 .workspace-modern #main-menu .studio-submenu {position:static;}
 .workspace-modern #main-menu .studio-subpanel {position:fixed;z-index:95;box-sizing:border-box;min-width:200px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 20px #182b4328;}
@@ -3119,14 +3121,13 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   }
   .workspace-classic #format[data-format-kind="cell"] .cell-edge-picker {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(70px, 100%), 1fr));
   }
-  .workspace-classic #format[data-format-kind="cell"] .cell-edge-picker button {
+  .workspace-classic #format[data-format-kind="cell"] :is(.cell-edge-picker,.cell-edge-presets) button {
     min-height: 40px;
     white-space: nowrap;
     padding-inline: 4px;
   }
-  .workspace-classic #format[data-format-kind="cell"] .cell-edge-picker [data-cell-edge="All"] { grid-column: 1 / -1; }
   .workspace-classic #format[data-format-kind="cell"] .cell-border-sample svg { max-height: 112px; }
   .workspace-classic #format[data-format-kind="cell"] .cell-color-palette .object-color-popup {
     position: static;

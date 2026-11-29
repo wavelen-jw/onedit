@@ -8,6 +8,7 @@ import {webMenuCatalog as studioMenuCatalog,type WebMenuRow as StudioRow} from '
 import {mountDropdownKeys} from './workspace-menu-navigation.js';
 import {formatToggleState} from './format-value-state.js';
 import type {FormatState} from './formatting.js';
+import {dialogShortcutPrefix} from './browser-shortcut-scope.js';
 
 // Existing owners remain connected, with all of their admission and target checks.
 // A menu row is never evidence that its feature is implemented.
@@ -21,7 +22,7 @@ const selectors:Record<string,string>={
  'view:ctrl-mark':'[data-view-action="control-codes"]','view:para-mark':'[data-view-action="paragraph-marks"]','view:border-transparent':'[data-view-action="transparent-borders"]',
  'view:toolbox-basic':'[data-toolbox-view="toolbar"]','view:toolbox-format':'[data-toolbox-view="format-bar"]',
  'insert:image':'#picture-menu button','insert:textbox':'[data-insert-entry="textbox"]',
- 'insert:equation':'[data-remaining-entry="equation"]','insert:field':'#field-insert-open','insert:footnote':'[data-remaining-entry="footnote"]','insert:endnote':'[data-remaining-entry="endnote"]','insert:symbols':'[data-remaining-entry="character-map"]',
+ 'insert:equation':'[data-remaining-entry="equation"]','insert:field':'#field-insert-open','insert:footnote':'[data-remaining-entry="footnote"]','insert:endnote':'[data-remaining-entry="endnote"]','insert:notes-edit':'[data-remaining-entry="notes-edit"]','insert:symbols':'[data-remaining-entry="character-map"]',
  'format:bold':'[data-format-action="bold"]','format:italic':'[data-format-action="italic"]','format:underline':'[data-format-action="underline"]',
  'format:char-shape':'[data-format-action="character"]','format:para-shape':'[data-format-action="paragraph"]',
  'format:para-num-shape':'[data-format-action="paragraph-lists"]','format:bullet-shape':'[data-format-action="paragraph-lists"]',
@@ -29,6 +30,7 @@ const selectors:Record<string,string>={
  'format:font-size-increase':'[data-format-action="relative-fontSize-1"]','format:font-size-decrease':'[data-format-action="relative-fontSize--1"]',
  'format:align-left':'[data-format-action="left"]','format:align-center':'[data-format-action="center"]','format:align-right':'[data-format-action="right"]','format:align-justify':'[data-format-action="justify"]','format:align-distribute':'[data-format-action="distribute"]',
  'format:line-spacing-increase':'[data-format-action="line-spacing-1"]','format:line-spacing-decrease':'[data-format-action="line-spacing--1"]','format:object-properties':'[data-format-entry="object-properties"]',
+ 'format:object-ungroup':'[data-format-action="object-ungroup"]',
  'page:setup':'[data-page-entry="j"]','page:header-create':'#header-footer-open','page:footer-create':'#header-footer-open','page:page-number':'#page-number-open','page:break':'#page-break','page:column-break':'#column-break','page:col-settings':'#columns-open',
  'page:col-1':'[data-column-preset="1"]','page:col-2':'[data-column-preset="2"]',
  'table:create':'#table-menu [data-table-insert-entry]','table:cell-props':'[data-table-action="properties"]','table:border-each':'[data-table-action="border-properties"]','table:border-one':'[data-table-action="block-border"]',
@@ -36,6 +38,13 @@ const selectors:Record<string,string>={
  'table:insert-row-col':'[data-table-action="add-dialog"]','table:delete-row-col':'[data-table-action="delete-dialog"]',
  'table:cell-split':'[data-table-action="split-dialog"]','table:cell-merge':'[data-table-action="merge"]','table:cell-height-equal':'[data-table-action="equal-height"]','table:cell-width-equal':'[data-table-action="equal-width"]','table:range-size':'[data-table-action="range-size"]',
  'table:block-sum':'[data-table-action="calc-SUM"]','table:block-avg':'[data-table-action="calc-AVG"]','table:block-product':'[data-table-action="calc-PRODUCT"]',
+};
+const browserInsertKeys: Partial<Record<string,string>> = {
+ 'insert:textbox':`${dialogShortcutPrefix} → B`,
+ 'insert:image':`${dialogShortcutPrefix} → I`,
+ 'insert:equation':'Alt+N,M',
+ 'insert:footnote':'Alt+N,N',
+ 'insert:endnote':'Alt+N,E',
 };
 type CommandPorts={
  edit:()=>ReadonlyMap<EditAction,string>;table:()=>ReadonlyMap<string,string>;tablePressed:(id:string)=>string|null;
@@ -52,24 +61,31 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
  const sources=new Map(Object.entries(selectors).map(([id,sel])=>[id,doc.querySelector<HTMLButtonElement>(sel)]));
  type Binding={button:HTMLButtonElement;source:HTMLButtonElement|null;command:string};
  const bindings:Binding[]=[];
+ const submenuRefreshes:(()=>void)[]=[];
  for(const[name,rows]of Object.entries(studioMenuCatalog)){
   const root=doc.getElementById(name==='tools'?'workspace-8':name+'-menu') as HTMLDetailsElement;
   if(!root)continue;const panel=root.querySelector<HTMLElement>(':scope>div')!;
   const retained=doc.createElement('div');retained.hidden=true;retained.dataset.menuSources=name;retained.append(...panel.childNodes);panel.append(retained);root.dataset.studioMenu=name;
   const start=bindings.length;let refreshRoot=()=>refresh(bindings);
+  const submenus:{details:HTMLDetailsElement;summary:HTMLElement;panel:HTMLElement}[]=[];
   const build=(parent:HTMLElement,list:StudioRow[])=>{for(const original of list){
    // User-approved Edit support boundary, independent of the reference catalog.
    const row=name==='page'&&original.children?.some(c=>c.command==='page:col-1')?{...original,label:'다단',children:original.children.filter(c=>c.command==='page:col-1'||c.command==='page:col-2').map(c=>({...c,label:c.command==='page:col-1'?'1단':'2단'}))}:original;
    if(row.separator){const hr=doc.createElement('hr');hr.setAttribute('role','separator');parent.append(hr);continue;}
    if(row.children){const d=doc.createElement('details'),s=doc.createElement('summary'),p=doc.createElement('div');s.textContent=row.label!;s.setAttribute('role','menuitem');s.setAttribute('aria-haspopup','menu');d.id='studio-submenu-'+name+'-'+parent.querySelectorAll('.studio-submenu').length+'-'+bindings.length;d.className='studio-submenu';p.className='studio-subpanel';d.append(s,p);build(p,row.children);if(!p.children.length)continue;parent.append(d);mountDropdownKeys(d,busy);
+    submenus.push({details:d,summary:s,panel:p});
+    const unavailable=()=>s.getAttribute('aria-disabled')==='true';
+    s.addEventListener('click',e=>{if(unavailable())e.preventDefault();});
     const position=()=>{s.setAttribute('aria-expanded',String(d.open));if(!d.open)return;const a=s.getBoundingClientRect(),b=p.getBoundingClientRect(),w=doc.defaultView!;p.style.left=Math.max(8,Math.min(a.right,w.innerWidth-b.width-8))+'px';p.style.top=Math.max(8,Math.min(a.top,w.innerHeight-b.height-8))+'px';};
-    d.addEventListener('toggle',position);s.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;if(e.key==='Enter'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();d.open=true;position();p.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();}else if(e.key==='Escape'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();d.open=false;s.focus();}});
-    d.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)&&!(e.target instanceof HTMLInputElement)){e.preventDefault();e.stopPropagation();const rows=[...p.querySelectorAll<HTMLElement>(':scope>button:not(:disabled),:scope>details>summary')];const i=rows.indexOf(e.target as HTMLElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(i+(e.key==='ArrowUp'?-1:1)+rows.length)%rows.length]?.focus();}else if(e.key==='Escape'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();d.open=false;s.focus();}});continue;}
+    d.addEventListener('toggle',position);s.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;if(e.key==='Enter'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();if(unavailable())return;d.open=true;position();p.querySelector<HTMLElement>('button:not(:disabled),summary:not([aria-disabled="true"])')?.focus();}else if(e.key==='Escape'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();d.open=false;s.focus();}});
+    d.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)&&!(e.target instanceof HTMLInputElement)){e.preventDefault();e.stopPropagation();const rows=[...p.querySelectorAll<HTMLElement>(':scope>button:not(:disabled),:scope>details>summary:not([aria-disabled="true"])')];const i=rows.indexOf(e.target as HTMLElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(i+(e.key==='ArrowUp'?-1:1)+rows.length)%rows.length]?.focus();}else if(e.key==='Escape'||e.key==='ArrowLeft'){e.preventDefault();e.stopPropagation();d.open=false;s.focus();}});continue;}
    const command=row.command??'',source=sources.get(command)??null,b=doc.createElement('button');b.type='button';b.textContent=row.label!;b.dataset.studioCommand=command;b.setAttribute('role','menuitem');
    const cellMode = openCellDialog && cellCommand && cellDialogMode(command);
    if(!cellMode&&!source&&!row.retainUnavailable)continue;
    // Use Edit's real shortcut where different; Studio reference chords are not bindings.
-   const key=source?.querySelector('kbd')?.textContent;if(key){const k=doc.createElement('kbd');k.textContent=key;b.append(k);}
+   const hint=source?.querySelector('kbd');
+   const key=hint && (name==='insert' ? browserInsertKeys[command] ?? hint.textContent : hint.textContent);
+   if(key){const k=doc.createElement('kbd');k.textContent=key;b.append(k);}
    if (cellMode && cellCommand) {
      cellCommand.bind(b, cellMode, row.label!);
      b.onclick = () => openCellDialog!(cellMode);
@@ -80,7 +96,7 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    b.onclick=()=>{refreshRoot();if(b.disabled||busy())return;
     const action=nativeAction(source);
     if(action?.kind==='edit'){ports!.invokeEdit(action.id);return;}
-    if(action?.kind==='table'){ports!.invokeTable(action.id);return;}if(command==='edit:goto'){root.open=false;source!.click();return;}if(command==='view:zoom-dialog'){root.open=true;source!.click();const slot=root.querySelector<HTMLElement>('[data-view-slot="zoom"]')!;retained.after(slot);slot.hidden=false;slot.dataset.studioZoom='';slot.querySelector<HTMLInputElement>('input[aria-label="문서 배율 (%)"]')?.focus();return;}
+    if(action?.kind==='table'){ports!.invokeTable(action.id);return;}if(command==='edit:goto'){root.open=false;doc.dispatchEvent(new CustomEvent('rhwp:shortcut-ui',{detail:'page-goto'}));return;}if(command==='view:zoom-dialog'){root.open=true;source!.click();const slot=root.querySelector<HTMLElement>('[data-view-slot="zoom"]')!;retained.after(slot);slot.hidden=false;slot.dataset.studioZoom='';slot.querySelector<HTMLInputElement>('input[aria-label="문서 배율 (%)"]')?.focus();return;}
     const preset=/^view:zoom-(50|75|125|150|200|300)$/.exec(command);if(preset){const input=root.querySelector<HTMLInputElement>('input[aria-label="문서 배율 (%)"]')!;input.value=preset[1];}
     source!.click();if(!doc.querySelector('dialog[open]')&&!root.querySelector('[data-studio-zoom]:not([hidden])')){root.open=false;focus();}};
   }
@@ -89,14 +105,27 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    for(let i=0;i<visible.length;i++)if(visible[i].tagName==='HR'&&(!i||i===visible.length-1||visible[i-1].tagName==='HR'))visible[i].remove();
   };
   const range=name==='table'?sources.get('table:range-size'):null;
-  const tableRows = name === 'table' ? [...rows, {label:'표 쪽 나누기…',command:'table:pagination'}] : rows;
-  build(panel,range&&!range.hidden?[...tableRows,{label:'선택 범위 크기 조절…',command:'table:range-size'}]:tableRows);
+  const menuRows = name === 'table' ? [...rows, {label:'표 쪽 나누기…',command:'table:pagination'}]
+    : name === 'format' ? [...rows, {label:'개체 풀기',command:'format:object-ungroup',key:'U'}]
+    : rows;
+  build(panel,range&&!range.hidden?[...menuRows,{label:'선택 범위 크기 조절…',command:'table:range-size'}]:menuRows);
   // Keep the actual supported object selector reachable on demand. The
   // Studio static catalog has no proxy for this disclosure (it is not a button).
   if(active&&name==='insert'){const clipboard=retained.querySelector('#object-clipboard-menu');if(clipboard)panel.append(clipboard);}
   const entries=bindings.slice(start);
+  const refreshSubmenus=()=>{
+    if(name==='table')cellCommand?.publish(panel);
+    for(const {details,summary,panel:submenu} of submenus){
+      const options=[...submenu.querySelectorAll<HTMLElement>(':scope>button,:scope>details>summary')].filter(option=>!option.hidden);
+      const disabled=options.every(option=>option.matches(':disabled,[aria-disabled="true"]'));
+      summary.setAttribute('aria-disabled',String(disabled));
+      summary.title=disabled?[...new Set(options.map(option=>option.title).filter(Boolean))].join(' / '):'';
+      if(disabled)details.open=false;
+    }
+  };
+  if(submenus.length)submenuRefreshes.push(refreshSubmenus);
   if(active){
-    const reflect=()=>refresh(entries);
+    const reflect=()=>{refresh(entries);refreshSubmenus();};
     // Backing DOM is never observed for the logical edit/table commands.
     // Other legacy sources remain compatible, observed only during disclosure.
     let observer:MutationObserver|undefined;
@@ -109,7 +138,11 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
       reflect();
     };
     const summary=root.querySelector(':scope>summary')!;
-    const before=()=>{if(!root.open){if(name==='edit')root.dispatchEvent(new Event('rhwp:menu-opening'));else reflect();}};
+    const before=()=>{
+      if(root.open)return;
+      if(name==='edit'||name==='insert'||name==='page')root.dispatchEvent(new Event('rhwp:menu-opening'));
+      else reflect();
+    };
     root.addEventListener('rhwp:menu-opening',reflect);
     summary.addEventListener('click',before);root.addEventListener('toggle',watch);
     const stop=subscribeWhileOpen(doc,root,reflect,false);
@@ -140,6 +173,6 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    else if (button.getAttribute('aria-checked') !== checked) button.setAttribute('aria-checked', checked);
   }
  }
- if(!active){const observer=new MutationObserver(()=>refresh(bindings));for(const source of new Set(bindings.map(binding=>binding.source)))if(source)observer.observe(source,{attributes:true,attributeFilter:['disabled','title','aria-pressed']});refresh(bindings);disposers.push(()=>observer.disconnect());}
+ if(!active){const reflect=()=>{refresh(bindings);submenuRefreshes.forEach(sync=>sync());};const observer=new MutationObserver(reflect);for(const source of new Set(bindings.map(binding=>binding.source)))if(source)observer.observe(source,{attributes:true,attributeFilter:['disabled','title','aria-pressed']});reflect();disposers.push(()=>observer.disconnect());}
  return {dispose(){for(const stop of disposers)stop();}};
 }

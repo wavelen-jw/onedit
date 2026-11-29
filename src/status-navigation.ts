@@ -2,6 +2,12 @@ import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset} from "./active-workset.js";
 import { formatInputGuard } from './integration/a-format-input-guard.js';
 
+const editorPageOpeners = new WeakMap<Document, (apply: (page: number) => void) => boolean>();
+
+export function openEditorPageGoto(doc: Document, apply: (page: number) => void): boolean {
+  return editorPageOpeners.get(doc)?.(apply) ?? false;
+}
+
 export function viewNumber(text: string, min: number, max: number, label: "쪽 번호" | "확대율"): number {
   const value = Number(text);
   if (!text.trim() || !Number.isInteger(value) || value < min || value > max) {
@@ -31,26 +37,30 @@ export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=
   const form=doc.createElement('form');form.id='status-navigation-form';form.hidden=true;form.noValidate=true;form.setAttribute('aria-label','쪽·배율 입력');
   const label=doc.createElement('label'),input=doc.createElement('input'),apply=doc.createElement('button'),note=doc.createElement('output');
   input.type='number';input.step='1';input.setAttribute('aria-describedby','status-view-note');apply.type='submit';apply.textContent='이동';note.id='status-view-note';note.setAttribute('role','status');label.append(input);form.append(label,apply,note);bar.append(form);
-  const guard=formatInputGuard(form);let draft:'page'|'zoom'|undefined,captured='',capturedPage:Element|null=null;
-  const close=(restore=false)=>{draft=undefined;form.hidden=true;guard.close();note.textContent='';pageButton.setAttribute('aria-expanded','false');zoomButton.setAttribute('aria-expanded','false');if(restore)focusEditor();};
+  const guard=formatInputGuard(form);let draft:'page'|'zoom'|undefined,captured='';
+  let applyEditorPage: ((page: number) => void) | undefined;
+  const close=(restore=false)=>{draft=undefined;applyEditorPage=undefined;form.hidden=true;guard.close();note.textContent='';pageButton.setAttribute('aria-expanded','false');zoomButton.setAttribute('aria-expanded','false');if(restore)focusEditor();};
   for(const b of [pageButton,zoomButton]){b.setAttribute('aria-controls',form.id);b.setAttribute('aria-expanded','false');}
   const sync=()=>{
     const line=doc.getElementById('workspace-status-line');if(line&&!line.contains(pageButton))line.prepend(pageButton);
-    if(draft&&(captured!==token()||capturedPage!==pages.querySelector('.page')||reason()))close();
+    if(draft&&(captured!==token()||reason()))close();
     const page=Number(state.dataset.viewPage)||0,count=Number(state.dataset.viewPages)||0,zoom=Number(state.dataset.viewZoom)||100,why=reason();
     pageButton.textContent=`${page}/${count}쪽`;pageButton.setAttribute('aria-label',`${page}/${count}쪽 · 쪽 번호 입력·이동`);zoomButton.textContent=`${zoom}%`;slider.value=String(zoom);slider.setAttribute('aria-valuetext',`${zoom}%`);
     for(const b of [pageButton,zoomButton,slider,minus,plus,fitPage,fitWidth])b.disabled=!!why;
     minus.disabled ||= !!source('out')?.disabled;plus.disabled ||= !!source('in')?.disabled;
     for(const [b,action]of [[fitPage,'page'],[fitWidth,'width']]as const){b.disabled ||= !source(action)||!!source(action)?.disabled;b.setAttribute('aria-pressed',String(state.dataset.viewMode===action));}
   };
-  const open=(kind:'page'|'zoom')=>{sync();if(reason())return;draft=kind;captured=token();capturedPage=pages.querySelector('.page');guard.open();form.hidden=false;note.textContent='';
+  const open=(kind:'page'|'zoom', command?: (page: number) => void)=>{sync();if(reason())return false;draft=kind;applyEditorPage=command;captured=token();guard.open();form.hidden=false;note.textContent='';
     input.min=kind==='page'?'1':'25';input.max=kind==='page'?state.dataset.viewPages!:'300';input.value=(kind==='page'?state.dataset.viewPage:state.dataset.viewZoom)??'';
     input.setAttribute('aria-label',kind==='page'?'상태표시줄 쪽 번호':'상태표시줄 확대율 (%)');label.firstChild?.nodeType===Node.TEXT_NODE&&label.firstChild.remove();label.prepend(kind==='page'?'쪽 번호 ':'확대율 (%) ');apply.textContent=kind==='page'?'이동':'적용';
-    (kind==='page'?pageButton:zoomButton).setAttribute('aria-expanded','true');input.focus();input.select();
+    (kind==='page'?pageButton:zoomButton).setAttribute('aria-expanded','true');input.focus();input.select();return true;
   };
+  const openEditorPage = (apply: (page: number) => void) => open('page', apply);
+  editorPageOpeners.set(doc, openEditorPage);
   pageButton.onclick=()=>draft==='page'?close(true):open('page');zoomButton.onclick=()=>draft==='zoom'?close(true):open('zoom');
-  form.onsubmit=e=>{e.preventDefault();try{if(!draft||!guard.ready()||captured!==token()||capturedPage!==pages.querySelector('.page')||reason())throw Error('문서·입력 상태가 바뀌었습니다. 닫고 다시 선택하세요.');
+  form.onsubmit=e=>{e.preventDefault();try{if(!draft||!guard.ready()||captured!==token()||reason())throw Error('문서·입력 상태가 바뀌었습니다. 닫고 다시 선택하세요.');
     const kind=draft,n=viewNumber(input.value,Number(input.min),Number(input.max),kind==='page'?'쪽 번호':'확대율');
+    if (kind === 'page') applyEditorPage?.(n);
     const target=kind==='page'?sourcePage!:sourceZoom!;target.value=String(n);source(kind==='page'?'go':'zoom-go')!.click();close(true);
   }catch(error){note.textContent=editorFeedbackText(error);}};
   form.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();close(true);}if(e.key==='Enter'&&(e.isComposing||e.keyCode===229||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)){e.preventDefault();}});
@@ -78,5 +88,5 @@ export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=
       if(control)observer.observe(control,{attributes:true,attributeFilter:['disabled']});
   }
   state.hidden=true;queueMicrotask(sync);
-  return{sync,dispose(){observer.disconnect();doc.removeEventListener('pointerdown',outside);doc.removeEventListener('rhwp:editor-state',sync);close();pageButton.remove();form.remove();zoomGroup.remove();state.hidden=false;}};
+  return{sync,dispose(){observer.disconnect();doc.removeEventListener('pointerdown',outside);doc.removeEventListener('rhwp:editor-state',sync);if(editorPageOpeners.get(doc)===openEditorPage)editorPageOpeners.delete(doc);close();pageButton.remove();form.remove();zoomGroup.remove();state.hidden=false;}};
 }

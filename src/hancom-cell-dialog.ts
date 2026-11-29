@@ -18,7 +18,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   const rows = new Map([...root.querySelectorAll<HTMLElement>("label[data-field]")].map(r => [r.dataset.field!, r]));
   const controls = new Map([...rows].map(([name, row]) => [name, row.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)!]));
   if(blockScope)for(const [name,control]of controls)if(name!=='background'&&!/^border(Left|Right|Top|Bottom)\./.test(name)){
-    control.disabled=true;control.title='선택 범위의 바깥선과 단색 배경을 바꿀 수 있습니다.';
+    control.disabled=true;control.title='선택 범위의 테두리와 단색 배경을 바꿀 수 있습니다.';
   }
   for (const [name, control] of controls) {
     if (inspectOnly || nestedValign && name !== "verticalAlign") {
@@ -28,8 +28,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   }
   const panels: HTMLElement[] = [];
   const borderOnly = borderFirst || blockScope;
-  const outerAvailable = blockScope || preview?.length === 1 && !inspectOnly && !nestedValign;
-  let page = 0, edge = blockScope ? "All" : "Left";
+  let page = 0;
   const pageOf = new Map<string, number>();
   const nav = document.createElement("nav"), tabs = document.createElement("div");
   tabs.className = "cell-dialog-tabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "표/셀 속성 탭"); nav.append(tabs);
@@ -161,69 +160,130 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
       for (const option of control.options)
         if (lineSamples[option.value]) option.text += "  " + lineSamples[option.value];
   }
-  const edges = document.createElement("div"); edges.className = "cell-edge-picker"; const edgeButtons: HTMLButtonElement[] = [];
-  for (const [side, label] of [["Left", "왼쪽"], ["Right", "오른쪽"], ["Top", "위쪽"], ["Bottom", "아래쪽"]]) {
-    const b = document.createElement("button"); b.type = "button"; b.dataset.cellEdge = side; b.textContent = label;
-    b.onclick = () => { edge = side; sync(); }; edges.append(b); edgeButtons.push(b);
-    for (const [key, text] of [["type", "선 모양"], ["width", "굵기"]]) move(`border${side}.${key}`, editor, 0, text);
-    colorProxy(`border${side}.color`, editor, '색', `${label} 테두리 색`, 0);
-  }
-  const allBorders = outerAvailable ? document.createElement("div") : undefined;
-  const allSelectors = new Map<string, HTMLSelectElement>();
-  const sideFields = (key: string) => sides.map(side => controls.get(`border${side}.${key}`)!);
-  const commonValue = (key: string) => {
-    const fields = sideFields(key);
-    return fields.every(field => field.value === fields[0].value) ? fields[0].value : "";
+  type Edge = typeof sides[number] | "InsideH" | "InsideV";
+  const physicalBorders = !!preview?.some(cell => cell.mask !== undefined);
+  const coordinates = new Map(preview?.map(cell => [`${cell.row}:${cell.col}`, cell]));
+  const insideLines = {
+    InsideH: preview?.flatMap(cell => {
+      const other = coordinates.get(`${cell.row + 1}:${cell.col}`);
+      return physicalBorders && other ? [cell.lines.Bottom, other.lines.Top] : [];
+    }) ?? [],
+    InsideV: preview?.flatMap(cell => {
+      const other = coordinates.get(`${cell.row}:${cell.col + 1}`);
+      return physicalBorders && other ? [cell.lines.Right, other.lines.Left] : [];
+    }) ?? [],
   };
-  const setOuterDraft = (key: string, value: string) => {
-    const fields = sideFields(key);
-    if (!value || fields.some(field => field.disabled)) return;
-    for (const field of fields) setDraft(field, value);
-    // These fields are read together by the existing block-scope apply command.
-  };
-  if (allBorders) {
-    const button = document.createElement("button");
-    button.type = "button"; button.dataset.cellEdge = "All"; button.textContent = "바깥 전체";
-    button.onclick = () => { edge = "All"; sync(); };
-    edges.prepend(button); edgeButtons.push(button);
-    allBorders.className = "cell-border-all-controls";
-    for (const [key, caption] of [["type", "선 모양"], ["width", "굵기"]]) {
-      const row = document.createElement("label"), label = document.createElement("span"), select = document.createElement("select");
-      label.textContent = caption; select.dataset.cellOuter = key;
-      select.setAttribute("aria-label", caption);
-      const mixed = new Option("혼합 / 유지", ""); mixed.disabled = true;
-      select.add(mixed);
-      for (const option of (sideFields(key)[0] as HTMLSelectElement).options)
-        if (option.value && !option.text.startsWith("현재:")) select.add(new Option(option.text, option.value));
-      select.onchange = () => setOuterDraft(key, select.value);
-      row.append(label, select); allBorders.append(row); allSelectors.set(key, select);
+  const inside = (["InsideH", "InsideV"] as const).filter(side => insideLines[side].length);
+  const chosen = new Set<Edge>(blockScope ? sides : []);
+  let defaultBlockSelection = blockScope;
+  const innerValues = new Map<string, string>(), innerInitial = new Map<string, string>();
+  for (const side of inside) {
+    const lines = insideLines[side];
+    for (const key of ["type", "width", "color"] as const) {
+      const value = lines.every(line => line[key] === lines[0][key]) ? String(lines[0][key]) : "";
+      innerInitial.set(`border${side}.${key}`, value);
+      innerValues.set(`border${side}.${key}`, value);
     }
-    editor.append(allBorders);
   }
-  const allPalette = allBorders && objectLinePalette(commonValue("color"), lifetime.signal, {
-    id: "cell-color-outer-popup", label: "바깥 전체 테두리 색", caption: "색", boundary: root,
-    onChange: value => { setOuterDraft("color", value); sync(); },
+  const presets = document.createElement("div"), edges = document.createElement("div");
+  presets.className = "cell-edge-presets"; edges.className = "cell-edge-picker";
+  presets.setAttribute("role", "group"); presets.setAttribute("aria-label", "테두리 빠른 선택");
+  edges.setAttribute("role", "group"); edges.setAttribute("aria-label", "테두리 방향");
+  const presetButtons = new Map<HTMLButtonElement, readonly Edge[]>();
+  const edgeButtons = new Map<HTMLButtonElement, Edge>();
+  const edgeButton = (id: string, label: string) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.cellEdge = id; b.textContent = label;
+    return b;
+  };
+  for (const [id, label, group] of [
+    ["All", "바깥쪽", sides], ["Inside", "안쪽", inside], ["Every", "모든 선", [...sides, ...inside]],
+  ] as const) {
+    if (id !== "All" && !inside.length) continue;
+    const button = edgeButton(id, label);
+    button.onclick = () => {
+      defaultBlockSelection = false;
+      chosen.clear();
+      for (const edge of group) chosen.add(edge);
+      sync();
+    };
+    presets.append(button); presetButtons.set(button, group);
+  }
+  const labels = {Left: "왼쪽", Right: "오른쪽", Top: "위쪽", Bottom: "아래쪽", InsideH: "안쪽 가로", InsideV: "안쪽 세로"};
+  for (const side of [...sides, ...inside]) {
+    const button = edgeButton(side, labels[side]);
+    button.onclick = () => {
+      if (defaultBlockSelection) { defaultBlockSelection = false; chosen.clear(); }
+      if (chosen.has(side)) chosen.delete(side);
+      else chosen.add(side);
+      sync();
+    };
+    edges.append(button); edgeButtons.set(button, side);
+  }
+  for (const side of sides) {
+    for (const [key, text] of [["type", "선 모양"], ["width", "굵기"]]) move(`border${side}.${key}`, editor, 0, text);
+    colorProxy(`border${side}.color`, editor, "색", `${labels[side]} 테두리 색`, 0);
+  }
+  const singleOuter = () => chosen.size === 1 ? sides.find(side => chosen.has(side)) : undefined;
+  const selectedFieldNames = (key: string) => [...chosen].map(side => `border${side}.${key}`);
+  const fieldUnavailable = (key: string) => !chosen.size ||
+    selectedFieldNames(key).some(name => controls.get(name)?.disabled);
+  const commonValue = (key: string) => {
+    const values = selectedFieldNames(key).map(name => controls.get(name)?.value ?? innerValues.get(name));
+    return values.every(value => value === values[0]) ? values[0] ?? "" : "";
+  };
+  const applyStyle = (key: string, value: string) => {
+    if (!value || fieldUnavailable(key)) return;
+    for (const name of selectedFieldNames(key)) {
+      const control = controls.get(name);
+      if (control) setDraft(control, value);
+      else innerValues.set(name, value);
+    }
+    sync();
+  };
+  const readInsideBorders = () => {
+    const props: Props = {};
+    for (const [name, value] of innerValues)
+      if (value && value !== innerInitial.get(name)) props[name] = name.endsWith(".color") ? value : Number(value);
+    return props;
+  };
+  const allBorders = document.createElement("div");
+  allBorders.className = "cell-border-all-controls";
+  const allSelectors = new Map<string, HTMLSelectElement>();
+  for (const [key, caption] of [["type", "선 모양"], ["width", "굵기"]]) {
+    const row = document.createElement("label"), label = document.createElement("span"), select = document.createElement("select");
+    label.textContent = caption; select.dataset.cellOuter = key;
+    select.setAttribute("aria-label", caption);
+    const mixed = new Option("혼합 / 유지", ""); mixed.disabled = true;
+    select.add(mixed);
+    for (const option of (controls.get(`borderLeft.${key}`) as HTMLSelectElement).options)
+      if (option.value && !option.text.startsWith("현재:")) select.add(new Option(option.text, option.value));
+    select.onchange = () => applyStyle(key, select.value);
+    row.append(label, select); allBorders.append(row); allSelectors.set(key, select);
+  }
+  const allPalette = objectLinePalette("", lifetime.signal, {
+    id: "cell-color-outer-popup", label: "선택한 테두리 색", caption: "색", boundary: root,
+    onChange: value => applyStyle("color", value),
   });
-  if (allPalette && allBorders) {
-    allPalette.row.classList.add("cell-color-palette");
-    const trigger = allPalette.row.querySelector<HTMLButtonElement>("[data-object-line-color]")!;
-    delete trigger.dataset.objectLineColor;
-    trigger.dataset.cellColor = "outer";
-    allBorders.append(allPalette.row);
-  }
+  allPalette.row.classList.add("cell-color-palette");
+  const trigger = allPalette.row.querySelector<HTMLButtonElement>("[data-object-line-color]")!;
+  delete trigger.dataset.objectLineColor;
+  trigger.dataset.cellColor = "outer";
+  allBorders.append(allPalette.row);
+  editor.append(allBorders);
   const sample = document.createElement("figure");
   sample.className = "cell-border-sample";
   const caption = document.createElement("figcaption");
   caption.textContent = "적용 미리보기";
   sample.append(caption);
   const renderPreview = mountCellBorderPreview(sample, preview);
-  border.append(edges, editor, sample);
+  border.append(presets, edges, editor, sample);
   const background = group(panels[0], "배경");
   colorProxy("background", background, "배경색", "셀 배경 면 색", 0);
   const note = document.createElement("p"); note.className = "cell-scope-note"; note.textContent = "선택한 셀에 바꾼 항목만 적용합니다.";
   note.hidden = !blockScope && !inspectOnly;
   if (inspectOnly) note.textContent = "중첩 표에서 선택한 셀의 속성을 보고 있습니다.";
-  if(blockScope)note.textContent='선택 범위의 안쪽 선은 유지됩니다. 이웃 셀과 맞닿은 선은 양쪽에서 함께 바뀝니다.';
+  if(blockScope)note.textContent='선택한 선에 변경값을 적용합니다. 이웃 셀과 맞닿은 선은 양쪽에서 함께 바뀝니다.';
   for(const p of panels)for(const f of p.querySelectorAll<HTMLFieldSetElement>('fieldset'))
     if(!f.querySelector('input,select,button,output,[data-table-pagination]'))f.hidden=true;
   root.replaceChildren(nav, ...panels);
@@ -255,7 +315,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   nav.hidden = !tabButtons.length;
   if (!tabButtons.length) panels[0].removeAttribute("role");
   dialog.querySelector("#format-title")!.textContent = borderOnly
-    ? blockScope ? "셀 테두리/배경 · 하나의 셀처럼" : "셀 테두리/배경"
+    ? blockScope ? "선택 범위 테두리·배경" : "셀 테두리·배경"
     : "표/셀 속성";
   function sync() {
     dialog.dataset.cellPage = borderOnly ? "border" : "properties";
@@ -268,24 +328,21 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     panels.forEach((panel, i) => panel.hidden = page !== i);
     for (const [name, row] of rows) {
       const side = /^border(Left|Right|Top|Bottom)\./.exec(name)?.[1];
-      row.hidden = pageOf.get(name) !== page || !!side && side !== edge;
+      row.hidden = pageOf.get(name) !== page || !!side && side !== singleOuter();
     }
     for (const [name, palette] of palettes) {
       palette.row.hidden = rows.get(name)!.hidden; palette.setValue(controls.get(name)!.value);
       if (palette.row.hidden) palette.close(false);
     }
-    if (allBorders && allPalette) {
-      allBorders.hidden = page !== 0 || edge !== "All";
-      for (const [key, select] of allSelectors) {
-        const value = commonValue(key);
-        select.value = [...select.options].some(option => option.value === value) ? value : "";
-        select.disabled = sideFields(key).some(field => field.disabled);
-      }
-      allPalette.setValue(commonValue("color"));
-      allPalette.row.querySelector<HTMLButtonElement>('[data-cell-color="outer"]')!.disabled =
-        sideFields("color").some(field => field.disabled);
-      if (allBorders.hidden) allPalette.close(false);
+    allBorders.hidden = page !== 0 || !!singleOuter();
+    for (const [key, select] of allSelectors) {
+      const value = commonValue(key);
+      select.value = [...select.options].some(option => option.value === value) ? value : "";
+      select.disabled = fieldUnavailable(key);
     }
+    allPalette.setValue(commonValue("color"));
+    trigger.disabled = fieldUnavailable("color");
+    if (allBorders.hidden) allPalette.close(false);
     applyProxy.checked = apply.value === "true"; applyProxy.indeterminate = apply.value === ""; applyProxy.disabled = apply.disabled; applyProxy.title = apply.title;
     applyProxy.dataset.valueState=apply.dataset.valueState;applyProxy.dataset.mixed=apply.dataset.mixed;
     const marginWhy=apply.disabled?(apply.title):
@@ -295,7 +352,9 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     for (const input of root.querySelectorAll<HTMLInputElement>("[data-cell-margin]")) input.disabled = controls.get(input.dataset.cellMargin!)!.disabled || apply.value !== "true";
     for (const b of alignButtons) { b.disabled = align.disabled; b.title = align.title || b.getAttribute("aria-label")!;b.dataset.valueState=align.dataset.valueState;
       if(align.value===""&&align.dataset.valueState==="unavailable")b.removeAttribute("aria-pressed");else b.setAttribute("aria-pressed", align.value === "" ? "mixed" : String(b.dataset.cellAlign === align.value)); }
-    for (const b of edgeButtons) b.setAttribute("aria-pressed", String(b.dataset.cellEdge === edge));
+    for (const [b, edge] of edgeButtons) b.setAttribute("aria-pressed", String(chosen.has(edge)));
+    for (const [b, group] of presetButtons)
+      b.setAttribute("aria-pressed", String(group.length === chosen.size && group.every(side => chosen.has(side))));
     if (page === 0) {
       const delta: Props = {};
       for (const [name, initial] of borderInitial) {
@@ -303,14 +362,15 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
         if (!control.disabled && control.value && control.value !== initial)
           delta[name] = /\.(type|width)$/.test(name) ? Number(control.value) : control.value;
       }
-      renderPreview(delta);
+      renderPreview({...delta, ...readInsideBorders()});
     }
   }
   root.addEventListener("change", sync, { signal: lifetime.signal });
-  root.addEventListener("invalid", event => { const name = (event.target as HTMLInputElement).name, at = pageOf.get(name); if (at !== undefined) { page = at; if (name.startsWith("padding")) marginDetails.open = true; const side = /^border(Left|Right|Top|Bottom)\./.exec(name)?.[1]; if (side) edge = side; sync(); } }, { capture: true, signal: lifetime.signal });
+  root.addEventListener("invalid", event => { const name = (event.target as HTMLInputElement).name, at = pageOf.get(name); if (at !== undefined) { page = at; if (name.startsWith("padding")) marginDetails.open = true; const side = sides.find(side => name.startsWith(`border${side}.`)); if (side) { chosen.clear(); chosen.add(side); } sync(); } }, { capture: true, signal: lifetime.signal });
   dialog.addEventListener("keydown", e => { if (e.isComposing || e.keyCode === 229 || e.getModifierState("AltGraph") || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return; if (e.key.toLowerCase() === "d") { e.preventDefault(); dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); } }, { signal: lifetime.signal });
   sync();
   return {
+    physicalBorders, readInsideBorders,
     readPlacement() {
       if (borderOnly || nestedOwner || !pagination) return;
       const treatAsChar = inline.checked;

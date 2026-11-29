@@ -6,6 +6,7 @@ import type { Interaction } from './interaction.js';
 import { mountHancomObjectDialog, resetHancomObjectDialog } from './hancom-object-dialog.js';
 import { shapeCatalog, textboxInsertReason, shapeSizeHu, type ShapeTarget } from './shapes.js';
 import { formatInputGuard, sameFormatTarget } from './integration/a-format-input-guard.js';
+import { startTextboxPlacement } from './textbox-placement.js';
 
 export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   execute?:(command:Command,target:ReturnType<Interaction["capture"]>)=>void;
@@ -37,6 +38,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   dialog.append(form); document.body.append(dialog);
   const guard = formatInputGuard(form);
   let inserting = false;
+  let placement:ReturnType<typeof startTextboxPlacement>|undefined;
   let selected: ShapeTarget | undefined, ownerDocument = '', capture: ReturnType<Interaction['capture']> | undefined, factor = 1;
   let lineDraft: (() => { borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number }) | undefined;
   const key = (t: ShapeTarget) => `${t.sec}:${t.para}:${t.control}:${t.instanceId}:${t.scInstId}`;
@@ -60,8 +62,15 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
     for (const r of rows) list.add(new Option(`${r.name} · ${r.target.sec + 1}구역 ${r.target.para + 1}문단${r.reason ? ' (편집 제한)' : ''}`, key(r.target)));
   };
   const busy = () => actions.busy() || Array.from(document.querySelectorAll('dialog[open]')).some(d => d !== dialog);
+  const syncInsertion = () => {
+    const reason = busy() ? '현재 입력·대화상자·파일 작업을 마친 후 사용하세요.'
+      : textboxInsertReason(editor.adapter, editor.selection);
+    insert.disabled = !!reason;
+    insert.title = reason;
+  };
   const sync = (eagerList = false, command = false) => {
     try {
+      placement?.sync();
       if (ownerDocument !== editor.adapter.documentId) { selected = undefined; ownerDocument = editor.adapter.documentId; list.replaceChildren(); }
       const s = editor.selection;
       if (selected && (!['caret','object'].includes(s.kind) || s.focus.kind !== 'body' ||
@@ -79,8 +88,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       list.value = selected ? key(selected) : '';
       const reason = busy() ? '현재 입력·대화상자·파일 작업을 마친 후 사용하세요.' :
         editor.adapter.scope !== 'edit' || editor.adapter.documentLocked ? '읽기 전용 문서입니다.' : row?.reason || (!selected ? '목록에서 기존 본문 개체를 선택하세요.' : '');
-      const insertReason = busy() ? '현재 입력·대화상자·파일 작업을 마친 후 사용하세요.' : textboxInsertReason(editor.adapter, s);
-      insert.disabled = !!insertReason; insert.title = insertReason;
+      syncInsertion();
       list.disabled = busy(); properties.disabled = !!reason; properties.title = reason; status.textContent = reason;
       copyButton.disabled=busy()||!selected||row?.name!=='글상자'||!actions.copy;
       cutButton.disabled=copyButton.disabled||!actions.cut||editor.adapter.scope!=='edit'||editor.adapter.documentLocked;
@@ -119,6 +127,15 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   insert.onclick = () => {
     try {
       sync(false,true); if (insert.disabled) throw Error(insert.title);
+      placement?.stop();
+      if (editor.selection.kind==='table') {
+        menu.open=false;
+        placement=startTextboxPlacement(editor,document,busy,(change,target)=>{
+          (actions.execute??((command,expected)=>editor.execute(command,expected)))({type:'textbox-insert',change},target);
+          actions.changed();
+        },actions.focus,actions.error);
+        return;
+      }
       resetHancomObjectDialog(form); lineDraft = undefined; inserting = true; capture = editor.capture(); title.textContent = '글상자 넣기';
       width.min = '10.21'; height.min = '2'; width.value = '72'; height.value = '36'; factor = 2; ratio.checked = true; message.textContent = '';
       guard.open(); showEditorDialog(dialog); width.focus();
@@ -157,13 +174,17 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
   dialog.addEventListener('close', () => { if (dialog.open) return; capture = undefined; lineDraft = undefined; inserting = false; guard.close(); sync(); });
   dialog.addEventListener('keydown', event => wrapDialogTab(event, dialog));
-  // Presentation consumers may read only the existing explicit list target.
-  // A caret in an object-owning paragraph never creates a property selection.
+  // Context menus can read an exact object hit before the shape panel syncs.
+  // An ordinary caret can still read only an explicit list target.
   const readSelected = () => {
     const s = editor.selection;
-    if (!selected || ownerDocument !== editor.adapter.documentId || !['caret','object'].includes(s.kind) || s.focus.kind !== 'body'
-      || s.focus.sec !== selected.sec || s.focus.para !== selected.para || (s.kind==='object'&&s.control!==selected.control)) return;
+    if (s.focus.kind !== 'body') return;
+    const { sec, para } = s.focus;
+    if (s.kind === 'object')
+      return shapeCatalog(editor.adapter).find(row => row.target.sec === sec && row.target.para === para && row.target.control === s.control);
+    if (s.kind !== 'caret' || !selected || ownerDocument !== editor.adapter.documentId ||
+        sec !== selected.sec || para !== selected.para) return;
     return shapeCatalog(editor.adapter).find(row => key(row.target) === key(selected!));
   };
-  sync(); return { sync, readSelected, showProperties:()=>{sync(false,true);properties.click();}, get open() { return dialog.open; }, dispose() { document.removeEventListener('toggle',menuToggle,true); selected = undefined; guard.close();resetHancomObjectDialog(form); dialog.remove(); menu.remove(); } };
+  sync(); return { sync, syncInsertion, readSelected, showProperties:()=>{sync(false,true);properties.click();}, get open() { return dialog.open; }, dispose() { document.removeEventListener('toggle',menuToggle,true); placement?.stop(); selected = undefined; guard.close();resetHancomObjectDialog(form); dialog.remove(); menu.remove(); } };
 }

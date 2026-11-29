@@ -86,6 +86,7 @@ kbd {
 }
 .layout {
   display: flex;
+  position: relative;
   height: calc(100vh - 169px);
 }
 aside {

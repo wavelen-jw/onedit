@@ -7,7 +7,7 @@ import type { FileLifecycle } from "./file-lifecycle.js";
 import type { compositionCommitKey } from "./composition-commit-key.js";
 import { nativeTextDelta, retainNativeText } from './native-text-delta.js';
 import { runHistory } from './command-state-integration.js';
-import { samePosition, type Position, type Selection } from './model.js';
+import { nested, samePosition, type Position, type Selection } from './model.js';
 
 type CompositionInputContext = {
   input: HTMLTextAreaElement; document: Document; editor: Interaction; files: FileLifecycle;
@@ -26,6 +26,14 @@ export function mountCompositionInput(context: CompositionInputContext) {
   let native: { value: string; start: Position; expected: string; endsAtCaret: boolean } | undefined;
   const identity = () => JSON.stringify([editor.adapter.documentId, editor.adapter.revision, editor.selection]);
   const resetNative = () => { native = undefined; committedTail = undefined; if (!context.composing) input.value = ''; };
+  // A single F5 block is a selection of the cell. A text caret is required
+  // for typing; clipboard and explicit block commands have their own routes.
+  const cellBlockPreventsTyping = () => {
+    const selection = editor.selection;
+    return selection.kind === 'cells' && selection.phase === 1 && !nested(selection.focus);
+  };
+  const isCharacterInput = (type: string) =>
+    type === 'insertText' || type === 'insertReplacementText' || type.toLowerCase().includes('composition');
   const rememberNative = () => {
     native = undefined;
     const value = input.value, s = editor.selection, a = editor.adapter;
@@ -55,6 +63,11 @@ export function mountCompositionInput(context: CompositionInputContext) {
   input.addEventListener('beforeinput', e => {
     if (context.composing || e.isComposing || e.inputType.toLowerCase().includes('composition')) return;
     if (files.busy || context.clipboardBusy || document.querySelector('dialog[open]')) { if (e.cancelable) e.preventDefault(); return; }
+    if (isCharacterInput(e.inputType) && cellBlockPreventsTyping()) {
+      if (e.cancelable) e.preventDefault();
+      resetNative();
+      return;
+    }
     if (native && native.expected !== identity()) resetNative();
     const backward = e.inputType === 'deleteContentBackward', forward = e.inputType === 'deleteContentForward';
     const boundaryDelete = backward && input.selectionStart === 0 && input.selectionEnd === 0 ||
@@ -91,6 +104,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
     if (context.composing) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, true);
   input.addEventListener("compositionstart", () => {
+    if (!context.composition && cellBlockPreventsTyping()) { resetNative(); return; }
     editor.resetBlockSequence();
     committedTail = undefined;
     const interrupted = !!context.composition;
@@ -173,6 +187,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
       }
       return;
     }
+    if (isCharacterInput(ev.inputType) && cellBlockPreventsTyping()) { resetNative(); return; }
     if (committedTail !== undefined && ev.inputType.toLowerCase().includes('composition') && ev.data === committedTail) {
       committedTail = undefined; rememberNative(); return;
     }
@@ -226,7 +241,9 @@ export function mountCompositionInput(context: CompositionInputContext) {
     const text = old ? '' : ev.data ?? value;
     if (text) safe(() => {
         const before = editor.capture(), count = editor.history.undoStack.length;
-        editor.execute({ type: "insert", text });
+        const typedReplacement = before.selection.kind === "text" && ev.isTrusted &&
+          ev.inputType === "insertText" && !/[\r\n]/.test(text);
+        editor.execute({ type: "insert", text, typedReplacement });
         if (!/[\r\n]/.test(text)) editor.history.recordTyping(before,count);
         else editor.history.endTypingRun();
       }, true);

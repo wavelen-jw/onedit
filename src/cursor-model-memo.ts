@@ -54,7 +54,7 @@ export type CursorModelView = Readonly<{
   lists:readonly CursorListRow[];
 }>;
 type Entry = {epoch:number;key:Key;raw:string;rows:number;parsed?:CursorModelView};
-type DispatchObservation = {epoch:number;pagePreparations:number;unchangedFontEnvironments:number;tableTrackCaretRects:number;depth:number;closed:boolean};
+type DispatchObservation = {epoch:number;pagePreparations:number;unchangedFontEnvironments:number;picturePropertyReads:number;tableTrackCaretRects:number;depth:number;closed:boolean};
 type State = {
   observation?:DispatchObservation; memoEnabled:boolean; epoch:number; pagePreparations:number; depth:number; closed:boolean; loading?:boolean; entry?:Entry; next:Reason;
   read?:{retired:boolean; current?:()=>boolean};
@@ -78,7 +78,7 @@ const environmentMethods = new Set(["setDpi","setFontEnvironment","rebuildDerive
 export function installCursorMemoFence(prototype:object, mode:"memo"|"observe"="memo", observeTableTrackCaret=false):((doc:HwpDocument)=>void)|undefined {
   if ((mode==="memo" && typeof WeakRef!=="function") || Object.getPrototypeOf(prototype)!==Object.prototype) return;
   const observation:DispatchObservation|undefined=mode==="observe"
-    ? {epoch:0,pagePreparations:0,unchangedFontEnvironments:0,tableTrackCaretRects:0,depth:0,closed:false} : undefined;
+    ? {epoch:0,pagePreparations:0,unchangedFontEnvironments:0,picturePropertyReads:0,tableTrackCaretRects:0,depth:0,closed:false} : undefined;
   const plan: PropertyDescriptorMap = Object.create(null);
   const all=Object.getOwnPropertyDescriptors(prototype);
   if([...irReaders].some(name=>typeof all[name]?.value!=="function"))return;
@@ -118,6 +118,10 @@ export function installCursorMemoFence(prototype:object, mode:"memo"|"observe"="
         // throws, unowned aliases, or any nested dispatches as harmless.
         if(name==="setFontEnvironment" && value===false && observation && s?.observation===observation)
           observation.unchangedFontEnvironments++;
+        // The verified body-picture getter borrows the control and formats JSON.
+        // Selection painting can call it between issuing the menu and clicking Copy.
+        if(name==="getPictureProperties" && typeof value==="string" && observation && s?.observation===observation)
+          observation.picturePropertyReads++;
         // The pinned Core's successful nested caret query reads the already
         // paginated document and may populate only derived render caches.
         // Count it separately for the drag consumer; other epochs still see it.
@@ -164,12 +168,12 @@ export function cursorModelDispatchEpoch(doc:HwpDocument):number|undefined {
   if(!s||s.closed||s.depth||o?.closed||o?.depth)return;
   return o?o.epoch:s.epoch;
 }
-/** Object clipboard admission is stable across verified no-op font refreshes.
+/** Object clipboard admission also allows verified reads of body-picture properties.
  * Keep the full dispatch fence for every other caller and all other methods. */
 export function objectClipboardDispatchEpoch(doc:HwpDocument):number|undefined {
   const observation=documents.get(doc)?.observation,dispatch=cursorModelDispatchEpoch(doc);
   if(!observation||dispatch===undefined)return;
-  return dispatch-observation.unchangedFontEnvironments;
+  return dispatch-observation.unchangedFontEnvironments-observation.picturePropertyReads;
 }
 /** Only the verified table drag uses this scope. Unknown, failed or in-flight
  * calls are still invalidating, as are all writes and font/layout changes. */

@@ -192,10 +192,10 @@ export async function loadCoreRuntime() {
   const stage=startupNow();
   await api.default({ module_or_path: module });
   startupStage('core-private-init',stage);
-  // Active Workset observes native dispatch without enabling the M cache.
-  const observeTableTrackCaret = sha256 === formatSnapshotCoreSha256 && tableTrackResizeOptIn(window) &&
-    (isRev14WebTestHost(window) ||
-      new URL(window.location.href).searchParams.getAll("perf40ActiveWorkset").join("/") === "1");
+  // Observe caret-only layout reads for drags of the verified Core in the
+  // root editor. Ownership and resize scope are still checked per command.
+  const observeTableTrackCaret = window.parent === window && sha256 === formatSnapshotCoreSha256 &&
+    typeof api.HwpDocument.prototype.oneditResizeTableTracksV1 === "function";
   const enrollFence = window.parent === window
     ? installCursorMemoFence(api.HwpDocument.prototype, 'observe', observeTableTrackCaret) : undefined;
   const ctor = api.HwpDocument;

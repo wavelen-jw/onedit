@@ -4,7 +4,7 @@ import type { Interaction } from './interaction.js';
 import type { CellBox, Position, Selection } from './model.js';
 import { sameFormatTarget } from './integration/a-format-input-guard.js';
 import {coreRuntimeTableTrackDragEpoch} from './core-runtime.js';
-import { assertSplitTrackEditable,hasSplitTableFrames,pickNativeTrackEdge,splitTableResizeRefusal,type NativeResizeEdge } from './table-track-resize.js';
+import { assertSplitTrackEditable,hasSplitTableFrames,pickNativeTrackEdge,previewSharedTrackBoundary,readSplitTableRowEdge,splitTableResizeRefusal,type NativeResizeEdge,type SplitTableRowEdge } from './table-track-resize.js';
 type Cell = Extract<Position,{kind:'cell'}>;
 type Edge = {p:Cell;axis:'x'|'y';line:number;start:number;end:number;cells:CellBox[];adjacent:CellBox[];selection:Selection;nativeEdge?:NativeResizeEdge};
 // Read only Core-serialized data. No input XML mutation or inferred noAdjust default.
@@ -90,7 +90,7 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell){
 }
 export function boundaryAt(editor:Interaction,page:number,x:number,y:number,tolerance:number):Edge|undefined{
   const p=editor.selection.focus;if(p.kind!=='cell')return;
-  const native=pickNativeTrackEdge(editor.adapter,p,page,x,y,tolerance);
+  const native=pickNativeTrackEdge(editor.adapter,p,editor.selection,page,x,y,tolerance);
   if(native)return {p,axis:native.edge.axis==='column'?'x':'y',line:native.line,start:native.start,end:native.end,
     cells:[native.cell],adjacent:[],selection:editor.selection,nativeEdge:native.edge};
   if(p.ancestors?.length)return;
@@ -130,11 +130,13 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
   type Drag={id:number;page:HTMLElement;edge:Edge;target:ReturnType<Interaction['capture']>;
     start:{x:number;y:number};delta:number;released?:boolean;preview:HTMLElement;scale:number;units:number;
     layout:string;svg:Element;adapter:Interaction['adapter'];native:Interaction['adapter']['doc'];selectionGeneration:number;
-    mutationEpoch:ReturnType<Interaction['adapter']['nativeMutationGeneration']>};
+    mutationEpoch:ReturnType<Interaction['adapter']['nativeMutationGeneration']>;
+    previewInput?:number;previewPlan?:Record<string,unknown>;moveFrame?:number;moveEvent?:PointerEvent};
   let drag:Drag|undefined,hover:HTMLElement|undefined;
   // A press on a verified right/bottom edge is only a resize attempt once
   // it moves. Consume the press to retain editor focus and selection.
-  let splitPress:{id:number;x:number;y:number;owner:Cell;grid:CellBox[];cell:CellBox;axis:'row'|'column';generation:number;adapter:Interaction['adapter'];revision:number;shown:boolean}|undefined;
+  let splitPress:{id:number;x:number;y:number;owner:Cell;grid:CellBox[];cell:CellBox;axis:'row'|'column';
+    coreEdge?:SplitTableRowEdge;generation:number;adapter:Interaction['adapter'];revision:number;shown:boolean}|undefined;
   const splitPressAt=(e:PointerEvent)=>{
     const page=e.target instanceof Element?e.target.closest<HTMLElement>('.page'):null;
     const owner=editor.selection.focus;
@@ -148,11 +150,17 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
       if(y>cell.y+tol&&y<cell.y+cell.h-tol&&Math.abs(x-cell.x-cell.w)<=tol)found.push({cell,axis:'column'});
       return found;
     });
-    if(hits.length===1)return {id:e.pointerId,x:e.clientX,y:e.clientY,owner,grid,...hits[0],
-      generation:editor.currentSelectionGeneration,adapter:editor.adapter,revision:editor.adapter.revision,shown:false};
+    if(hits.length===1){
+      const [hit]=hits;
+      const coreEdge=hit.axis==='row'
+        ? readSplitTableRowEdge(editor.adapter,owner,Number(page.dataset.page),hit.cell.cellIdx)
+        : undefined;
+      return {id:e.pointerId,x:e.clientX,y:e.clientY,owner,grid,...hit,coreEdge,
+        generation:editor.currentSelectionGeneration,adapter:editor.adapter,revision:editor.adapter.revision,shown:false};
+    }
   };
   const unhover=()=>{if(hover){hover.style.removeProperty('cursor');hover.removeAttribute('title');hover=undefined;}};
-  const stop=()=>{const d=drag;drag=undefined;d?.preview.remove();unhover();};
+  const stop=()=>{const d=drag;drag=undefined;if(d?.moveFrame!==undefined)cancelAnimationFrame(d.moveFrame);d?.preview.remove();unhover();};
   const frame=(page:HTMLElement)=>{
     const rect=page.getBoundingClientRect(),scale=rect.width/parseFloat(page.style.width);
     if(!Number.isFinite(scale)||scale<=0)return;
@@ -204,7 +212,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     return e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom;
   };
   const command=(d:Drag)=>({type:'resize' as const,width:d.edge.axis==='x'?d.delta:0,height:d.edge.axis==='y'?d.delta:0,
-    ...(d.edge.nativeEdge?{nativeEdge:d.edge.nativeEdge}:d.edge.adjacent.length?{redistribute:d.edge.axis}:{})});
+    ...(d.edge.nativeEdge?{nativeEdge:d.edge.nativeEdge,nativeEdgePlan:d.previewPlan}:d.edge.adjacent.length?{redistribute:d.edge.axis}:{})});
   const move=(d:Drag,e:PointerEvent,stage:'move'|'release'='move')=>{
     const p=valid(d,stage).point(e),axis=d.edge.axis;
     // The current page origin already includes scroll. Convert client CSS px
@@ -212,7 +220,29 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     const delta=Math.round((p[axis]-d.start[axis])*d.units);
     if(!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)throw cancelled();
     d.delta=delta;
-    d.preview.style[axis==='x'?'left':'top']=d.edge.line+delta/d.units+'px';
+    let visibleDelta=delta;
+    if(d.edge.nativeEdge?.sharedTrackPreview){
+      if(delta===d.previewInput)return;
+      const before=d.mutationEpoch;
+      const preview=delta===0?{delta:0}:previewSharedTrackBoundary(d.adapter,d.edge.nativeEdge,delta);
+      const after=coreRuntimeTableTrackDragEpoch(d.native);
+      // Only the explicit, synchronous Core plan advances this fence here.
+      if(before===undefined||after!==before+(delta===0?0:1))refuseDrag(d,stage,'previewDispatch');
+      d.mutationEpoch=after;
+      d.previewInput=delta;d.previewPlan=preview.plan;
+      d.preview.style.visibility=preview.refused?'hidden':'';
+      visibleDelta=preview.delta;
+    }
+    d.preview.style[axis==='x'?'left':'top']=d.edge.line+visibleDelta/d.units+'px';
+  };
+  const queueSharedTrackMove=(d:Drag,e:PointerEvent)=>{
+    d.moveEvent=e;
+    if(d.moveFrame!==undefined)return;
+    d.moveFrame=requestAnimationFrame(()=>{
+      d.moveFrame=undefined;
+      if(drag!==d||d.released||!d.moveEvent)return;
+      try{move(d,d.moveEvent);}catch(error){stop();actions.error(error);}
+    });
   };
   window.addEventListener('pointermove',e=>{
     if(splitPress?.id===e.pointerId){
@@ -222,7 +252,15 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
         p.shown=true;
         if(!actions.busy()&&p.adapter===editor.adapter&&p.revision===p.adapter.revision&&
             p.generation===editor.currentSelectionGeneration){
-          try{assertSplitTrackEditable(p.adapter,p.owner,p.grid,p.cell,p.axis);actions.error(splitTableResizeRefusal());}
+          try{
+            assertSplitTrackEditable(p.adapter,p.owner,p.grid,p.cell,p.axis);
+            if(p.coreEdge){
+              const detail={...p.coreEdge,page:p.cell.pageIndex,cell:p.cell.cellIdx};
+              queueMicrotask(()=>pages.ownerDocument.dispatchEvent(new CustomEvent('rhwp:table-track-edge',{detail})));
+            }
+            if(p.coreEdge?.role==='pageCut'||p.coreEdge?.role==='continuedCell')return;
+            actions.error(splitTableResizeRefusal());
+          }
           catch(error){actions.error(error);}
         }
       }
@@ -236,7 +274,8 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     const d=drag;if(e.pointerId!==d.id||d.released)return;
     e.preventDefault();e.stopImmediatePropagation();
     if(outside(e)){stop();return;}
-    try{move(d,e);}catch(error){stop();actions.error(error);}
+    if(d.edge.nativeEdge?.sharedTrackPreview)queueSharedTrackMove(d,e);
+    else try{move(d,e);}catch(error){stop();actions.error(error);}
   },true);
   window.addEventListener('pointerdown',e=>{
     if(e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||drag||splitPress)return;const h=hit(e);
@@ -276,6 +315,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     e.preventDefault();e.stopImmediatePropagation();
     if(outside(e)){stop();return;}
     try{
+      if(d.moveFrame!==undefined){cancelAnimationFrame(d.moveFrame);d.moveFrame=undefined;}
       // Use the actual release point, even if no final pointermove arrived.
       move(d,e,'release');
       if(d.delta===0){stop();return;}

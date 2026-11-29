@@ -30,11 +30,19 @@ export type Selection =
   | {
       kind: "caret";
       focus: Position;
+      // The native join Redo leaves a paragraph insertion point after the table.
+      // This is a selection state. The paragraph is created by the next input.
+      tableContinuation?: number;
+      // The new floating table takes no logical body slot. Retain its exact
+      // stream boundary for the first text insertion after conversion.
+      afterConvertedTable?: number;
     }
   | {
       kind: "text";
       anchor: Position;
       focus: Position;
+      /** Explicitly selected floating table owned by the whole cell paragraph. */
+      cellParagraphTable?: number;
     }
   | {
       kind: "cells";
@@ -143,7 +151,7 @@ export type Command =
   | {type:"list-level"; direction: -1 | 1}
   | {type:"line-spacing-step"; direction: -1 | 1}
   | {type:"header-footer";change:import("./header-footer.js").HeaderFooterChange}
-  | {type:"page-number";kind:import("./page-number.js").PageNumberKind}
+  | {type:"page-number";change:import("./page-number.js").PageNumberChange}
   | {type:"page-break"}
   | {type:"column-break"}
   | {type:"column-definition-break"}
@@ -158,10 +166,12 @@ export type Command =
   | { type: "style-manage"; request: import("./style-definitions.js").StyleMutation }
   | {type:"char-relative"; change: import("./character-increments.js").RelativeCharacterChange}
   | {type:"paragraph-list"; list: import("./paragraph-lists.js").ParagraphListChange; props?: Props}
+  | {type:"section-outline"; style:string; start:number; all:boolean}
   | { type: "style"; id: number; resetDirect?: boolean }
   | {
       type: "insert";
       nativeTypingAppend?: boolean;
+      typedReplacement?: boolean;
       text: string;
     }
   | {
@@ -186,7 +196,7 @@ export type Command =
       props: Props;
       // UI intent only; lowered to existing cell props before Core consumption.
       borders?: import("./cell-border-plan.js").CellBorderDraft;
-      cellScope?: 'block'; // UI-only B/F rectangle scope; never sent to Core.
+      cellScope?: 'block' | 'physical'; // UI-only edge scope; never sent to Core.
     }
   | {
       type: "bold";
@@ -198,6 +208,8 @@ export type Command =
       type: "table-edit";
       count?: number;
       after?: boolean;
+      fromTableTab?: true;
+      fromTableKey?: true;
       operation:
         | "merge"
         | "split"
@@ -211,7 +223,11 @@ export type Command =
       inline?: boolean;
       rows: number;
       cols: number;
+      widthHu?: number;
+      /** The document composer has already allocated the empty body paragraph for this block. */
+      useEmptyBodyHost?: true;
     }
+  | { type: "convert-body-selection-to-table" }
   | {
       type: "resize";
       /** Ordinary internal boundary: compensate the immediately adjacent track. */
@@ -222,7 +238,9 @@ export type Command =
       splitRowKey?: true;
       splitRangeKey?: true;
       nativeTrackRequired?: true;
+      nativeTrackMenu?: true;
       nativeEdge?: import('./table-track-resize.js').NativeResizeEdge;
+      nativeEdgePlan?: Record<string,unknown>;
       width: number;
       height: number;
     }
@@ -232,6 +250,7 @@ export type Command =
       html?: string;
       structured?: string;
       nativeHancomRange?: boolean;
+      hancomMixedBody?: boolean;
       markdown?: MarkdownPlan;
       mixedPicture?: import("./clipboard-image.js").HancomMixedPicture;
     };
@@ -285,6 +304,15 @@ export function ordered(a: Position, b: Position): [Position, Position] {
     (paraIndex(a) === paraIndex(b) && a.offset <= b.offset)
     ? [a, b]
     : [b, a];
+}
+export function crossSectionBounds(s: Selection) {
+  if (s.kind !== "text" || s.anchor.kind !== "body" || s.focus.kind !== "body" || s.anchor.sec === s.focus.sec)
+    return;
+  return s.anchor.sec < s.focus.sec ? [s.anchor, s.focus] as const : [s.focus, s.anchor] as const;
+}
+export function isTextRangeFormatCommand(type: string) {
+  return ["char", "bold", "underline", "script", "toggle-char", "script-cycle", "char-relative",
+    "paragraph", "paragraph-relative", "paragraph-list", "list-level", "line-spacing-step", "format-copy"].includes(type);
 }
 export const withPara = (p: Position, n: number): Position =>
   p.kind === "cell" ? { ...p, cellPara: n } : { ...p, para: n };

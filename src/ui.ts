@@ -1190,9 +1190,11 @@ function paintSelectionGeometry(owners?:OwnerProjection) {
   }
   if (page && point) {
     const shaded = paintCompositionCursor(document, pages, compositionBoxes);
-    // The regular caret has no DOM consumer for block selections or when
-    // the composition overlay already supplies the caret presentation.
-    if (viewEditor.selection.kind === "caret" && !shaded) {
+    const selection = viewEditor.selection;
+    // A Shift reversal can retain its text anchor at the focus. It paints
+    // the same caret as a click, while the selection model keeps that anchor.
+    const collapsed = selection.kind === "text" && samePosition(selection.anchor, selection.focus);
+    if (!shaded && (selection.kind === "caret" || collapsed)) {
       const cursor = document.createElement("div");
       cursor.className = "caret";
       Object.assign(cursor.style, {
@@ -1674,7 +1676,7 @@ function selectPointerText(e: MouseEvent, unit: 'word' | 'sentence') {
   try{
     const captured=editor.capture(),point=pagePoint(page,e.clientX,e.clientY),range=pointerTextRange(adapter,Number(page.dataset.page),point.x,point.y,unit);
     if(!range||!page.isConnected||captured.documentId!==adapter.documentId||captured.revision!==adapter.revision||JSON.stringify(captured.selection)!==JSON.stringify(editor.selection))return;
-    e.preventDefault();updateView(()=>{editor.point(range[0]);editor.point(range[1],true);editor.block=false;});focus();
+    e.preventDefault();updateView(()=>editor.selectPointerRange(...range));focus();
   }catch(error){files.ui.error(error);}
 }
 pages.addEventListener('dblclick', e => selectPointerText(e, 'word'));
@@ -1690,7 +1692,9 @@ mountCompositionInput({
   get composition() { return composition; }, set composition(value) { composition = value; },
   get clipboardBusy() { return clipboardBusy; },
 });
-async function clipboardAction(kind: "copy" | "cut" | "paste" | "paste-text", native?: NativePastePayload) {
+async function clipboardAction(
+  kind: "copy" | "cut" | "paste" | "paste-text", native?: NativePastePayload, nativeCopy?: DataTransfer,
+) {
   const selection = editor.selection;
   if (kind === "copy" && (selection.kind === "caret" ||
       selection.kind === "text" && samePosition(selection.anchor, selection.focus))) return;
@@ -1770,7 +1774,7 @@ async function clipboardAction(kind: "copy" | "cut" | "paste" | "paste-text", na
       } else if (data) {
         try {
           markdown = clipboardMarkdownPlan(data, plain);
-          const { prepared, fragment } = await source.plan(data, markdown);
+          const { prepared, fragment, mixedRange } = await source.plan(data, markdown);
           const content = data;
           if (prepared) {
             const assertDestination = () => {
@@ -1782,8 +1786,9 @@ async function clipboardAction(kind: "copy" | "cut" | "paste" | "paste-text", na
             adoptPreparedHancomPaste(editor, dest, prepared,
               next => files.ui.prepareDisplay?.(next, true), assertDestination);
           } else target.apply(capture => editor.execute({
-            type: "paste", text: content.text, html: content.html, structured: content.structured,
-            markdown, mixedPicture: content.mixedPicture, nativeHancomRange: !!fragment,
+            type: "paste", text: content.text, html: content.html, structured: mixedRange ?? content.structured,
+            markdown, mixedPicture: content.mixedPicture, nativeHancomRange: !!(fragment || mixedRange),
+            hancomMixedBody: !!mixedRange,
           }, capture));
         } catch (e) {
           const refusedRichScope = e instanceof UnsupportedTableOperation &&
@@ -1853,7 +1858,8 @@ async function clipboardAction(kind: "copy" | "cut" | "paste" | "paste-text", na
       const parentTableCut=kind==='cut'?captureParentTableCut(adapter,captured.selection):undefined;
       const data = editor.copyClipboard();
       if (!data.text && !data.html) throw Error("복사할 영역을 선택하세요.");
-      const path = await writeClipboard(data);
+      if (nativeCopy) target.assertCurrent();
+      const path = await writeClipboard(data, kind, nativeCopy);
       osWriteCompleted = true;
       if (kind === "cut") {
         target.apply(capture => editor.execute(objectSource ? { type: 'cut-object', source: objectSource }

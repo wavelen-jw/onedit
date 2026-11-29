@@ -6,6 +6,7 @@ import { cursorModelMemoEnabled, cursorModelMemoEpoch, cursorModelReadWitness, r
 import {focusedSelectionKey,withFocusedCellDisplay,type Port as FocusedCellPort,type Request as FocusedRequest,type Stamp as FocusedStamp} from './focused-cell-wire.js';
 import {readTablePropertyProjection, type TablePropertyRequest, type TablePropertyProjection} from "./table-property-projection.js";
 import { UpdateReads } from './update-reads.js';
+import { readSplitTableRowEdge } from './table-track-resize.js';
 import { OwnerProjection } from './owner-projection.js';
 import {PassiveOwnerBatchRetired,planPassiveOwnerBatch,withPassiveOwnerRows,type PassiveOwnerBatchPort} from "./passive-owner-batch.js";
 import { rootCellAddress, selectionContextScope } from './selection-context-lite.js';
@@ -495,6 +496,7 @@ export class RhwpAdapter {
     if (!request) return;
     if (!request.deleted && !request.count) return { ...from };
     const r = this.call("replaceBodyTextLocal", from.sec, from.para, request.start, request.deleted, text);
+    if (r.bodyBlockRequired === true) return;
     if (r.charOffset !== request.start + request.count || typeof r.flowChanged !== "boolean" ||
         typeof r.documentPaginationPending !== "boolean" || r.flowChanged === r.documentPaginationPending)
       throw Error("Local BODY result does not certify the requested scalar edit");
@@ -863,7 +865,8 @@ export class RhwpAdapter {
           new Set(rows.map(d => d.id)).size !== rows.length) throw Error("번호 정의 조회 실패");
     }
     if (numbers.some(d => !Array.isArray(d.levelFormats) || !d.levelFormats.length ||
-        d.levelFormats.length > 7 || d.levelFormats.some((f: unknown) => typeof f !== "string")) ||
+        d.levelFormats.length > 7 || d.levelFormats.some((f: unknown) => typeof f !== "string") ||
+        (d.sectionOutline !== undefined && typeof d.sectionOutline !== "boolean")) ||
         bullets.some(d => typeof d.char !== "string")) throw Error("번호 정의 조회 실패");
     return { numbers, bullets };
   }
@@ -1118,10 +1121,27 @@ export class RhwpAdapter {
     display.presented = true;
     return display.update;
   }
+  private admitTextSplice(from: Position, to: Position = from): boolean {
+    try {
+      this.assertTextOnly(from, paraIndex(to));
+      return false;
+    } catch (error) {
+      if (!(error instanceof UnsupportedTableOperation) || error.code !== "nested-parent-text" ||
+          paraIndex(from) !== paraIndex(to)) throw error;
+      const anchor = positions.floatingCellTable.call(this, from)?.pos;
+      // Cell positions count text scalars. Core inserts before an object
+      // at the same scalar position. A nonempty range beginning at or
+      // spanning the anchor cannot express the object's boundary.
+      if (anchor === undefined || from.offset <= anchor && anchor < to.offset) throw error;
+      this.assertEditable(from);
+      return true;
+    }
+  }
   insert(p: Position, text: string, publishCell = false): Position {
     this.cellInsertDisplay = undefined;
     this.validate(p);
-    this.assertTextOnly(p);
+    if (/[\u0000-\u001F\u007F]/u.test(text)) this.assertTextOnly(p);
+    else this.admitTextSplice(p);
     const r: CellInsertResult = nested(p)
       ? this.call(
           "insertTextInCellByPath",
@@ -1209,7 +1229,10 @@ export class RhwpAdapter {
       (paraIndex(a) === paraIndex(b) && a.offset > b.offset)
     )
       throw Error("잘못된 삭제 범위입니다.");
-    this.assertTextOnly(a, paraIndex(b));
+    if (this.admitTextSplice(a, b) && a.kind === "cell") {
+      this.call("deleteTextInCell", a.sec, a.para, a.control, a.cell, a.cellPara, a.offset, b.offset - a.offset);
+      return;
+    }
     const removePicture = prepareMixedCellPictureRemoval(this, a, b);
     removePicture?.();
     if (nested(a)) {
@@ -1448,24 +1471,72 @@ export class RhwpAdapter {
   hit(page: number, x: number, y: number): Position {
     return this.hitPosition(page, x, this.call("hitTest", page, x, y));
   }
+  paperBodyAnchor(page: number, x: number, y: number): Extract<Position, {kind: "body"}> {
+    const hit = this.call("hitTest", page, x, y);
+    const position = this.hitPosition(page, x, hit);
+    const anchor = {kind:"body", sec:position.sec, para:position.para, offset:0} as const;
+    this.assertEditable(anchor);
+    // Cell text belongs to its top-level carrier. The clicked physical page
+    // still supplies the coordinates even when that carrier spans pages.
+    if ((hit.cursorRect?.pageIndex ?? this.rect(anchor).pageIndex) !== page)
+      throw Error("글상자를 놓을 쪽의 본문 위치를 확인할 수 없습니다.");
+    return anchor;
+  }
+  private cellRunOwnsBoundary(run: Run, position: Position, page: number) {
+    if (run.cellIdx === undefined || position.kind !== "cell") return false;
+    const index = position.offset - run.charStart;
+    if (index < 0 || index >= run.charX.length ||
+        !samePosition(this.position(run, position.offset), position)) return false;
+    const adjacent = index === 0 ? 1 : index - 1;
+    // A repeated header can return a hit on its painted copy. A neighboring
+    // offset in the same run must independently belong to the physical page.
+    return adjacent < run.charX.length &&
+      this.rect(this.position(run, run.charStart + adjacent)).pageIndex === page;
+  }
+  cellRunOwnsPage(run: Run, position: Position, page: number) {
+    return this.rect(position).pageIndex === page || this.cellRunOwnsBoundary(run, position, page);
+  }
+  matchingCursorHit(page: number, x: number, y: number, expected: Position, run: Run) {
+    const raw = this.call("hitTest", page, x, y);
+    if (raw.cursorRect?.pageIndex === page && !raw.isTextBox &&
+        raw.innerControlIdx === undefined && samePosition(this.hitPosition(page, x, raw), expected) &&
+        this.cellRunOwnsBoundary(run, expected, page))
+      return this.navigationRect(raw.cursorRect);
+  }
   hitWithRect(page: number, x: number, y: number, needTableWitness=false) {
     const r = this.call("hitTest", page, x, y);
     const position = this.hitPosition(page, x, r);
+    const nestedRepeatedHeader = r.nestedRepeatedHeader === true &&
+      position.kind === "cell" && position.offset === 0;
     // Use the original native hit's structured table text address, not the
     // converted position alone (which can also describe a textbox/object).
     const hop=Array.isArray(r.cellPath)&&r.cellPath.length===1 ? r.cellPath[0] : undefined;
-    const tableWitness=!!hop&&position.kind==="cell"&&!nested(position)&&r.isTextBox!==true&&
+    const tableWitness=!!hop&&!nestedRepeatedHeader&&position.kind==="cell"&&!nested(position)&&r.isTextBox!==true&&
       r.innerControlIdx===undefined&&r.cursorRect?.pageIndex===page&&
       r.sectionIndex===position.sec&&r.parentParaIndex===position.para&&r.charOffset===position.offset&&
       r.paragraphIndex===position.cellPara&&hop.controlIndex===position.control&&
       hop.cellIndex===position.cell&&hop.cellParaIndex===position.cellPara;
-    // Only plain body interior coordinates have a confirmed consumer contract.
-    // Preserve existing cell/object paths and the unresolved shared-offset policy.
+    // Preserve the logical hit. Use its physical rectangle only after proving
+    // the split-cell boundary or the existing body visual-line contract.
     let rect: NavigationRect | undefined, line: BodyLine | undefined;
-    if (position.kind === "body" && !this.hasBodyLayoutObject(position) && r.cursorRect) {
+    let repeatedHeader = false;
+    if (nestedRepeatedHeader && r.cursorRect?.pageIndex === page) {
+      rect = this.navigationRect(r.cursorRect);
+    } else if (position.kind === "cell" && r.cursorRect?.pageIndex === page &&
+        r.isTextBox !== true && r.innerControlIdx === undefined && this.rect(position).pageIndex !== page) {
+      // A repeated frame is painted on this page, but owns no editable text.
+      // Classify it before any pointer path can select the original header.
+      repeatedHeader = readSplitTableRowEdge(this, position, page, position.cell)?.role === "repeatedHeader";
+      if (!repeatedHeader && this.runs(page).some(run => run.y === r.cursorRect.y &&
+          this.cellRunOwnsBoundary(run, position, page))) {
+        rect = this.navigationRect(r.cursorRect);
+      }
+    }
+    const hasObject = position.kind === "body" && this.hasBodyLayoutObject(position);
+    if (position.kind === "body" && r.cursorRect && (!hasObject || position.offset === this.length(position))) {
       const candidate = this.bodyLine(position);
       const offset = this.textOffset(position);
-      if (offset > candidate.charStart && offset < candidate.charEnd) {
+      if (!hasObject && offset > candidate.charStart && offset < candidate.charEnd) {
         const hitRect = this.navigationRect(r.cursorRect);
         if (hitRect.pageIndex !== page) throw Error("클릭 결과의 쪽이 일치하지 않습니다.");
         const edge = this.bodyLineEdge(position, candidate, false).rect;
@@ -1473,9 +1544,29 @@ export class RhwpAdapter {
         if (edge.pageIndex === hitRect.pageIndex && edge.y === hitRect.y) {
           rect = hitRect; line = candidate;
         }
+      } else if (candidate.lineCount > 1 && candidate.lineIndex + 1 === candidate.lineCount &&
+          candidate.charStart === offset && candidate.charEnd === offset) {
+        // The empty terminal line and preceding ink share an offset. A
+        // physical hit at the preceding line's edge keeps the clicked line,
+        // while an unqualified paragraph-end query prefers the terminal line.
+        const hitRect = this.navigationRect(r.cursorRect);
+        if (hitRect.pageIndex === page) {
+          const starts = new Set(this.runs(page).filter(run => run.secIdx === position.sec &&
+            run.paraIdx === position.para && run.cellIdx === undefined && !run.cellPath?.length &&
+            run.text && run.charStart + Array.from(run.text).length === offset)
+            .map(run => run.charStart));
+          for (const start of starts) {
+            const preceding = this.bodyLine({...position,offset:this.logical(position,start)});
+            if (preceding.lineIndex >= candidate.lineIndex || preceding.charEnd !== offset) continue;
+            const edge = this.bodyLineEdge(position,preceding,true).rect;
+            if (edge.pageIndex === page && edge.x === hitRect.x && edge.y === hitRect.y) {
+              rect = hitRect; line = preceding; break;
+            }
+          }
+        }
       }
     }
-    return {position,rect,line,tableWitness:needTableWitness&&tableWitness,rootTableHitPage:tableWitness?page:undefined};
+    return {position,rect,line,repeatedHeader,nestedRepeatedHeader,tableWitness:needTableWitness&&tableWitness,rootTableHitPage:tableWitness?page:undefined};
   }
   private hitPosition(page: number, x: number, r: any): Position {
     // Resolve no-text-run cell object hits through their exact owned control.
@@ -1603,6 +1694,15 @@ export class RhwpAdapter {
    * only the position's structural owner resolution may share a receipt. */
   assertEditableForPresentation(p: Position) {
     this.checkEditable(p, true);
+  }
+  assertTableRowSizeTarget(p: Extract<Position, { kind: "cell" }>, presentation = false) {
+    if (nested(p)) throw Error("표의 바깥 행 크기 조절 대상을 확인할 수 없습니다.");
+    // This command edits the table's row geometry. Native planning checks
+    // object locks, fields and content fit before a change can be applied.
+    const host = { kind: "body", sec: p.sec, para: p.para, offset: 0 } as const;
+    if (presentation) this.assertEditableForPresentation(host);
+    else this.assertEditable(host);
+    this.validate(p, presentation);
   }
   private checkEditable(p: Position, allowOwnerRead: boolean, menuDisplay = false, tableOwner?: (p:Extract<Position,{kind:"cell"}>)=>boolean) {
     if (this.viewerOnlyReason) throw Error(this.viewerOnlyReason);

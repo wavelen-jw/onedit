@@ -9,7 +9,6 @@ import { columnBreakReason } from "./column-break.js";
 import { columnDefinitionBreakReason } from "./column-definition-break.js";
 
 // UI1-Z-MENU-PAGE-EXPANDED. Keep supported source controls/handlers intact.
-// Body auto-number fields are not the native page-position numbering feature.
 export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   busy: () => boolean; focus: () => void; feedback: (message: string) => void;
   breakPage: (target: ReturnType<Interaction["capture"]>) => void;
@@ -23,7 +22,7 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   const number = doc.querySelector<HTMLButtonElement>("#page-number-open")!;
   const paper = [...panel.querySelectorAll<HTMLButtonElement>(":scope>button")].find(b => b.textContent?.startsWith("편집 용지"))!;
   const extra = doc.createElement("details"), extraSummary = doc.createElement("summary"), more = doc.createElement("div");
-  extra.id = "page-supported-menu"; extraSummary.textContent = "기존 쪽 탐색·필드·출력 도구"; extra.append(extraSummary,more); more.append(...panel.childNodes);
+  extra.id = "page-supported-menu"; extraSummary.textContent = "기존 쪽 탐색·출력 도구"; extra.append(extraSummary,more); more.append(...panel.childNodes);
   panel.classList.add("ui1-page-panel");
   let captured: ReturnType<Interaction["capture"]> | undefined;
   const disposers: (() => void)[] = [];
@@ -56,7 +55,7 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   held("c","글자 방향(C)",unavailable,"",true); held("b","쪽 테두리/배경(B)…",unavailable); held("f","바탕쪽(F)…",unavailable); separator();
   live(header,"h","머리말/꼬리말(H)…"); keyHint(header,"Ctrl+N,H"); guard(header); panel.append(header);
   browserShortcutScope(header.querySelector("kbd")!, "new-window");
-  held("g","쪽 번호 매기기(G)…","쪽 위치·번호 모양/시작 번호 지정은 미지원입니다. 기존 본문 자동 번호 필드는 아래 지원 도구에 별도로 보존합니다.","Ctrl+N,P");
+  live(number, "g", "쪽 번호 매기기…"); guard(number); panel.append(number);
   held("w","새 번호로 시작(W)…",unavailable); held("i","감추기(I)…",unavailable,"Ctrl+N,S"); held("m","줄 번호(M)",unavailable,"",true); separator();
   const pageBreak = doc.createElement("button"); pageBreak.type = "button";
   live(pageBreak,"p",`${pageBreakLabels.page}(P)`); pageBreak.id = "page-break"; pageBreak.setAttribute("aria-keyshortcuts","Control+Enter");
@@ -81,12 +80,18 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
     if(note.textContent!==reason)note.textContent=reason;
     note.hidden=!reason;
   };
-  const sync = () => {
-    if(!root.open)return; // open/click/keyboard handlers below refresh before exposing actions
+  const syncPaper = () => {
+    paper.disabled=actions.busy()||editor.adapter.scope!=="edit"||editor.adapter.documentLocked;
+    paper.setAttribute("aria-disabled",String(paper.disabled));
+    paper.title=paper.disabled?"현재 작업 또는 문서 보호로 편집 용지를 사용할 수 없습니다."
+      :"현재 구역의 명시한 용지·여백만 변경합니다.";
+  };
+  const sync = (opening = false) => {
+    if (!root.open && !opening) return;
     const inheritReason = actions.busy() ? "입력·저장 또는 대화상자 작업을 마친 뒤 사용하세요." : columnDefinitionBreakReason(editor.adapter,editor.selection);
     inherited.disabled = !!inheritReason; inherited.setAttribute("aria-disabled",String(!!inheritReason));
     inherited.title = inheritReason || inheritNote.textContent!;
-    paper.disabled=actions.busy()||editor.adapter.scope!=="edit"||editor.adapter.documentLocked;paper.setAttribute("aria-disabled",String(paper.disabled));paper.title=paper.disabled?"현재 작업 또는 문서 보호로 편집 용지를 사용할 수 없습니다.":"현재 구역의 명시한 용지·여백만 변경합니다.";
+    syncPaper();
     const reason = actions.busy() ? "입력·저장 또는 대화상자 작업을 마친 뒤 사용하세요." : pageBreakReason(editor.adapter,editor.selection);
     const disabled = !!reason, title = reason || "커서 뒤의 내용을 다음 쪽에서 시작합니다.";
     if (pageBreak.disabled !== disabled) pageBreak.disabled = disabled;
@@ -111,7 +116,6 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   held("n","다단 설정 나누기(N)",unavailable,"Ctrl+Alt+Enter"); held("e","구역 설정(E)…",unavailable,"Ctrl+N,G"); held("s","구역 나누기(S)",unavailable,"Alt+Shift+Enter"); separator();
   held("k","쪽 복사하기(K)",unavailable); held("o","쪽 붙이기(O)",unavailable); held("r","쪽 지우기(R)",unavailable); separator();
   held("a","원고지(A)…",unavailable); held("l","라벨(L)",unavailable,"",true); separator(); panel.append(extra);
-  number.title ||= "본문 자동 번호 필드 삽입 — 쪽 아래 번호 매기기와 다릅니다."; guard(number);
   const flyout = (d: HTMLDetailsElement, p: HTMLElement) => {
     const s = d.querySelector<HTMLElement>(":scope>summary")!; p.classList.add("ui1-page-subpanel"); p.id ||= d.id + "-panel";
     s.setAttribute("role","menuitem"); s.setAttribute("aria-haspopup","menu"); s.setAttribute("aria-controls",p.id);
@@ -150,10 +154,15 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
     }
   };
   root.addEventListener("toggle",toggle); root.addEventListener("pointerdown",pointer); root.addEventListener("focusin",focus); root.addEventListener("keydown",key);
-  const opening = () => { if (!actions.busy()) captured = editor.capture(); };
+  const opening = () => {
+    // The visible proxies sample their backing controls in this same event.
+    sync(true);
+    if (!actions.busy()) captured = editor.capture();
+  };
   root.addEventListener("rhwp:menu-opening",opening);
   const relocate = () => closeChildren(); doc.defaultView!.addEventListener("resize",relocate); doc.getElementById("viewport")!.addEventListener("scroll",relocate);
   disposers.push(mountDropdownKeys(root,actions.busy));
+  syncPaper();
   sync();
   return {sync,dispose() { for (const dispose of disposers) dispose(); root.removeEventListener("toggle",toggle); root.removeEventListener("pointerdown",pointer); root.removeEventListener("focusin",focus); root.removeEventListener("keydown",key); root.removeEventListener("rhwp:menu-opening",opening); doc.defaultView!.removeEventListener("resize",relocate); doc.getElementById("viewport")!.removeEventListener("scroll",relocate); }};
 }

@@ -21,11 +21,10 @@ export function scriptCycleFromState(state: ReturnType<Interaction['formatState'
 }
 
 
-// Han/word 2022 official key table. These are aliases of existing Commands,
-// never alternative defaults or a new editing operation.
+// Han/word 2022 Ctrl+M key sequence and colors observed in the saved character style.
 export const hancomColorKeys = [
-  ['K','#000000'], ['R','#ff0000'], ['B','#0000ff'], ['D','#ff00ff'],
-  ['G','#008000'], ['Y','#ffff00'], ['C','#00ffff'], ['W','#ffffff'],
+  ['K','#000000'], ['R','#ff0000'], ['B','#0000ff'], ['D','#993366'],
+  ['G','#008000'], ['Y','#ffff00'], ['C','#008080'], ['W','#ffffff'],
 ] as const;
 export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if (e.isComposing || e.keyCode === 229 || e.altGraph || e.metaKey) return;
@@ -50,7 +49,7 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(!e.ctrlKey&&e.altKey&&e.shiftKey&&(letter==='f'||letter==='g')&&s.kind==='text')return {kind:'existing-ui',action:letter==='f'?'font-next':'font-previous'};
   if(e.altKey&&e.shiftKey&&!e.ctrlKey&&['arrowleft','arrowright'].includes(key)&&text)
     return {kind:'view',operation:'word-across',key:e.key,extend:false};
-  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&text&&(key==='delete'||key==='backspace'&&s.focus.kind==='body'))return {kind:'command',command:{type:'delete-word',backward:key==='backspace'}};
+  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&text&&(key==='delete'||key==='backspace'))return {kind:'command',command:{type:'delete-word',backward:key==='backspace'}};
   if(e.altKey&&!e.shiftKey&&!e.ctrlKey&&letter==='y'&&text)
     return {kind:'command',command:{type:'delete-line-end'}};
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&letter==='g')return {kind:'existing-ui',action:'page-goto'};
@@ -101,8 +100,8 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&key==='f2')return {kind:'search',replace:false};
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&letter==='p')return {kind:'print'};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey){
-    if(e.key==='Enter'&&s.focus.kind==='cell')return {kind:'command',command:{type:'table-edit',operation:'row-add'}};
-    if(e.key==='Backspace'&&s.focus.kind==='cell')return {kind:'command',command:{type:'table-edit',operation:'row-delete'}};
+    if(e.key==='Enter'&&s.focus.kind==='cell')return {kind:'command',command:{type:'table-edit',operation:'row-add',fromTableKey:true}};
+    if(e.key==='Backspace'&&s.kind==='cells')return {kind:'command',command:{type:'table-edit',operation:'row-delete',fromTableKey:true}};
     if(letter==='e'&&s.focus.kind==='body'&&(s.kind==='caret'||s.kind==='text'))return {kind:'command',command:{type:'delete',backward:false}};
     if(letter==='i')return {kind:'command',command:characterStyleCommand("italic")};
     if(letter==='u')return {kind:'command',command:characterStyleCommand("underline")};

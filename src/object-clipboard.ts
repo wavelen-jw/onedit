@@ -55,6 +55,16 @@ export type ClipboardObjectSource = ReturnType<typeof selectedCutObject>;
 // owner/slot and properties; equal geometry is not a persistent object ID.
 export function prepareObjectCut(a: RhwpAdapter, s: Selection, source: ClipboardObjectSource): () => Selection {
   if ('target' in source) return prepareCellObjectCut(a, s, source);
+  return prepareBodyObjectRemoval(a, s, source);
+}
+
+export function prepareBodyRectangleRemoval(a: RhwpAdapter, s: Selection): (() => Selection) | undefined {
+  const source = selectedClipboardObject(a, s);
+  if (source.kind === 'shape' && Object.hasOwn(source.props, 'roundRate'))
+    return prepareBodyObjectRemoval(a, s, source);
+}
+
+function prepareBodyObjectRemoval(a: RhwpAdapter, s: Selection, source: ReturnType<typeof selectedClipboardObject>): () => Selection {
   a.assertEditable(s.focus);
   const row = selectedClipboardObject(a, s);
   if (JSON.stringify(row) !== JSON.stringify(source))
@@ -68,7 +78,7 @@ export function prepareObjectCut(a: RhwpAdapter, s: Selection, source: Clipboard
   return () => {
     a.call(row.kind === 'picture' ? 'deletePictureControl' : 'deleteShapeControl', row.sec, row.para, row.control);
     if (JSON.stringify(bodyClipboardObjects(a)) !== JSON.stringify(expected))
-      throw Error('개체 삭제 후 이웃 개체가 달라져 잘라내기를 취소했습니다.');
+      throw Error('개체 삭제 후 이웃 개체가 달라져 변경을 취소했습니다.');
     const focus = { kind: 'body' as const, sec: row.sec, para: row.para, offset: row.anchor };
     a.validate(focus);
     a.exportChecked();

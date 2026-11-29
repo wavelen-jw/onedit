@@ -29,6 +29,7 @@ import { submitFormatDraft } from "./format-draft-submit.js";
 export { lowerMenuCommand } from "./menu-command-lowering.js";
 export { submitFormatDraft } from "./format-draft-submit.js";
 import { mountStatusStatistics } from './status-statistics.js';
+import { openEditorPageGoto } from './status-navigation.js';
 import {mountLineSelectionGutter} from "./line-selection-gutter.js";
 import { removeExcludedMenuEntries } from "./menu-exclusions.js";
 import {mountTableObjectDraft} from './table-object-draft.js';
@@ -72,7 +73,7 @@ import { mountEmptyParagraphHint } from "./empty-paragraph-hint.js";
 import { mountSelectionTools } from "./selection-tools.js";
 import { mountMobileEditTools } from "./mobile-edit-tools.js";
 import { mountDocumentNavigation } from "./document-navigation.js";
-import { mountTableBoundary,assertBoundaryTable } from "./table-boundary.js";
+import { mountTableBoundary } from "./table-boundary.js";
 import { mountPictureCanvas } from "./picture-canvas.js";
 import { mountObjectHandles } from "./object-handles.js";
 import { mountPictureContext } from "./picture-context.js";
@@ -111,6 +112,7 @@ import { mountSearch, openEditorSearch } from "./integration/a-search.js";
 import { editMenuState, mountEditMenu } from "./integration/a-edit-menu.js";
 import { mountTableMenu } from "./integration/a-table-menu.js";
 import { mountNumberManager } from "./numbering-manager.js";
+import { mountSectionOutline } from "./section-outline.js";
 import {
   mountFormatMenu,
   formatMenuState,
@@ -343,18 +345,28 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const tableKeyDraft=mountTableKeyDraft(doc,editor,{blocked:unavailable,inFlight:busy,changed,error:files.ui.error});
   let remainingShortcuts:ReturnType<typeof mountRemainingShortcutUI>|undefined;
   const pasteChooser=mountPasteChooser(doc,editor,{blocked:unavailable,focus,paste:plain=>{focus();input.dispatchEvent(plain?new Event('rhwp:paste-text'):new ClipboardEvent('paste',{bubbles:true,cancelable:true}));}});
-  const queryShortcut=(event:Event)=>{if(unavailable())return;try{const key=(event as CustomEvent<string>).detail;if(key==='i'||key==='d')documentInfo.show();else if(key==='l')search.previous();else openEditorSearch(editor, key==='a');}catch(error){files.ui.error(error);}};
-  let equalPending=false;
+  const queryShortcut=(event:Event)=>{if(unavailable())return;try{const key=(event as CustomEvent<string>).detail;if(key==='i'||key==='d')documentInfo.show();else if(key==='l')search.reverse();else openEditorSearch(editor, key==='a');}catch(error){files.ui.error(error);}};
   const shortcutUI=async(event:Event)=>{
     if(unavailable())return;try{const action=(event as CustomEvent<string>).detail;
     if(action==='character-map'){remainingShortcuts?.show('character-map');return;}
     if (action === 'table-object-pagination') { tableObjectDraft.show('pagination'); return; }
     if(action==='table-transpose'||action==='table-object-line'||action==='table-object-background'){tableObjectDraft.show(action==='table-transpose'?'transpose':action==='table-object-line'?'line':'background');return;}
-    if(action==='page-goto'){const page=doc.querySelector<HTMLInputElement>('[name=statusPage]');if(!page||page.disabled)throw Error('현재 쪽 이동 입력을 사용할 수 없습니다.');page.focus();page.select();return;}
+    if(action==='page-goto'){
+      const captured=editor.capture();
+      if(!openEditorPageGoto(doc,page=>{
+        if(unavailable()||!sameFormatTarget(captured,editor.capture()))throw Error('문서·선택이 바뀌었습니다. 찾아가기를 다시 여세요.');
+        const moved=editor.gotoBodyPage(page-1);
+        const error=doc.getElementById('error');
+        if(error)error.hidden=true;
+        if(moved)files.ui.change(false);
+      }))throw Error('현재 쪽 이동 입력을 사용할 수 없습니다.');
+      return;
+    }
     if(action==='paper'){paper.show();return;}
     if(action==='equal-width'||action==='equal-height'){
-      if(equalPending)return;const target=editor.capture();if(target.selection.focus.kind!=='cell')throw Error('셀 블록을 선택하세요.');equalPending=true;
-      try{await assertBoundaryTable(editor,target.selection.focus);if(unavailable()||!sameFormatTarget(target,editor.capture()))throw Error('표 제한 확인 중 문서·선택이 변경되었습니다.');editor.execute({type:'cell-equal',axis:action==='equal-width'?'width':'height'},target);changed();focus();}finally{equalPending=false;}return;
+      const target=editor.capture();
+      editor.execute({type:'cell-equal',axis:action==='equal-width'?'width':'height'},target);
+      changed();focus();return;
     }
     if(action==='font-next'||action==='font-previous'){
       const state=editor.formatState('char'),scope=doc.querySelector<HTMLSelectElement>('[name=quickLanguage]')?.value??'all';
@@ -535,7 +547,8 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     try {
       const prepared = cellMode ? prepareCell(cellMode, expected) : (() => {
         const capture = editor.capture();
-        for (const t of editor.targets(capture.selection)) files.adapter.assertEditable(t.p);
+        const targets = kind === "cell" ? editor.targets(capture.selection) : editor.formatSelectionTargets(capture.selection);
+        for (const t of targets) files.adapter.assertEditable(t.p);
         return {capture, state: editor.formatState(kind, capture.selection),nestedDraft:undefined};
       })();
       const {capture, nestedDraft} = prepared;
@@ -616,7 +629,8 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
           if (nestedDraft) {
             if (!guard.ready()) return;
             applyNestedValign(editor,doc,nestedDraft,read());
-          } else if (!submitFormatDraft(editor, kind, capture, guard, read, readList,
+          } else if (!submitFormatDraft(editor, kind, capture, guard,
+            cellDialog ? () => ({...read(), ...cellDialog.readInsideBorders()}) : read, readList,
             "paragraphAdjustmentChange" in read ? read.paragraphAdjustmentChange as () => ParagraphAdjustment | undefined : undefined,
             cellBlock, (command, target) => {
               const applyFormat = () => {
@@ -640,7 +654,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
                 throw error;
               }
             }, localCellSubmit && cellMode === "properties" && !placement,
-              placement && {type: "table-object", action: "pagination", props: placement})) return;
+              placement && {type: "table-object", action: "pagination", props: placement}, cellDialog?.physicalBorders)) return;
           if(f5SliceEnabled&&cellMode&&files.adapter.revision===capture.revision)f5Render.armClose(format);
           let dormantTableTools:(()=>boolean)|undefined;
           const endpoint=s6?capture.paths.focus:undefined;
@@ -798,6 +812,12 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     },
   });
   roots.push(doc.getElementById("number-manager")!);
+  const sectionOutline = mountSectionOutline(doc.body, editor, {
+    busy: () => busy() || !!doc.querySelector('dialog[open]:not(#section-outline)'),
+    execute: (command, captured) => editor.execute(command, captured),
+    changed, focus,
+  });
+  roots.push(doc.getElementById('section-outline')!);
   const showNumberManager = () => {
     if (unavailable()) return;
     try {
@@ -811,7 +831,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const objectPropertyEntry = () => {
     if (unavailable()) return { reason: formatBlockedReason() || "입력·대화상자·파일 작업을 마친 후 사용하세요." };
     const s = editor.selection;
-    if (s.kind !== "object" || s.focus.kind !== "body") return { reason: "속성을 지원하는 본문 그림 또는 글상자 한 개를 정확히 선택하세요." };
+    if (s.kind === "table") {
+      const reason = cellCommand.reason("properties");
+      return { reason, open: reason ? undefined : () => cellCommand.open("properties") };
+    }
+    if (s.kind !== "object" || s.focus.kind !== "body") return { reason: "속성을 지원하는 표, 본문 그림 또는 글상자 한 개를 정확히 선택하세요." };
     try {
       editor.adapter.assertEditable(s.focus);
       try { selectedPicture(editor.adapter, s); return { reason: "", open: pictures.showProperties }; } catch { /* Existing shape route below. */ }
@@ -1399,9 +1423,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   doc.addEventListener("keydown", dialogKey);
   doc.addEventListener("compositionstart", start, true);
   doc.addEventListener("compositionend", end, true);
-  const showLists = (event:Event) => {showFormat("paragraph", true);if((event as CustomEvent).detail==='Outline'&&format.open){
-    const mode=doc.querySelector<HTMLSelectElement>('#fields [name=listMode]');if(mode&&!mode.disabled){mode.value='Outline';mode.dispatchEvent(new Event('change',{bubbles:true}));doc.querySelector<HTMLInputElement>('#fields [name=paragraphListMode][value=Outline]')?.focus();}
-  }};
+  const showLists = (event:Event) => {
+    if ((event as CustomEvent).detail==='Outline') {
+      try { sectionOutline.show(); } catch (error) { files.ui.error(error); }
+    } else showFormat('paragraph',true);
+  };
   doc.addEventListener("rhwp:paragraph-lists", showLists);
   const publishCellState = (event?: Event) => {
     if (editorChanged(event, "document", "selection", "format", "admission")) publishPassiveCell();
@@ -1451,9 +1477,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     tableInsert=mountTableInsert(doc,editor,{
       busy:()=>busy()||!!doc.querySelector('dialog[open]:not(#table-insert-dialog)'),
       execute:(command,target)=>executeSearch(command,target),
+      error:message=>files.ui.error(message),
       changed:()=>{changed();doc.dispatchEvent(new CustomEvent("rhwp:reveal-selection"));},
     });
-    insertMenuUI1 = mountInsertMenuUI1(doc,editor,{busy:unavailable,focus,changed,feedback:message=>files.ui.error(message)});
+    insertMenuUI1 = mountInsertMenuUI1(doc,editor,{busy:unavailable,focus,changed,
+      feedback:message=>files.ui.error(message),syncTextboxInsertion:shapes.syncInsertion});
     pageMenuUI1 = mountPageMenuUI1(doc,editor,{busy:unavailable,focus,paper:()=>paper.show(),feedback:message=>files.ui.error(message),
       breakPage:target=>safe(()=>editor.execute({type:"page-break"},target)),
       breakColumn:target=>safe(()=>editor.execute({type:"column-break"},target)),
@@ -1466,7 +1494,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     quickFormat = mountQuickFormat(doc, editor, unavailable, applyFormatCommand, focus, formatBlockedReason, readUnavailable,
       f5SliceEnabled && qaQuickFormatDemandFlag(doc.defaultView?.location.href ?? ""));
     propertiesPanel = mountPropertiesPanel(doc, editor, unavailable, (props,target) => applyFormatCommand({type:"paragraph",props},target),focus,formatBlockedReason,()=>showFormat("paragraph",true),shapes.readSelected,(command,target)=>{editor.execute(command,target);changed();});
-    tableContext = mountTableContext(doc, editor, unavailable, p => { editor.point(p); files.ui.change(false); }, focus, reason => files.ui.error(reason), {
+    tableContext = mountTableContext(doc, editor, unavailable, (p, rect) => { editor.pointWithVisualCaret(p, rect); files.ui.change(false); }, focus, reason => files.ui.error(reason), {
       state: () => activeWorkset(doc)?syncEdit.liveState():editMenuState(editor, unavailable()), invoke: syncEdit.invoke,
     },{invoke:syncTable.invoke,formatInvoke:syncFormat.invoke});
     outlineNavigation = mountOutlineNavigation(doc, editor, {
@@ -1623,6 +1651,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     doc.removeEventListener("compositionstart", start, true);
     doc.removeEventListener("compositionend", end, true);
     doc.removeEventListener("rhwp:paragraph-lists", showLists);
+    sectionOutline.dispose();
     doc.removeEventListener("rhwp:picture-insert", showPictureInsert);
     doc.removeEventListener('rhwp:cell-block-format',blockFormat);
     cancelDisplay();

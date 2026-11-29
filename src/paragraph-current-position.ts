@@ -36,7 +36,7 @@ export function prepareCurrentPosition(a: RhwpAdapter, s: Selection, caret: Navi
   const physicalProps = {
     marginLeft: left, indent,
     // The value comes from this command's current native caret geometry.
-    ...(p.kind === 'body' && indent < 0 && indent % 2 !== 0
+    ...(indent < 0 && indent % 2 !== 0
       ? { hwpxPhysicalIndent: true as const } : {}),
   };
   return { p, original, first, caret, expected: { left, indent }, props: physicalProps,

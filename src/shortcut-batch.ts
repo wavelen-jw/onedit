@@ -1,41 +1,81 @@
 import type { RhwpAdapter } from './adapter.js';
-import { nested, paraIndex, withPara, samePosition, type Position, type Selection } from './model.js';
+import { nested, paraIndex, withPara, samePosition, type Position, type Props, type Selection } from './model.js';
 import { wordPosition } from './word-navigation.js';
 import { paragraphPosition } from './paragraph-navigation.js';
 import { listPlan } from './paragraph-lists.js';
+import type { StyleRow } from './style-definitions.js';
+import { styleAt } from './style-observation.js';
 
 // Existing list/caret queries only; no virtual scalar or cross-owner fallback.
-export function wordAcrossPosition(a: RhwpAdapter,p: Position,direction: -1|1): Position {
-  const local=wordPosition(a,p,direction);
-  if(!samePosition(local,p))return local;
+export function wordAcrossPosition(a: RhwpAdapter,p: Position,direction: -1|1,
+    boundary: 'paragraph'|'skip-breaks'|'stop-at-breaks'='paragraph'): Position {
+  const local=wordPosition(a,p,direction,boundary==='stop-at-breaks');
+  const skipParagraphEnd=boundary==='skip-breaks';
+  const skipsEnd=skipParagraphEnd&&direction>0&&local.offset===a.length(p);
+  if(!samePosition(local,p)&&!skipsEnd)return local;
   const at=paraIndex(p)+direction;
-  if(at<0||at>=a.count(p))return {...p};
+  if(at<0||at>=a.count(p))return local;
   const start=paragraphPosition(a,p,direction);
   const target=direction>0?start:{...withPara(p,at),offset:a.length(start)};
   // Validate the preceding paragraph through the same Core word oracle.
-  wordPosition(a,target,direction);a.validate(target);return target;
+  const word=wordPosition(a,target,direction);
+  a.validate(target);
+  return skipParagraphEnd&&direction<0?word:target;
 }
+type ParagraphStep = { p: Position; props: Props } | { p: Position; styleId: number; paragraphShapeId: number };
+
+function outlineStyle(rows: StyleRow[], level: number): StyleRow | undefined {
+  const name = level < 0 ? '바탕글' : `개요 ${level + 1}`;
+  const englishName = level < 0 ? 'Normal' : `Outline ${level + 1}`;
+  const matches = rows.filter(row => row.type === 0 && (row.name === name || row.englishName === englishName));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function paragraphStepPlan(a:RhwpAdapter,targets:{p:Position}[],type:'list-level'|'line-spacing-step',direction:-1|1,
   checkEditable:(p:Position)=>void=p=>a.assertEditable(p)) {
   const catalog=type==='list-level'?a.paragraphListCatalog():undefined;
-  return targets.map(({p})=>{
+  let styles: StyleRow[] | undefined;
+  const plan: ParagraphStep[] = [];
+  for (const {p} of targets) {
     checkEditable(p);
     const raw=a.paraProps(p);
-    if(type==='list-level') {
+    if (type==='list-level') {
       if(nested(p))throw Error('중첩 셀 문단 번호 변경은 기존 미지원 경계를 유지합니다.');
-      if(!['Number','Outline'].includes(String(raw.headType)))throw Error('문단 번호·개요를 적용한 문단에서만 수준을 변경합니다. 글머리표·미조회 값은 유지합니다.');
-      const level=Number(raw.paraLevel),next=level+direction;
-      if(!Number.isSafeInteger(level))throw Error('문단 번호 수준을 조회할 수 없습니다.');
-      if(next<0||next>6)return {p,props:{}};
-      return {p,props:listPlan(raw,{level:next},catalog!).props};
+      if (!['None', 'Number', 'Outline'].includes(String(raw.headType)))
+        throw Error('일반·문단 번호·개요 문단에서 수준을 변경할 수 있습니다.');
+      if (raw.headType === 'None' && direction < 0) continue;
+      const level = raw.headType === 'None' ? -1 : Number(raw.paraLevel);
+      if (!Number.isSafeInteger(level)) throw Error('문단 번호 수준을 조회할 수 없습니다.');
+      const next = level + direction;
+      if (next < -1 || next > 6) continue;
+      // A named outline style supplies the full paragraph shape, not just the level.
+      if (raw.headType === 'None' || (raw.headType === 'Outline' && raw.numberingId === 0)) {
+        styles ??= a.call<StyleRow[]>('getStyleList');
+        if (level < 0 || outlineStyle(styles, level)?.id === styleAt(a, p).id) {
+          const style = outlineStyle(styles, next);
+          if (!style) throw Error('변경할 개요 스타일을 문서에서 하나로 확인할 수 없습니다.');
+          const {paraProps} = a.call<{paraProps: Props}>('getStyleDetail', style.id);
+          if (paraProps.paraShapeId !== style.paraShapeId ||
+              paraProps.headType !== (next < 0 ? 'None' : 'Outline') ||
+              (next >= 0 && (paraProps.paraLevel !== next || paraProps.numberingId !== 0)))
+            throw Error('문서의 개요 스타일과 수준 정의가 일치하지 않습니다.');
+          plan.push({p, styleId: style.id, paragraphShapeId: style.paraShapeId});
+          continue;
+        }
+      }
+      if (next < 0) continue;
+      const {props} = listPlan(raw, {level: next}, catalog!);
+      if (Object.keys(props).length) plan.push({p, props});
+      continue;
     }
     // Native shortcut step is 10 percentage points, never a pt conversion.
     if(raw.lineSpacingType!=='Percent'||typeof raw.lineSpacing!=='number'||!Number.isFinite(raw.lineSpacing))
       throw Error('줄 간격 증감은 조회된 글자에 따라(%) 문단에서만 지원합니다. 고정/여백/미조회 값은 유지합니다.');
     const next=raw.lineSpacing+10*direction;
     if(next<=0||next>500)throw Error('줄 간격 범위를 벗어나 선택 전체의 변경을 취소했습니다.');
-    return {p,props:{lineSpacing:next}};
-  }).filter(t=>Object.keys(t.props).length);
+    plan.push({p,props:{lineSpacing:next}});
+  }
+  return plan;
 }
 export function textSelection(s:Selection) {
   if(s.kind!=='caret'&&s.kind!=='text')throw Error('본문·셀 텍스트 커서/선택에서 사용하세요. 기존 선택은 유지합니다.');

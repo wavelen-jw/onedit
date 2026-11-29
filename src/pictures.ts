@@ -18,7 +18,7 @@ export function pictureInitialSize(
     throw Error('현재 그림 크기 범위에서 원본 비율을 유지할 수 없습니다.');
   return {width, height};
 }
-export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string};
+export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'resize-frame';box:PictureLayoutBox;width:number;height:number;dx:number;dy:number} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string};
 export function imageDimensions(b:Uint8Array): {width:number;height:number;extension:'png'|'jpg'} {
   if(b.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)) {const v=new DataView(b.buffer,b.byteOffset,b.byteLength);return {width:v.getUint32(16),height:v.getUint32(20),extension:'png'};}
   if(b[0]===255&&b[1]===216){let i=2;while(i+4<b.length){if(b[i++]!==255)break;while(b[i]===255)i++;const marker=b[i++];if(marker===217||marker===218)break;const n=(b[i]<<8)|b[i+1];if(n<2||i+n>b.length)break;
@@ -81,12 +81,15 @@ export function selectedPicture(a:RhwpAdapter,s:Selection) {
 }
 // Canvas scope is narrower than the existing property API. Never infer an anchor.
 export function pictureCanvasPlacement(p:Record<string,any>) {
-  if(p.treatAsChar)return {supported:true,click:true};
+  if(p.treatAsChar)return {supported:true,click:true,handles:true};
   const known=['Square','TopAndBottom','BehindText','InFrontOfText'].includes(p.textWrap);
-  const para=p.vertRelTo==='Para'&&p.horzRelTo==='Para'&&p.vertOffset===0&&p.horzOffset===0;
-  const paper=p.vertRelTo==='Paper'&&p.horzRelTo==='Paper'&&[p.vertOffset,p.horzOffset].every(v=>Number.isSafeInteger(v)&&v>=0);
-  const anchor=(para||paper)&&p.vertAlign==='Top'&&p.horzAlign==='Left';
-  return {supported:known&&anchor,click:known&&anchor&&p.textWrap!=='BehindText'};
+  const aligned=p.vertAlign==='Top'&&p.horzAlign==='Left'
+    &&[p.vertOffset,p.horzOffset].every(v=>Number.isSafeInteger(v)&&v>=0);
+  const handles=known&&aligned&&p.horzRelTo===p.vertRelTo&&['Para','Paper'].includes(p.vertRelTo);
+  // Hancom's standalone Square picture uses the column for X and paragraph
+  // for Y. The verified page box can select it without granting resize drags.
+  const columnSquare=aligned&&p.textWrap==='Square'&&p.horzRelTo==='Column'&&p.vertRelTo==='Para';
+  return {supported:handles||columnSquare,click:columnSquare||handles&&p.textWrap!=='BehindText',handles};
 }
 export type PictureLayoutBox = {page:number;x:number;y:number;w:number;h:number;sec:number;para:number;control:number;click:boolean};
 // The same verified body-picture geometry supplies the canvas and selected-object
@@ -96,7 +99,7 @@ export function pictureLayoutBoxes(a:RhwpAdapter,page:number):PictureLayoutBox[]
   return (a.call('getPageControlLayout',page).controls??[]).flatMap((c:any)=>{
     const row=catalog.find(r=>r.sec===c.secIdx&&r.para===c.paraIdx&&r.control===c.controlIdx),p=row?.props;
     if(!Array.isArray(c.stableIndex)||c.stableIndex.length!==3||c.stableIndex.some((v:number,i:number)=>v!==[c.secIdx,c.paraIdx,c.controlIdx][i]))return [];
-    if(c.type!=='image'||!p||!pictureCanvasPlacement(p).supported||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||c.cellPath?.length||c.path?.length)return [];
+    if(c.type!=='image'||!p||!pictureCanvasPlacement(p).supported||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||c.cellPath?.length||c.path?.length||c.headerFooter||c.noteRef||c.missing)return [];
     if(!p.treatAsChar&&c.wrap!==({Square:'square',TopAndBottom:'topAndBottom',BehindText:'behindText',InFrontOfText:'inFrontOfText'} as Record<string,string>)[p.textWrap])return [];
     if(![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0||Math.abs(c.w-p.width/75)>.11||Math.abs(c.h-p.height/75)>.11)return [];
     return [{page,x:c.x,y:c.y,w:c.w,h:c.h,sec:row.sec,para:row.para,control:row.control,click:pictureCanvasPlacement(p).click}];
@@ -167,6 +170,30 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
     return ()=>{a.call('assignPictureImage',r.sec,r.para,'[]',r.control,f.bytes,f.naturalWidth,f.naturalHeight,f.extension);
       const bytes=a.doc.getControlImageData(r.sec,r.para,'[]',r.control), after=selectedPicture(a,s).props;
       if(bytes.length!==f.bytes.length||bytes.some((v,i)=>v!==f.bytes[i])||after.width!==p.width||after.height!==p.height)throw Error('그림 교체 재조회 실패');return copy(s);};
+  }
+  if(change.action==='resize-frame'){
+    const {box,width,height,dx,dy}=change;
+    dimension(width);dimension(height);
+    if(p.sizeProtect||p.treatAsChar||!pictureCanvasPlacement(p).handles
+      || ![dx,dy].every(Number.isSafeInteger)
+      || (dx!==0&&dx!==p.width-width)||(dy!==0&&dy!==p.height-height))
+      throw Error('그림의 크기 또는 배치 기준이 변경되었습니다. 다시 선택하세요.');
+    const current=pictureLayoutBoxes(a,box.page).find(b=>b.sec===r.sec&&b.para===r.para&&b.control===r.control);
+    if(!current||JSON.stringify(box)!==JSON.stringify(current))
+      throw Error('그림 위치가 변경되었습니다. 다시 선택하세요.');
+    const horzOffset=p.horzOffset+dx,vertOffset=p.vertOffset+dy;
+    if(![horzOffset,vertOffset].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647))
+      throw Error('현재 배치 기준의 시작점 밖에는 놓을 수 없습니다.');
+    const next={width,height,horzOffset,vertOffset};
+    return ()=>{
+      a.call('setPictureProperties',r.sec,r.para,r.control,JSON.stringify(next));
+      const props=selectedPicture(a,s).props;
+      const painted=pictureLayoutBoxes(a,box.page).find(b=>b.sec===r.sec&&b.para===r.para&&b.control===r.control);
+      if(Object.entries(next).some(([key,value])=>props[key]!==value)||!painted
+        ||Math.abs(painted.x-box.x-dx/75)>.11||Math.abs(painted.y-box.y-dy/75)>.11)
+        throw Error('그림의 표시 위치가 요청과 달라 원래 크기와 위치를 복원했습니다.');
+      return copy(s);
+    };
   }
   if(change.action!=='properties')throw Error('지원하지 않는 그림 명령입니다.');
   const props:Record<string,unknown>={};

@@ -3,13 +3,13 @@ import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { Interaction } from "./interaction.js";
 import { nested, type CellBox, type Position } from "./model.js";
 
-export type TableGuideMode="all"|"selected"|"hidden";
-export const tableGuideModes=[{id:"all",label:"항상 표시"},{id:"selected",label:"선택한 표만"},{id:"hidden",label:"숨김"}] as const;
+const tableGuideModes = ["all", "selected", "hidden"] as const;
+export type TableGuideMode = typeof tableGuideModes[number];
 // Session view preference, not document/History/serialized state or a geometry cache.
 const modes=new WeakMap<Interaction,TableGuideMode>(),failures=new WeakMap<Interaction,string>();
-export const tableGuideState=(editor:Interaction)=>({mode:modes.get(editor)??"selected",reason:failures.get(editor)??""});
+export const tableGuideState=(editor:Interaction)=>({mode:modes.get(editor)??"hidden",reason:failures.get(editor)??""});
 export function setTableGuideMode(editor:Interaction,mode:TableGuideMode){
-  if(!tableGuideModes.some(m=>m.id===mode))throw Error("지원하지 않는 표 보조선 표시입니다.");
+  if(!tableGuideModes.includes(mode))throw Error("지원하지 않는 표 보조선 표시입니다.");
   modes.set(editor,mode);
 }
 type Edge={axis:"x"|"y";line:number;start:number;end:number;visible:boolean};

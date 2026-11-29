@@ -9,7 +9,8 @@ export const pageBreakLabels = {
 } as const;
 
 type RootControl = { list:number; para:number; ctrlId:string; userDesc:string; props?:{Lock?:boolean} };
-const documentDefinitions = new Set(["secd", "cold", "head", "foot"]);
+const documentDefinitions = new Set(["secd", "cold"]);
+const pageAnchors = new Set(["head", "foot", "pgnp"]);
 const movableObjects = new Set(["tbl", "gso", "eqed"]);
 function paragraphControls(a: RhwpAdapter, root: number, count = 1) {
   return a.call<RootControl[]>("getControls").filter(c => c.list === 0 && c.para >= root && c.para < root + count);
@@ -26,7 +27,8 @@ function target(a: RhwpAdapter, s: Selection) {
   if (typeof a.doc.insertPageBreak !== "function") throw Error("기존 Core 쪽 나누기 API가 없습니다.");
   const rootPara = Array.from({ length: p.sec }, (_, sec) => a.doc.getParagraphCount(sec)).reduce((n, c) => n + c, 0) + p.para;
   const controls = paragraphControls(a, rootPara);
-  if (controls.some(c => c.props?.Lock || (!documentDefinitions.has(c.ctrlId) && !movableObjects.has(c.ctrlId))))
+  if (controls.some(c => c.props?.Lock || (!documentDefinitions.has(c.ctrlId)
+    && !pageAnchors.has(c.ctrlId) && !movableObjects.has(c.ctrlId))))
     throw Error("필드나 보호된 개체가 있는 문단은 쪽을 나눌 수 없습니다.");
   return {p, rootPara, controls};
 }
@@ -47,6 +49,8 @@ export function preparePageBreak(a: RhwpAdapter, s: Selection): () => Selection 
       after.some(c => c.para !== rootPara && documentDefinitions.has(c.ctrlId)) ||
       JSON.stringify(identities(after.filter(c => documentDefinitions.has(c.ctrlId)))) !==
         JSON.stringify(identities(controls.filter(c => documentDefinitions.has(c.ctrlId)))) ||
+      JSON.stringify(identities(after.filter(c => pageAnchors.has(c.ctrlId)))) !==
+        JSON.stringify(identities(controls.filter(c => pageAnchors.has(c.ctrlId)))) ||
       JSON.stringify(identities(after.filter(c => movableObjects.has(c.ctrlId)))) !==
         JSON.stringify(identities(controls.filter(c => movableObjects.has(c.ctrlId)))) ||
       after.length !== controls.length)

@@ -2,7 +2,7 @@ import { editorFeedbackText } from "../editor-feedback-text.js";
 import {firstPageBelow, activeMenuDemand} from '../active-workset.js';
 import {mountEditorFullscreen} from '../fullscreen-view.js';
 import {mountAutoPageLayout} from '../auto-page-layout.js';
-import { tableGuideModes,type TableGuideMode } from "../table-guides.js";
+import type { TableGuideMode } from "../table-guides.js";
 import { mountViewMenuPresentation, setViewAttribute } from "../view-menu-presentation.js";
 import { viewMarkerItems, type ViewMarker } from "../view-markers.js";
 import { viewNumber } from "../status-navigation.js";
@@ -59,14 +59,20 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   };
   const go = (index: number) => {
     const list = pageList(); if (!Number.isInteger(index) || index < 0 || index >= list.length) return false;
+    const fitted = mode === "custom" ? undefined : fittedScale(index);
+    if (fitted !== undefined && fitted !== scale) {
+      scale = fitted;
+      publishZoom();
+      layout.refresh();
+    }
     viewport.scrollTop = Math.max(0, viewport.scrollTop + list[index].getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop - 20);
+    revealFit(index);
     return true;
   };
   const fittedScale = (index: number) => {
-    const list = pages.getElementsByClassName("page") as HTMLCollectionOf<HTMLElement>;
-    if (!list.length) return;
-    const measured = layout.measuredFitWidth(list.length);
-    const width = measured ?? Math.max(...Array.from(list, p => parseFloat(p.style.width)));
+    const page = pages.getElementsByClassName("page").item(index) as HTMLElement | null;
+    if (!page) return;
+    const width = parseFloat(page.style.width);
     let ratio: number;
     if (mode === "width") {
       const horizontalPadding = (element: HTMLElement) => {
@@ -75,21 +81,39 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
       };
       ratio = (viewport.clientWidth - horizontalPadding(viewport)) / (width + horizontalPadding(pages));
     } else {
-      const height = parseFloat(list[index].style.height);
+      const height = parseFloat(page.style.height);
       ratio = Math.min((viewport.clientWidth - 60) / width, (viewport.clientHeight - 40) / height);
     }
-    return {scale: Number.isFinite(ratio) && ratio > 0 ? Math.min(3, Math.max(.25, ratio)) : scale,
-      measured: measured !== undefined};
+    return Number.isFinite(ratio) && ratio > 0 ? Math.min(3, Math.max(.25, ratio)) : scale;
+  };
+  const revealFit = (index: number) => {
+    if (mode === "custom") return;
+    const page = pages.getElementsByClassName("page").item(index);
+    if (!page) return;
+    const frame = page.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+    const scrollDelta = (start: number, size: number, limit: number) => {
+      if (size > limit) return 0;
+      if (start < 0) return Math.floor(start);
+      return Math.ceil(Math.max(0, start + size - limit));
+    };
+    const dx = scrollDelta(frame.left - bounds.left - viewport.clientLeft, frame.width, viewport.clientWidth);
+    if (dx) viewport.scrollLeft += dx;
+    if (mode === "page") {
+      const dy = scrollDelta(frame.top - bounds.top - viewport.clientTop, frame.height, viewport.clientHeight);
+      if (dy) viewport.scrollTop += dy;
+    }
   };
   const zoom = (value: number, newMode = "custom") => {
     beforeTouchWidth = undefined;
     const keep=layout.anchor(),index = current(); mode = newMode; scale = Math.min(3, Math.max(.25, value));
     viewport.dataset.viewMode = mode;
     if (mode !== "custom") {
-      const fitted = fittedScale(mode === "page" ? current() : index);
-      if (fitted) { scale = fitted.scale; publishZoom(); }
+      const fitted = fittedScale(index);
+      if (fitted !== undefined) { scale = fitted; publishZoom(); }
     } else publishZoom();
-    layout.refresh(keep);if(!keep)go(index);
+    layout.refresh(keep);
+    if (!keep || mode === "page") go(index);
+    else revealFit(index);
   };
   // Han/word 2024 View: buttons and Shift+Num +/- change by five percent.
   const stepZoom = (direction: -1 | 1) => zoom(scale + direction * .05);
@@ -141,11 +165,12 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     });
     marks.append(b); return {item, button: b};
   });
-  const guideButtons:HTMLButtonElement[]=[];
-  if(guides){const all=markerButtons.find(x=>x.item.id==="transparent-borders")!.button;all.textContent="표 보조선: 항상 표시";all.dataset.tableGuideMode="all";guideButtons.push(all);
-    for(const item of tableGuideModes.filter(x=>x.id!=="all")){const b=button(item.label,"table-guides-"+item.id,()=>guides.set(item.id));b.dataset.tableGuideMode=item.id;marks.append(b);guideButtons.push(b);}
-  }
-  const guideNote=document.createElement("small");guideNote.id="table-guides-note";guideNote.textContent="붉은 점선은 선 없음 구간의 편집 보조선입니다. 실제 출력 테두리는 유지합니다. ‘선택한 표’는 커서·셀 블록·표 개체가 속한 표입니다.";if(guides)marks.append(guideNote);
+  const selectedGuides = guides && button("선택한 표만", "table-guides-selected", () =>
+    guides.set(guides.read().mode === "selected" ? "hidden" : "selected"));
+  if (selectedGuides) marks.append(selectedGuides);
+  const guideNote = document.createElement("small");
+  guideNote.id = "table-guides-note";
+  if (guides) marks.append(guideNote);
   const hint = document.createElement("small");
   hint.textContent = "화면 표시만 변경합니다. 공백 표시는 조판 부호에서만 켭니다. 조판 부호는 기존 문단·줄바꿈 부호도 포함합니다. 저장·인쇄에는 포함하지 않습니다."; marks.append(hint);
   const windowGroup = document.createElement("details"), windowTitle = document.createElement("summary");
@@ -178,13 +203,13 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     let index = current();
     if (mode !== "custom") {
       const fitted = fittedScale(index);
-      if (fitted && (!fitted.measured || fitted.scale !== scale || pages.style.getPropertyValue("zoom") !== appliedZoom)) {
+      if (fitted !== undefined && (fitted !== scale || pages.style.getPropertyValue("zoom") !== appliedZoom)) {
         // Preserve the old anchor before writing the new zoom. A stable fit
         // needs neither the anchor scan nor a second visible-page lookup.
         const before = scale, keep = layout.anchor();
-        scale = fitted.scale;
+        scale = fitted;
         publishZoom();
-        if (scale !== before) {layout.refresh(keep);if(!keep)go(index);}
+        if (scale !== before) {layout.refresh(keep);if(!keep)go(index);else if(mode==="width")revealFit(index);}
         index = current();
       }
     }
@@ -217,20 +242,18 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
       const description = reason ? editorFeedbackText(reason) : (item.id === "transparent-borders" ? "선 없음 표·셀 경계를 화면에 점선으로 표시 · 저장/인쇄 제외" : item.id === "paragraph-marks" ? "문단 끝·기존 줄바꿈 표시 · 공백 표시는 조판 부호로 제어합니다." : "공백·조판 부호와 기존 문단 부호를 화면에 표시 · 저장/인쇄 제외");
       const shortcut = viewSequenceItems.find(([, action]) => action === item.id);
       const title = !reason && shortcut ? description + ` · 본문에서 Ctrl+G를 누른 뒤 ${shortcut[2]}` : description;
-      if (!guideButtons.includes(button)) setViewAttribute(button, "title", title);
+      setViewAttribute(button, "title", title);
       setViewAttribute(button, "aria-pressed", String(value === true));
       setViewAttribute(button, "aria-disabled", String(!!reason));
     }
-    if (guides) {
+    if (guides && selectedGuides) {
       const state = guides.read();
-      for (const b of guideButtons) {
-        const checked = String(b.dataset.tableGuideMode === state.mode);
-        setViewAttribute(b, "role", "menuitemradio");
-        setViewAttribute(b, "aria-pressed", checked);
-        setViewAttribute(b, "aria-checked", checked);
-        setViewAttribute(b, "title", "화면 보조선 · 저장/인쇄 제외 · 출력 테두리 불변");
-      }
-      const note = state.reason || "붉은 점선은 선 없음 구간의 편집 보조선 · 실제 출력 테두리 불변 · 저장/인쇄 제외. ‘선택한 표’는 커서·셀 블록·표 개체가 속한 표입니다.";
+      const checked = String(state.mode === "selected");
+      setViewAttribute(selectedGuides, "role", "menuitemcheckbox");
+      setViewAttribute(selectedGuides, "aria-pressed", checked);
+      setViewAttribute(selectedGuides, "aria-checked", checked);
+      setViewAttribute(selectedGuides, "title", "선택한 표의 선 없음 구간만 화면에 표시합니다.");
+      const note = state.reason || "투명 선을 켜면 테두리 없는 구간을 점선으로 표시합니다. 저장·인쇄에는 나타나지 않습니다.";
       if (guideNote.textContent !== note) guideNote.textContent = note;
     }
     if (ruler && (activeMenuDemand(root) || ruler.state().shown)) {

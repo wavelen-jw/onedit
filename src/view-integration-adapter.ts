@@ -6,6 +6,7 @@ import { ViewSequence } from "./view-sequence.js";
 import { TouchIntent } from './touch-intent.js';
 import {mountTouchSelectionHandles} from './touch-selection.js';
 import {pointerTextRange} from './pointer-text-selection.js';
+import {noteAtPoint} from './notes.js';
 import {copy} from './model.js';
 import { setViewMarker, toggleViewMarker, viewMarkerState } from "./view-markers.js";
 import { isPageChrome } from "./page-layers.js";
@@ -132,11 +133,14 @@ export function connectViewIntegration(
   };
   // Ruler is absent from the product UI. Do not mount a hidden projection or
   // acquire page geometry for it on every edit/scroll/view refresh.
-  const setGuides=(mode:TableGuideMode)=>{
-    const f=connection.files;setTableGuideMode(f.editor,mode);
-    // Replace the legacy global Core dotted lines, never stack two guide systems.
-    if(viewMarkerState(f.adapter,"transparent-borders")===true){setViewMarker(f.adapter,"transparent-borders",false);f.ui.change(true);}
-    root!.open=false;input.focus({preventScroll:true});
+  const setGuides = (mode: TableGuideMode) => {
+    const f = connection.files;
+    const nativeGuides = viewMarkerState(f.adapter, "transparent-borders") === true;
+    if (nativeGuides) setViewMarker(f.adapter, "transparent-borders", false);
+    setTableGuideMode(f.editor, mode);
+    f.ui.change(nativeGuides);
+    root!.open = false;
+    input.focus({preventScroll:true});
   };
   const view = mountViewMenu(
     root,
@@ -155,9 +159,12 @@ export function connectViewIntegration(
       publish();
     },
     {
-      read: id => id==="transparent-borders"?tableGuideState(connection.files.editor).mode==="all":viewMarkerState(connection.files.adapter, id),
+      read: id => id==="transparent-borders"?tableGuideState(connection.files.editor).mode!=="hidden":viewMarkerState(connection.files.adapter, id),
       toggle: id => {
-        if(id==="transparent-borders"){setGuides("all");return;}
+        if (id === "transparent-borders") {
+          setGuides(tableGuideState(connection.files.editor).mode === "hidden" ? "all" : "hidden");
+          return;
+        }
         const f = connection.files, current = viewMarkerState(f.adapter, id);
         if (current === undefined) throw Error("현재 Core/SVG 표시 연결 미지원");
         toggleViewMarker(f.adapter, id);
@@ -282,6 +289,15 @@ export function connectViewIntegration(
       inputPosition();
     };
     try {
+      if (start && scopedClick && !extend) {
+        const p = pagePoint(target,e.clientX,e.clientY);
+        const note = noteAtPoint(adapter,Number(target.dataset.page),p.x,p.y);
+        if (note) {
+          stopPointer();
+          document.dispatchEvent(new CustomEvent('rhwp:edit-note-at',{detail:note}));
+          return null;
+        }
+      }
       try {
         if(scopedClick&&connection.files.ui.clickTableScope)connection.files.ui.clickTableScope(target,e,()=>select(target));
         else select(target);

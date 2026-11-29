@@ -2,12 +2,12 @@ import { clipboardPicture, hancomMixedPicture, imageOnly, type HancomMixedPictur
 import { hasHancomClipboardMetadata } from "./external-text-format.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 import type { ClipboardData } from "./clipboard.js";
-import { CLIPBOARD_MIME, hasClipboardMarker, MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
+import { CLIPBOARD_MIME, envelopeFromHTML, hasClipboardMarker, MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
 export const MARKDOWN_FLAVORS = ["text/markdown", "web text/markdown"] as const;
 export type ClipboardRead = ClipboardData & { plainAlternative?: string; markdown?: string; mixedPicture?: HancomMixedPicture };
-export type NativePastePayload = {files: File[]; advertisedFiles?: boolean; hancomQaPrepared?: boolean; html: string; text: string; structured?: string; markdown?: string};
+export type NativePastePayload = {files: File[]; advertisedFiles?: boolean; trusted?: boolean; hancomQaPrepared?: boolean; html: string; text: string; structured?: string; markdown?: string};
 
-async function permission(name: "clipboard-read" | "clipboard-write") {
+function assertClipboardContext(name: "clipboard-read" | "clipboard-write") {
   if (!document.hasFocus())
     throw Error("편집기에 포커스를 둔 뒤 다시 시도하세요.");
   const policy = (
@@ -17,6 +17,10 @@ async function permission(name: "clipboard-read" | "clipboard-write") {
   ).featurePolicy;
   if (policy && !policy.allowsFeature(name))
     throw Error(`iframe 권한 정책에서 ${name} 접근을 차단했습니다.`);
+}
+
+async function permission(name: "clipboard-read" | "clipboard-write") {
+  assertClipboardContext(name);
   // A query observes an explicit denial; it never requests or changes permission.
   let status: PermissionStatus | undefined;
   try {
@@ -50,29 +54,43 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
     clearTimeout(timer!);
   }
 }
-// Only called from explicit copy/cut/paste user commands. Never polls the clipboard.
-export async function writeClipboard(data: ClipboardData): Promise<string> {
+function htmlCarriesFragment(data: ClipboardData) {
+  if (!hasClipboardMarker(data.html)) return false;
+  try {
+    return envelopeFromHTML(data.html) === data.structured;
+  } catch {
+    return false;
+  }
+}
+
+// Write to the browser's trusted copy event before it returns. Cut still waits
+// for the separate OS write acknowledgment before changing the document.
+export async function writeClipboard(
+  data: ClipboardData, operation: "copy" | "cut", nativeCopy?: DataTransfer,
+): Promise<string> {
+  const standard = !data.structured || operation === "copy" && htmlCarriesFragment(data);
+  const format = data.html ? "HTML 클립보드 (RHWP fragment 포함)" : "텍스트 클립보드 (서식 제외)";
+  if (operation === "copy" && nativeCopy && standard) {
+    assertClipboardContext("clipboard-write");
+    nativeCopy.setData("text/plain", data.text);
+    if (data.html) nativeCopy.setData("text/html", data.html);
+    return format;
+  }
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined")
-    throw Error(
-      "이 브라우저는 확인 가능한 클립보드 쓰기를 지원하지 않습니다. 잘라내기는 취소되었습니다.",
-    );
+    throw Error("이 브라우저는 확인 가능한 클립보드 쓰기를 지원하지 않습니다.");
   await permission("clipboard-write");
   const types: Record<string, Blob> = {
     "text/plain": new Blob([data.text], { type: "text/plain" }),
   };
   if (data.html)
     types["text/html"] = new Blob([data.html], { type: "text/html" });
-  const custom = data.structured && ClipboardItem.supports?.(CLIPBOARD_MIME);
+  const custom = !standard && ClipboardItem.supports?.(CLIPBOARD_MIME);
   if (custom)
     types[CLIPBOARD_MIME] = new Blob([data.structured!], {
       type: "application/vnd.rhwp-next.body+json",
     });
   await bounded(navigator.clipboard.write([new ClipboardItem(types)]));
-  return custom
-    ? "구조화된 OS 클립보드"
-    : data.html
-      ? "HTML 클립보드 (RHWP fragment 포함)"
-      : "텍스트 클립보드 (서식 제외)";
+  return custom ? "구조화된 OS 클립보드" : format;
 }
 function validateImageOnly(html: string, text: string, fileName?: string) {
   try { imageOnly(html, text, fileName); }

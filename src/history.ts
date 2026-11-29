@@ -89,9 +89,22 @@ export class History {
     a.revision++;
     return after;
   }
+  private compositionBlockReason() {
+    return this.adapter.transientEdit && !this.transient
+      ? "한글 조합을 확정하거나 취소한 뒤 편집하세요." : "";
+  }
   private admit() {
-    if (this.adapter.transientEdit && !this.transient)
-      throw Error("한글 조합을 확정하거나 취소한 뒤 편집하세요.");
+    const reason = this.compositionBlockReason();
+    if (reason) throw Error(reason);
+  }
+  private travelBlockReason() {
+    return this.compositionBlockReason() || (this.adapter.scope !== "edit" || this.adapter.documentLocked
+      ? "읽기 전용 문서입니다." : "");
+  }
+  commandReason(redo = false, busy = false) {
+    if (busy) return "입력 또는 클립보드 처리 중";
+    return this.travelBlockReason() || ((redo ? this.redoStack : this.undoStack).length
+      ? "" : redo ? "다시 실행할 작업 없음" : "되돌릴 작업 없음");
   }
   // Transfer the already-applied single IME transaction; never apply it twice.
   commitComposition(pending: History) {
@@ -150,7 +163,7 @@ export class History {
     selection: Selection,
     run: () => Selection,
     unchanged?: () => boolean,
-    redoSelection?: Selection,
+    redoSelection?: Selection | ((next: Selection) => Selection),
     nativeVerifiedNoop = false,
     plainCellAppend = false,
   ): Selection {
@@ -211,7 +224,7 @@ export class History {
         return copy(selection);
       }
       // The immediate UI selection can differ from the selection restored by Redo.
-      const restored = redoSelection ?? next;
+      const restored = typeof redoSelection === "function" ? redoSelection(next) : redoSelection ?? next;
       const referenceAfter = this.adapter.captureSelection(restored);
       this.discard(this.redoStack);
       this.redoStack = [];
@@ -244,9 +257,8 @@ export class History {
   }
   travel(redo = false): Selection | undefined {
     this.endTypingRun();
-    this.admit();
-    if (this.adapter.scope !== "edit" || this.adapter.documentLocked)
-      throw Error("읽기 전용 문서입니다.");
+    const reason = this.travelBlockReason();
+    if (reason) throw Error(reason);
     const from = redo ? this.redoStack : this.undoStack;
     const e = from.at(-1);
     if (!e) return;

@@ -286,7 +286,7 @@ export function mountWorkspaceUI(
     proxy("인쇄…", "#print-button", "Ctrl+P"),
   );
   const headerFooter = doc.createElement('button');headerFooter.type='button';headerFooter.id='header-footer-open';headerFooter.textContent='머리말/꼬리말…';page.p.append(headerFooter);
-  const pageNumber = doc.createElement('button');pageNumber.type='button';pageNumber.id='page-number-open';pageNumber.textContent='쪽 번호 필드 넣기…';page.p.append(pageNumber);
+  const pageNumber = doc.createElement('button');pageNumber.type='button';pageNumber.id='page-number-open';pageNumber.textContent='쪽 번호 매기기…';page.p.append(pageNumber);
   const columns = doc.createElement('button');columns.type='button';columns.id='columns-open';columns.textContent='다단…';page.p.append(columns);
   for (const name of ["편집 용지"]) {
     const b = doc.createElement("button");
@@ -745,6 +745,10 @@ export function mountWorkspaceUI(
     access.cancel();
     hints();
   };
+  const dismissAccess = () => {
+    menu.querySelectorAll("details[open]").forEach((d) => d.removeAttribute("open"));
+    restoreFocus();
+  };
   const allowed = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     return (
@@ -774,12 +778,7 @@ export function mountWorkspaceUI(
         e.preventDefault();
         e.stopPropagation();
         if (action.type === "open") openMenu(action.id);
-        else {
-          menu
-            .querySelectorAll("details[open]")
-            .forEach((d) => d.removeAttribute("open"));
-          restoreFocus();
-        }
+        else dismissAccess();
       }
     },
     true,
@@ -794,6 +793,7 @@ export function mountWorkspaceUI(
       hints();
       if (action.type === "hint")
         file.d.querySelector<HTMLElement>("summary")!.focus();
+      else if (action.type === "dismiss") dismissAccess();
     },
     true,
   );

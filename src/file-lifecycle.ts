@@ -38,7 +38,7 @@ const trackedSaveRestriction = "변경 추적 이력이 있는 문서는 편집�
 export type NativeSaveTarget = {
   name: string;
   createWritable: () => Promise<{
-    write: (data: Uint8Array) => Promise<void>;
+    write: (data: Uint8Array<ArrayBuffer>) => Promise<void>;
     close: () => Promise<void>;
     abort: () => Promise<void>;
   }>;

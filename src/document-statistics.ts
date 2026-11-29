@@ -1,5 +1,5 @@
 import type { Interaction } from './interaction.js';
-import { wholeBodySection } from './body-selection.js';
+import { crossSectionTextSegments, wholeBodySection } from './body-selection.js';
 import { characterDelta, countCharacters, type Count } from './character-count-delta.js';
 export { countCharacters } from './character-count-delta.js';
 import { ordered, paraIndex, withPara, sameContainer, samePosition, type Position, type ParagraphTarget } from './model.js';
@@ -83,7 +83,14 @@ class CharacterStatistics {
     if(s.kind!=='text')return '';
     if(a.doc.getSectionCount()===1&&wholeBodySection(a,s)&&this.value)
       return `선택 ${this.value.total}자`;
-    const [from,to]=ordered(s.anchor,s.focus);let count=0;
+    const cross=crossSectionTextSegments(a,s);
+    if(cross) return `선택 ${cross.reduce((total,[from,to])=>total+this.countRange(from,to),0)}자`;
+    const [from,to]=ordered(s.anchor,s.focus);
+    return !samePosition(from,to)?`선택 ${this.countRange(from,to)}자`:'';
+  }
+  private countRange(from:Position,to:Position){
+    const a=this.editor.adapter;
+    let count=0;
     if(!sameContainer(from,to))throw Error('선택 텍스트 소유 범위가 다릅니다.');
     for(let i=paraIndex(from);i<=paraIndex(to);i++){
       const p=withPara(from,i),text=this.paragraph(p);
@@ -104,6 +111,6 @@ class CharacterStatistics {
         }
       }
     }
-    return !samePosition(from,to)?`선택 ${count}자`:'';
+    return count;
   }
 }

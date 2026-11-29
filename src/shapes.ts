@@ -114,16 +114,33 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
   };
 }
 
-// Empty body textbox insertion only; no content editor, placement or new Core API.
-export type TextboxInsert = { width: number; height: number; inline?: true };
+export type TextboxInsert = {
+  width: number; height: number; inline?: true;
+  paper?: { page: number; x: number; y: number };
+};
+
+function textboxHost(a: RhwpAdapter, s: Selection) {
+  if (!coreRuntimeHasCapability(a.doc, 'textbox')) throw Error('글상자 저장 보존을 검증한 개발 Core가 아닙니다.');
+  if (s.kind === 'table') {
+    a.validate(s.focus);
+    const position = {kind:'body', sec:s.focus.sec, para:s.focus.para, offset:0} as const;
+    a.assertEditable(position);
+    return position;
+  }
+  if (s.kind !== 'caret' || s.focus.kind !== 'body')
+    throw Error('본문 입력 위치 또는 본문 표 개체를 선택하세요.');
+  a.validate(s.focus);
+  a.assertEditable(s.focus);
+  const p = s.focus;
+  const para = p.para + Array.from({ length:p.sec }, (_,sec)=>a.doc.getParagraphCount(sec)).reduce((sum,count)=>sum+count,0);
+  if (a.call<any[]>('getControls').some(c=>c.list===0 && c.para===para && !['secd','cold'].includes(c.ctrlId)))
+    throw Error('다른 개체·필드가 없는 본문 문단에서 넣으세요. 표가 있다면 표 개체를 선택하세요.');
+  return p;
+}
+
 export function textboxInsertReason(a: RhwpAdapter, s: Selection): string {
   try {
-    if (!coreRuntimeHasCapability(a.doc, 'textbox')) throw Error('글상자 저장 보존을 검증한 개발 Core가 아닙니다.');
-    if (s.kind !== 'caret' || s.focus.kind !== 'body') throw Error('본문 입력 위치에서 글상자를 넣으세요. 셀·범위·개체 선택은 미지원입니다.');
-    a.validate(s.focus); a.assertEditable(s.focus);
-    const p = s.focus, para = p.para + Array.from({ length:p.sec }, (_,sec)=>a.doc.getParagraphCount(sec)).reduce((x,y)=>x+y,0);
-    if (a.call<any[]>('getControls').some(c=>c.list===0 && c.para===para && !['secd','cold'].includes(c.ctrlId)))
-      throw Error('다른 개체·필드가 없는 본문 문단에서 넣으세요. 기존 개체는 유지합니다.');
+    textboxHost(a,s);
     return '';
   } catch(error) { return String(error).replace(/^Error: /,''); }
 }
@@ -134,18 +151,64 @@ export function shapeSizeHu(text: string): number {
   return hu;
 }
 export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: TextboxInsert): ()=>Selection {
-  const reason=textboxInsertReason(a,s); if(reason)throw Error(reason);
-  if (!change || Object.keys(change).some(k=>!['width','height','inline'].includes(k)) ||
+  const selectedHost=copy(textboxHost(a,s));
+  let p=selectedHost;
+  if (!change || Object.keys(change).some(k=>!['width','height','inline','paper'].includes(k)) ||
       ![change.width,change.height].every(n=>Number.isSafeInteger(n)&&n>=200&&n<=72000) || change.width<=1020)
     throw Error('빈 글상자의 너비는 10.2pt 초과, 높이는 2~720pt로 입력하세요.');
   if(change.inline!==undefined&&change.inline!==true)throw Error('글상자의 글자처럼 취급 값이 올바르지 않습니다.');
-  const p=copy(s.focus), before=shapeCatalog(a);
+  const paper=change.paper;
+  const originalTable=s.kind==='table'?s.focus:undefined;
+  if (!!paper!==!!originalTable || (paper && change.inline))
+    throw Error('표 개체에서 글상자를 놓을 용지 위치를 선택하세요.');
+  if (paper) {
+    if (![paper.page,paper.x,paper.y].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+        Object.keys(paper).some(key=>!['page','x','y'].includes(key)) || paper.page >= a.pageCount)
+      throw Error('글상자를 놓을 용지를 확인할 수 없습니다.');
+    const dimensions=a.readLayout('getPageInfo',paper.page);
+    if (paper.x+change.width>Math.round(dimensions.width*75) ||
+        paper.y+change.height>Math.round(dimensions.height*75))
+      throw Error('글상자 전체가 용지 안에 들어오게 놓으세요.');
+    p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
+  }
+  const before=shapeCatalog(a);
+  const rootControl=originalTable && (originalTable.ancestors?.[0]?.controlIndex ?? originalTable.control);
+  const tableProperties=rootControl === undefined ? undefined
+    : a.call('getTableProperties', selectedHost.sec, selectedHost.para, rootControl);
+  const nestedDimensions=originalTable?.ancestors?.length
+    ? a.readLayout('getTableDimensionsByPath', selectedHost.sec, selectedHost.para, a.path(originalTable)) : undefined;
   return ()=>{
-    const r=a.call('createShapeControl',JSON.stringify({sectionIdx:p.sec,paraIdx:p.para,charOffset:a.textOffset(p),shapeType:'textbox',width:change.width,height:change.height,treatAsChar:change.inline===true,textWrap:change.inline?'Square':'InFrontOfText'}));
+    const r=a.call('createShapeControl',JSON.stringify({sectionIdx:p.sec,paraIdx:p.para,charOffset:a.textOffset(p),shapeType:'textbox',width:change.width,height:change.height,treatAsChar:change.inline===true,textWrap:change.inline?'Square':'InFrontOfText',
+      ...(paper?{paperTextbox:true,horzOffset:paper.x,vertOffset:paper.y}:{})}));
     if(r.ok!==true || r.paraIdx!==p.para || !Number.isSafeInteger(r.controlIdx)) throw Error('글상자 삽입 대상을 확인할 수 없습니다.');
     const rows=shapeCatalog(a), row=rows.find(v=>v.target.sec===p.sec&&v.target.para===r.paraIdx&&v.target.control===r.controlIdx);
     if(rows.length!==before.length+1 || !row || (!change.inline&&row.reason) || row.name!=='글상자' || row.props.width!==change.width || row.props.height!==change.height || row.props.treatAsChar!==(change.inline===true) || row.props.textWrap!==(change.inline?'Square':'InFrontOfText'))
       throw Error('삽입한 글상자의 종류·크기 재조회가 일치하지 않습니다.');
+    if (paper && originalTable && rootControl !== undefined) {
+      const sharesHost=p.sec===selectedHost.sec && p.para===selectedHost.para;
+      const tableControl=rootControl+(sharesHost && r.controlIdx<=rootControl?1:0);
+      const afterTable=a.call('getTableProperties',selectedHost.sec,selectedHost.para,tableControl);
+      if (nestedDimensions !== undefined && originalTable.ancestors) {
+        const target={...originalTable,
+          ancestors:originalTable.ancestors.map((entry,i)=>i===0?{...entry,controlIndex:tableControl}:entry)};
+        const dimensions=a.readLayout('getTableDimensionsByPath',selectedHost.sec,selectedHost.para,a.path(target));
+        if (JSON.stringify(nestedDimensions)!==JSON.stringify(dimensions))
+          throw Error('선택한 중첩 표의 구조를 보존할 수 없습니다.');
+      }
+      const ownerPage=a.rect(p).pageIndex;
+      const ownerPaper=a.readLayout('getPageInfo',ownerPage);
+      if (paper.x+change.width>Math.round(ownerPaper.width*75) ||
+          paper.y+change.height>Math.round(ownerPaper.height*75))
+        throw Error('본문이 속한 용지 안에 글상자 전체가 들어오게 놓으세요.');
+      const controls=a.call('getPageControlLayout',ownerPage).controls??[];
+      if (JSON.stringify(tableProperties)!==JSON.stringify(afterTable) || !row.props.allowOverlap ||
+          row.props.horzOffset!==paper.x || row.props.vertOffset!==paper.y ||
+          !controls.some((control:any)=>control.type==='shape'&&control.secIdx===p.sec&&
+            control.paraIdx===p.para&&control.controlIdx===r.controlIdx))
+        throw Error('삽입한 글상자 또는 기존 표의 배치가 일치하지 않습니다.');
+      const selection:Selection={kind:'object',focus:p,control:r.controlIdx};
+      return selection;
+    }
     return copy(s);
   };
 }

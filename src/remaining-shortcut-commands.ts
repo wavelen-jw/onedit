@@ -45,20 +45,48 @@ export function equationTarget(a:RhwpAdapter,s:Selection){
  if(controls.length)throw Error('새 수식은 개체·필드 없는 본문 문단의 커서에서 넣으세요. 기존 수식·셀 내부 편집은 아직 미연결입니다.');
  return p;
 }
-export function prepareRemainingEdit(a:RhwpAdapter,s:Selection,change:RemainingEdit):(()=>Selection)|undefined{
+export function prepareTablePartEdit(a:RhwpAdapter,s:Selection,operation:'split'|'join'){
+ const {p,cell,cells}=tablePartTarget(a,s,operation);
+ const first=cells.find(c=>c.row===(operation==='split'?cell.row:0)&&c.col===0);
+ if(!first)throw Error('표 편집 이력의 첫 셀을 찾을 수 없습니다.');
+ const focus={...p,cell:first.cellIdx,cellPara:0,offset:0};
+ a.validate(focus);
+ const undo:Selection={kind:operation==='split'?'caret':'table',focus};
+ const apply=(): Selection=>{
+   tablePartTarget(a,s,operation);
+   if(operation==='join'){
+    a.call('mergeTableWithNext',p.sec,p.para,p.control);
+    const target={...p,cellPara:0,offset:0};
+    a.validate(target);
+    return {kind:'caret',focus:target};
+   }
+   const result=a.call<{backParaIdx:number}>('splitTable',p.sec,p.para,p.control,cell.row);
+   if(!Number.isSafeInteger(result.backParaIdx))throw Error('나눈 뒤 표의 정확한 소유 문단을 확인할 수 없습니다.');
+   const moved={...p,para:result.backParaIdx,control:0,cell:0,cellPara:0,offset:0};
+   const first=a.cells(moved).find(c=>c.row===0&&c.col===0);
+   if(!first)throw Error('나뉜 표의 첫 셀을 찾을 수 없습니다.');
+   const target={...moved,cell:first.cellIdx};
+   a.validate(target);
+   return {kind:'caret',focus:target};
+ };
+ const redo=(next:Selection):Selection=>{
+  const cell=next.focus;
+  if(cell.kind!=='cell')return next;
+  const body:Position={kind:'body',sec:cell.sec,para:cell.para,offset:0};
+  const slot=a.inline(body).find(t=>t.controlIndex===cell.control);
+  if(!slot)return next;
+  body.offset=slot.offset+1;
+  a.validate(body);
+  return {kind:'caret',focus:body,...(operation==='join'&&body.offset===a.length(body)?{tableContinuation:cell.control}:{})};
+ };
+ return {undo,apply,redo};
+}
+export function prepareRemainingEdit(a:RhwpAdapter,s:Selection,change:Exclude<RemainingEdit,{kind:'table-part'}>):(()=>Selection)|undefined{
  if(change.kind==='caption')return prepareCaption(a,s,change);
  if(change.kind==='table-calculation')return calculationPlan(a,s,change).apply;
- if(change.kind==='note-create'||change.kind==='note-append')return prepareNote(a,s,change);
+ if(change.kind==='note-create'||change.kind==='note-edit')return prepareNote(a,s,change);
  if(change.kind==='object-group')return prepareGroup(a,s,change.targets);
  if(change.kind==='page-hide')return preparePageHide(a,s,change.flags);
- if(change.kind==='table-part'){
-  const{p,cell}=tablePartTarget(a,s,change.operation);return()=>{
-   tablePartTarget(a,s,change.operation);const result=change.operation==='split'?a.call('splitTable',p.sec,p.para,p.control,cell.row):a.call('mergeTableWithNext',p.sec,p.para,p.control);
-   const next=copy(s);if(next.focus.kind!=='cell')throw Error('표 선택이 만료되었습니다.');
-   if(change.operation==='split'){if(!Number.isSafeInteger(result.backParaIdx))throw Error('나눈 뒤 표의 정확한 소유 문단을 확인할 수 없습니다.');const moved=a.cells({...p,para:result.backParaIdx,control:0,cell:0,cellPara:0,offset:0}).find(c=>c.row===0&&c.col===cell.col);if(!moved)throw Error('분할 후 원래 셀을 찾을 수 없습니다.');next.focus={...p,para:result.backParaIdx,control:0,cell:moved.cellIdx,cellPara:0,offset:0};}
-   a.validate(next.focus);return next;
-  };
- }
  const p=equationTarget(a,s);
  if(!change.script.trim()||change.script.length>16384||!Number.isSafeInteger(change.fontSize)||change.fontSize<100||change.fontSize>409600||!Number.isSafeInteger(change.color)||change.color<0||change.color>0xffffff)throw Error('수식·크기·색 범위를 확인하세요.');
  return()=>{equationTarget(a,s);const r=a.call('insertEquation',p.sec,p.para,a.textOffset(p),change.script,change.fontSize,change.color),props=a.call('getEquationProperties',p.sec,p.para,r.controlIdx,-1,-1);

@@ -1,5 +1,5 @@
 import type { RhwpAdapter } from "./adapter.js";
-import { cellBlockPlan } from "./cell-block-scope.js";
+import { cellBlockPlan, cellBlockRectangle, cellBlockMasks, cellBlockZone } from "./cell-block-scope.js";
 import { sides } from "./formatting.js";
 import type { CellBox, Position, Props } from "./model.js";
 
@@ -8,7 +8,7 @@ type Side = typeof sides[number];
 type Line = {type: number; width: number; color: string};
 type Piece = {start: number; end: number; line: Line};
 const opposite = {Left: "Right", Right: "Left", Top: "Bottom", Bottom: "Top"} as const;
-const key = (side: Side) => `border${side}`;
+const key = (side: Side) => `border${side}` as const;
 const fields = ["type", "width", "color"] as const;
 const hex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
 const appearance = (line: Line): Line => ({...line, color: line.color.toLowerCase()});
@@ -27,6 +27,70 @@ function boundary(cell: CellBox, side: Side) {
     case "Top": return cell.row;
     case "Bottom": return cell.row + cell.rowSpan;
   }
+}
+
+/** Outer borders and a single fill belong to the selected rectangle. Inner
+ * boundaries are still ordinary shared cell edges. */
+export function prepareCellZoneEdit(a: RhwpAdapter, focus: CellPosition, grid: CellBox[], selected: number[], props: Props) {
+  const range = cellBlockRectangle(grid, selected);
+  const before = cellBlockZone(a, focus, range);
+  const patch: Record<string, unknown> = {};
+  const requestedLines = new Map<Side, Line>();
+  const point = (cell: number): CellPosition => ({...focus, cell, cellPara: 0, offset: 0});
+  const masks = before ? undefined : cellBlockMasks(grid, selected);
+
+  for (const side of sides) {
+    const name = key(side);
+    if (!fields.some(field => Object.hasOwn(props, `${name}.${field}`))) continue;
+    const previous = before?.[name] as Line | undefined;
+    const inherited: Line[] = previous ? [previous] : selected.filter(id =>
+      Object.hasOwn(masks?.get(id) ?? {}, `${name}.type`)).map(id => a.cellProps(point(id))[name]);
+    if (!inherited.length) throw Error("선택 영역의 테두리를 확인할 수 없습니다.");
+    const part = (field: typeof fields[number]) => {
+      const v = props[`${name}.${field}`];
+      if (v !== undefined) {
+        if (field === "color" ? !hex(v) : typeof v !== "number" || !Number.isInteger(v) ||
+            v < 0 || v > (field === "type" ? 3 : 15)) throw Error("선 모양·굵기·색을 확인하세요.");
+        return v;
+      }
+      const value = inherited[0][field];
+      if (inherited.some(line => line[field] !== value))
+        throw Error("같은 블록 변에 서로 다른 선 모양이 있습니다. 적용할 선 모양과 굵기·색을 지정하세요.");
+      return value;
+    };
+    const next = appearance({type: Number(part("type")), width: Number(part("width")), color: String(part("color"))});
+    if (!previous || !sameLine(previous, next)) {
+      patch[name] = next;
+      requestedLines.set(side, next);
+    }
+  }
+  const fill = props.background;
+  if (fill !== undefined) {
+    if (fill !== "none" && !hex(fill)) throw Error("셀 배경색을 확인하세요.");
+    const fillType = fill === "none" ? "none" : "solid";
+    if (fillType !== (before?.fillType ?? "none") ||
+        fillType === "solid" && before?.fillColor.toLowerCase() !== String(fill).toLowerCase()) {
+      patch.fillType = fillType;
+      if (fillType === "solid") {
+        patch.fillColor = fill;
+        patch.patternType = before?.fillType === "solid" ? before.patternType : -1;
+        patch.patternColor = before?.fillType === "solid" ? before.patternColor : "#000000";
+      }
+    }
+  }
+  if (!Object.keys(patch).length) return;
+  for (const id of selected) a.assertEditable(point(id));
+  return () => {
+    const result = a.call("setCellZoneProperties", focus.sec, focus.para, focus.control, ...range,
+      JSON.stringify({...patch, preserveExistingZone: true}));
+    const after = cellBlockZone(a, focus, range);
+    if (!after || result.ok !== true || result.zoneBeforeId !== (before?.borderFillId ?? null) ||
+        after.borderFillId !== result.borderFillId ||
+        requestedLines.size && [...requestedLines].some(([side, line]) => !sameLine(after[key(side)] as Line, line)) ||
+        patch.fillType && (after.fillType !== patch.fillType ||
+          patch.fillType === "solid" && after.fillColor.toLowerCase() !== String(fill).toLowerCase()))
+      throw Error("선택한 블록에 테두리·배경을 적용하지 못했습니다.");
+  };
 }
 
 /** A physical shared line is represented by the facing side of two cells.

@@ -6,11 +6,11 @@ import {clipboardSupport} from "./clipboard-ui-state.js";
 import {sameFormatTarget} from "./integration/a-format-input-guard.js";
 import {tableContextKey} from "./table-context.js";
 import {bodyContextAppShortcut} from "./body-context.js";
-import { objectContextItems, renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
+import { renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
 import {controlPoint,onControlOutline,controlClientPoint,type ControlPointer} from "./object-hit-point.js";
 
-// Only exact existing body plain textboxes with a validated Core layout box.
-// Exact supported-body hits share the existing object selection/property target.
+// Only exact body textboxes expose this context menu. Plain front-of-text
+// rectangles can also use the existing object selection on a left click.
 // No drag/resize or cell/group addressing policy is added.
 export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;focus:()=>void;properties:()=>void;line:ObjectMenuCommand;error:(e:unknown)=>void}) {
   const win=doc.defaultView!,pages=doc.getElementById("pages")!,input=doc.getElementById("input")!;
@@ -29,7 +29,13 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
     if(id==="properties")return selected()?.reason??"";
     return "이 글상자 명령의 UI 연결은 미지원입니다. 원본과 내부 내용을 유지합니다.";
   };
-  const sync=()=>{if(!captured)return;try{if(!valid()||actions.busy()){close();return;}for(const [id,label]of objectContextItems("textbox")){const b=buttons.get(id)!,why=reason(id);b.disabled=!!why;b.title=why||label;b.setAttribute("aria-disabled",String(b.disabled));}}catch{close();}};
+  const sync = () => {
+    if (!captured) return;
+    try {
+      if (!valid() || actions.busy()) { close(); return; }
+      for (const [id, button] of buttons) button.hidden = button.disabled = !!reason(id);
+    } catch { close(); }
+  };
   const activate = (id: string) => {
     try {
       if (!valid()) throw Error("문서·선택한 글상자가 바뀌었습니다. 메뉴를 다시 여세요.");
@@ -50,19 +56,46 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
     }
   };
   const buttons=renderObjectContextItems(popup,"textbox",activate,"shapeContextAction");
-  function boxes(page:number){
-    const rows=shapeCatalog(editor.adapter).filter(r=>r.name==="글상자"),layout=editor.adapter.call("getPageControlLayout",page).controls??[];
-    return layout.flatMap((b:any)=>{const r=rows.find(r=>r.target.sec===b.secIdx&&r.target.para===b.paraIdx&&r.target.control===b.controlIdx),p=r?.props;
-      if(!p||b.type!=="shape"||JSON.stringify(b.stableIndex)!==JSON.stringify([b.secIdx,b.paraIdx,b.controlIdx])||b.cellPath?.length||b.path?.length||p.rotationAngle||p.horzFlip||p.vertFlip||![b.x,b.y,b.w,b.h].every(Number.isFinite)||b.w<=0||b.h<=0||Math.abs(b.w-p.width/75)>.11||Math.abs(b.h-p.height/75)>.11)return [];
-      return [{...b,target:r!.target,page}];});
+  function boxes(page:number, layout=editor.adapter.call("getPageControlLayout",page).controls??[], rectangles=false){
+    const rows=shapeCatalog(editor.adapter);
+    return layout.flatMap((b:any)=>{
+      const r=rows.find(r=>r.target.sec===b.secIdx&&r.target.para===b.paraIdx&&r.target.control===b.controlIdx);
+      if(!r)return [];
+      const p=r.props, rectangle=r.name==="사각형";
+      if(r.name!=="글상자"&&(!rectangles||!rectangle||r.reason||p.treatAsChar||b.wrap!=="inFrontOfText"||
+          !Number.isSafeInteger(b.plane)||!Number.isSafeInteger(b.zOrder)||b.paraIdx>65535||b.controlIdx>65535))return [];
+      if(b.type!=="shape"||JSON.stringify(b.stableIndex)!==JSON.stringify([b.secIdx,b.paraIdx,b.controlIdx])||
+          b.cellPath?.length||b.path?.length||b.headerFooter||b.noteRef||p.rotationAngle||p.horzFlip||p.vertFlip||
+          ![b.x,b.y,b.w,b.h].every(Number.isFinite)||b.w<=0||b.h<=0||
+          Math.abs(b.w-p.width/75)>.11||Math.abs(b.h-p.height/75)>.11)return [];
+      return [{...b,target:r.target,page,rectangle}];
+    });
   }
-  function open(x:number,y:number){captured=editor.capture();sync();if(!captured)return;for(const m of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]"))m.open=false;showContextMenuAt(popup, x, y);
-    [...buttons.values()].find(b=>!b.disabled)?.focus();}
+  function open(x:number,y:number){
+    captured=editor.capture();sync();if(!captured)return;
+    const first = [...buttons.values()].find(button => !button.hidden);
+    if (!first) { close(true); return; }
+    for(const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]"))menu.open=false;
+    showContextMenuAt(popup, x, y);
+    first.focus({preventScroll: true});
+  }
   const context=(e:MouseEvent,properties=false,selectionOnly=false)=>{const page=(e.target as Element).closest<HTMLElement>(".page");if(!page||!pages.contains(page))return;
     if(!page.querySelector(":scope > svg"))return;
     if(e.type==='pointerdown')lastPointer={page,documentId:editor.adapter.documentId,revision:editor.adapter.revision,x:e.clientX,y:e.clientY,time:e.timeStamp};
-    try{const client=controlClientPoint(page,e,lastPointer,editor.adapter.documentId,editor.adapter.revision),xy=controlPoint(page,client.x,client.y),pageIndex=Number(page.dataset.page),inside=(b:any)=>xy.x>=b.x&&xy.x<=b.x+b.w&&xy.y>=b.y&&xy.y<=b.y+b.h,hit=boxes(pageIndex).filter((b:any)=>inside(b)||onControlOutline(page,b,client.x,client.y));if(hit.length!==1)return;const b=hit[0];
-      const others=(editor.adapter.call("getPageControlLayout",pageIndex).controls??[]).filter((c:any)=>!(c.type==="shape"&&c.secIdx===b.secIdx&&c.paraIdx===b.paraIdx&&c.controlIdx===b.controlIdx));if(others.some(inside))return;
+    try{const client=controlClientPoint(page,e,lastPointer,editor.adapter.documentId,editor.adapter.revision),xy=controlPoint(page,client.x,client.y),pageIndex=Number(page.dataset.page);
+      const inside=(b:any)=>xy.x>=b.x&&xy.x<=b.x+b.w&&xy.y>=b.y&&xy.y<=b.y+b.h;
+      const layout=editor.adapter.call("getPageControlLayout",pageIndex).controls??[];
+      const hit=boxes(pageIndex,layout,selectionOnly&&e.isTrusted).filter((b:any)=>inside(b)||onControlOutline(page,b,client.x,client.y));
+      if(!hit.length||layout.some((c:any)=>inside(c)&&!hit.some((b:any)=>c.type==="shape"&&
+        c.secIdx===b.secIdx&&c.paraIdx===b.paraIdx&&c.controlIdx===b.controlIdx&&!c.cellPath?.length&&!c.path?.length&&!c.headerFooter&&!c.noteRef)))return;
+      // Among root shapes in the same front-of-text plane, SVG paints by
+      // z-order and then by paragraph/control. Leave mixed-layer hits alone.
+      if(hit.length>1){
+        if(!hit.every((b:any)=>b.rectangle&&b.plane===hit[0].plane)||
+           new Set(hit.map((b:any)=>JSON.stringify(b.stableIndex))).size!==hit.length)return;
+        hit.sort((a:any,b:any)=>b.zOrder-a.zOrder||b.paraIdx-a.paraIdx||b.controlIdx-a.controlIdx);
+      }
+      const b=hit[0];
       e.preventDefault();e.stopImmediatePropagation();if(actions.busy())return;const t=b.target;editor.adapter.assertEditable({kind:"body",sec:t.sec,para:t.para,offset:0});
       const next={kind:"object"as const,focus:{kind:"body"as const,sec:t.sec,para:t.para,offset:0},control:t.control};if(JSON.stringify(next)!==JSON.stringify(editor.selection)){editor.selection=next;actions.changed();}if(selectionOnly)actions.focus();else if(properties){if(onControlOutline(page,b,client.x,client.y))actions.properties();else actions.focus();}else open(e.clientX,e.clientY);
     }catch(e2){e.preventDefault();e.stopImmediatePropagation();close();actions.error(e2);}};

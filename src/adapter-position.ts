@@ -225,6 +225,22 @@ export function assertTextOnly(this: RhwpAdapter, p: Position, endPara = paraInd
       );
   }
 
+/** Return the single floating table when the cell position model is unambiguous. */
+export function floatingCellTable(this: RhwpAdapter, p: Position) {
+  if (p.kind !== "cell" || nested(p)) return;
+  const list = this.list(p).listId;
+  const controls = this.call<{
+    list: number; para: number; ctrlId: string; pos: number; controlIndex: number;
+    props?: { TreatAsChar?: number; Lock?: number };
+  }[]>("getControls").filter(c => c.list === list && c.para === p.cellPara);
+  if (controls.length !== 1) return;
+  const [table] = controls;
+  if (table.ctrlId !== "tbl" || table.props?.TreatAsChar !== 0 ||
+      !Number.isSafeInteger(table.pos) || table.pos < 0 || table.pos > this.length(p) ||
+      this.text(p).includes("\uFFFC")) return;
+  return table;
+}
+
 export function parent(this: RhwpAdapter, p: Position, backward: boolean): Position {
     if (p.kind !== "cell" || !p.ancestors?.length)
       throw Error("부모 셀 경로가 없습니다.");

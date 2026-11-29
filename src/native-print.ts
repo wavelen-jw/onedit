@@ -23,7 +23,7 @@ function paperRangeLabel(pages: Pages) {
   return `${range} · ${orientation} (${mm(first.width)} × ${mm(first.height)} mm)`;
 }
 
-/** Direct browser print settings; mixed paper uses one output document per selected range. */
+/** Direct browser print settings with a range fallback for mixed paper. */
 export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () => void, error: (e: unknown) => void) {
   const status = doc.createElement("div");
   status.id = "native-print-status";
@@ -35,10 +35,13 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
   const printRange = doc.createElement("button");
   printRange.type = "button";
   printRange.textContent = "선택 구간 인쇄";
+  const printAll = doc.createElement("button");
+  printAll.type = "button";
+  printAll.textContent = "전체 인쇄";
   const cancel = doc.createElement("button");
   cancel.type = "button";
   const controls = doc.createElement("div");
-  controls.append(picker, printRange, cancel);
+  controls.append(picker, printRange, printAll, cancel);
   status.append(label, controls);
   const stage = doc.createElement("div");
   stage.setAttribute("aria-hidden", "true");
@@ -67,15 +70,18 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
     done();
   };
   const showGroups = (restoreFocus: boolean) => {
-    label.textContent = "용지 크기나 방향이 다른 문서입니다. 구간을 선택해 인쇄하세요.";
+    printAll.hidden = !CSS.supports("page", "sheet0");
+    label.textContent = printAll.hidden
+      ? "용지 크기나 방향이 다른 문서입니다. 구간을 선택해 인쇄하세요."
+      : "용지 크기나 방향이 다른 문서입니다. 전체 또는 같은 용지 구간을 인쇄하세요.";
     picker.hidden = printRange.hidden = cancel.hidden = false;
-    picker.disabled = printRange.disabled = false;
+    picker.disabled = printRange.disabled = printAll.disabled = false;
     cancel.textContent = "닫기";
     if (restoreFocus) picker.focus({preventScroll: true});
   };
   const runGroup = async (pages: Pages, ticket: number) => {
     label.textContent = "인쇄 자료 준비 중…";
-    picker.disabled = printRange.disabled = true;
+    picker.disabled = printRange.disabled = printAll.disabled = true;
     cancel.textContent = "준비 취소";
     try {
       const prepared = createPrintSurface(stage, pages);
@@ -117,6 +123,11 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
     const pages = groups[picker.selectedIndex];
     if (pages) void runGroup(pages, ++generation);
   };
+  printAll.onclick = () => {
+    if (printAll.hidden || surface || !identity) return;
+    if (identity !== currentIdentity()) { release(); return; }
+    void runGroup(groups.flat(), ++generation);
+  };
   cancel.onclick = release;
   const esc = (e: KeyboardEvent) => {
     if (identity && !cancel.hidden && e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
@@ -135,7 +146,7 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       const ticket = ++generation;
       identity = currentIdentity();
       status.hidden = cancel.hidden = false;
-      picker.hidden = printRange.hidden = true;
+      picker.hidden = printRange.hidden = printAll.hidden = true;
       cancel.textContent = "준비 취소";
       label.textContent = "인쇄 자료 준비 중…";
       try {

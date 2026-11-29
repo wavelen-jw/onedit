@@ -7,6 +7,7 @@ import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 const literalNotices = new Set([
   "HEADING_PRESENTATION", "LITERAL_LIST_MARKERS", "CODE_LANGUAGE", "LINK_LITERAL", "IMAGE_LITERAL",
   "ENTITY_LITERAL",
+  "REPORT_PRESENTATION", "RULE_LITERAL",
 ]);
 
 export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan | undefined {
@@ -22,7 +23,13 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
   const unwrapped = content !== source;
   if (!explicit && !unwrapped && !hasMarkdownSyntax(probe)) return;
   let plan: MarkdownPlan;
-  try { plan = analyzeMarkdown({ source: content }); }
+  try {
+    plan = analyzeMarkdown({ source: content });
+    // Heading-led documents use the same block presets as the File menu.
+    // Inline Markdown and individual snippets keep the receiving format.
+    if (plan.blocks.length > 1 && plan.blocks[0].kind === "paragraph" && plan.blocks[0].role === "heading")
+      plan = analyzeMarkdown({ source: content, mode: "report" });
+  }
   catch (error) {
     throw new PasteFormatUnavailable(error instanceof Error ? error.message : "마크다운 원문을 해석할 수 없습니다.", explicit || text);
   }

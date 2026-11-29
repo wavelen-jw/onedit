@@ -44,15 +44,23 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode): Fo
   if (formatSnapshotOptIn()) {
     if (coreRuntimeIdentity(a.doc)?.sha256 !== formatSnapshotCoreSha256) throw Error("이 버전에서는 모양을 보관할 수 없습니다.");
     const owner = a.clipboardTarget(p);
-    const value = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify({
+    const request = {
       target: { section: owner.sectionIndex, paragraph: owner.parentParaIndex,
         path: owner.path, expectedTargetId: owner.expectedTargetId },
       mode, offset: p.kind === "body" ? a.textOffset(p) : p.offset,
-    }));
+    };
+    let value: OneditPrivateFormatSnapshotV1;
+    try {
+      value = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify(request));
+    } catch (error) {
+      // Legacy documents can copy the exact shape IDs within the unchanged
+      // document. Keep the revision guard used by that existing path.
+      if (editorFeedbackText(error) === "unsupportedDocument") return Object.freeze(sample);
+      throw error;
+    }
     try {
       const paragraphOnly = mode === "both" ? a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify({
-        target: { section: owner.sectionIndex, paragraph: owner.parentParaIndex,
-          path: owner.path, expectedTargetId: owner.expectedTargetId },
+        target: request.target,
         mode: "paragraph", offset: 0,
       })) : undefined;
       sample.snapshot = Object.freeze({ native: a.doc, value, paragraphOnly });

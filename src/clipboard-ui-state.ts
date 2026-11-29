@@ -5,6 +5,7 @@ import type { Interaction } from "./interaction.js";
 import { nested, ordered, paraIndex } from "./model.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { selectedCutObject, selectedFragmentObject } from './object-clipboard.js';
+import { selectsCellParagraphTable } from './cell-paragraph-table.js';
 
 // Capability presence is not a Studio bridge or an OS permission grant.
 export function clipboardSupport(
@@ -19,6 +20,9 @@ export function clipboardSupport(
     "getClipboardTarget",
     "pasteCapturedNested",
   ].every((name) => typeof doc[name] === "function");
+  if (selectsCellParagraphTable(s))
+    return {coreNested, supported:false, expectedUnsupported:true, structuredSelection:true,
+      mode:'셀 문단의 부동 중첩 표 선택', reason:'부동 중첩 표가 포함된 셀 문단의 클립보드 편집은 지원하지 않습니다.'};
   if (s.kind === "object") {
     let reason:string|null=action==='paste'?'본문 커서 위치에서 붙여넣으세요. 개체 선택 대체는 별도 지원 범위입니다.':null;
     if(!reason)try{(action==='cut'?selectedCutObject:selectedFragmentObject)(editor.adapter,s);if(action==='cut')editor.adapter.assertEditable(s.focus);}catch(e){reason=String(e);}

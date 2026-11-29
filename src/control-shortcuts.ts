@@ -2,7 +2,9 @@ import type {RhwpAdapter} from './adapter.js';
 import {copy, type Selection} from './model.js';
 import {preparePicture} from './pictures.js';
 import {shapeCatalog,prepareShapeSize} from './shapes.js';
-export type ControlKey = 'front'|'back'|'inFrontOfText'|'behindText'|'left'|'right'|'up'|'down'|'widen'|'narrow'|'taller'|'shorter';
+export type ControlKey = 'front'|'back'|'stepForward'|'stepBackward'|'inFrontOfText'|'behindText'|'left'|'right'|'up'|'down'|'widen'|'narrow'|'taller'|'shorter';
+type ObjectOrder = {para:number; controlIndex:number; z:number};
+type ObjectOrderPlan = {moved:boolean; changes:ObjectOrder[]};
 // A pointer delta uses the existing typed offset setter, which recomposes the
 // page. moveControlAt changes stored offsets without updating live layout in
 // the current Core; it cannot serve a pointer's actual placement preview.
@@ -53,7 +55,23 @@ export function prepareControlKey(a:RhwpAdapter,s:Selection,action:ControlKey) {
   if(!['Width','Height','HorzOffset','VertOffset','TextWrap','TreatAsChar'].every(k=>Number.isSafeInteger(props[k])))throw Error('개체 원값을 조회할 수 없습니다.');
   const reference=a.captureSelection(s),expected=structuredClone(before),current=expected.find(c=>c.para===root&&c.controlIndex===control)!;
   let apply:()=>void,changed=false;
-  if(['front','back'].includes(action)) {
+  if(action==='stepForward'||action==='stepBackward') {
+    const mode = action==='stepForward' ? 'planStepForward' : 'planStepBackward';
+    const plan = a.call<ObjectOrderPlan>('setControlZOrderAt',root,control,mode);
+    if(!plan.moved)return;
+    const cycle = a.call<(ObjectOrder&{page:number})[]>('getObjectCycle');
+    const ownerKey = (item:ObjectOrder) => `${item.para}:${item.controlIndex}`;
+    const replacements = new Map(plan.changes.map(item=>[ownerKey(item),item.z]));
+    const desired = cycle.map(item=>({...item,z:replacements.get(ownerKey(item))??item.z}));
+    if(cycle.filter(item=>replacements.has(ownerKey(item))).length!==replacements.size)
+      throw Error('개체의 순서 변경 대상을 확인할 수 없습니다.');
+    apply = ()=>{
+      a.call('setControlZOrderAt',root,control,action);
+      if(JSON.stringify(a.call('getObjectCycle'))!==JSON.stringify(desired))
+        throw Error('개체 순서 재조회가 요청과 다릅니다.');
+    };
+    changed = true;
+  } else if(['front','back'].includes(action)) {
     const cycle=a.call<any[]>('getObjectCycle'),start=root-p.para,end=start+a.doc.getParagraphCount(p.sec),group=cycle.filter(c=>c.para>=start&&c.para<end);
     const item=group.find(c=>c.para===root&&c.controlIndex===control);
     // The matched cumulative Core resolves identity by paragraph/control slot,

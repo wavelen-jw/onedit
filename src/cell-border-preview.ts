@@ -1,4 +1,4 @@
-import { cellBlockMasks } from "./cell-block-scope.js";
+import { cellBlockMasks, cellBlockRectangle, cellBlockZone } from "./cell-block-scope.js";
 import { borderLineStyle, borderWidthsMm, sides } from "./formatting.js";
 import type { Interaction } from "./interaction.js";
 import { nested, type CellBox, type Props, type Selection } from "./model.js";
@@ -10,7 +10,7 @@ type Segment = { side: Side; cell: Cell };
 const hex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
 const svgNS = "http://www.w3.org/2000/svg";
 
-export function readCellBorderPreview(editor: Interaction, selection: Selection, outer: boolean) {
+export function readCellBorderPreview(editor: Interaction, selection: Selection, block = false) {
   const p = selection.focus;
   if (p.kind !== "cell") return;
   const a = editor.adapter;
@@ -19,16 +19,26 @@ export function readCellBorderPreview(editor: Interaction, selection: Selection,
     ? editor.cells(selection) : all.filter(cell => cell.cellIdx === p.cell).slice(0, 1);
   // Bound diagram work independently of editing and import limits.
   if (!chosen.length || chosen.reduce((n, c) => n + c.rowSpan + c.colSpan, 0) > 2048) return;
-  const masks = outer ? cellBlockMasks(all, chosen.map(c => c.cellIdx)) : undefined;
+  let masks: ReturnType<typeof cellBlockMasks> | undefined;
+  if (!nested(p)) {
+    try { masks = cellBlockMasks(all, chosen.map(c => c.cellIdx)); }
+    catch { /* Merged cells retain the existing per-cell preview and format path. */ }
+  }
   const path = nested(p) ? a.path(p) : undefined;
+  const zone = block && masks ? cellBlockZone(a, p, cellBlockRectangle(all, chosen.map(c => c.cellIdx))) : undefined;
   return chosen.map((cell): Cell => {
     const raw = path ? a.call("getCellPropertiesByPath", p.sec, p.para, path, cell.cellIdx)
       : a.cellProps({...p, cell: cell.cellIdx, cellPara: 0, offset: 0});
-    const lines = Object.fromEntries(sides.map(side => [side, raw[`border${side}`]])) as Cell["lines"];
-    const rawFill = raw.fillType === "solid" && raw.patternType <= 0 ? raw.fillColor : undefined;
+    const mask = masks?.get(cell.cellIdx);
+    const lines = Object.fromEntries(sides.map(side => {
+      const line = zone?.[`border${side}`];
+      return [side, line?.type && Object.hasOwn(mask ?? {}, `border${side}.type`) ? line : raw[`border${side}`]];
+    })) as Cell["lines"];
+    const fillSource = raw.fillType === "none" && zone ? zone : raw;
+    const rawFill = fillSource.fillType === "solid" && fillSource.patternType <= 0 ? fillSource.fillColor : undefined;
     return {
-      ...cell, lines, fill: hex(rawFill) ? rawFill : "#ffffff", mask: masks?.get(cell.cellIdx),
-      decorativeFill: raw.fillType !== "none" && !hex(rawFill),
+      ...cell, lines, fill: hex(rawFill) ? rawFill : "#ffffff", mask: masks ? masks.get(cell.cellIdx) ?? {} : undefined,
+      decorativeFill: fillSource.fillType !== "none" && !hex(rawFill),
     };
   }).sort((a,b) => a.cellIdx - b.cellIdx);
 }
@@ -82,7 +92,7 @@ export function mountCellBorderPreview(target: HTMLElement, cells: CellBorderPre
     guide.classList.add("cell-border-preview-guide");
     const line = create("line", {...coords, "data-preview-edge": candidates.length > 1 ? "inside" : "outside"});
     svg.append(guide, line);
-    return {line, candidates};
+    return {line, candidates, internal: axis === "h" ? "InsideH" : "InsideV"};
   });
   const note = doc.createElement("small");
   note.className = "cell-preview-note";
@@ -93,17 +103,16 @@ export function mountCellBorderPreview(target: HTMLElement, cells: CellBorderPre
       rect.setAttribute("fill", delta.background === "none" ? "#ffffff" : hex(delta.background) ? delta.background : cell.fill);
     let approximated = cells.some(cell => cell.decorativeFill) && !delta.background;
     let guide = false;
-    for (const {line, candidates} of strokes) {
+    for (const {line, candidates, internal} of strokes) {
       let best: Line | undefined;
       for (const {cell, side} of candidates) {
-        const name = `border${side}`;
+        const name = `border${cell.mask && candidates.length > 1 ? internal : side}`;
         const base = cell.lines[side];
-        const useDelta = !cell.mask || Object.hasOwn(cell.mask, name + ".type");
-        const chosen = useDelta ? {
+        const chosen = {
           type: Number(delta[name + ".type"] ?? base.type),
           width: Number(delta[name + ".width"] ?? base.width),
           color: String(delta[name + ".color"] ?? base.color),
-        } : base;
+        };
         if (chosen.type && (!best || chosen.width > best.width ||
             chosen.width === best.width && rank(chosen.type) > rank(best.type))) best = chosen;
       }

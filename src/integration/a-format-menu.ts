@@ -11,7 +11,7 @@ import { listGroup, paragraphListItems } from "../paragraph-lists.js";
 import { stylesUnavailable } from "../style-availability.js";
 import { paragraphAdjustmentItems, paragraphAdjustmentGroup, hangingIndentCommand, paragraphAlignments, paragraphAlignmentCommand, paragraphAdjustmentCommand } from "../paragraph-adjustments.js";
 import type { Interaction } from "../interaction.js";
-import { type Command as EditorCommand } from "../model.js";
+import { crossSectionBounds, isTextRangeFormatCommand, type Command as EditorCommand } from "../model.js";
 import type { FormatKind, FormatState } from "../formatting.js";
 import { mountFormatMenuUI1 } from "../format-menu-ui1.js";
 import { formatToggleState, markFormatToggle, type FormatValueState } from "../format-value-state.js";
@@ -180,7 +180,12 @@ export function formatMenuState(
   structuralDisplay = false,
 ): Map<string, MenuState> {
   const items = only ? formatMenuItems.filter(item => only.has(item.id)) : formatMenuItems;
-  const readTargets=menuTargetReader(editor,owners,targets);
+  const ordinaryTargets = menuTargetReader(editor,owners,targets);
+  const crossSection = crossSectionBounds(editor.selection);
+  let sectionTargets: ReturnType<Interaction["formatSelectionTargets"]> | undefined;
+  const readTargets = crossSection
+    ? () => sectionTargets ??= editor.formatSelectionTargets()
+    : ordinaryTargets;
   const states: Partial<Record<FormatKind, FormatState>> = {};
   const errors: Partial<Record<FormatKind, string>> = {};
   for (const kind of ["char", "paragraph"] as const) {
@@ -203,6 +208,9 @@ export function formatMenuState(
         return [item.id,{disabled:!!reason,reason}];
       }
       let reason = item.unsupported ?? errors[item.kind] ?? "";
+      if (!reason && crossSection && item.dialog !== "char" && item.dialog !== "paragraph" &&
+          (!item.command || !isTextRangeFormatCommand(item.command.type)))
+        reason = "이 명령은 구역 간 선택에서 사용할 수 없습니다.";
       if (!reason && (item.id === "paragraph-lists" || item.command?.type === "paragraph-list")) {
         try {
           if (readTargets().some(target => target.p.kind === "cell" && !!target.p.ancestors?.length))

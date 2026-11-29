@@ -8,7 +8,7 @@ import {PasteFormatUnavailable} from './paste-format-fallback.js';
 
 import {
   clipboardEnvelope, clipboardHTMLAttribute, wrapClipboardHTML,
-  decodeEnvelope, envelopeFromHTML, hasClipboardMarker,
+  decodeEnvelope, envelopeFromHTML, hasClipboardMarker, singleCellBlockContent,
 } from "./clipboard-envelope.js";
 export {
   CLIPBOARD_MIME, MAX_CLIPBOARD_BYTES, encodeClipboardBytes, decodeEnvelope, envelopeFromHTML,
@@ -163,6 +163,25 @@ export class StructuredClipboard {
       html,
     });
   }
+  captureSingleCellBlock(a: RhwpAdapter, block: Extract<Selection, { kind: "cells" }>,
+    cell: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number },
+    text: string): ClipboardData {
+    const from = { ...block.focus, cell: cell.cellIdx, cellPara: 0, offset: 0 };
+    const to = { ...from, cellPara: a.count(from) - 1 };
+    to.offset = a.length(to);
+    a.assertTextOnly(from, to.cellPara);
+    const table = this.captureNested(a, block, [cell]);
+    const content = this.captureNested(a, { kind: "text", anchor: from, focus: to });
+    const envelope = JSON.parse(table.structured!);
+    // The existing table-fragment path owns geometry. The separate paragraph
+    // fragment is used only by the established text-in-cell paste paths.
+    envelope.cellBlockContent = JSON.parse(content.structured!).payload;
+    const structured = JSON.stringify(envelope);
+    decodeEnvelope(structured);
+    const html = table.html.replace(clipboardHTMLAttribute(table.structured!), clipboardHTMLAttribute(structured));
+    if (html === table.html) throw Error("셀 클립보드 wrapper 갱신 실패");
+    return Object.freeze({ text, structured, html });
+  }
   captureNested(
     a: RhwpAdapter,
     s: Selection,
@@ -179,7 +198,7 @@ export class StructuredClipboard {
     let p = s.focus,
       request: Record<string, unknown>;
     const whole=wholeInlineCellBlock(a,s,cells);
-    if(whole&&tableCaptureRefusal(a,p))return this.capture(a,{kind:'body',sec:p.sec,para:p.para,offset:whole.offset},{kind:'body',sec:p.sec,para:p.para,offset:whole.offset+1});
+    if(whole&&tableCaptureRefusal(a,p,cells.length===1?'cells':'table'))return this.capture(a,{kind:'body',sec:p.sec,para:p.para,offset:whole.offset},{kind:'body',sec:p.sec,para:p.para,offset:whole.offset+1});
     if (s.kind === "text") {
       const [from, to] = ordered(s.anchor, s.focus);
       if (from.kind !== "cell" || to.kind !== "cell")
@@ -265,18 +284,20 @@ export class StructuredClipboard {
     const envelope = wire ?? envelopeFromHTML(html);
     if (!envelope || !this.isNested(html, envelope))
       throw Error("중첩 fragment envelope가 필요합니다.");
+    const inlineBody = p.kind === "body" && JSON.parse(envelope).cellBlockContent !== undefined;
     const length = a.length(p);
-    if (p.offset !== 0 && p.offset !== length)
-      throw new UnsupportedTableOperation("clipboard-target-scope","문단 시작/끝 경계에서만 구조화 붙여넣기를 지원합니다.");
+    if (!inlineBody && p.offset !== 0 && p.offset !== length)
+      throw new PasteFormatUnavailable("문단 시작/끝 경계에서만 이 형식의 붙여넣기를 지원합니다.");
     const target = a.clipboardTarget(p);
     const fragment = fragmentForDocument(a.doc,
       decodeEnvelope(envelope),
     );
     try {
+      const boundary = { ...target, after: p.offset !== 0 };
       const r = JSON.parse(
         a.doc.pasteCapturedNested(
           fragment,
-          JSON.stringify({ ...target, after: p.offset !== 0 }),
+          JSON.stringify(inlineBody ? { target: boundary, inlineBodyOffset: p.offset } : boundary),
         ),
       );
       // This exact Core capability code is a bounded admission refusal, not a
@@ -285,6 +306,12 @@ export class StructuredClipboard {
         throw new UnsupportedTableOperation('clipboard-body-oversized-table','현재 본문 쪽 높이를 넘는 인라인 표 붙여넣기는 아직 지원하지 않습니다.');
       if(r.ok===false&&r.reason==='렌더링 오류: fragment-exceeds-owner-width')
         throw new UnsupportedTableOperation('clipboard-owner-width','붙일 표가 현재 대상의 가용 너비를 넘습니다. 원문 크기는 변경하지 않습니다.');
+      if (inlineBody && r.ok && Number.isSafeInteger(r.paraIdx) && Number.isSafeInteger(r.bodyLogicalOffset)) {
+        const position = { ...p, para: r.paraIdx, offset: r.bodyLogicalOffset };
+        a.validate(position);
+        a.exportChecked();
+        return position;
+      }
       if (!r.ok || !r.changed)
         throw Error(
           `중첩 붙여넣기 거절: ${r.reason ?? r.error ?? "no-change"}`,
@@ -302,6 +329,36 @@ export class StructuredClipboard {
   }
   recognizes(html: string) {
     return hasClipboardMarker(html);
+  }
+  singleCellBlockWire(html: string, wire?: string): string | undefined {
+    const envelope = wire ?? envelopeFromHTML(html);
+    return envelope && singleCellBlockContent(envelope);
+  }
+
+  overwriteCellContent(a: RhwpAdapter, p: Extract<Position, {kind: "cell"}>, wire: string): Position {
+    const from = { ...p, cellPara: 0, offset: 0 };
+    const last = { ...from, cellPara: a.count(from) - 1 };
+    a.assertEditable(from);
+    a.assertTextOnly(from, last.cellPara);
+
+    const fragment = fragmentForDocument(a.doc, decodeEnvelope(wire));
+    try {
+      const source = siblingDocument(a.doc, fragment.toFragmentBytes());
+      try {
+        const controls = JSON.parse(source.getControls()) as { ctrlId: string }[];
+        if (source.getSectionCount() !== 1 || controls.some(c => c.ctrlId !== "secd" && c.ctrlId !== "cold"))
+          throw Error("한 셀의 텍스트와 서식만 덮어쓸 수 있습니다.");
+      } finally { source.free(); }
+      const target = a.clipboardTarget(from);
+      const result = a.call("pasteCapturedCellRange", fragment, JSON.stringify({ ...target, after: false }),
+        0, last.cellPara, a.length(last));
+      if (!result.ok || !Number.isSafeInteger(result.cellParaIdx) || !Number.isSafeInteger(result.charOffset))
+        throw Error("덮어쓴 셀의 입력 위치를 확인하지 못했습니다.");
+      const next = { ...from, cellPara: result.cellParaIdx, offset: result.charOffset };
+      a.validate(next);
+      a.exportChecked();
+      return next;
+    } finally { fragment.free(); }
   }
   /** Existing immutable importer remaps definitions; existing cell split/join
    * commands splice text paragraphs in one caller-owned History transaction. */

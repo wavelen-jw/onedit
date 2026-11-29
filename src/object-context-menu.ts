@@ -1,14 +1,6 @@
 import { captionTarget } from "./captions.js";
-import { prepareControlKey } from "./control-shortcuts.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { Interaction } from "./interaction.js";
-
-const orderItems = [
-  ["front", "맨 앞으로", "Shift+Page Up", true],
-  ["back", "맨 뒤로", "Shift+Page Down"],
-  ["inFrontOfText", "글 앞으로", "Shift+Home"],
-  ["behindText", "글 뒤로", "Shift+End"],
-] as const;
 
 export type ObjectMenuCommand = {
   reason(): string;
@@ -40,7 +32,7 @@ export function objectLineCommand(
 export function sharedObjectMenuCommands(
   doc: Document,
   editor: Interaction,
-  actions: { busy(): boolean; changed(): void; focus(): void; line: ObjectMenuCommand },
+  actions: { busy(): boolean; line: ObjectMenuCommand },
 ): ReadonlyMap<string, ObjectMenuCommand> {
   const commands = new Map<string, ObjectMenuCommand>();
   const busyReason = "현재 작업을 마친 후 사용하세요.";
@@ -53,16 +45,6 @@ export function sharedObjectMenuCommands(
       return editorFeedbackText(error);
     }
   }
-  for (const [action] of orderItems) {
-    commands.set(action, {
-      reason: () => reason(() => prepareControlKey(editor.adapter, editor.selection, action)),
-      run(target) {
-        editor.execute({type: "control-key", action}, target);
-        actions.changed();
-        actions.focus();
-      },
-    });
-  }
   commands.set("caption", {
     reason: () => reason(() => captionTarget(editor.adapter, editor.selection)),
     run() { doc.dispatchEvent(new CustomEvent("rhwp:remaining-open", {detail: "caption"})); },
@@ -71,17 +53,16 @@ export function sharedObjectMenuCommands(
   return commands;
 }
 
-export function objectContextItems(kind: "picture" | "textbox"): readonly (readonly [string, string, string?, boolean?])[] {
+function objectContextItems(kind: "picture" | "textbox"): readonly (readonly [string, string, string?, boolean?])[] {
   const shared: readonly (readonly [string, string, string?, boolean?])[] = [
     ["properties", "개체 속성…", "P"],
     ["cut", "잘라내기", "Ctrl+X"],
     ["copy", "복사", "Ctrl+C"],
-    ...orderItems,
     ["line", "선 속성…", "L"],
-    ["caption", "캡션 넣기…", "Ctrl+N,C"],
+    ["caption", "캡션 넣기…", "Alt+N → C"],
   ];
   return kind === "picture"
-    ? [...shared, ["description", "그림 설명…"], ["delete", "그림 지우기", "Ctrl+E", true]]
+    ? [...shared, ["delete", "그림 지우기", "Ctrl+E", true]]
     : shared;
 }
 

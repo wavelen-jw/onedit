@@ -10,6 +10,7 @@ import { mountDropdownKeys } from "./workspace-menu-navigation.js";
 // Only presentation and entries to existing insertion/selection dialogs.
 export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: {
   busy: () => boolean; focus: () => void; changed: () => void; feedback: (message: string) => void;
+  syncTextboxInsertion: () => void;
 }) {
   const root = doc.querySelector<HTMLDetailsElement>("#insert-menu")!, summary = root.querySelector<HTMLElement>(":scope>summary")!;
   const panel = root.querySelector<HTMLElement>(":scope>div")!;
@@ -121,6 +122,16 @@ export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: 
   const textboxKey = doc.createElement("kbd"); textboxKey.textContent = "Ctrl+N,B"; textbox.append(textboxKey);
   browserShortcutScope(textboxKey, "new-window");
   const syncTextbox = () => { textbox.disabled = textboxSource.disabled || actions.busy(); textbox.title = (textboxSource.title ? textboxSource.title + " " : "") + "기존 본문 빈 글상자 넣기. Ctrl+N,B는 일반 Chrome 탭의 새 창 예약키와 겹치므로 이 메뉴를 사용하세요."; textbox.setAttribute("aria-disabled", String(textbox.disabled)); };
+  // Refresh both source layers before the visible menu reads them. The just-
+  // closed textbox dialog may have left its proxy disabled until toggle.
+  const syncTextboxOnOpen = () => { actions.syncTextboxInsertion(); syncTextbox(); };
+  const refreshTextboxOnSummaryClick = () => { if (!root.open) syncTextboxOnOpen(); };
+  root.addEventListener("rhwp:menu-opening", syncTextboxOnOpen);
+  summary.addEventListener("click", refreshTextboxOnSummaryClick, true);
+  disposers.push(() => {
+    root.removeEventListener("rhwp:menu-opening", syncTextboxOnOpen);
+    summary.removeEventListener("click", refreshTextboxOnSummaryClick, true);
+  });
   const observer = new MutationObserver(syncTextbox); if(!activeWorkset(doc))observer.observe(textboxSource, { attributes:true, attributeFilter:["disabled","title"] });
   textbox.onclick = () => { syncTextbox(); if (textbox.disabled || !admit()) return; close(); root.open = false; textboxSource.click(); };
   panel.append(textbox); held(panel, "r", "멀티미디어(R)", unavailable, "", true); separator();

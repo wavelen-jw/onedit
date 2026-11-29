@@ -98,6 +98,12 @@ export class WorkspaceAccess {
       this.phase = "armed";
       return { type: "hint" };
     }
+    // Windows Chrome can handle Escape's keydown in browser chrome after Alt,
+    // then deliver only the keyup when focus returns to the editor page.
+    if (e.key === "Escape" && this.armed) {
+      this.cancel();
+      return { type: "dismiss" };
+    }
     return { type: "none" };
   }
 }

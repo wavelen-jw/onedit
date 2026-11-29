@@ -4,7 +4,16 @@ import type {Interaction} from './interaction.js';
 import {sameFormatTarget,formatInputGuard} from './integration/a-format-input-guard.js';
 import type {PaperChange} from './shortcut-supported2.js';
 import {paperNewSectionReason} from './shortcut-supported2.js';
-export const paperPresets=[['A4',59528,84188],['A3',84188,119055],['B4',72850,103040],['B5',51502,72850],['Letter',62208,80496],['Legal',62208,102816]] as const;
+export const paperPresets=[['A4',59528,84188],['A3',84188,119052],['B4',72850,103040],['B5',51502,72850],['Letter',62208,80496],['Legal',62208,102816]] as const;
+const marginKeys = ['marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginHeader', 'marginFooter'] as const;
+const marginPresets = new Map<string, readonly number[]>([
+  ['기본', [20, 15, 30, 30, 15, 15]],
+  ['좁게 1 (머리말·꼬리말 여백 포함)', [15, 15, 20, 20, 10, 10]],
+  ['좁게 2 (머리말·꼬리말 여백 포함)', [5, 5, 10, 10, 10, 10]],
+  ['넓게 (머리말·꼬리말 여백 포함)', [35, 35, 40, 40, 10, 10]],
+  ['좁게', [10, 10, 10, 10, 0, 0]],
+  ['넓게', [35, 35, 40, 40, 0, 0]],
+]);
 const mm=(hu:number)=>(hu*25.4/7200).toFixed(1),hu=(mm:number)=>Math.round(mm*7200/25.4);
 export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>boolean;inFlight:()=>boolean;changed:()=>void;focus:()=>void;error:(e:unknown)=>void}){
   const dialog=doc.createElement('dialog');dialog.id='paper-dialog';dialog.className='manager-dialog ui2-common-dialog web-paper-dialog';dialog.setAttribute('aria-label','편집 용지');
@@ -18,7 +27,26 @@ export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>
   const orient=group('용지 방향'),bindingGroup=group('제본');
   function radios(parent:HTMLElement,name:string,options:readonly(readonly[string,string])[]){const controls:HTMLInputElement[]=[];for(const[value,text]of options){const l=doc.createElement('label'),i=doc.createElement('input');i.type='radio';i.name=name;i.value=value;l.className='paper-choice';if(name==='landscape')l.dataset.direction=value==='true'?'landscape':'portrait';l.append(i,doc.createTextNode(text));parent.append(l);controls.push(i);}return controls;}
   const direction=radios(orient,'landscape',[['false','세로'],['true','가로']]),bindings=radios(bindingGroup,'binding',[['0','한쪽'],['1','맞쪽'],['2','위로']]);
-  const margins=group('용지 여백');margins.className='paper-margins';for(const[key,text]of Object.entries({marginTop:'위쪽',marginBottom:'아래쪽',marginLeft:'왼쪽',marginRight:'오른쪽',marginHeader:'머리말',marginFooter:'꼬리말',marginGutter:'제본'}))add(margins,key,text);
+  const margins=group('용지 여백');margins.className='paper-margins';
+  const marginPreset = doc.createElement('select');
+  marginPreset.name = 'marginPreset';
+  marginPreset.add(new Option('사용자 정의', ''));
+  for (const name of marginPresets.keys()) marginPreset.add(new Option(name, name));
+  const marginTemplate = label('여백 템플릿', marginPreset);
+  marginTemplate.style.gridColumn = '1 / -1';
+  margins.append(marginTemplate);
+  for(const[key,text]of Object.entries({marginTop:'위쪽',marginBottom:'아래쪽',marginLeft:'왼쪽',marginRight:'오른쪽',marginHeader:'머리말',marginFooter:'꼬리말',marginGutter:'제본'}))add(margins,key,text);
+  const syncMarginPreset = () => {
+    marginPreset.value = [...marginPresets].find(([, values]) => marginKeys.every((key, i) => {
+      const field = fields.get(key)!;
+      return field.value !== '' && Number(field.value) === values[i];
+    }))?.[0] ?? '';
+  };
+  marginPreset.onchange = () => {
+    const values = marginPresets.get(marginPreset.value);
+    if (values) marginKeys.forEach((key, i) => { fields.get(key)!.value = values[i].toFixed(1); });
+  };
+  for (const key of marginKeys) fields.get(key)!.addEventListener('input', syncMarginPreset);
   const scope=doc.createElement('select');scope.name='paperScope';scope.setAttribute('aria-label','적용 범위');scope.add(new Option('현재 구역','current'));scope.add(new Option('문서 전체','all'));const future=new Option('새 구역부터','new-section');scope.add(future);content.append(label('적용 범위',scope));
   const note=doc.createElement('p');note.className='paper-note';content.append(note);
   const x=doc.createElement('button');x.type='button';x.className='paper-close';x.textContent='×';x.setAttribute('aria-label','편집 용지 닫기');x.onclick=()=>closeEditorDialog(dialog);form.append(x);
@@ -48,7 +76,7 @@ export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>
   const apply=form.querySelector<HTMLButtonElement>('[data-paper-apply]')!;
   const disposePaperApplyFocus=focusRepair ? undefined : keepDialogFieldFocus(dialog, apply, () => {
     const focused=doc.activeElement;
-    return (focused===preset||focused===scope||[...fields.values()].some(input=>input===focused))&&guard.ready()&&!actions.inFlight();
+    return (focused===preset||focused===marginPreset||focused===scope||[...fields.values()].some(input=>input===focused))&&guard.ready()&&!actions.inFlight();
   });
   const cancel=form.querySelector<HTMLButtonElement>('[data-paper-cancel]')!;
   // Keep the dialog's field as the native editing target until Cancel closes.
@@ -83,6 +111,7 @@ export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>
     guard.close();target=undefined;
   });
   return{show(){if(actions.blocked()||dialog.open)return;target=editor.capture();original=editor.adapter.call('getPageDef',target.selection.focus.sec);for(const key of fields.keys())if(!Number.isSafeInteger(original[key]))throw Error('용지 원값 미조회');landscape=original.landscape;setDimensions(original.width,original.height);for(const[key,input]of fields){if(!['width','height'].includes(key))input.value=mm(original[key]);input.title="바꾸지 않으면 기존 값이 유지됩니다.";}
+    syncMarginPreset();
     const reason=paperNewSectionReason(editor.adapter,target.selection);future.disabled=!!reason;note.textContent=reason;
     preset.value=paperPresets.find(([,w,h])=>Math.abs(w-original.width)<=3&&Math.abs(h-original.height)<=3)?.[0]??'custom';direction.forEach(i=>i.checked=(i.value==='true')===landscape);bindings.forEach(i=>i.checked=Number(i.value)===original.binding);scope.value='current';status.textContent='바꾼 항목만 한 번 적용합니다.';doc.querySelectorAll('#main-menu details[open]').forEach(e=>e.removeAttribute('open'));guard.open();showEditorDialog(dialog);preset.focus();},dispose(){disposePaperApplyFocus?.();disposePaperCancelFocus?.();guard.close();dialog.remove();}};
 }

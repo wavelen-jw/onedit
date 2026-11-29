@@ -7,6 +7,8 @@ import { textboxInsertReason } from "./shapes.js";
 import { lowerMenuCommand } from "./menu-command-lowering.js";
 import { runHistory } from "./command-state-integration.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
+import { pageScale, viewportPoint } from "./integration/a-view-menu.js";
+import { shortcutPlatform } from "./hancom-web-shortcuts.js";
 import type { Interaction } from "./interaction.js";
 import type { F5Epoch } from "./f5-render-transaction.js";
 import type { RhwpAdapter } from "./adapter.js";
@@ -32,6 +34,38 @@ type KeyboardInputContext = {
 // Prefixes and held-key admission are private to this one existing receiver.
 export function mountKeyboardInput(context: KeyboardInputContext) {
   const {input, pages, viewport, dialog, document, window, editor, adapter, files, $, render, focus, revealCursor, safe, updateView, format, save, clipboardAction} = context;
+  const nativeWindows = shortcutPlatform() === 'windows';
+  let screenAnchor: {owner:string; scrollTop:number; height:number; scale:number; y:number} | undefined;
+  const screenOwner = () => JSON.stringify([adapter.documentId, adapter.revision, editor.selection]);
+  function moveScreen(down: boolean) {
+    const s = editor.selection;
+    if (s.kind !== 'caret' || s.focus.kind !== 'body' || editor.block) return false;
+    const cursor = editor.cursorRect();
+    const paper = pages.querySelector<HTMLElement>(`.page[data-page="${cursor.pageIndex}"]`);
+    if (!paper) return false;
+    const {y, scale} = viewportPoint(paper, viewport, cursor.x, cursor.y);
+    const height = viewport.clientHeight;
+    const scrollTop = viewport.scrollTop;
+    const overlap = cursor.height * scale;
+    if (height <= overlap) return false;
+    const delta = (height - overlap) * (down ? 1 : -1);
+    const nextScroll = Math.max(0, Math.min(viewport.scrollHeight - height, scrollTop + delta));
+    if (nextScroll === scrollTop) return false;
+    const targetY = screenAnchor && screenAnchor.owner === screenOwner() &&
+      screenAnchor.scrollTop === scrollTop && screenAnchor.height === height && screenAnchor.scale === scale
+      ? screenAnchor.y : Math.max(0, Math.min(height, y - scrollTop + overlap / 2));
+    const viewTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+    const bounds = Array.from(pages.querySelectorAll<HTMLElement>('.page[data-page]')).flatMap(page => {
+      const rect = page.getBoundingClientRect();
+      const top = rect.top - viewTop + scrollTop - nextScroll;
+      if (rect.width <= 0 || top >= height || top + rect.height <= 0) return [];
+      return [{page:Number(page.dataset.page), top, scale:pageScale(page, rect)}];
+    });
+    if (!editor.screenPage(targetY, height, bounds)) return false;
+    viewport.scrollTop = nextScroll;
+    screenAnchor = {owner:screenOwner(), scrollTop:viewport.scrollTop, height, scale, y:targetY};
+    return true;
+  }
   // Sequential entrances open existing drafts, never edits. All
   // editor-local prefixes are mutually exclusive; no timer or input queue.
   let listDialogPrefix: ReturnType<Interaction["capture"]> | undefined;
@@ -40,7 +74,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
   let alternativeDialogPrefix: ReturnType<Interaction["capture"]> | undefined;
   let queryPrefix: ReturnType<Interaction["capture"]> | undefined;
   let colorPrefix: ReturnType<Interaction["capture"]> | undefined;
-  const cancelListDialogPrefix = () => { listDialogPrefix = undefined; headerDialogPrefix = undefined; alternativeDialogPrefix = undefined; colorPrefix=undefined; queryPrefix=undefined; };
+  const cancelListDialogPrefix = () => { listDialogPrefix = undefined; headerDialogPrefix = undefined; alternativeDialogPrefix = undefined; colorPrefix=undefined; queryPrefix=undefined; screenAnchor=undefined; };
   // Read-only internal arbitration; no capture or document mutation in the probe.
   input.addEventListener('rhwp:editor-sequence-pending',e=>{if(listDialogPrefix||headerDialogPrefix||alternativeDialogPrefix||colorPrefix||queryPrefix)e.preventDefault();});
   const openSequenceTarget = (letter: string, captured: ReturnType<Interaction["capture"]>, sequence: string) => {
@@ -88,6 +122,9 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
   document.addEventListener('focusin',e=>{if(e.target!==input)resizeKeyHold.cancel();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)resizeKeyHold.cancel();});
   window.addEventListener("keydown", (e) => {
+    const screenKey = nativeWindows && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      (e.key === 'PageDown' || e.key === 'PageUp');
+    if (!screenKey) screenAnchor = undefined;
     if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !e.key.startsWith('Arrow')) resizeKeyHold.cancel();
     if (e.key !== "F3" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || e.keyCode === 229 || e.getModifierState("AltGraph")) editor.resetBlockSequence();
     if (!context.composing && pages.querySelector("[data-ime-canvas]")) render();
@@ -253,10 +290,10 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     if(!e.cancelable&&(route.kind==='paragraph-list-toggle'||route.kind==='table-calculation'||route.kind==='existing-ui'||route.kind==='view'&&['word-across','cell-columns','cell-neighbour','table-exit','object-next','column'].includes(route.operation)||route.kind==='command'&&(['delete-word','delete-line-end','list-level','line-spacing-step','control-key','table-split','paragraph-move','paper','cell-equal'].includes(route.command.type)||route.command.type==='insert'&&['\u00a0','\u00ad'].includes(route.command.text)||route.command.type==='resize'&&route.command.cellOnly||route.command.type==='char'&&e.altKey&&e.shiftKey&&e.code==='KeyC'||route.command.type==='delete'&&editor.selection.kind==='table')))return;
     // Standalone Save As uses the same guarded lifecycle as the toolbar.
     if (route.kind === "save" && route.as && window.parent !== window) return;
-    // Let the browser deliver its real paste DataTransfer/File on the editor.
-    // The paste listener prevents native textarea edits and owns exactly one
-    // transaction. Menu/toolbar paste still uses the existing Clipboard API.
-    if (route.kind === "clipboard" && route.operation === "paste" && target === input) return;
+    // Let the browser deliver its copy/paste DataTransfer on the editor.
+    // Ctrl+Insert retains its explicit editor route.
+    if (route.kind === "clipboard" && target === input &&
+        (route.operation === "paste" || route.operation === "copy" && e.key.toLowerCase() === "c")) return;
     e.preventDefault();
     const heldResize=e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
       e.key.startsWith('Arrow')&&route.kind==='command'&&route.command.type==='resize';
@@ -339,13 +376,15 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
             editor.advanceBlock();
             break;
           case "escape":
-            editor.cancelBlock();
+            editor.cancelBlock(route.key === "Enter");
             break;
           case "tab":
             editor.tab(route.extend);
             break;
           case "move":
-            editor.move(route.key, route.extend, viewport.clientHeight - 50);
+            if (screenKey && target === input && moveScreen(route.key === "PageDown")) break;
+            screenAnchor = undefined;
+            editor.move(route.key, route.extend, viewport.clientHeight - 50, nativeWindows && target === input);
             break;
           case "column":
             editor.moveColumn(route.key==='ArrowRight'?1:-1);break;
@@ -361,10 +400,25 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
               throw Error("문서 작업이 끝난 뒤 처음·끝으로 이동하세요.");
             editor.documentBoundary(route.key === "End", route.extend);
             break;
+          case "screen-boundary": {
+            if (files.busy || context.clipboardBusy || files.state().transition)
+              throw Error("문서 작업이 끝난 뒤 화면 처음·끝으로 이동하세요.");
+            const viewportTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+            const viewportBottom = viewportTop + viewport.clientHeight;
+            const bounds = Array.from(pages.querySelectorAll<HTMLElement>('.page[data-page]')).flatMap(page => {
+              const rect = page.getBoundingClientRect();
+              if (rect.bottom <= viewportTop || rect.top >= viewportBottom || rect.width <= 0) return [];
+              const scale = pageScale(page, rect);
+              return [{page: Number(page.dataset.page), top:(viewportTop-rect.top)/scale,
+                bottom:(viewportBottom-rect.top)/scale}];
+            });
+            editor.screenBoundary(route.key === "End", bounds);
+            break;
+          }
           case "paragraph-start":
           case "paragraph-end":
           case "page-start":
-            editor.navigateBoundary(route.operation, route.key === "PageDown");
+            editor.navigateBoundary(route.operation, route.key === "PageDown", nativeWindows);
             break;
         }
       }, route.operation === "f5" ? () => { if (!dialog.open) revealCursor(); } : undefined,

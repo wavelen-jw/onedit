@@ -20,6 +20,12 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
   let capturedShape="null";const shapeKey=()=>JSON.stringify(options.shapeTarget()??null);
   let applying=false,composing=false,cancelled=false,observed="", formattingRange="";
   const selectionKey=()=>JSON.stringify([editor.adapter.documentId,editor.selection]);
+  // Floating formatting controls query a range within one editable container.
+  const hasTextFormatTarget=()=>{
+    const selection=editor.selection;
+    return selection.kind==="text"&&sameContainer(selection.anchor,selection.focus)&&
+      !samePosition(selection.anchor,selection.focus);
+  };
   let enabled=true,dragging=false,frame=0,forcePlacement=false,dismissed=false,captured:ReturnType<Interaction["capture"]>|undefined;
   let anchorLine="",anchorOrigin="",idle=0,pointerPending=false,documentId=editor.adapter.documentId;
   let pointerX=NaN,pointerY=NaN,pointerObserved="";
@@ -37,7 +43,7 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
     if(!enabled||dismissed||blocked())return;const shape=shapeKey();if(!["text","cells","table","object"].includes(editor.selection.kind)&&shape==="null"){hide();return;}
     releasedPreview=undefined;
     const text=editor.selection.kind==="text"&&shape==="null";
-    if(text&&editor.selection.kind==="text"&&samePosition(editor.selection.anchor,editor.selection.focus)){hide();return;}
+    if(text&&!hasTextFormatTarget()){hide();return;}
     if(dragging&&!text)return;
     const touch=text&&doc.getElementById('pages')?.hasAttribute('data-touch-selection');
     if(touch&&doc.body.hasAttribute('data-mobile-editing')){hide();return;}
@@ -154,7 +160,7 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
   }});
   const deferPointer=()=>{
     hide();
-    if(dismissed||!enabled||blocked()||editor.selection.kind!=="text"||samePosition(editor.selection.anchor,editor.selection.focus))return;
+    if(dismissed||!enabled||blocked()||!hasTextFormatTarget())return;
     pointerPending=true;const owner=editor.adapter.documentId;
     idle=doc.defaultView!.setTimeout(()=>{idle=0;pointerPending=false;if(owner===editor.adapter.documentId&&!dismissed)show(true);},300);
   };
@@ -205,7 +211,7 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
   },{signal});
   doc.defaultView!.addEventListener('pointercancel',()=>{drag(false);cancelled=true;dismissed=true;releaseChrome();hide();},{signal});
   doc.defaultView!.addEventListener('blur',()=>{drag(false);cancelled=true;dismissed=true;releaseChrome();hide();},{signal});
-  doc.addEventListener('scroll',e=>{if(!popup.contains(e.target as Node)&&!dismissed&&editor.selection.kind==='text'){if(dragging||pointerPending)deferPointer();else schedule(true);}},{capture:true,passive:true,signal});
+  doc.addEventListener('scroll',e=>{if(!popup.contains(e.target as Node)&&!dismissed&&hasTextFormatTarget()){if(dragging||pointerPending)deferPointer();else schedule(true);}},{capture:true,passive:true,signal});
   doc.addEventListener('compositionstart',e=>{if(!popup.contains(e.target as Node)){composing=true;hide();}},{capture:true,signal});
   doc.addEventListener('compositionend',()=>{composing=false;},{capture:true,signal});
   doc.addEventListener('keydown',e=>{
@@ -233,7 +239,7 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
   // or a later Tab. This also covers keyboard-generated button activation.
   popup.addEventListener('click',()=>{if(!popup.hidden&&valid()&&!blocked())show(true);},{signal});
   const resize=new ResizeObserver(()=>{
-    if(dismissed||pointerPending||dragging||popup.hidden||editor.selection.kind!=='text')return;
+    if(dismissed||pointerPending||dragging||popup.hidden||!hasTextFormatTarget())return;
     // The observer also reports the drag hold's release. That notification
     // must not move a now-clickable preview when neither client box changed.
     if(releasedPreview&&sameBox(releasedPreview.card,popup.getBoundingClientRect())&&
@@ -248,8 +254,10 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
     if(cancelled){hide();return;}
     const stamp=JSON.stringify([editor.adapter.documentId,editor.adapter.revision,editor.selection,shapeKey()]),changed=stamp!==observed;observed=stamp;
     if(blocked()){hide();return;}
-    const text=editor.selection.kind==='text'&&!samePosition(editor.selection.anchor,editor.selection.focus);
-    if(!text){if(idle||!popup.hidden&&!valid())hide();return;}
+    if(!hasTextFormatTarget()){
+      if(idle||!popup.hidden&&(editor.selection.kind==="text"||!valid()))hide();
+      return;
+    }
     if(changed&&(dragging||doc.activeElement===doc.getElementById('input'))){
       dismissed=false;
       // The existing flush-before-action can run in the same pointer task as

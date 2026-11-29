@@ -191,7 +191,7 @@ export function syncCommandToolbar(root: ParentNode, editor: Interaction, busy =
 // History.travel remains the final document-wide read-only/lock guard.
 export function runHistory(editor: Interaction, redo = false, busy = false) {
   if (!(redo ? editor.history.redoStack : editor.history.undoStack).length) return;
-  const reason = editMenuState(editor, busy).get(redo ? "redo" : "undo");
+  const reason = editor.history.commandReason(redo, busy);
   if (reason) throw Error(reason);
   editor.undo(redo);
 }

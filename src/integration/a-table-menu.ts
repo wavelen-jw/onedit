@@ -83,6 +83,8 @@ export const tableItems: Item[] = [
   {id:'add-dialog', ...rowColumnItems['add-dialog']},
   {id:'delete-dialog', ...rowColumnItems['delete-dialog']},
   ...([['front','맨 앞으로','Shift+Page Up'],['back','맨 뒤로','Shift+Page Down'],['inFrontOfText','글 앞으로','Shift+Home'],['behindText','글 뒤로','Shift+End']]as const).map(([action,label,key]):Item=>({id:'control-'+action,label,key,command:{type:'control-key',action}})),
+  {id:'control-stepForward',label:'앞으로',command:{type:'control-key',action:'stepForward'}},
+  {id:'control-stepBackward',label:'뒤로',command:{type:'control-key',action:'stepBackward'}},
   { id: "table-object-pagination", label: "표 쪽 나누기…" },
   { id: "auto-fit", label: "내용에 맞춰 자동 크기", unsupported: true },
 ];
@@ -90,6 +92,7 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   let base = "";
   let block='하나의 셀 범위는 일반 셀 블록에서 사용하세요.';
   let columns='F5로 셀 블록을 먼저 선택하세요.';
+  let rowColumnRangeReason = "";
   let rows = 'F5로 셀 블록을 먼저 선택하세요.';
   try {
     editor.adapter.validate(editor.selection.focus);
@@ -100,7 +103,10 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
     base = String(e);
   }
   if (!base && editor.selection.kind === 'cells') try {
-    cellRowBlock(editor.adapter.cells(editor.selection.focus), editor.cells().map(c => c.cellIdx));
+    const selected = editor.cells().map(cell => cell.cellIdx);
+    if (selected.length > 1)
+      rowColumnRangeReason = "줄/칸을 추가하거나 지우려면 셀 하나를 선택하세요.";
+    cellRowBlock(editor.adapter.cells(editor.selection.focus), selected);
     rows = '';
   } catch (error) { rows = String(error); }
   if(!base&&editor.selection.kind==='cells')try{cellColumnBlock(editor.adapter.cells(editor.selection.focus),editor.cells().map(c=>c.cellIdx));columns='';}catch(error){columns=String(error);}
@@ -110,14 +116,23 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   // Hidden menu projection must not prepare two full-table mutations on every
   // editing paint. Opening/clicking and the actual Command still check fully.
   const equalReasons=new Map<string,string>();if(inspectEqual)for(const axis of ['width','height']as const)try{prepareEqualCells(editor.adapter,editor.selection,axis);}catch(error){equalReasons.set('equal-'+axis,String(error));}
-  let draftReason='', ordinaryGrid:ReturnType<Interaction["adapter"]["cells"]>|undefined;
+  let splitDraftReason = "", trackDraftReason = "";
+  let ordinaryGrid: ReturnType<Interaction["adapter"]["cells"]> | undefined;
   if(!base)try{
     const p=editor.selection.focus;
-    if(p.kind!=='cell'||nested(p))throw Error('이 임의 나누기/줄·칸 창은 병합 없는 일반 표에서 지원합니다. 기존 병합 해제는 별도 명령을 사용하세요.');
+    if(p.kind!=='cell'||nested(p))throw Error('본문 표의 셀을 선택하세요.');
     const cells=editor.adapter.cells(p);
-    if(cells.some(c=>c.rowSpan!==1||c.colSpan!==1))throw Error('이 임의 나누기/줄·칸 창은 병합 없는 일반 표에서 지원합니다. 기존 병합 해제는 별도 명령을 사용하세요.');
-    ordinaryGrid=cells;
-  }catch(error){draftReason=String(error);}
+    if(cells.every(c=>c.rowSpan===1&&c.colSpan===1)) ordinaryGrid=cells;
+    try {
+      editor.tableSplitDraftTarget(editor.selection,cells);
+    } catch(error) { splitDraftReason=editorFeedbackText(error); }
+    try {
+      editor.tableTrackDraftProfile(editor.selection, cells);
+    } catch(error) { trackDraftReason=editorFeedbackText(error); }
+  }catch(error){splitDraftReason=trackDraftReason=editorFeedbackText(error);}
+  const dialogReason = (id: string) => id === "split-dialog"
+    ? splitDraftReason
+    : id === "add-dialog" || id === "delete-dialog" ? trackDraftReason : "";
   const objectReason=(transpose:boolean,pagination=false)=>{
     const batch=transpose && batchView ? (focus:Position)=>{
       const owner=editor.tableDisplayGridOwner("table");
@@ -147,11 +162,11 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
         : busy
           ? "입력 처리 중"
           : item.id==='range-size' ? tableRangeSizeReason(editor)
-          : item.id.startsWith('local-')?base||editor.localResizeReason(localResizeCommand(item.id.slice(6))!):item.id.startsWith('table-object-')||item.id==='table-transpose'?objectReason(item.id==='table-transpose',item.id==='table-object-pagination'):base || equalReasons.get(item.id) || (['split-dialog','add-dialog','delete-dialog'].includes(item.id)?draftReason|| (item.id==='split-dialog'&&editor.selection.kind!=='cells'?'F5로 나눌 셀을 선택하세요.':''):'') || (item.id === 'select-rows' ? rows : item.id==='select-columns'?columns:'') || (item.id.startsWith('block-')?block:'') ||
+          : item.id.startsWith('local-')?base||editor.localResizeReason(localResizeCommand(item.id.slice(6))!):item.id.startsWith('table-object-')||item.id==='table-transpose'?objectReason(item.id==='table-transpose',item.id==='table-object-pagination'):base || (Object.hasOwn(rowColumnItems, item.id) ? rowColumnRangeReason : "") || equalReasons.get(item.id) || dialogReason(item.id) || (item.id === 'select-rows' ? rows : item.id==='select-columns'?columns:'') || (item.id.startsWith('block-')?block:'') ||
             (item.command ? reason(item.command) : ""),
     ]),
   );
-  return !busy && !base && !draftReason && previewView
+  return !busy && !base && ordinaryGrid && previewView
     ? editor.withTableMenuPreview(ordinaryGrid,previewView,read,phase3,undefined,widthInputs)
     : read(passiveView && !busy && !base && !inspectEqual && !widthInputs
       ? command=>editor.perf4PassiveTableReason(command,passiveView)

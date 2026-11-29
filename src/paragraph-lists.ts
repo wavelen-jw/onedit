@@ -12,10 +12,11 @@ export type ParagraphListChange = {
   custom?: import("./numbering-definitions.js").NumberDefinition;
 };
 export type ListCatalog = {
-  numbers: { id: number; levelFormats: string[]; startNumber?: number }[];
+  numbers: { id: number; levelFormats: string[]; startNumber?: number; sectionOutline?: boolean }[];
   bullets: { id: number; char: string }[];
 };
 export const listGroup = "문단 번호·글머리표";
+export const defaultBulletCharacter = "●";
 // One existing Command object per explicit operation, shared by both menu surfaces.
 export const paragraphListItems = (["Number", "Bullet", "Outline", "None"] as const).map((mode, i) => ({
   id: `list-${mode}`, label: ["문단 번호 적용", "글머리표 적용", "개요 번호 적용", "번호·글머리표·개요 해제"][i], value: mode,
@@ -48,13 +49,18 @@ export function listPlan(raw: Props, change: ParagraphListChange, catalog: ListC
     return { props };
   }
   const definitions = mode !== "Bullet" ? catalog.numbers : catalog.bullets;
-  const current = raw.headType === mode && definitions.some(d => d.id === raw.numberingId);
+  const current = raw.headType === mode &&
+    (definitions.some(d => d.id === raw.numberingId) || (mode === "Outline" && raw.numberingId === 0));
   if (change.custom === undefined && change.definition === undefined && raw.headType === mode && !current)
     throw Error("기존 번호 정의를 조회할 수 없습니다. 사용할 정의를 명시적으로 선택하세요.");
-  const preferred = mode !== "Bullet" ? catalog.numbers[0] : catalog.bullets.find(d => d.char === "•");
-  const id = change.custom ? undefined : change.definition === "default" ? preferred?.id
-    : change.definition ?? (current ? Number(raw.numberingId) : preferred?.id);
-  if (id !== undefined && (!Number.isSafeInteger(id) || !definitions.some(d => d.id === id)))
+  // Outline with no explicit definition follows its section, including the native fallback.
+  const defaultId = mode === "Outline" ? 0 : mode === "Number"
+    ? catalog.numbers.find(d => !d.sectionOutline)?.id
+    : catalog.bullets.find(d => d.char === defaultBulletCharacter)?.id;
+  const id = change.custom ? undefined : change.definition === "default" ? defaultId
+    : change.definition ?? (current ? Number(raw.numberingId) : defaultId);
+  if (id !== undefined && !(mode === "Outline" && id === 0 && typeof change.definition !== "number") &&
+      (!Number.isSafeInteger(id) || !definitions.some(d => d.id === id)))
     throw Error("이 문서에 없는 번호·글머리표 정의입니다.");
   const level = change.level ?? (raw.headType === mode ? Number(raw.paraLevel) : 0);
   const levels = mode !== "Bullet" ? (catalog.numbers.find(d => d.id === id)?.levelFormats.length ?? 7) : 1;
@@ -98,10 +104,12 @@ export function mountParagraphLists(root: HTMLElement, state: FormatState, catal
     definition.replaceChildren(new Option("혼합 / 유지", ""));
     const defs = ["Number","Outline"].includes(selected) ? catalog?.numbers : selected === "Bullet" ? catalog?.bullets : [];
     if (["Number","Outline","Bullet"].includes(selected)) {
-      definition.add(new Option(["Number","Outline"].includes(selected) ? "기본 번호" : "기본 글머리표 •", "default"));
+      definition.add(new Option(selected === "Outline" ? "구역 개요 번호" : selected === "Number" ? "기본 번호" : `기본 글머리표 ${defaultBulletCharacter}`, "default"));
       for (const d of defs ?? []) definition.add(new Option("levelFormats" in d ? `번호 ${d.id}: ${d.levelFormats.join(" / ")}` : `글머리표 ${d.id}: ${d.char}`, String(d.id)));
     }
-    const initialDefinition = initialMode === selected && typeof state.numberingId === "number" && defs?.some(d => d.id === state.numberingId) ? String(state.numberingId) : "";
+    const initialDefinition = initialMode !== selected ? ""
+      : initialMode === "Outline" && state.numberingId === 0 ? "default"
+      : defs?.some(d => d.id === state.numberingId) ? String(state.numberingId) : "";
     definition.value = reset ? "" : initialDefinition;
     level.replaceChildren(new Option("혼합 / 유지", ""));
     for (let i = 0; i < 7; i++) { const o = new Option(`${i + 1}수준`, String(i)); o.disabled = selected === "Bullet" && i !== 0; level.add(o); }
