@@ -161,18 +161,18 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
         if (lineSamples[option.value]) option.text += "  " + lineSamples[option.value];
   }
   type Edge = typeof sides[number] | "InsideH" | "InsideV";
-  const physicalBorders = !!preview?.some(cell => cell.mask !== undefined);
-  const coordinates = new Map(preview?.map(cell => [`${cell.row}:${cell.col}`, cell]));
-  const insideLines = {
-    InsideH: preview?.flatMap(cell => {
-      const other = coordinates.get(`${cell.row + 1}:${cell.col}`);
-      return physicalBorders && other ? [cell.lines.Bottom, other.lines.Top] : [];
-    }) ?? [],
-    InsideV: preview?.flatMap(cell => {
-      const other = coordinates.get(`${cell.row}:${cell.col + 1}`);
-      return physicalBorders && other ? [cell.lines.Right, other.lines.Left] : [];
-    }) ?? [],
-  };
+  const physicalBorders = !blockScope && !!preview?.some(cell => cell.mask !== undefined);
+  const endRow = (cell: NonNullable<typeof preview>[number]) => cell.row + cell.rowSpan;
+  const endCol = (cell: NonNullable<typeof preview>[number]) => cell.col + cell.colSpan;
+  const insideLines = {InsideH: [] as CellBorderPreview[number]["lines"]["Top"][],
+    InsideV: [] as CellBorderPreview[number]["lines"]["Left"][]};
+  if (physicalBorders && preview)
+    for (const cell of preview) for (const other of preview) {
+      if (endRow(cell) === other.row && cell.col < endCol(other) && other.col < endCol(cell))
+        insideLines.InsideH.push(cell.lines.Bottom, other.lines.Top);
+      if (endCol(cell) === other.col && cell.row < endRow(other) && other.row < endRow(cell))
+        insideLines.InsideV.push(cell.lines.Right, other.lines.Left);
+    }
   const inside = (["InsideH", "InsideV"] as const).filter(side => insideLines[side].length);
   const chosen = new Set<Edge>(blockScope ? sides : []);
   let defaultBlockSelection = blockScope;
@@ -210,8 +210,9 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     presets.append(button); presetButtons.set(button, group);
   }
   const labels = {Left: "왼쪽", Right: "오른쪽", Top: "위쪽", Bottom: "아래쪽", InsideH: "안쪽 가로", InsideV: "안쪽 세로"};
-  for (const side of [...sides, ...inside]) {
+  for (const side of [...sides, ...(inside.length ? (["InsideH", "InsideV"] as const) : [])]) {
     const button = edgeButton(side, labels[side]);
+    if (side === "InsideH" || side === "InsideV") button.disabled = !inside.includes(side);
     button.onclick = () => {
       if (defaultBlockSelection) { defaultBlockSelection = false; chosen.clear(); }
       if (chosen.has(side)) chosen.delete(side);
@@ -276,10 +277,15 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   const caption = document.createElement("figcaption");
   caption.textContent = "적용 미리보기";
   sample.append(caption);
-  const renderPreview = mountCellBorderPreview(sample, preview);
+  const renderPreview = mountCellBorderPreview(sample, preview, blockScope);
   border.append(presets, edges, editor, sample);
   const background = group(panels[0], "배경");
   colorProxy("background", background, "배경색", "셀 배경 면 색", 0);
+  if (preview?.some(cell => cell.hasGradient)) {
+    const mark = document.createElement("small");
+    mark.textContent = "기존 그라데이션은 배경색을 바꾸기 전까지 유지됩니다.";
+    background.append(mark);
+  }
   const note = document.createElement("p"); note.className = "cell-scope-note"; note.textContent = "선택한 셀에 바꾼 항목만 적용합니다.";
   note.hidden = !blockScope && !inspectOnly;
   if (inspectOnly) note.textContent = "중첩 표에서 선택한 셀의 속성을 보고 있습니다.";

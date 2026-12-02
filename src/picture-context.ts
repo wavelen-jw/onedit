@@ -12,9 +12,11 @@ import { bodyContextAppShortcut } from "./body-context.js";
 import { renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
 import { controlPoint, onControlOutline,controlClientPoint,type ControlPointer } from "./object-hit-point.js";
 import type { CellPathEntry, Selection } from "./model.js";
-import { inlineCellPictureBoxes, selectedCellPicture } from "./inline-cell-picture.js";
+import { cellPictureSelectionBoxes, selectedCellPicture } from "./inline-cell-picture.js";
 
-// A view of existing single-body-picture commands and the shared OS copy entry.
+import { selectedCellPictureForRemoval } from "./object-clipboard.js";
+
+// Keep eligibility for picture properties separate from exact object selection.
 export function mountPictureContext(doc: Document, editor: Interaction, actions: {
   busy: () => boolean; changed: () => void; focus: () => void;
   properties: () => void; line: ObjectMenuCommand; error: (error: unknown) => void; selectionChanged?:()=>void;
@@ -25,10 +27,12 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
   let captured: ReturnType<Interaction["capture"]> | undefined;
   let lastPointer:ControlPointer|undefined;
   const close = (focus = false) => { popup.hidden = true; captured = undefined; if (focus) actions.focus(); };
+  const menuPicture = (s: Selection) => s.focus.kind === "cell"
+    ? selectedCellPictureForRemoval(editor.adapter, s) : selectedPicture(editor.adapter, s);
   const valid = () => {
     try {
       return !!captured && sameFormatTarget(captured, editor.capture()) &&
-        !!selectedPicture(editor.adapter, editor.selection);
+        !!menuPicture(editor.selection);
     } catch { return false; }
   };
   const shared = sharedObjectMenuCommands(doc, editor, actions);
@@ -37,7 +41,11 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     if (command) return command.reason();
     if (id === "copy" || id === "cut") return clipboardSupport(editor, id).reason ?? "";
     if (actions.busy()) return "입력·저장·대화상자를 마친 후 사용하세요.";
-    try { editor.adapter.assertEditable(editor.selection.focus); selectedPicture(editor.adapter, editor.selection); }
+    try {
+      editor.adapter.assertEditable(editor.selection.focus);
+      if (id === "delete") menuPicture(editor.selection);
+      else selectedPicture(editor.adapter, editor.selection);
+    }
     catch (error) { return editorFeedbackText(error); }
     return "";
   };
@@ -67,7 +75,7 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
   const buttons = renderObjectContextItems(popup,"picture",activate,"pictureContextAction");
   const open = (x: number, y: number) => {
     if (actions.busy()) return;
-    editor.adapter.assertEditable(editor.selection.focus); selectedPicture(editor.adapter, editor.selection);
+    editor.adapter.assertEditable(editor.selection.focus); menuPicture(editor.selection);
     for (const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]")) menu.open = false;
     captured = editor.capture(); sync(); if (!captured) return;
     const first = [...buttons.values()].find(b => !b.hidden);
@@ -116,9 +124,8 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
       const point = pagePoint(page, e.clientX, e.clientY), hit = cell?undefined:pictureCanvasHit(editor, Number(page.dataset.page), point.x, point.y);
       if (!hit&&!cell) return;
       const next = cell?.selection ?? { kind: "object" as const, focus: { kind: "body" as const, sec: hit!.sec, para: hit!.para, offset: 0 }, control: hit!.control };
-      // Selection is based on the visible owner. The dialog still uses its
-      // existing stricter mutation scope.
-      if(cell){try{selectedPicture(editor.adapter,next);}catch{return;}}
+      // Only the double-click property route requires property-edit support.
+      if(properties&&cell){try{selectedPicture(editor.adapter,next);}catch{return;}}
       e.preventDefault(); e.stopImmediatePropagation(); if (actions.busy()) return;
       if(!cell)selectedPicture(editor.adapter, next);
       editor.adapter.assertEditable(next.focus);
@@ -149,11 +156,11 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
       try{removeSelected(editor.capture());}catch(error){actions.error(error);}return;
     }
     if (e.target === input && editor.selection.kind === "object" && tableContextKey(e)) {
-      try { selectedPicture(editor.adapter,editor.selection); } catch { return; }
+      try { menuPicture(editor.selection); } catch { return; }
       e.preventDefault(); e.stopImmediatePropagation(); if (actions.busy()) return;
       try {
         const s = editor.selection;
-        const boxes = s.focus.kind==='cell' ? inlineCellPictureBoxes(editor.adapter,s).flatMap(b=>{
+        const boxes = s.focus.kind==='cell' ? cellPictureSelectionBoxes(editor.adapter,s).flatMap(b=>{
           const page=pages.querySelector<HTMLElement>(`[data-page="${b.pageIndex}"]`);
           return page?[{page,box:{x:b.x,y:b.y,w:b.width,h:b.height}}]:[];
         }) : Array.from(pages.querySelectorAll<HTMLElement>(".page")).flatMap(page =>

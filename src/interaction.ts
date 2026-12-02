@@ -51,7 +51,7 @@ import { prepareColumnBreak } from "./column-break.js";
 import { prepareColumnDefinitionBreak } from "./column-definition-break.js";
 import { prepareColumns } from "./columns.js";
 import { preparePicture, pictureCatalog, pictureSelectionRect } from "./pictures.js";
-import { bodyClipboardObjects, prepareBodyRectangleRemoval, prepareObjectCut, selectedCutObject } from './object-clipboard.js';
+import { bodyClipboardObjects, prepareBodyRectangleRemoval, prepareObjectCut, selectedCellPictureForRemoval } from './object-clipboard.js';
 import { assertMixedCellPictureRange, mixedCellPictureBoxes, ownsMixedCellPictureHit } from './mixed-cell-picture.js';
 import { inlineCellPicture, inlineCellPictureBoxes, cellPictureSelectionBoxes, crossesPicture } from './inline-cell-picture.js';
 import { prepareParagraphAdjustment, paragraphAdjustmentRaw, type ParagraphAdjustment } from "./paragraph-adjustments.js";
@@ -398,10 +398,18 @@ export class Interaction {
       if (a.hasBodyLayoutObject(result.position)) return false;
       ({ position, rect } = result); preferred = result.preferredX;
       const candidate = a.bodyLine(position);
-      const edge = a.bodyLineEdge(position, candidate, false).rect;
-      // Keep the returned rectangle verbatim. Attach a line identity only when
-      // Core's explicit query agrees; no y tolerance or UI offset correction.
-      if (edge.pageIndex === rect.pageIndex && edge.y === rect.y) line = candidate;
+      const offset = a.textOffset(position);
+      const sharesStart = candidate.lineIndex > 0 && offset === candidate.charStart;
+      const sharesEnd = candidate.lineIndex + 1 < candidate.lineCount && offset === candidate.charEnd;
+      // A logical offset inside just one line identifies it even when Core's
+      // line-edge and insertion rectangles use different vertical metrics.
+      if (!sharesStart && !sharesEnd) line = candidate;
+      else {
+        // At a shared wrap offset, keep the returned rectangle and only
+        // record affinity when it agrees with the explicit line edge.
+        const edge = a.bodyLineEdge(position, candidate, false).rect;
+        if (edge.pageIndex === rect.pageIndex && edge.y === rect.y) line = candidate;
+      }
     }
     if (context.documentId !== a.documentId || context.revision !== a.revision ||
         context.selection !== JSON.stringify(this.selection)) throw Error("줄 탐색 대상이 변경되었습니다.");
@@ -1119,14 +1127,26 @@ export class Interaction {
     const chosen=this.cells(s), all=this.uniqueCells(this.adapter.cells(s.focus));
     const dim=this.adapter.readLayout('getTableDimensions',s.focus.sec,s.focus.para,s.focus.control);
     const rows=dim.rowCount,cols=dim.colCount;
-    if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows<1||cols<1||
-        all.length!==rows*cols||new Set(all.map(c=>c.row+':'+c.col)).size!==all.length||
-        all.some(c=>!Number.isInteger(c.row)||!Number.isInteger(c.col)||
-          c.row<0||c.row>=rows||c.col<0||c.col>=cols||c.rowSpan!==1||c.colSpan!==1))return {};
-    const row=new Set(chosen.map(c=>c.row)),col=new Set(chosen.map(c=>c.col));
+    if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows<1||cols<1||!chosen.length||
+        new Set(all.map(c=>c.row+':'+c.col)).size!==all.length||
+        all.some(c=>![c.row,c.col,c.rowSpan,c.colSpan].every(Number.isInteger)||
+          c.row<0||c.col<0||c.rowSpan<1||c.colSpan<1||c.row+c.rowSpan>rows||c.col+c.colSpan>cols))return {};
+    const area=(cells:typeof all)=>cells.reduce((sum,c)=>sum+c.rowSpan*c.colSpan,0);
+    if(area(all)!==rows*cols||chosen.length===all.length) return {};
+    if(all.some(c=>c.rowSpan!==1||c.colSpan!==1) &&
+       !coreRuntimeHasCapability(this.adapter.doc,'structural-table-frame')) return {};
+    const selected=new Set(chosen.map(c=>c.cellIdx));
+    const stripe=(axis:'row'|'col',count:number,across:number)=>{
+      const span=axis==='row'?'rowSpan':'colSpan';
+      const first=Math.min(...chosen.map(cell=>cell[axis]));
+      const end=Math.max(...chosen.map(cell=>cell[axis]+cell[span]));
+      const length=end-first;
+      if(length>=count||length>16||area(chosen)!==length*across||
+         all.some(c=>c[axis]<end&&c[axis]+c[span]>first&&!selected.has(c.cellIdx))) return undefined;
+      return length;
+    };
     return {
-      ...(col.size===cols&&chosen.length===row.size*cols&&row.size<rows&&row.size<=16?{row:row.size}:{}),
-      ...(row.size===rows&&chosen.length===col.size*rows&&col.size<cols&&col.size<=16?{col:col.size}:{}),
+      row:stripe('row',rows,cols),col:stripe('col',cols,rows),
     };
   }
   selectCellRows(columns=false) {
@@ -2197,10 +2217,8 @@ export class Interaction {
     if (!selected.length) throw Error("나눌 셀의 정확한 위치를 확인할 수 없습니다.");
     for (const cell of selected) a.assertEditable({ ...p, cell: cell.cellIdx, cellPara: 0, offset: 0 });
     if (cells.every(c => c.rowSpan === 1 && c.colSpan === 1)) return { focus: p, selected, merged: undefined };
-    if ((s.kind === "cells" && s.phase !== 1) || selected.length !== 1 || selected[0].cellIdx !== p.cell)
-      throw Error("병합을 포함한 표에서는 나눌 셀 하나를 선택하세요.");
     const cell = selected[0];
-    const merged = cell.rowSpan === 1 && cell.colSpan === 1
+    const merged = selected.length > 1 || cell.rowSpan === 1 && cell.colSpan === 1
       ? { rows: 1, cols: 2 }
       : { rows: cell.rowSpan, cols: cell.colSpan };
     return { focus: p, selected, merged };
@@ -2279,16 +2297,12 @@ export class Interaction {
             ? current.borderSpacing
             : [];
         // Commands are already in Core units (borderGap UI pt → HWPUNIT).
-        return (
-          (props.borderIgnoreMargin === true &&
-            current.borderIgnoreMargin !== true) ||
-          [0, 1].some(
+        return [0, 1].some(
             (n) =>
               (`borderGap${n}` in props &&
                 props[`borderGap${n}`] !== spacing[n]) ||
               (Array.isArray(props.borderSpacing) &&
                 props.borderSpacing[n] !== spacing[n]),
-          )
         );
       })
     )
@@ -2425,12 +2439,16 @@ export class Interaction {
       s.kind !== "table"
     )
       throw Error("셀 블록을 먼저 선택하세요.");
-    if(command.type==='table-edit'&&(command.count!==undefined||command.after!==undefined)) {
+    if(command.type==='table-edit'&&(command.count!==undefined||command.after!==undefined||command.fromCellBlock)) {
       const p=s.focus,count=command.count??1;
       if(p.kind!=='cell'||nested(p)||!Number.isSafeInteger(count)||count<1||count>16||command.after!==undefined&&typeof command.after!=='boolean'||['merge','split'].includes(command.operation))throw Error('일반 표의 줄/칸 수·위치를 확인하세요.');
       const all=this.adapter.cells(p),selected=s.kind==='cells'?this.cells(s):all.filter(c=>c.cellIdx===p.cell),first=selected[0];
       if(!first)throw Error('줄이나 칸의 기준 셀을 선택하세요.');
-      if(this.tableTrackDraftProfile(s,all)==='merged'&&count!==1)
+      if(command.fromCellBlock) {
+        const axis=command.operation==='row-delete'?'row':command.operation==='col-delete'?'col':undefined;
+        if(!axis||s.kind!=='cells'||command.count===undefined||command.after!==undefined||this.selectedDeleteTracks()[axis]!==count)
+          throw Error('선택한 줄/칸을 확인할 수 없습니다. 취소 후 다시 선택하세요.');
+      } else if(this.tableTrackDraftProfile(s,all)==='merged'&&count!==1)
         throw Error('병합을 포함한 표는 줄이나 칸을 한 번에 하나씩 편집하세요.');
       const size=Math.max(...all.map(c=>command.operation.startsWith('row')?c.row+c.rowSpan:c.col+c.colSpan)),at=command.operation.startsWith('row')?first.row:first.col;
       if(command.operation.endsWith('delete')&&at+count>size)throw Error('지울 줄/칸 수가 현재 표 경계를 넘습니다.');
@@ -2450,6 +2468,15 @@ export class Interaction {
       )
         throw Error("병합할 셀을 빈틈 없는 사각형으로 선택하세요.");
     }
+  }
+  needsLevelRaiseConfirmation(direction: -1 | 1) {
+    if (direction > 0 || this.selection.kind === "caret") return false;
+    const targets = this.formatTargets("paragraph", this.selection);
+    if (targets.length < 2 || !this.paragraphStepPlan("list-level", direction).length) return false;
+    return targets.some(({p}) => {
+      const props = this.adapter.paraProps(p);
+      return (props.headType === "Number" || props.headType === "Outline") && props.paraLevel === 0;
+    });
   }
   // Read-only UI preflight reuses the same selection/merge contracts as execute.
   // Core remains authoritative for geometry/path-specific atomic rejection.
@@ -2654,7 +2681,7 @@ export class Interaction {
       this.validateSelection(s);
       if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
         throw Error("표로 옮길 선택이 변경되었습니다.");
-      const apply = planBodySelectionToTable(a, s);
+      const apply = planBodySelectionToTable(a, s, command.options);
       this.selection = this.history.transact(command.type, s, apply);
       this.block = false;
       this.typing = {};
@@ -2787,12 +2814,14 @@ export class Interaction {
     }
     if (command.type === "paragraph" && nested(s.focus))
       validateParagraphDelta(command.props);
-    if (
-      nested(s.focus) &&
-      ["cell", "resize"].includes(command.type)
-    ) {
-      if(command.type==='resize')throw new UnsupportedTableOperation('resize-nested-scope','중첩 표의 크기 조절은 아직 지원하지 않습니다.');
-      throw Error("Core API 미지원: 중첩 표 구조·크기·셀 속성 변경");
+    if (nested(s.focus)) {
+      if (command.type === "resize")
+        throw new UnsupportedTableOperation("resize-nested-scope", "중첩 표의 크기 조절은 아직 지원하지 않습니다.");
+      if (command.type === "cell" && (
+          !(command.cellScope === "physical" && a.nestedCellAppearanceAvailable ||
+            command.cellScope === "block" && a.cellZonePathAvailable) ||
+          command.borders || Object.keys(command.props).some(key => key !== "background" && !cellPhysicalBorderKey.test(key))))
+        throw Error("중첩 셀의 테두리·배경 적용 범위를 확인하세요.");
     }
     if (
       s.kind === "table" &&
@@ -2925,8 +2954,11 @@ export class Interaction {
       if(![command.rows,command.cols].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=16)||typeof command.equalHeight!=='boolean')throw Error('나눌 줄·칸 수는 1~16 정수로 입력하세요.');
       if(command.rows===1&&command.cols===1)return true;
       const request=command;
-      const r0=Math.min(...selected.map(c=>c.row)),c0=Math.min(...selected.map(c=>c.col)),r1=Math.max(...selected.map(c=>c.row)),c1=Math.max(...selected.map(c=>c.col));
-      if(selected.length!==(r1-r0+1)*(c1-c0+1)||new Set(selected.map(c=>c.cellIdx)).size!==selected.length)throw Error('나눌 셀을 정확한 사각형으로 선택하세요.');
+      const r0=Math.min(...selected.map(c=>c.row)),c0=Math.min(...selected.map(c=>c.col));
+      const r1=Math.max(...selected.map(c=>c.row+c.rowSpan))-1,c1=Math.max(...selected.map(c=>c.col+c.colSpan))-1;
+      const area=selected.reduce((sum,c)=>sum+c.rowSpan*c.colSpan,0);
+      if(area!==(r1-r0+1)*(c1-c0+1)||new Set(selected.map(c=>c.cellIdx)).size!==selected.length)throw Error('나눌 셀을 정확한 사각형으로 선택하세요.');
+      const original=mergedSplit?a.readLayout('getTableDimensions',p.sec,p.para,p.control):undefined;
       const undoSelection:Selection=s.kind==='cells'&&selected.length===1
         ? {...s,anchor:{...s.anchor,cellPara:0,offset:0},focus:{...s.focus,cellPara:0,offset:0}}
         : s;
@@ -2934,7 +2966,8 @@ export class Interaction {
         if (mergedSplit) {
           const receipt = a.call("splitTableCellsInRangeEx", JSON.stringify({
             sectionIdx: p.sec, parentParaIdx: p.para, controlIdx: p.control,
-            startRow: r0, startCol: c0, endRow: r1, endCol: c1,
+            startRow: r0, startCol: c0,
+            endRow: selected.length === 1 ? r0 : r1, endCol: selected.length === 1 ? c0 : c1,
             nRows: request.rows, mCols: request.cols, equalRowHeight: request.equalHeight,
             checkedMergedCell: true,
           }));
@@ -2943,11 +2976,12 @@ export class Interaction {
           a.call('splitTableCellsInRange',p.sec,p.para,p.control,r0,c0,r1,c1,request.rows,request.cols,request.equalHeight);
         }
         const result=a.cells(p);
-        const rows=mergedSplit?Math.max(selected[0].rowSpan,request.rows):(r1-r0+1)*request.rows;
-        const cols=mergedSplit?Math.max(selected[0].colSpan,request.cols):(c1-c0+1)*request.cols;
+        const resized=original?a.readLayout('getTableDimensions',p.sec,p.para,p.control):undefined;
+        const rows=original&&resized?r1-r0+1+resized.rowCount-original.rowCount:(r1-r0+1)*request.rows;
+        const cols=original&&resized?c1-c0+1+resized.colCount-original.colCount:(c1-c0+1)*request.cols;
         const bottom=r0+rows-1,right=c0+cols-1;
         const pieces=result.filter(c=>c.row>=r0&&c.row<=bottom&&c.col>=c0&&c.col<=right);
-        const count=mergedSplit?request.rows*request.cols:rows*cols;
+        const count=selected.length*request.rows*request.cols;
         if(pieces.length!==count ||
             pieces.some(c=>c.rowSpan<1||c.colSpan<1||c.row+c.rowSpan-1>bottom||c.col+c.colSpan-1>right) ||
             pieces.reduce((sum,c)=>sum+c.rowSpan*c.colSpan,0)!==rows*cols)
@@ -3141,8 +3175,7 @@ export class Interaction {
         (command.type === 'delete' || command.type === 'picture' && command.change.action === 'delete')) {
       this.validateSelection(s);
       if (captured && JSON.stringify(s) !== JSON.stringify(this.selection)) throw Error('셀 그림 선택이 변경되었습니다.');
-      const source = selectedCutObject(a,s);
-      if (!('cellPicture' in source) || !source.cellPicture) throw Error('선택한 셀 그림만 삭제할 수 있습니다.');
+      const source = selectedCellPictureForRemoval(a,s);
       const apply = prepareObjectCut(a,s,source);
       this.selection = this.history.transact('picture',s,apply);
       this.typing = {}; this.preferredX = undefined; this.block = false; return true;
@@ -3220,15 +3253,18 @@ export class Interaction {
       if (sample.documentId !== a.documentId || (sample.snapshot
         ? sample.snapshot.native !== a.doc : sample.revision !== a.revision))
         throw Error("모양을 가져온 문서 또는 지원되는 상태가 변경되었습니다. 다시 가져오세요.");
-      if (!["char", "paragraph", "both"].includes(sample.mode) ||
-          !["text", "cells"].includes(s.kind) || nested(s.focus))
-        throw Error("본문 블록·일반 셀의 글자·문단 모양만 적용할 수 있습니다.");
+      if (!["char", "paragraph", "both", "cell"].includes(sample.mode) ||
+          !["text", "cells"].includes(s.kind) || (nested(s.focus) && !sample.snapshot))
+        throw Error("선택한 블록에 복사한 글자·문단 모양을 적용할 수 없습니다.");
       if (s.kind === "text" && samePosition(s.anchor, s.focus)) throw Error("모양을 적용할 대상 블록을 선택하세요.");
       if (captured && JSON.stringify(s) !== JSON.stringify(this.selection)) throw Error("모양 적용 대상 선택이 변경되었습니다.");
-      const character = sample.mode !== "paragraph" ? sample.character : undefined;
-      const paragraph = sample.mode !== "char" ? sample.paragraph : undefined;
-      if ((sample.mode !== "paragraph" && (!character || !Number.isSafeInteger(character.charShapeId))) ||
-          (sample.mode !== "char" && (!paragraph || !Number.isSafeInteger(paragraph.paraShapeId))))
+      const needsCharacter = sample.mode === "char" || sample.mode === "both";
+      const needsParagraph = sample.mode === "paragraph" || sample.mode === "both";
+      const character = needsCharacter ? sample.character : undefined;
+      const paragraph = needsParagraph ? sample.paragraph : undefined;
+      if ((needsCharacter && (!character || !Number.isSafeInteger(character.charShapeId))) ||
+          (needsParagraph && (!paragraph || !Number.isSafeInteger(paragraph.paraShapeId))) ||
+          (sample.mode === "cell" && !sample.snapshot?.cell))
         throw Error("가져온 모양 참조를 확인할 수 없습니다.");
       const charTargets = character ? this.formatTargets("char", s) : [];
       const paraTargets = paragraph ? this.formatTargets("paragraph", s) : [];
@@ -3264,18 +3300,48 @@ export class Interaction {
           if (start < end) item(t.p).text = {start,end};
         }
         for (const t of paraTargets) item(t.p).paragraph = true;
-        if (!requests.size) return true;
         const native = sample.snapshot;
+        const address = (p: Position) => {
+          const owner = a.clipboardTarget(p);
+          return {
+            section: owner.sectionIndex, paragraph: owner.parentParaIndex,
+            path: owner.path, expectedTargetId: owner.expectedTargetId,
+          };
+        };
         const plans = [...requests.values()].map(t => {
-          const owner = a.clipboardTarget(t.p);
           const snapshot = t.paragraph && !t.text && sample.mode === "both" ? native.paragraphOnly : native.value;
           if (!snapshot || t.text && !t.paragraph && sample.mode === "both")
             throw Error("선택 범위의 글자·문단 모양 적용 대상을 확인할 수 없습니다.");
-          return { snapshot, request: JSON.stringify({ target: {
-            section: owner.sectionIndex, paragraph: owner.parentParaIndex,
-            path: owner.path, expectedTargetId: owner.expectedTargetId,
-          }, ...(t.text ?? {start:0,end:0}) }) };
+          return { snapshot, request: JSON.stringify({
+            target: address(t.p), ...(t.text ?? {start:0,end:0}),
+          }) };
         });
+        if (native.cell) {
+          const focus = s.focus;
+          if (focus.kind !== "cell") throw Error("셀 모양을 적용할 표 셀의 블록을 선택하세요.");
+          let first = {...(s.kind === "cells" ? s.anchor : focus), cellPara:0, offset:0};
+          let last = {...focus, cellPara:0, offset:0};
+          const cells = s.kind === "cells" ? this.cells(s) : undefined;
+          if (cells) {
+            for (const {cellIdx} of cells) a.assertEditable({...first, cell:cellIdx});
+            if (s.kind === "cells" && s.phase === 3) {
+              const top = Math.min(...cells.map(cell => cell.row));
+              const left = Math.min(...cells.map(cell => cell.col));
+              const bottom = Math.max(...cells.map(cell => cell.row + cell.rowSpan));
+              const right = Math.max(...cells.map(cell => cell.col + cell.colSpan));
+              const start = cells.find(cell => cell.row === top && cell.col === left);
+              const end = cells.find(cell => cell.row + cell.rowSpan === bottom && cell.col + cell.colSpan === right);
+              if (!start || !end) throw Error("표 전체의 셀 범위를 확인할 수 없습니다.");
+              first = {...first, cell:start.cellIdx};
+              last = {...last, cell:end.cellIdx};
+            }
+          } else a.assertEditable(first);
+          const target = address(first);
+          const cellBlockEnd = first.cell === last.cell ? undefined
+            : {cellIndex:last.cell, expectedTargetId:address(last).expectedTargetId};
+          plans.push({ snapshot:native.cell, request:JSON.stringify({target,start:0,end:0,cellBlockEnd}) });
+        }
+        if (!plans.length) return true;
         const live = this.selection, generation = this.currentSelectionGeneration;
         const id = a.documentId, revision = a.revision, reference = a.captureSelection(s);
         let unchanged = true;
@@ -3802,23 +3868,20 @@ export class Interaction {
       }
       if (command.type === "cell" && command.cellScope) {
         const p = s.focus;
-        if (p.kind !== "cell" || nested(p) || command.borders ||
-            command.cellScope === "block" && s.kind !== "cells")
-          throw Error("일반 셀 범위를 다시 선택하세요.");
-        const selected = s.kind === "cells" || s.kind === "table" ? this.cells(s).map(cell => cell.cellIdx) : [p.cell];
         const isBorder = (key: string) => key === "background" || cellPhysicalBorderKey.test(key);
+        if (p.kind !== "cell" || command.borders || command.cellScope === "block" && s.kind !== "cells")
+          throw Error("셀 테두리·배경의 적용 범위를 확인하세요.");
+        const selected = s.kind === "cells" || s.kind === "table" ? this.cells(s).map(cell => cell.cellIdx) : [p.cell];
         const block = command.cellScope === "block";
-        if (block && Object.keys(command.props).some(key => !isBorder(key)))
-          throw Error("선택 범위의 테두리와 단색 배경만 변경할 수 있습니다.");
-        const borderProps = Object.fromEntries(Object.entries(command.props).filter(([key]) =>
-          block ? key.startsWith("borderInside") : isBorder(key)));
-        const layout = command.cellScope === "physical"
-          ? this.formatPlan("cell", Object.fromEntries(Object.entries(command.props).filter(([key]) => !isBorder(key))), s)
-          : [];
+        if (block && Object.keys(command.props).some(key => !isBorder(key) || key.startsWith("borderInside")))
+          throw Error("하나의 셀처럼 적용에서는 바깥쪽 테두리와 단색 배경을 변경할 수 있습니다.");
+        const borderProps = Object.fromEntries(Object.entries(command.props).filter(([key]) => isBorder(key)));
+        const layoutProps = Object.entries(command.props).filter(([key]) => !isBorder(key));
+        const layout = command.cellScope === "physical" && layoutProps.length
+          ? this.formatPlan("cell", Object.fromEntries(layoutProps), s) : [];
         const grid = a.cells(p);
-        const apply = !block || Object.keys(borderProps).length ? prepareCellBlockEdit(a, p, grid, selected, borderProps) : undefined;
-        const zoneProps = block ? Object.fromEntries(Object.entries(command.props).filter(([key]) => !key.startsWith("borderInside"))) : {};
-        const applyZone = Object.keys(zoneProps).length ? prepareCellZoneEdit(a, p, grid, selected, zoneProps) : undefined;
+        const apply = block ? undefined : prepareCellBlockEdit(a, p, grid, selected, borderProps);
+        const applyZone = block ? prepareCellZoneEdit(a, p, grid, selected, command.props) : undefined;
         if (apply || applyZone || layout.length) {
           const reference = a.captureSelection(s);
           this.selection = this.history.transact(kind, s, () => {
@@ -4420,7 +4483,7 @@ export class Interaction {
     if (command.type === "table-edit") {
       // Merged track dialogs use the same guarded Core geometry and owner
       // checks as the structural path. Ordinary multi-track dialogs are unchanged.
-      const mergedDraft = !nested(p) && (command.count !== undefined || command.after !== undefined) &&
+      const mergedDraft = !command.fromCellBlock && !nested(p) && (command.count !== undefined || command.after !== undefined) &&
         this.tableTrackDraftProfile(s) === "merged";
       if (mergedDraft || nested(p) || coreRuntimeHasCapability(a.doc, 'structural-table-frame') &&
           command.operation !== 'split' && command.count === undefined && command.after === undefined) {
@@ -4467,6 +4530,7 @@ export class Interaction {
           const grid=a.cells(p);
           const trackCount=row?before.rowCount:before.colCount;
           const adjacent=at+count<trackCount?at+count:at-1;
+          const mergedBlock=command.fromCellBlock&&grid.some(c=>c.rowSpan!==1||c.colSpan!==1);
           const ordinaryCaret=(s.kind==='caret'||s.kind==='cells'&&s.phase===1)&&
             grid.every(c=>c.rowSpan===1&&c.colSpan===1);
           const survivor=grid
@@ -4480,9 +4544,24 @@ export class Interaction {
           const survivorPosition:Position={...p,cell:survivor.cellIdx,cellPara:0,offset:0};
           const capture=()=>a.captureParagraph(survivorPosition);
           let owner:ReturnType<typeof capture>|undefined;
-          if(row){
-            try { owner=capture(); } catch { /* Require the owner only when native confirms its contract. */ }
-          } else owner=capture();
+          // A merged block can compact a perpendicular track. Verify the
+          // surviving grid before returning its first live cell.
+          if(!mergedBlock) {
+            if(row) {
+              try { owner=capture(); } catch { /* Require the owner only when native confirms its contract. */ }
+            } else owner=capture();
+          }
+          const expectedGrid=command.fromCellBlock?grid.filter(c=>axis(c)<at||axis(c)>=at+count)
+            .map(c=>[c.row-(row&&c.row>=at+count?count:0),c.col-(!row&&c.col>=at+count?count:0),c.rowSpan,c.colSpan]):undefined;
+          if(mergedBlock && expectedGrid) {
+            const across=row?1:0;
+            const edges=[...new Set(expectedGrid.flatMap(c=>[c[across],c[across]+c[across+2]]))].sort((a,b)=>a-b);
+            for(const cell of expectedGrid) {
+              const start=edges.indexOf(cell[across]);
+              cell[across+2]=edges.indexOf(cell[across]+cell[across+2])-start;
+              cell[across]=start;
+            }
+          }
           const rowProofs:unknown[]=[];
           for(let i=0;i<count;i++){
             if(row)rowProofs.push(a.call('deleteTableRow',p.sec,p.para,p.control,at).preservedSurvivorIdentity);
@@ -4490,6 +4569,20 @@ export class Interaction {
           }
           if(row&&rowProofs.some(v=>v!==true&&v!==false&&v!==undefined))
             throw Error('줄 삭제 후 남은 셀의 소유권을 확인할 수 없습니다.');
+          if(expectedGrid) {
+            const destination={...p,cell:0,cellPara:0,offset:0};
+            const live=this.uniqueCells(a.cells(destination));
+            if(JSON.stringify(live.map(c=>[c.row,c.col,c.rowSpan,c.colSpan]))!==JSON.stringify(expectedGrid))
+              throw Error('삭제 후 남은 셀의 주소 또는 병합 범위가 일치하지 않습니다.');
+            if(mergedBlock) {
+              const after=a.readLayout('getTableDimensions',p.sec,p.para,p.control);
+              if(after.rowCount!==Math.max(...expectedGrid.map(c=>c[0]+c[2]))||
+                 after.colCount!==Math.max(...expectedGrid.map(c=>c[1]+c[3]))||
+                 after.cellCount!==expectedGrid.length)
+                throw Error('삭제 후 남은 표의 구성을 확인할 수 없습니다.');
+              return collapse({...destination,cell:live[0].cellIdx});
+            }
+          }
           if(row&&rowProofs.some(v=>v===false||v===undefined)){
             const remaining=a.cells(p);
             return remaining.length
@@ -4509,9 +4602,9 @@ export class Interaction {
           const expectedCol=survivor.col-(row?0:shift);
           if(after.rowCount!==before.rowCount-(row?count:0)||
              after.colCount!==before.colCount-(row?0:count)||
-             after.cellCount!==after.rowCount*after.colCount||
+             !expectedGrid&&after.cellCount!==after.rowCount*after.colCount||
              !a.cells(destination).some(c=>c.cellIdx===destination.cell&&c.row===expectedRow&&
-                 c.col===expectedCol&&c.rowSpan===1&&c.colSpan===1))
+                 c.col===expectedCol&&c.rowSpan===survivor.rowSpan&&c.colSpan===survivor.colSpan))
             throw Error('삭제 후 남은 셀의 위치를 확인할 수 없습니다.');
           return collapse(destination);
         }

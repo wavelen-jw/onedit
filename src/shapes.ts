@@ -6,7 +6,7 @@ import { copy, type Selection } from './model.js';
 
 export type ShapeTarget = { sec: number; para: number; control: number; instanceId: number; scInstId: number };
 // Line color is the existing Core COLORREF/BGR integer; width is integer HU.
-export type ShapeSize = { target: ShapeTarget; width: number; height: number; borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number };
+export type ShapeSize = { target: ShapeTarget; width: number; height: number; borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number; layout?: Record<string, string | number | boolean> };
 // The existing rectangle renderer and HWPX parser/writer agree on these codes.
 // Other stored codes remain readable and are never silently mapped to solid.
 export const shapeLineTypes = [[0,'없음'],[1,'실선'],[2,'파선'],[3,'점선'],[4,'일점쇄선'],[5,'이점쇄선']] as const;
@@ -34,20 +34,21 @@ export function shapeCatalog(a: RhwpAdapter) {
     const props = a.call('getShapeProperties', p.sec, p.para, o.controlIndex);
     const target: ShapeTarget = { ...p, control: o.controlIndex, instanceId: props.instanceId, scInstId: props.scInstId };
     const reason = shapeReason(a, props, !!c.props?.Lock);
-    return { target, props, reason, name: typeof props.tbVerticalAlign === 'string' ? '글상자' : Object.hasOwn(props, 'roundRate') ? '사각형' : '미지원 도형' };
+    const propertiesReason = shapeReason(a, props, !!c.props?.Lock, true);
+    return { target, props, reason, propertiesReason, name: typeof props.tbVerticalAlign === 'string' ? '글상자' : Object.hasOwn(props, 'roundRate') ? '사각형' : '미지원 도형' };
   });
 }
 
-function shapeReason(a: RhwpAdapter, p: Record<string, any>, locked: boolean) {
+function shapeReason(a: RhwpAdapter, p: Record<string, any>, locked: boolean, properties = false) {
   if (locked || p.sizeProtect) return '보호된 개체의 크기는 변경할 수 없습니다.';
   // roundRate is returned only for Rectangle, including its textbox variant.
   // Groups/lines/curves and other unknown shapes retain their original content.
   if (!Object.hasOwn(p, 'roundRate')) return '현재는 본문의 일반 사각형 크기만 지원합니다.';
   if (Object.hasOwn(p, 'tbVerticalAlign')) {
     if (!coreRuntimeHasCapability(a.doc, 'textbox')) return '글상자 내부 폭 보존을 검증한 개발 Core가 아닙니다. 기존 글상자를 유지합니다.';
-    if (p.treatAsChar !== false || p.textWrap !== 'InFrontOfText') return '글상자는 본문 글 앞으로 배치의 크기 늘리기만 지원합니다. 기존 배치는 유지합니다.';
+    if (!properties && (p.treatAsChar !== false || p.textWrap !== 'InFrontOfText')) return '글상자는 본문 글 앞으로 배치의 크기 늘리기만 지원합니다. 기존 배치는 유지합니다.';
   }
-  if (p.hasCaption) return '캡션이 있는 개체는 보존만 지원합니다.';
+  if (p.hasCaption && (!properties || !Object.hasOwn(p, 'tbVerticalAlign'))) return '캡션이 있는 개체는 보존만 지원합니다.';
   if (p.rotationAngle || p.horzFlip || p.vertFlip) return '회전·대칭 개체 크기 변경은 미지원입니다.';
   if (![p.instanceId, p.scInstId].every(Number.isSafeInteger) ||
       ![p.width, p.height].every(n => Number.isInteger(n) && n >= 200 && n <= 72000))
@@ -59,18 +60,20 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
   const t = change.target;
   if (!t || ![t.sec, t.para, t.control, t.instanceId, t.scInstId].every(n => Number.isSafeInteger(n) && n >= 0))
     throw Error('잘못된 개체 대상입니다.');
-  if (Object.keys(change).some(k => !['target', 'width', 'height', 'borderColor', 'borderWidth', 'lineType', 'roundRate', 'fillBgColor'].includes(k))) throw Error('지원하지 않는 개체 속성입니다.');
+  if (Object.keys(change).some(k => !['target', 'width', 'height', 'borderColor', 'borderWidth', 'lineType', 'roundRate', 'fillBgColor', 'layout'].includes(k))) throw Error('지원하지 않는 개체 속성입니다.');
   if (!['caret','object'].includes(s.kind) || s.focus.kind !== 'body' || s.focus.sec !== t.sec || s.focus.para !== t.para || (s.kind === 'object' && s.control !== t.control))
     throw Error('본문 개체의 소유 문단에서 다시 선택하세요. 셀·범위 편집은 미지원입니다.');
   a.assertEditable(s.focus);
   const row = shapeCatalog(a).find(r => r.target.sec === t.sec && r.target.para === t.para && r.target.control === t.control);
   if (!row || row.target.instanceId !== t.instanceId || row.target.scInstId !== t.scInstId)
     throw Error('개체 대상이 변경되었습니다. 다시 여세요.');
-  if (row.reason) throw Error(row.reason);
+  if (row.propertiesReason) throw Error(row.propertiesReason);
+  if (row.reason && (change.width !== row.props.width || change.height !== row.props.height))
+    throw Error(row.reason);
   for (const n of [change.width, change.height])
     if (!Number.isInteger(n) || n < 200 || n > 72000) throw Error('개체 크기는 2~720pt 범위입니다.');
   if (Object.hasOwn(row.props, 'tbVerticalAlign') && (change.width < row.props.width || change.height < row.props.height)) throw Error('글상자 축소는 내용 보존 검증 전 미지원입니다. 현재 크기를 유지하세요.');
-  const props: Record<string, number> = {};
+  const props: Record<string, number | string | boolean> = {};
   if (change.width !== row.props.width) props.width = change.width;
   if (change.height !== row.props.height) props.height = change.height;
   for (const name of ['borderColor','borderWidth'] as const) if (change[name] !== undefined) {
@@ -100,16 +103,45 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
     if(!Number.isInteger(change.fillBgColor)||change.fillBgColor<0||change.fillBgColor>0xffffff)throw Error('배경색은 #RRGGBB로 입력하세요.');
     if(change.fillBgColor!==row.props.fillBgColor)props.fillBgColor=change.fillBgColor;
   }
+  if (change.layout && Object.keys(change.layout).length) {
+    if (row.name !== '글상자') throw Error('글상자의 위치와 여백만 변경할 수 있습니다.');
+    const choices: Record<string, readonly string[]> = {
+      vertRelTo: ['Paper', 'Page', 'Para'], horzRelTo: ['Paper', 'Page', 'Column', 'Para'],
+      vertAlign: ['Top', 'Center', 'Bottom'], horzAlign: ['Left', 'Center', 'Right'],
+      tbVerticalAlign: ['Top', 'Center', 'Bottom'], captionDirection: ['Top', 'Bottom', 'Left', 'Right'],
+    };
+    for (const [key, value] of Object.entries(change.layout)) {
+      if (key.startsWith('caption') && !row.props.hasCaption)
+        throw Error('먼저 글상자에 캡션을 넣으세요.');
+      if (Object.hasOwn(choices, key) && typeof value === 'string' && choices[key].includes(value)
+        || ['treatAsChar', 'restrictInPage', 'captionIncludeMargin'].includes(key) && typeof value === 'boolean'
+        || typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+          && (/^(outerMargin|tbMargin)(Left|Right|Top|Bottom)$/.test(key) || key === 'captionSpacing'
+            ? value <= 32767 : ['vertOffset', 'horzOffset', 'captionWidth'].includes(key) && value <= 72000)) {
+        if (row.props[key] !== value) props[key] = value;
+        continue;
+      }
+      throw Error('지원 범위의 글상자 위치·여백·캡션 값을 입력하세요.');
+    }
+    const next = {...row.props, ...props};
+    if (['tbMarginLeft', 'tbMarginRight', 'tbMarginTop', 'tbMarginBottom'].some(k => k in props)
+        && (next.tbMarginLeft + next.tbMarginRight >= next.width
+          || next.tbMarginTop + next.tbMarginBottom >= next.height))
+      throw Error('안쪽 여백을 제외하고 글을 넣을 공간이 남아야 합니다.');
+    // The existing Core caption setter addresses the current caption via hasCaption.
+    if (Object.keys(props).some(key => key.startsWith('caption'))) props.hasCaption = true;
+  }
   if (!Object.keys(props).length) return;
   return () => {
     a.call('setShapeProperties', t.sec, t.para, t.control, JSON.stringify(props));
     const after = a.call('getShapeProperties', t.sec, t.para, t.control);
     const expected = { ...row.props, ...props };
     // lineType occupies only bits0..5; all cap/arrow/fill bits must stay exact.
-    if (props.lineType !== undefined) expected.borderAttr = ((row.props.borderAttr & ~0x3f) | props.lineType) >>> 0;
+    if (props.lineType !== undefined) expected.borderAttr = ((row.props.borderAttr & ~0x3f) | Number(props.lineType)) >>> 0;
     if (Object.entries(props).some(([k,v]) => after[k] !== v) ||
         Object.keys(expected).some(k => JSON.stringify(expected[k]) !== JSON.stringify(after[k])))
-      throw Error('개체 크기·선 또는 보존 속성 재조회가 일치하지 않습니다.');
+      throw Error('개체 속성 변경 후 재조회 값이 일치하지 않습니다.');
+    if (change.layout && Object.keys(change.layout).length) a.exportChecked();
     return copy(s);
   };
 }
@@ -159,7 +191,7 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
   if(change.inline!==undefined&&change.inline!==true)throw Error('글상자의 글자처럼 취급 값이 올바르지 않습니다.');
   const paper=change.paper;
   const originalTable=s.kind==='table'?s.focus:undefined;
-  if (!!paper!==!!originalTable || (paper && change.inline))
+  if ((originalTable && !paper) || (paper && change.inline))
     throw Error('표 개체에서 글상자를 놓을 용지 위치를 선택하세요.');
   if (paper) {
     if (![paper.page,paper.x,paper.y].every(n=>Number.isSafeInteger(n)&&n>=0) ||
@@ -169,7 +201,7 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
     if (paper.x+change.width>Math.round(dimensions.width*75) ||
         paper.y+change.height>Math.round(dimensions.height*75))
       throw Error('글상자 전체가 용지 안에 들어오게 놓으세요.');
-    p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
+    if (originalTable) p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
   }
   const before=shapeCatalog(a);
   const rootControl=originalTable && (originalTable.ancestors?.[0]?.controlIndex ?? originalTable.control);
@@ -184,6 +216,11 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
     const rows=shapeCatalog(a), row=rows.find(v=>v.target.sec===p.sec&&v.target.para===r.paraIdx&&v.target.control===r.controlIdx);
     if(rows.length!==before.length+1 || !row || (!change.inline&&row.reason) || row.name!=='글상자' || row.props.width!==change.width || row.props.height!==change.height || row.props.treatAsChar!==(change.inline===true) || row.props.textWrap!==(change.inline?'Square':'InFrontOfText'))
       throw Error('삽입한 글상자의 종류·크기 재조회가 일치하지 않습니다.');
+    if (paper && !originalTable) {
+      if (row.props.horzOffset!==paper.x || row.props.vertOffset!==paper.y || a.rect(p).pageIndex!==paper.page)
+        throw Error('글상자를 커서가 있는 쪽에 배치하지 못했습니다.');
+      return {kind:'object',focus:p,control:r.controlIdx} satisfies Selection;
+    }
     if (paper && originalTable && rootControl !== undefined) {
       const sharesHost=p.sec===selectedHost.sec && p.para===selectedHost.para;
       const tableControl=rootControl+(sharesHost && r.controlIdx<=rootControl?1:0);

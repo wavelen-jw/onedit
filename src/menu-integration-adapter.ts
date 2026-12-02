@@ -103,7 +103,6 @@ import {
   displayed, mixed, type FormatKind,
 } from "./formatting.js";
 import type { ParagraphAdjustment } from "./paragraph-adjustments.js";
-import { mountFields as basicFields } from "./format-dialog.js";
 import { mountFields } from "./integration/a-format-dialog.js";
 import { focusParagraphBeforeShortcut, mountHancomParagraphDialog, resetHancomParagraphDialog } from "./hancom-paragraph-dialog.js";
 import { appendDialogShortcutHelp } from "./dialog-shortcut-help.js";
@@ -375,6 +374,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     }
     if(action==='toolbox'){(doc.getElementById('toolbox-collapse')??doc.querySelector<HTMLButtonElement>('[data-toolbox-view="toolbar"]'))?.click();return;}
     if(action==='paste-choose'){pasteChooser.show();return;}
+    if(action==='selected-object-delete'){syncEdit.invoke("delete",editor.capture());return;}
     if(action==='table-smart-delete'){
       const target=editor.capture(), tracks=editor.selectedDeleteTracks();
       if(tracks.row||tracks.col)tableKeyDraft.show('table-delete',tracks);
@@ -455,9 +455,12 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   // Display reads use the existing fixed owner fence; an open or apply
   // captures the current target again and never trusts projected DOM state.
   const isBlock = (mode: CellDialogMode) => mode === "block-border" || mode === "block-background";
+  const supportsNestedBorder = (mode: CellDialogMode | undefined) =>
+    mode === "border-properties" && files.adapter.nestedCellAppearanceAvailable ||
+    !!mode && isBlock(mode) && files.adapter.cellZonePathAvailable;
   const prepareCell = (mode: CellDialogMode, expected?: CellDialogTarget, displayOwner?: OwnerProjection, coordinated = false) => {
     const focus = editor.selection.focus;
-    if (mode === "properties" && focus.kind === "cell" && nested(focus)) {
+    if ((mode === "properties" || supportsNestedBorder(mode)) && focus.kind === "cell" && nested(focus)) {
       const capture = editor.capture();
       if (expected && !sameFormatTarget(expected, capture))
         throw Error("문서·리비전·선택이 변경되었습니다. 메뉴를 다시 여세요.");
@@ -468,10 +471,24 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       const cells = selection.kind === "table" || selection.kind === "cells"
         ? editor.cells(selection).map(cell => cell.cellIdx) : [p.cell];
       const path = a.path(p);
-      const state = mixed(cells.map(cell => displayed("cell",
-        a.call("getCellPropertiesByPath", p.sec, p.para, path, cell))));
+      const state = isBlock(mode) ? cellBlockState(editor, selection) : mixed(cells.map(cell => {
+        if (mode === "properties")
+          return displayed("cell", a.call("getCellPropertiesByPath", p.sec, p.para, path, cell));
+        const position = { ...p, cell, cellPara: 0, offset: 0 };
+        a.assertEditableForPresentation(position);
+        const props = a.cellAppearanceProps(position);
+        if (props.cellProtect || props.editableInForm)
+          throw Error("보호된 셀의 테두리·배경은 바꿀 수 없습니다.");
+        return displayed("cell", props);
+      }));
       let nestedDraft: ReturnType<typeof captureNestedValign> | undefined;
-      if (nestedValignSupported(editor, doc) && (selection.kind === "caret" ||
+      if (isBlock(mode)) for (const cell of cells) {
+        const position = { ...p, cell, cellPara: 0, offset: 0 };
+        a.assertEditableForPresentation(position);
+        const props = a.cellAppearanceProps(position);
+        if (props.cellProtect || props.editableInForm) throw Error("보호된 셀의 영역은 바꿀 수 없습니다.");
+      }
+      if (mode === "properties" && nestedValignSupported(editor, doc) && (selection.kind === "caret" ||
           selection.kind === "cells" && selection.phase === 1)) {
         try { nestedDraft = captureNestedValign(editor, doc); }
         catch (error) { if (a.viewerOnlyReason) throw error; }
@@ -495,7 +512,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   function cellReason(mode: CellDialogMode, displayOwner?: OwnerProjection, coordinated = false) {
     if (unavailable()) return "입력·저장 또는 열린 대화상자를 먼저 마치세요.";
     if (editor.selection.focus.kind !== "cell" || nested(editor.selection.focus) &&
-      mode !== "properties") return "일반 셀을 선택하세요.";
+      mode !== "properties" && !supportsNestedBorder(mode)) return "일반 셀을 선택하세요.";
     if (isBlock(mode) && editor.selection.kind !== "cells") return "하나의 셀 범위는 일반 셀 블록에서 사용하세요.";
     try { prepareCell(mode, undefined, displayOwner, coordinated); return ""; }
     catch (error) {
@@ -574,16 +591,14 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       resetHancomParagraphDialog(doc.getElementById("fields")!);
       resetHancomCellDialog(doc.getElementById("fields")!);
       format.querySelector<HTMLButtonElement>('button[type="submit"]')!.textContent = "적용";
-      format.dataset.formatKind = kind === "paragraph" && nested(capture.selection.focus) ? "paragraph-basic" : kind;
+      const nestedParagraph = kind === "paragraph" && nested(capture.selection.focus);
+      format.dataset.formatKind = kind;
       doc.getElementById("format-title")!.textContent =
         kind === "char" ? "글자 모양" : kind === "cell" ? "표/셀 속성" : "문단 모양";
       doc.getElementById("format-note")!.textContent = "";
-      // D2 supported nested paragraph delta/path contract is never replaced by A's older rejection.
-      const read =
-        kind === "paragraph" && nested(capture.selection.focus)
-          ? basicFields(doc.getElementById("fields")!, kind, state)
-          : mountFields(doc.getElementById("fields")!, kind, state, group,
-              merged && {ready:!!merged.draft,reason:merged.reason});
+      const read = mountFields(doc.getElementById("fields")!, kind, state,
+        nestedParagraph ? "기본" : group,
+        merged && {ready:!!merged.draft,reason:merged.reason}, nestedParagraph);
       let readList: (() => ParagraphListChange | undefined) | undefined;
       if (kind === "paragraph" && !nested(capture.selection.focus)) {
         let catalog;
@@ -595,12 +610,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
           doc.getElementById("fields")!,
           capture.selection.focus.kind === "body" ? "body" : "cell",
         );
-      if(kind === "paragraph" && !nested(capture.selection.focus))
-        mountHancomParagraphDialog(doc.getElementById("fields")!);
-      else if (kind === "paragraph" && form.querySelector('input[name="spacingBefore"]:enabled:not([readonly])'))
-        appendDialogShortcutHelp(doc.getElementById("fields")!, [["문단모양", [["u", "문단 위 간격 선택"]]]]);
+      if (kind === "paragraph")
+        mountHancomParagraphDialog(doc.getElementById("fields")!, nestedParagraph);
       let cellDialog: ReturnType<typeof mountHancomCellDialog> | undefined;
-      const inspectNested = kind === "cell" && nested(capture.selection.focus) && !nestedDraft;
+      const nestedBorder = kind === "cell" && nested(capture.selection.focus) && supportsNestedBorder(cellMode);
+      const inspectNested = kind === "cell" && nested(capture.selection.focus) && !nestedDraft && !nestedBorder;
       if(kind === "cell") {
         const focus = capture.selection.focus;
         let pagination: TablePaginationDisplay | undefined;
@@ -636,6 +650,8 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
               const applyFormat = () => {
                 if (merged?.draft && command.type === "cell" && "verticalAlign" in command.props)
                   applyMergedValign(editor, doc, merged.draft, command.props);
+                else if (nestedBorder && cellMode === "border-properties" && command.type === "cell")
+                  executeSearch({ ...command, cellScope: "physical" }, target);
                 else executeSearch(command, target);
               };
               if (!placement || command.type === "table-object") { applyFormat(); return; }
@@ -762,7 +778,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     const shape = shapes.readSelected();
     if (!shape || shape.name !== "글상자")
       throw Error("그림 또는 글상자를 선택하세요.");
-    if (shape.reason) throw Error(shape.reason);
+    if (shape.propertiesReason) throw Error(shape.propertiesReason);
     return { dialog: "#shape-dialog", open: shapes.showProperties };
   });
   const pictureContext = mountPictureContext(doc, editor, {busy:unavailable,changed,selectionChanged:()=>files.ui.change(false),focus,properties:pictures.showProperties,line:lineProperties,error:e=>files.ui.error(e)});
@@ -775,7 +791,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     const key=e.key.toLowerCase(),s=editor.selection;
     if(['p','l','c'].includes(key)&&!input.dispatchEvent(new Event('rhwp:editor-sequence-pending',{cancelable:true})))return;
     if(s.kind==='object'&&s.focus.kind==='body'&&key==='p'){
-      e.preventDefault();e.stopImmediatePropagation();pictures.showProperties();return;
+      e.preventDefault();e.stopImmediatePropagation();
+      const target = objectPropertyEntry();
+      if (target.reason) files.ui.error(target.reason);
+      else target.open?.();
+      return;
     }
     if(!['cells','table'].includes(s.kind)||!['p','l','c'].includes(key))return;
     // Full-table border application is a separate scope; preserve its guard.
@@ -799,7 +819,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     cut: () => input.dispatchEvent(new ClipboardEvent("cut", { bubbles: true, cancelable: true })),
   });
   roots.push(doc.getElementById("shape-dialog")!);
-  const shapeContext=mountShapeContext(doc,editor,{busy:unavailable,changed:()=>files.ui.change(false),focus,properties:shapes.showProperties,line:lineProperties,error:e=>files.ui.error(e)});
+  const shapeContext=mountShapeContext(doc,editor,{busy:unavailable,changed,selectionChanged:()=>files.ui.change(false),focus,properties:shapes.showProperties,line:lineProperties,error:e=>files.ui.error(e)});
   // Current product policy: no style application/manager UI; stored styles are untouched.
   const showStyleManager = () => files.ui.error(stylesUnavailable);
   const numberManager = mountNumberManager(doc.body, editor, {
@@ -841,16 +861,89 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       try { selectedPicture(editor.adapter, s); return { reason: "", open: pictures.showProperties }; } catch { /* Existing shape route below. */ }
       const row = shapes.readSelected();
       if (row && row.target.sec === s.focus.sec && row.target.para === s.focus.para && row.target.control === s.control)
-        return { reason: row.reason || "", open: row.reason ? undefined : shapes.showProperties };
+        return { reason: row.propertiesReason || "", open: row.propertiesReason ? undefined : shapes.showProperties };
       return { reason: "선택 개체의 기존 속성 편집 입구가 지원되지 않습니다. 원본을 유지합니다." };
     } catch (e) { return { reason: String(e) }; }
   };
+  const levelDialog = doc.createElement("dialog");
+  levelDialog.id = "list-level-raise";
+  levelDialog.className = "manager-dialog";
+  levelDialog.setAttribute("aria-labelledby", "list-level-raise-title");
+  levelDialog.setAttribute("aria-describedby", "list-level-raise-message");
+  const levelTitle = doc.createElement("h2");
+  levelTitle.id = "list-level-raise-title";
+  levelTitle.textContent = "문단 번호/개요 문단";
+  const levelMessage = doc.createElement("p");
+  levelMessage.id = "list-level-raise-message";
+  levelMessage.textContent = "1수준 문단을 유지하고 나머지 문단의 수준을 올릴까요?";
+  const levelForm = doc.createElement("form");
+  const levelFooter = doc.createElement("footer");
+  levelFooter.className = "dialog-actions";
+  const levelCancel = doc.createElement("button");
+  levelCancel.type = "button";
+  levelCancel.autofocus = true;
+  levelCancel.textContent = "취소";
+  const levelApply = doc.createElement("button");
+  levelApply.type = "submit";
+  levelApply.className = "primary";
+  levelApply.textContent = "올림";
+  levelFooter.append(levelCancel, levelApply);
+  levelForm.append(levelFooter);
+  levelDialog.append(levelTitle, levelMessage, levelForm);
+  doc.body.append(levelDialog);
+  roots.push(levelDialog);
+
+  type LevelRequest = {command: Extract<Command, {type: "list-level"}>; target: ReturnType<Interaction["capture"]>};
+  let pendingLevel: LevelRequest | undefined;
+  const abandonLevel = () => {
+    pendingLevel = undefined;
+    closeEditorDialog(levelDialog);
+  };
+  levelCancel.onclick = abandonLevel;
+  levelDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    abandonLevel();
+  });
+  levelDialog.addEventListener("keydown", event => {
+    event.stopPropagation();
+    wrapDialogTab(event, levelDialog);
+  });
+  levelForm.onsubmit = event => {
+    event.preventDefault();
+    const pending = pendingLevel;
+    abandonLevel();
+    if (pending && !unavailable())
+      safe(() => editor.execute(pending.command, pending.target));
+  };
+  const requestLevel = (request: LevelRequest) => {
+    if (unavailable()) return;
+    try {
+      if (!sameFormatTarget(request.target, editor.capture()))
+        throw Error("문서·리비전·선택이 변경되었습니다. 메뉴를 다시 여세요.");
+      if (editor.needsLevelRaiseConfirmation(request.command.direction)) {
+        pendingLevel = request;
+        showDocumentEditingDialog(levelDialog);
+        levelCancel.focus();
+      } else safe(() => editor.execute(request.command, request.target));
+    } catch (error) {
+      pendingLevel = undefined;
+      files.ui.error(error);
+      focus();
+    }
+  };
+  const levelShortcut = (event: Event) => {
+    const command = (event as CustomEvent<LevelRequest["command"]>).detail;
+    if (command?.type === "list-level") requestLevel({command, target: editor.capture()});
+  };
+  input.addEventListener("rhwp:list-level", levelShortcut);
   const syncFormat = mountFormatMenu(
     menu("format-menu", "서식", "data-format-panel"),
     editor,
     {
-      command: (c, captured) =>
-        safe(() => editor.execute(lowerMenuCommand(editor, c), captured)),
+      command: (c, captured) => {
+        if (c.type === "list-level") requestLevel({command: c, target: captured});
+        else safe(() => editor.execute(lowerMenuCommand(editor, c), captured));
+      },
       dialog: (kind, group) => kind === "styles" ? showStyleManager() : kind === "numbers" ? showNumberManager() : showFormat(kind, group === listGroup, group === listGroup ? "기본" : group),
       composing: unavailable,
       readingBlocked: readUnavailable,
@@ -1687,6 +1780,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     outlineNavigation?.dispose();
     syncTable.dispose();
     objectHandles.dispose();
+    input.removeEventListener("rhwp:list-level", levelShortcut);
     roots.forEach((r) => r.remove());
   });
 }

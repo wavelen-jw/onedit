@@ -3,7 +3,6 @@ import type { RhwpAdapter } from './adapter.js';
 import type { Interaction } from './interaction.js';
 import type { CellBox, Position, Props, Selection } from './model.js';
 import { nested } from './model.js';
-import { cellBorderPlan } from './cell-border-plan.js';
 import { displayed, mixed, sides, type FormatState } from './formatting.js';
 
 export const cellPhysicalBorderKey = /^border(Left|Right|Top|Bottom|InsideH|InsideV)\.(type|width|color)$/;
@@ -13,49 +12,72 @@ type ZoneFormat = Record<`border${typeof sides[number]}`, ZoneLine> & {
   borderFillId: number; fillType: string; fillColor: string; patternType: number; patternColor: string;
 };
 
+function cellBlockGeometry(all: CellBox[], ids: number[]) {
+  const byId = new Map(all.map(c => [c.cellIdx, c]));
+  const chosen = new Set(ids);
+  const cells = [...byId.values()].filter(c => chosen.has(c.cellIdx));
+  if (!cells.length || chosen.size !== ids.length || cells.length !== chosen.size ||
+      cells.some(c => c.rowSpan < 1 || c.colSpan < 1))
+    throw Error("테두리·배경을 적용할 셀을 다시 선택하세요.");
+  const startRow = Math.min(...cells.map(c => c.row));
+  const startCol = Math.min(...cells.map(c => c.col));
+  const endRow = Math.max(...cells.map(c => c.row + c.rowSpan - 1));
+  const endCol = Math.max(...cells.map(c => c.col + c.colSpan - 1));
+  const area = cells.reduce((sum, c) => sum + c.rowSpan * c.colSpan, 0);
+  if (area !== (endRow - startRow + 1) * (endCol - startCol + 1))
+    throw Error("하나의 셀처럼 적용하려면 병합 셀을 포함해 빈틈 없는 사각형을 선택하세요.");
+  return {cells, range: [startRow, startCol, endRow, endCol] as const};
+}
+
 export function cellBlockRectangle(all: CellBox[], ids: number[]) {
-  cellBorderPlan(all, ids, {edges:[], style:{}}); // Existing ordinary-cell guard.
-  const selected = new Set(ids);
-  const cells = [...new Map(all.map(c => [c.cellIdx,c])).values()].filter(c => selected.has(c.cellIdx));
-  const startRow = Math.min(...cells.map(c => c.row)), endRow = Math.max(...cells.map(c => c.row));
-  const startCol = Math.min(...cells.map(c => c.col)), endCol = Math.max(...cells.map(c => c.col));
-  if ((endRow - startRow + 1) * (endCol - startCol + 1) !== cells.length ||
-      new Set(cells.map(c => `${c.row}:${c.col}`)).size !== cells.length)
-    throw Error('하나의 셀 범위는 빈틈 없는 일반 셀 사각 블록만 지원합니다. 기존 선택·원본을 유지합니다.');
-  return [startRow, startCol, endRow, endCol] as const;
+  return cellBlockGeometry(all, ids).range;
 }
 
 export function cellBlockZone(a: RhwpAdapter, focus: CellBlockPosition, range: ReturnType<typeof cellBlockRectangle>) {
+  if (nested(focus))
+    return a.call<ZoneFormat | null>('getCellZonePropertiesByPath', focus.sec, focus.para, a.path(focus), ...range);
   return a.call<ZoneFormat | null>('getCellZoneProperties', focus.sec, focus.para, focus.control, ...range);
 }
 
 export function cellBlockMasks(all: CellBox[], ids: number[]) {
-  cellBlockRectangle(all, ids);
-  // These type0 keys are boundary masks only, never default line values.
-  return cellBorderPlan(all, ids, {edges:['top','bottom','left','right'],style:{type:0}});
+  const {cells, range: [r0,c0,r1,c1]} = cellBlockGeometry(all, ids);
+  const masks = new Map<number, Props>();
+  for (const c of cells) {
+    const edge: Props = {};
+    if (c.row === r0) edge["borderTop.type"] = 0;
+    if (c.col === c0) edge["borderLeft.type"] = 0;
+    if (c.row + c.rowSpan === r1 + 1) edge["borderBottom.type"] = 0;
+    if (c.col + c.colSpan === c1 + 1) edge["borderRight.type"] = 0;
+    masks.set(c.cellIdx, edge);
+  }
+  return masks;
 }
 export function cellBlockPlan(all: CellBox[], ids: number[], props: Props) {
-  const masks=cellBlockMasks(all,ids);
+  const masks = cellBlockMasks(all, ids);
   if (Object.keys(props).some(key => key !== "background" && !cellPhysicalBorderKey.test(key)))
     throw Error("선택 범위의 테두리와 단색 배경만 변경할 수 있습니다.");
-  const inner = (side: "InsideH" | "InsideV") => {
-    const style = Object.fromEntries(Object.entries(props)
-      .filter(([key]) => key.startsWith(`border${side}.`))
-      .map(([key, value]) => [key.split(".")[1], value]));
-    if (!Object.keys(style).length) return new Map<number, Props>();
-    return cellBorderPlan(all, ids, {edges: [side === "InsideH" ? "insideH" : "insideV"], style});
-  };
-  const innerH = inner("InsideH"), innerV = inner("InsideV");
   return new Map(ids.map(id => {
-    const boundary = Object.fromEntries(Object.entries(props).filter(([key]) => key === "background" ||
-      Object.hasOwn(masks.get(id) ?? {}, key.replace(/\.(type|width|color)$/, ".type"))));
-    return [id, {...boundary, ...innerH.get(id), ...innerV.get(id)}];
+    const delta: Props = {};
+    if (props.background !== undefined) delta.background = props.background;
+    for (const side of sides) {
+      const perimeter = Object.hasOwn(masks.get(id)!, `border${side}.type`);
+      const input = perimeter ? side : side === "Top" || side === "Bottom" ? "InsideH" : "InsideV";
+      for (const field of ["type", "width", "color"] as const) {
+        const value = props[`border${input}.${field}`];
+        if (value === undefined) continue;
+        if (field === "color" ? typeof value !== "string" || !/^#[\da-f]{6}$/i.test(value)
+          : typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > (field === "type" ? 3 : 15))
+          throw Error("선 모양·굵기·색을 확인하세요.");
+        delta[`border${side}.${field}`] = value;
+      }
+    }
+    return [id, delta];
   }));
 }
 type PreparedBlockValues = {cells: CellBox[]; all: CellBox[]; read: (id: number) => TablePropertyMember["values"]};
 export function cellBlockState(editor: Interaction, s: Selection, prepared?: PreparedBlockValues): FormatState {
-  if(s.kind!=='cells'||s.focus.kind!=='cell'||nested(s.focus))
-    throw Error('하나의 셀 범위는 일반 셀 블록에서 사용하세요. 기존 소유권·원본은 유지합니다.');
+  if(s.kind!=='cells'||s.focus.kind!=='cell'||nested(s.focus)&&!editor.adapter.cellZonePathAvailable)
+    throw Error('하나의 셀 범위는 셀 블록에서 사용하세요. 기존 소유권·원본은 유지합니다.');
   const a = editor.adapter;
   const cells = prepared?.cells ?? editor.cells(s), ids = cells.map(c => c.cellIdx);
   const all = prepared?.all ?? a.cells(s.focus);
@@ -73,7 +95,7 @@ export function cellBlockState(editor: Interaction, s: Selection, prepared?: Pre
   const masks = cellBlockMasks(all, ids);
   const samples=cells.map(c=>{
     const p={...s.focus,cell:c.cellIdx,cellPara:0,offset:0};editor.adapter.validate(p);
-    const raw=prepared ? prepared.read(c.cellIdx) : editor.adapter.cellProps(p);
+    const raw=prepared ? prepared.read(c.cellIdx) : editor.adapter.cellAppearanceProps(p);
     const state:FormatState=displayed('cell',raw);
     if(raw.fillType!=='solid'&&raw.fillType!=='none')state.background=undefined;
     return {id:c.cellIdx,state};

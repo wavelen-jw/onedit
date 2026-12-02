@@ -39,6 +39,11 @@ export function selectedClipboardObject(a: RhwpAdapter, s: Selection) {
   return row;
 }
 
+export function assertSelectedBodyTextbox(a: RhwpAdapter, s: Selection) {
+  if (selectedClipboardObject(a, s).kind !== 'textbox')
+    throw Error('본문 글상자 한 개를 선택하세요.');
+}
+
 // Cell owners must have table-only ancestry. The catalog's typed getters admit
 // actual Picture/Shape slots, not arbitrary descendant lists or controls.
 export function selectedCutObject(a: RhwpAdapter, s: Selection) {
@@ -51,6 +56,13 @@ export function selectedCutObject(a: RhwpAdapter, s: Selection) {
 }
 export type ClipboardObjectSource = ReturnType<typeof selectedCutObject>;
 
+export function selectedCellPictureForRemoval(a: RhwpAdapter, s: Selection) {
+  const source = selectedCutObject(a, s);
+  if (!('cellPicture' in source) || !source.cellPicture)
+    throw Error('선택한 셀 그림만 삭제할 수 있습니다.');
+  return source;
+}
+
 // Called only after the shared OS write succeeds. Revalidate the captured live
 // owner/slot and properties; equal geometry is not a persistent object ID.
 export function prepareObjectCut(a: RhwpAdapter, s: Selection, source: ClipboardObjectSource): () => Selection {
@@ -60,7 +72,7 @@ export function prepareObjectCut(a: RhwpAdapter, s: Selection, source: Clipboard
 
 export function prepareBodyRectangleRemoval(a: RhwpAdapter, s: Selection): (() => Selection) | undefined {
   const source = selectedClipboardObject(a, s);
-  if (source.kind === 'shape' && Object.hasOwn(source.props, 'roundRate'))
+  if (source.kind !== 'picture' && Object.hasOwn(source.props, 'roundRate'))
     return prepareBodyObjectRemoval(a, s, source);
 }
 

@@ -98,7 +98,14 @@ export const paraKeys = [
   "spacingAfter",
 ];
 export const bodyBorderHold =
-  "NOT_SUPPORTED: 일반 본문 여백 무시·좌우 테두리 간격은 저장만 지원하고 화면에는 반영되지 않습니다. 기존 값은 보존됩니다.";
+  "NOT_SUPPORTED: 일반 본문 좌우 테두리 간격은 저장만 지원하고 화면에는 반영되지 않습니다. 기존 값은 보존됩니다.";
+const horizontalParagraphMetrics = ["indent", "marginLeft", "marginRight"] as const;
+const verticalParagraphMetrics = ["spacingBefore", "spacingAfter"] as const;
+function exactParagraphMetric(raw: any, key: string): number | undefined {
+  const units = raw[`${key}Units`];
+  return Number.isSafeInteger(units) ? units : undefined;
+}
+
 // Read-only projection for UI/comparison. Core remains the document authority.
 export function displayed(kind: FormatKind, raw: any): Props {
   const p: Props = {};
@@ -138,20 +145,25 @@ export function displayed(kind: FormatKind, raw: any): Props {
         p[`border${side}.${key}`] = raw[`border${side}`]?.[key];
       p[`borderGap${i}`] = Number(raw.borderSpacing?.[i]) / 100;
     });
+    const lineUnits = exactParagraphMetric(raw, "lineSpacing");
     if (raw.lineSpacingType !== "Percent")
-      p.lineSpacing = rounded(Number(raw.lineSpacing) * 0.75);
-    for (const k of ["indent", "marginLeft", "marginRight"])
-      p[k] = rounded(Number(raw[k]) * 0.75);
-    for (const k of ["spacingBefore", "spacingAfter"])
-      p[k] = rounded(
-        (Number(raw[k]) * 0.75) / Number(raw.spacingUnitScale ?? 1),
-      );
+      p.lineSpacing = lineUnits === undefined ? rounded(Number(raw.lineSpacing) * 0.75) : lineUnits / 200;
+    else if (lineUnits !== undefined)
+      p.lineSpacing = lineUnits;
+    for (const k of horizontalParagraphMetrics) {
+      const units = exactParagraphMetric(raw, k);
+      p[k] = units === undefined ? rounded(Number(raw[k]) * 0.75) : units / 200;
+    }
+    const scale = Number(raw.spacingUnitScale ?? 1);
+    for (const k of verticalParagraphMetrics) {
+      const units = exactParagraphMetric(raw, k);
+      p[k] = units === undefined ? rounded((Number(raw[k]) * 0.75) / scale) : units / (100 * scale);
+    }
   } else {
     p.verticalAlign = raw.verticalAlign;
     p.applyInnerMargin = raw.applyInnerMargin;
     for (const k of cellPaddingKeys) p[k] = Number(raw[k]) / 100;
-    // Core exposes only solid/no-fill; exotic fill details are not editable here.
-    p.background = raw.fillType === "solid" ? raw.fillColor : "none";
+    p.background = raw.fillType === "solid" ? raw.fillColor : raw.fillType === "none" ? "none" : undefined;
     for (const side of sides)
       for (const key of ["type", "width", "color"])
         p[`border${side}.${key}`] = raw[`border${side}`][key];
@@ -258,50 +270,63 @@ export function matches(
       props.lineSpacingType !== raw.lineSpacingType
     )
       return false;
-    if (
-      key === "lineSpacing" &&
-      (props.lineSpacingType ?? raw.lineSpacingType) !== "Percent"
-    )
-      return Math.abs(Number(raw[key]) * 150 - Number(value)) < 2;
+    if (key === "lineSpacing") {
+      const units = exactParagraphMetric(raw, key);
+      if (units !== undefined) return units === value;
+      if ((props.lineSpacingType ?? raw.lineSpacingType) !== "Percent")
+        return Math.abs(Number(raw[key]) * 150 - Number(value)) < 2;
+    }
     if (key === "spacingUnitScale") return true; // input-unit hint, not a document attribute
-    if (["spacingBefore", "spacingAfter"].includes(key))
-      return (
-        Math.abs(
-          (Number(raw[key]) * 75) / Number(raw.spacingUnitScale ?? 1) -
-            Number(value) /
-              Number(props.spacingUnitScale ?? raw.spacingUnitScale ?? 1),
-        ) < 4
-      );
-    if (["indent", "marginLeft", "marginRight"].includes(key))
-      return Math.abs(Number(raw[key]) * 150 - Number(value)) < 8;
+    if (key === "spacingBefore" || key === "spacingAfter") {
+      const units = exactParagraphMetric(raw, key);
+      const rawScale = Number(raw.spacingUnitScale ?? 1);
+      const inputScale = Number(props.spacingUnitScale ?? rawScale);
+      if (units !== undefined) return units * inputScale === Number(value) * rawScale;
+      return Math.abs((Number(raw[key]) * 75) / rawScale - Number(value) / inputScale) < 4;
+    }
+    if (key === "indent" || key === "marginLeft" || key === "marginRight") {
+      const units = exactParagraphMetric(raw, key);
+      return units === undefined ? Math.abs(Number(raw[key]) * 150 - Number(value)) < 8 : units === value;
+    }
   }
   if (kind === "cell" && (cellPaddingKeys as readonly string[]).includes(key)) return raw[key] === value;
   return (kind === "cell" ? displayed(kind, raw)[key] : raw[key]) === value;
 }
 
-// D2 nested-paragraph contract retained independently of expanded ordinary UI.
+export const paragraphAutoTabs = [
+  ["tabAutoLeft", "내어쓰기용 자동 탭"],
+  ["tabAutoRight", "문단 오른쪽 끝 자동 탭"],
+] as const;
+
+const nestedParagraphFields = new Set([
+  "alignment", "indent", "marginLeft", "marginRight", "lineSpacing", "lineSpacingType",
+  "spacingBefore", "spacingAfter", "spacingUnitScale",
+  "tabStops", "tabAutoLeft", "tabAutoRight",
+  "paragraphBackground", "borderConnect", "borderIgnoreMargin",
+]);
+const paragraphBorderEdge = /^border(Left|Right|Top|Bottom)\.(type|width|color)$/;
+export function nestedParagraphField(name: string): boolean {
+  return nestedParagraphFields.has(name) || paragraphBorderEdge.test(name) || /^borderGap[0-3]$/.test(name);
+}
+
+export function validTabStop(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const {position, type, fill} = value as Partial<{position:number; type:number; fill:number}>;
+  return position !== undefined && Number.isSafeInteger(position) && position >= 0 && position <= 200000
+    && type !== undefined && [0, 1, 2, 3].includes(type)
+    && fill !== undefined && [0, 1, 2, 3].includes(fill);
+}
+
 export function validateParagraphDelta(props: Props) {
   for (const [key, value] of Object.entries(props)) {
-    if (
-      ![
-        "alignment",
-        "indent",
-        "marginLeft",
-        "marginRight",
-        "lineSpacing",
-        "lineSpacingType",
-        "spacingBefore",
-        "spacingAfter",
-        "spacingUnitScale",
-      ].includes(key)
-    ) {
+    if (!nestedParagraphField(key)) {
       const labels: Record<string, string> = {
         widowOrphan: "외톨이줄 보호",
         keepWithNext: "다음 문단과 함께",
         keepLines: "줄 함께",
       };
       throw Error(
-        `NOT_SUPPORTED: 중첩 문단에서는 ${labels[key] ?? key} 변경을 지원하지 않습니다. 지원되는 정렬·간격만 변경해 주세요. (미지원 문단 서식 속성: ${key})`,
+        `NOT_SUPPORTED: 중첩 문단에서는 ${labels[key] ?? key} 변경을 지원하지 않습니다.`,
       );
     }
     if (key === "alignment") {
@@ -318,8 +343,21 @@ export function validateParagraphDelta(props: Props) {
       )
         throw Error("잘못된 문단 정렬입니다.");
     } else if (key === "lineSpacingType") {
-      if (value !== "Percent")
-        throw Error("줄 간격 변경은 비율(%)만 지원합니다.");
+      if (!lineSpacingMode(value))
+        throw Error("지원하지 않는 줄 간격 방식입니다.");
+    } else if (key === "tabStops") {
+      if (!Array.isArray(value) || !value.every(validTabStop)
+          || new Set(value.map(stop => typeof stop === "object" ? stop.position : undefined)).size !== value.length)
+        throw Error("탭 위치·종류·채움선을 확인하세요.");
+    } else if (["tabAutoLeft", "tabAutoRight", "borderConnect", "borderIgnoreMargin"].includes(key)) {
+      if (typeof value !== "boolean") throw Error("탭 또는 테두리의 켜기·끄기 값을 확인하세요.");
+    } else if (key === "paragraphBackground" || key.endsWith(".color")) {
+      if (typeof value !== "string" || (!/^#[\da-f]{6}$/i.test(value) && (key !== "paragraphBackground" || value !== "none")))
+        throw Error("문단 테두리·배경 색을 확인하세요.");
+    } else if (key.endsWith(".type") || key.endsWith(".width")) {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) ||
+          (key.endsWith(".type") ? !borderLineStyle(value) : value < 0 || value >= borderWidthsMm.length))
+        throw Error("문단 테두리 종류와 굵기를 확인하세요.");
     } else if (
       typeof value !== "number" ||
       !Number.isFinite(value) ||

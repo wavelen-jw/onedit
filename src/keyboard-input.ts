@@ -21,6 +21,7 @@ type KeyboardInputContext = {
   input: HTMLTextAreaElement; pages: HTMLElement; viewport: HTMLElement; dialog: HTMLDialogElement;
   document: Document; window: Window; editor: Interaction; adapter: RhwpAdapter; files: FileLifecycle;
   readonly composing: boolean; readonly clipboardBusy: boolean;
+  confirmInlinePictureDelete: (backward: boolean, repeat?: boolean) => boolean;
   readonly f5ReadEpoch?: () => F5Epoch | undefined;
   readonly menuSettings: ReturnType<typeof mountMenuSettings> | undefined;
   readonly headerFooter: ReturnType<typeof mountHeaderFooter> | undefined;
@@ -85,10 +86,11 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
         throw Error(`문서·리비전·선택이 변경되었습니다. ${sequence}를 다시 실행하세요.`);
       const insertionSequence = /^(Ctrl|Alt)\+N,/.test(sequence);
       if(insertionSequence&&letter==='t'){document.dispatchEvent(new CustomEvent('rhwp:table-insert'));
-      }else if(insertionSequence&&letter==='f'){document.dispatchEvent(new CustomEvent('rhwp:table-calculation',{detail:{axis:'formula'}}));
+      }else if(insertionSequence&&(letter==='f'||letter==='m')){
+        return;
       }else if(letter===' '){safe(()=>editor.execute({type:'insert',text:'\u2007'},captured));
       }else if(insertionSequence&&['n','e'].includes(letter)){document.dispatchEvent(new CustomEvent('rhwp:remaining-open',{detail:letter==='n'?'footnote':'endnote'}));
-      }else if(['a','z','m','s','c'].includes(letter)){document.dispatchEvent(new CustomEvent('rhwp:remaining-open',{detail:({a:'split-table',z:'join-table',m:'equation',s:'page-hide',c:'caption'}as Record<string,string>)[letter]}));
+      }else if(['a','z','s','c'].includes(letter)){document.dispatchEvent(new CustomEvent('rhwp:remaining-open',{detail:({a:'split-table',z:'join-table',s:'page-hide',c:'caption'}as Record<string,string>)[letter]}));
       } else if (letter === "b") {
         const reason = textboxInsertReason(adapter, current.selection);
         if (reason) throw Error(reason);
@@ -128,6 +130,18 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !e.key.startsWith('Arrow')) resizeKeyHold.cancel();
     if (e.key !== "F3" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing || e.keyCode === 229 || e.getModifierState("AltGraph")) editor.resetBlockSequence();
     if (!context.composing && pages.querySelector("[data-ime-canvas]")) render();
+    // Some Korean IMEs deliver the physical T key as Process (229) before
+    // starting composition. A pending editor Alt+N sequence owns only that key.
+    if (headerDialogPrefix && e.target === input && e.keyCode === 229 && e.code === "KeyT"
+        && e.cancelable && !e.repeat && !e.isComposing && !context.composing
+        && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.getModifierState("AltGraph")
+        && !document.querySelector("dialog[open]") && !context.clipboardBusy && !files.busy) {
+      const prefix = headerDialogPrefix;
+      e.preventDefault();
+      cancelListDialogPrefix();
+      openSequenceTarget("t", prefix, "Alt+N,T");
+      return;
+    }
     if (document.querySelector("dialog[open]") || context.composing || context.clipboardBusy || files.busy || e.isComposing || e.keyCode === 229) {
       resizeKeyHold.cancel();
       cancelListDialogPrefix(); return;
@@ -295,6 +309,15 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     if (route.kind === "clipboard" && target === input &&
         (route.operation === "paste" || route.operation === "copy" && e.key.toLowerCase() === "c")) return;
     e.preventDefault();
+    if (target === input && route.kind === "command" && route.command.type === "list-level") {
+      if (!e.repeat) input.dispatchEvent(new CustomEvent("rhwp:list-level", {detail: route.command}));
+      return;
+    }
+    if (target === input && route.kind === "command" && route.command.type === "delete" &&
+        (e.key === "Delete" || e.key === "Backspace") &&
+        !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (!e.cancelable || context.confirmInlinePictureDelete(route.command.backward, e.repeat)) return;
+    }
     const heldResize=e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
       e.key.startsWith('Arrow')&&route.kind==='command'&&route.command.type==='resize';
     if(heldResize){
@@ -318,7 +341,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     // Holding F5 is one press, not several explicit cell-selection stages.
     if (route.kind === "view" && ['f5', 'cell-rows', 'cell-extend', 'block'].includes(route.operation) && e.repeat) return;
     if(route.kind==='script-cycle'&&e.repeat)return;
-    if(route.kind==='table-calculation'){if(target!==input||e.repeat)return;document.dispatchEvent(new CustomEvent('rhwp:table-calculation',{detail:route}));return;}
+    if (route.kind === 'table-calculation') return;
     if (route.kind === "paragraph-list-toggle") {
       if (!e.repeat) input.dispatchEvent(new CustomEvent("rhwp:paragraph-list-toggle", {
         detail: { mode: route.mode, captured: editor.capture() },

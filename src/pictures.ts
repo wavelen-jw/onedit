@@ -159,7 +159,21 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
   }
   const r=selectedPicture(a,s),p=r.props;
   if(r.cellPath&&change.action!=='properties')throw Error(cellPicturePropertiesHold+' 다른 개체 명령은 기존 경로를 사용하세요.');
-  if(change.action==='delete')return ()=>{a.call('deletePictureControl',r.sec,r.para,r.control);return {kind:'caret',focus:{...s.focus,offset:0}};};
+  if(change.action==='delete') {
+    const before = s.focus;
+    let offset = 0;
+    if (before.kind === "body" && p.treatAsChar) {
+      const anchor = a.inlinePictures(before).find(picture => picture.controlIndex === r.control);
+      if (!anchor) throw Error("선택한 그림의 본문 위치를 확인할 수 없습니다.");
+      offset = anchor.offset;
+    }
+    const focus = {...before, offset};
+    return () => {
+      a.call('deletePictureControl',r.sec,r.para,r.control);
+      a.validate(focus);
+      return {kind:'caret',focus};
+    };
+  }
   if(change.action==='replace') {
     pictureFile(change.file);const f=change.file;
     // Existing assign API resets crop: only the uncropped, untransformed frame is safe here.

@@ -28,8 +28,8 @@ export type KeyRoute =
   | { kind: "save"; as?: true }
   | { kind: "print" }
   | { kind: "format-copy" }
-  | { kind: "existing-ui"; action: "table-autofill" | "local-left" | "local-right" | "local-up" | "local-down" | "object-group" | "textbox-edit" | "character-map" | "table-transpose" | "table-object-line" | "table-object-background" | "toolbox" | "page-goto" | "paste-choose" | "object-line" | "object-background" | "table-add" | "table-delete" | "table-smart-delete" | "cell-split" | "paper" | "font-next" | "font-previous" | "equal-width" | "equal-height" }
-  | {kind:"table-calculation";axis:"row"|"column";operation:"SUM"|"AVG"|"PRODUCT"}
+  | { kind: "existing-ui"; action: "table-autofill" | "local-left" | "local-right" | "local-up" | "local-down" | "object-group" | "textbox-edit" | "character-map" | "table-transpose" | "table-object-line" | "table-object-background" | "toolbox" | "page-goto" | "paste-choose" | "object-line" | "object-background" | "table-add" | "table-delete" | "table-smart-delete" | "cell-split" | "paper" | "font-next" | "font-previous" | "equal-width" | "equal-height" | "selected-object-delete" }
+  | { kind: "table-calculation" }
   | { kind: "script-cycle" }
   | { kind: 'cell-block-format'; background: boolean }
   | { kind: "paragraph-list-toggle"; mode: "Number" | "Bullet" | "Outline" }
@@ -73,6 +73,7 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
   if (web) return web;
   if(e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&(key==='e'||e.code==='KeyE')) {
     if(s.kind==='cells') return {kind:'existing-ui',action:'table-smart-delete'};
+    if(s.kind==='object') return {kind:'existing-ui',action:'selected-object-delete'};
     if(s.kind==='text'||s.kind==='table') return command({type:'delete',backward:false});
     return {kind:'unsupported',message:'지울 내용의 블록을 선택하세요.'};
   }

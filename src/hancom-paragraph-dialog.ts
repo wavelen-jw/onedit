@@ -1,3 +1,4 @@
+import { paragraphAutoTabs } from "./formatting.js";
 import { objectLinePalette } from './object-line-palette.js';
 // UI1-PARA-INITIAL/EXTENDED/TABS/BORDER. Presentation of existing drafts only.
 const lifetimes=new WeakMap<HTMLElement,AbortController>();
@@ -17,10 +18,10 @@ export function focusParagraphBeforeShortcut(
   field.select();
   return true;
 }
-export function mountHancomParagraphDialog(root: HTMLElement) {
+export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = false) {
   const lifetime=new AbortController();lifetimes.set(root,lifetime);
   const dialog=root.closest<HTMLDialogElement>("dialog")!, nav=root.querySelector<HTMLElement>(":scope > nav")!;
-  if(!nav)return; // Nested paragraphs retain their separately supported basic dialog.
+  if (!nav) return;
   const rows=new Map([...root.querySelectorAll<HTMLElement>("label[data-field]")].map(r=>[r.dataset.field!,r]));
   const fields=new Map([...rows].map(([name,r])=>[name,r.querySelector<HTMLInputElement|HTMLSelectElement>(`[name="${name}"]`)!]));
   const tabs=[...nav.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -55,12 +56,15 @@ export function mountHancomParagraphDialog(root: HTMLElement) {
   const amountLabel=document.createElement("label");amountLabel.className="paragraph-first-amount";amountLabel.append(document.createTextNode("길이 (pt)"),amount);first.append(amountLabel);
   const spacing=group(0,"간격");move(["lineSpacingType","spacingBefore","lineSpacing","spacingAfter"],spacing,0);
   caption("lineSpacingType","줄 간격");caption("lineSpacing","값");caption("spacingBefore","문단 위 (pt)");caption("spacingAfter","문단 아래 (pt)");
-  const breaking=group(0,"줄 나눔 기준");move(["koreanBreakUnit"],breaking,0);caption("koreanBreakUnit","한글 단위");
+  if (fields.has("koreanBreakUnit")) {
+    const breaking=group(0,"줄 나눔 기준");move(["koreanBreakUnit"],breaking,0);caption("koreanBreakUnit","한글 단위");
+  }
 
 
   const lists=root.querySelector<HTMLElement>("[data-paragraph-lists]");const listMode=lists?.querySelector<HTMLSelectElement>("[name=listMode]");
-  const listRadios:HTMLInputElement[]=[];const listGroup=group(1,"문단 종류");
+  const listRadios:HTMLInputElement[]=[];
   if(lists&&listMode){
+    const listGroup=group(1,"문단 종류");
     const originalLabel=listMode.closest<HTMLElement>("label")!;originalLabel.dataset.paragraphBacking="true";
     for(const [value,text]of [["None","없음"],["Outline","개요 문단"],["Number","번호 문단"],["Bullet","글머리표 문단"]]){
       const label=document.createElement("label"),radio=document.createElement("input");radio.type="radio";radio.name="paragraphListMode";radio.value=value;radio.disabled=listMode.disabled;
@@ -68,23 +72,29 @@ export function mountHancomParagraphDialog(root: HTMLElement) {
     }
     listGroup.append(lists);
   }
-  const other=group(1,"기타");
-  const boolNames=["widowOrphan","keepWithNext","keepLines","pageBreakBefore","fontLineHeight","singleLine","autoSpaceKrEn","autoSpaceKrNum"];
-  move([...boolNames,"verticalAlign"],other,1);
   const toggles:{proxy:HTMLInputElement;source:HTMLSelectElement}[]=[];
-  for(const name of boolNames){
+  function toggle(name: string, target: HTMLElement) {
     const source=fields.get(name) as HTMLSelectElement,row=rows.get(name)!,text=row.querySelector("span")!.firstChild?.textContent??name;
     row.dataset.paragraphBacking="true";const label=document.createElement("label"),proxy=document.createElement("input");proxy.type="checkbox";proxy.setAttribute("aria-label",text);proxy.title=source.title;
-    proxy.oninput=()=>{source.value=String(proxy.checked);source.dispatchEvent(new Event("change",{bubbles:true}));};label.append(proxy,document.createTextNode(text));other.append(label);toggles.push({proxy,source});
+    proxy.oninput=()=>{source.value=String(proxy.checked);source.dispatchEvent(new Event("change",{bubbles:true}));};label.append(proxy,document.createTextNode(text));target.append(label);toggles.push({proxy,source});
   }
-  // The captured Extended tab places vertical alignment after its checkboxes.
-  // Move the existing control, keeping DOM/keyboard order and its draft intact.
-  other.append(rows.get('verticalAlign')!);
+  if (!nestedParagraph) {
+    const other=group(1,"기타");
+    const boolNames=["widowOrphan","keepWithNext","keepLines","pageBreakBefore","fontLineHeight","singleLine","autoSpaceKrEn","autoSpaceKrNum"];
+    move([...boolNames,"verticalAlign"],other,1);
+    for (const name of boolNames) toggle(name, other);
+    // Keep the vertical alignment control after the checkboxes.
+    other.append(rows.get('verticalAlign')!);
+  }
   const extra=root.querySelector<HTMLSelectElement>("[name=paragraphAdjustment]")?.closest<HTMLElement>("div");
   const extraDetails=document.createElement("details");const extraSummary=document.createElement("summary");extraSummary.textContent="여백·들여쓰기 증감";extraDetails.append(extraSummary);if(extra){extra.hidden=false;extraDetails.append(extra);panels[1].append(extraDetails);}
   const tabEditor=root.querySelector<HTMLElement>("[data-tab-stops-draft]");
   if(tabEditor){tabEditor.hidden=false;panels[2].append(tabEditor);}
-  const autoTabs=group(2,"자동 탭");move(["tabAutoLeft","tabAutoRight"],autoTabs,2);
+  const autoTabs = group(2, "자동 탭");
+  for (const [name] of paragraphAutoTabs) {
+    move([name], autoTabs, 2);
+    toggle(name, autoTabs);
+  }
   const palettes=new Map<string,ReturnType<typeof objectLinePalette>>();
   function colorProxy(name:string,target:HTMLElement,label:string,accessible:string){
     move([name],target,3);caption(name,label);
@@ -112,9 +122,12 @@ export function mountHancomParagraphDialog(root: HTMLElement) {
   const connectSource=fields.get("borderConnect") as HTMLSelectElement,connectRow=rows.get("borderConnect")!;connectRow.dataset.paragraphBacking="true";const connectLabel=document.createElement("label"),connectProxy=document.createElement("input");connectProxy.type="checkbox";connectProxy.name="paragraphBorderConnect";connectProxy.oninput=()=>{connectSource.value=String(connectProxy.checked);connectSource.dispatchEvent(new Event("change",{bubbles:true}));};connectLabel.append(connectProxy,document.createTextNode("문단 테두리 연결"));borders.append(connectLabel);toggles.push({proxy:connectProxy,source:connectSource});
   const background=group(3,"배경");colorProxy("paragraphBackground",background,"면 색","문단 배경 면 색");
   const gaps=group(3,"간격");move(["borderGap0","borderGap2","borderGap1","borderGap3","borderIgnoreMargin"],gaps,3);
+  toggle("borderIgnoreMargin",gaps);
   for(let i=0;i<4;i++)caption(`borderGap${i}`,["왼쪽 (pt)","오른쪽 (pt)","위쪽 (pt)","아래쪽 (pt)"][i]);
   const spacingBefore=fields.get("spacingBefore") as HTMLInputElement;
-  const more=document.createElement("details"),moreTitle=document.createElement("summary");more.className="dialog-supported-more";moreTitle.textContent="번호·탭 및 추가 옵션";more.append(moreTitle,panels[1],panels[2]);panels[0].append(more);
+  const more=document.createElement("details"),moreTitle=document.createElement("summary");more.className="dialog-supported-more";moreTitle.textContent=nestedParagraph?"탭 설정":"번호·탭 및 추가 옵션";more.append(moreTitle);
+  if (panels[1].hasChildNodes()) more.append(panels[1]);
+  more.append(panels[2]);panels[0].append(more);
   root.replaceChildren(nav,panels[0],panels[3]);
   dialog.querySelector(".paragraph-close")?.remove();const close=document.createElement("button");close.type="button";close.className="paragraph-close";close.setAttribute("aria-label","문단 모양 닫기");close.textContent="×";close.onclick=()=>dialog.querySelector<HTMLButtonElement>("#cancel")!.click();root.before(close);
   const activeNeedsMore=(name:string)=>[1,2].includes(pageByField.get(name)??-1);

@@ -66,16 +66,57 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
       throw Error('표의 배치와 쪽 나누기 방식을 확인하세요.');
     if (treatAsChar === raw.treatAsChar && (treatAsChar || pageBreak === raw.pageBreak)) return;
     const textWrap = !treatAsChar && pageBreak !== 0 ? 'TopAndBottom' : raw.textWrap;
-    const change = treatAsChar ? {treatAsChar, textWrap} : {treatAsChar, pageBreak, textWrap};
+    // An inline table's default page origin becomes active after detaching.
+    const inheritedPageOrigin = raw.treatAsChar && !treatAsChar && pageBreak === 0
+      && raw.vertRelTo === 'Page' && raw.vertAlign === 'Top' && raw.vertOffset === 0
+      && raw.textWrap === 'TopAndBottom' && raw.horzRelTo === 'Para'
+      && raw.horzAlign === 'Left' && raw.horzOffset === 0 && !raw.restrictInPage && !raw.allowOverlap;
+    const body: Position = {kind:'body', sec:p.sec, para:p.para, offset:0};
+    const originalText = inheritedPageOrigin ? a.text(body) : '';
+    const splitOffset = Array.from(originalText).length;
+    let splitTerminalTable = false;
+    if (inheritedPageOrigin && originalText.trim() !== '') {
+      a.assertEditable(body);
+      let global = p.para;
+      for (let sec = 0; sec < p.sec; sec++) global += a.doc.getParagraphCount(sec);
+      const owner = a.call<{list:number; para:number; controlIndex:number; ctrlId:string}[]>('getControls')
+        .filter(control => control.list === 0 && control.para === global);
+      const positions = a.call<number[]>('getControlTextPositions', p.sec, p.para);
+      splitTerminalTable = positions[p.control] === splitOffset
+        && owner.every(control => control.controlIndex === p.control || ['secd','cold'].includes(control.ctrlId));
+      if (!splitTerminalTable) throw Error('같은 문단의 글과 개체 경계를 확인할 수 없어 현재 표를 유지합니다.');
+    }
+    const change = treatAsChar ? {treatAsChar, textWrap} : {
+      treatAsChar, pageBreak, textWrap,
+      ...(inheritedPageOrigin ? {vertRelTo:'Para', restrictInPage:true} : {}),
+    };
     return () => {
       selectedTableObject(a, s, false, undefined, true);
-      a.call('setTableProperties', p.sec, p.para, p.control, JSON.stringify(change));
-      const after = a.call('getTableProperties', p.sec, p.para, p.control);
+      let target = p;
+      if (splitTerminalTable) {
+        // Put the table, previously the only object after this text, in its
+        // own paragraph. The original text and its paragraph formatting stay put.
+        const split = a.call('splitParagraph', p.sec, p.para, splitOffset, undefined);
+        if (split.paraIdx !== p.para + 1 || a.text(body) !== originalText
+            || a.text({...body, para:split.paraIdx}).trim() !== '')
+          throw Error('표 앞 문단을 정확히 분리하지 못했습니다.');
+        target = {...p, para:split.paraIdx, control:0};
+        a.validate(target);
+        if (JSON.stringify(a.call('getTableProperties', target.sec, target.para, target.control)) !== JSON.stringify(raw))
+          throw Error('분리한 표의 속성이 달라졌습니다.');
+      }
+      a.call('setTableProperties', target.sec, target.para, target.control, JSON.stringify(change));
+      const after = a.call('getTableProperties', target.sec, target.para, target.control);
       if (JSON.stringify(after) !== JSON.stringify({...raw, ...change}))
         throw Error('표 쪽 나누기 설정을 적용하지 못했습니다.');
-      a.validate(p);
+      a.validate(target);
       a.exportChecked();
-      return copy(s);
+      if (!splitTerminalTable) return copy(s);
+      if (s.kind === 'cells')
+        return {...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}};
+      if (s.kind === 'text' && s.anchor.kind === 'cell')
+        return {...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}};
+      return {...copy(s), focus:target};
     };
   }
   if(patch&&!Object.keys(patch).length)return;

@@ -1,9 +1,8 @@
 import {prepareCaption} from './captions.js';
-import {calculationPlan} from './table-calculation.js';
 import {prepareNote} from './notes.js';
 import {prepareGroup,preparePageHide} from './group-hide.js';
 import type {RhwpAdapter} from './adapter.js';
-import {nested,copy,type Selection,type Position} from './model.js';
+import {nested,type Selection,type Position} from './model.js';
 export type RemainingEdit=
  |import('./captions.js').CaptionChange
  |import('./table-calculation.js').TableCalculation
@@ -34,16 +33,6 @@ export function tablePartTarget(a:RhwpAdapter,s:Selection,operation:'split'|'joi
   if(!found)throw Error('붙일 다음 표가 없습니다.');
  }
  return{p,cell,cells};
-}
-function bodyCaret(a:RhwpAdapter,s:Selection){
- if(s.kind!=='caret'||s.focus.kind!=='body')throw Error('본문의 문자 커서에서 실행하세요. 블록·셀·개체는 원본을 유지합니다.');
- a.validate(s.focus);a.assertEditable(s.focus);return s.focus;
-}
-export function equationTarget(a:RhwpAdapter,s:Selection){
- const p=bodyCaret(a,s);let global=p.para;for(let sec=0;sec<p.sec;sec++)global+=a.doc.getParagraphCount(sec);
- const controls=a.call<any[]>('getControls').filter(c=>c.list===0&&c.para===global&&!['secd','cold'].includes(c.ctrlId));
- if(controls.length)throw Error('새 수식은 개체·필드 없는 본문 문단의 커서에서 넣으세요. 기존 수식·셀 내부 편집은 아직 미연결입니다.');
- return p;
 }
 export function prepareTablePartEdit(a:RhwpAdapter,s:Selection,operation:'split'|'join'){
  const {p,cell,cells}=tablePartTarget(a,s,operation);
@@ -83,14 +72,9 @@ export function prepareTablePartEdit(a:RhwpAdapter,s:Selection,operation:'split'
 }
 export function prepareRemainingEdit(a:RhwpAdapter,s:Selection,change:Exclude<RemainingEdit,{kind:'table-part'}>):(()=>Selection)|undefined{
  if(change.kind==='caption')return prepareCaption(a,s,change);
- if(change.kind==='table-calculation')return calculationPlan(a,s,change).apply;
+ if (change.kind === 'table-calculation') throw Error('표 계산식 입력은 현재 지원하지 않습니다.');
  if(change.kind==='note-create'||change.kind==='note-edit')return prepareNote(a,s,change);
  if(change.kind==='object-group')return prepareGroup(a,s,change.targets);
  if(change.kind==='page-hide')return preparePageHide(a,s,change.flags);
- const p=equationTarget(a,s);
- if(!change.script.trim()||change.script.length>16384||!Number.isSafeInteger(change.fontSize)||change.fontSize<100||change.fontSize>409600||!Number.isSafeInteger(change.color)||change.color<0||change.color>0xffffff)throw Error('수식·크기·색 범위를 확인하세요.');
- return()=>{equationTarget(a,s);const r=a.call('insertEquation',p.sec,p.para,a.textOffset(p),change.script,change.fontSize,change.color),props=a.call('getEquationProperties',p.sec,p.para,r.controlIdx,-1,-1);
-  if(props.script!==change.script||props.fontSize!==change.fontSize||props.color!==change.color)throw Error('정확한 수식 입력 결과를 확인할 수 없습니다.');
-  a.validate(p);return copy(s);
- };
+ throw Error('수식 편집기는 현재 지원하지 않습니다.');
 }

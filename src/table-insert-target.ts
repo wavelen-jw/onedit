@@ -1,5 +1,5 @@
 import type { RhwpAdapter } from "./adapter.js";
-import type { Position, Selection } from "./model.js";
+import type { Command, Position, Selection } from "./model.js";
 import { crossSectionBounds, ordered, samePosition } from "./model.js";
 
 type Body = Extract<Position, {kind: "body"}>;
@@ -9,7 +9,13 @@ export function bodyTableSelection(selection: Selection) {
   return (crossSectionBounds(selection) ?? ordered(selection.anchor, selection.focus)) as readonly [Body, Body];
 }
 
-export function planBodySelectionToTable(a: RhwpAdapter, selection: Selection) {
+export function supportsTableConversionOptions(a: RhwpAdapter) {
+  return typeof a.doc.previewBodySelectionToTableWithOptions === "function" &&
+    typeof a.doc.convertBodySelectionToTableWithOptions === "function";
+}
+
+export function planBodySelectionToTable(a: RhwpAdapter, selection: Selection,
+  options?: Extract<Command, {type: "convert-body-selection-to-table"}>["options"]) {
   const range = bodyTableSelection(selection);
   if (!range || typeof a.doc.previewBodySelectionToTable !== "function" ||
       typeof a.doc.convertBodySelectionToTable !== "function")
@@ -18,14 +24,23 @@ export function planBodySelectionToTable(a: RhwpAdapter, selection: Selection) {
   a.assertEditable(from);
   a.assertEditable(to);
   const args = [from.sec, from.para, from.offset, to.sec, to.para, to.offset] as const;
-  const preview = a.call("previewBodySelectionToTable", ...args);
-  if (!preview.ok || !Number.isSafeInteger(preview.rowCount) || preview.rowCount < 1)
+  if (options && !supportsTableConversionOptions(a))
+    throw Error("이 실행 버전은 구분자 지정 변환을 지원하지 않습니다.");
+  const encoded = options && JSON.stringify(options);
+  const preview = encoded
+    ? a.call("previewBodySelectionToTableWithOptions", ...args, encoded)
+    : a.call("previewBodySelectionToTable", ...args);
+  if (!preview.ok || !Number.isSafeInteger(preview.rowCount) || preview.rowCount < 1 ||
+      (encoded && (!Number.isSafeInteger(preview.columnCount) || preview.columnCount < 1)))
     throw Error("선택한 본문의 표 구성을 확인하지 못했습니다.");
   return () => {
-    const result = a.call("convertBodySelectionToTable", ...args);
+    const result = encoded
+      ? a.call("convertBodySelectionToTableWithOptions", ...args, encoded)
+      : a.call("convertBodySelectionToTable", ...args);
     if (!result.ok || result.sectionIdx !== from.sec || result.paraIdx !== from.para ||
         result.bodyLogicalOffset !== from.offset ||
-        result.rowCount !== preview.rowCount || !Number.isSafeInteger(result.controlIdx))
+        result.rowCount !== preview.rowCount || result.columnCount !== preview.columnCount ||
+        !Number.isSafeInteger(result.controlIdx))
       throw Error("선택한 본문을 표로 옮긴 위치를 확인하지 못했습니다.");
     a.validate(from);
     a.validate({kind: "cell", sec: from.sec, para: from.para,

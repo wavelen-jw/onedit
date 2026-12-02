@@ -35,21 +35,28 @@ export function paragraphStepPlan(a:RhwpAdapter,targets:{p:Position}[],type:'lis
   checkEditable:(p:Position)=>void=p=>a.assertEditable(p)) {
   const catalog=type==='list-level'?a.paragraphListCatalog():undefined;
   let styles: StyleRow[] | undefined;
-  const plan: ParagraphStep[] = [];
-  for (const {p} of targets) {
+  const rows=targets.map(({p}) => {
     checkEditable(p);
-    const raw=a.paraProps(p);
+    return {p, raw:a.paraProps(p)};
+  });
+  const containsList=type==='list-level' && rows.some(({raw}) => raw.headType !== 'None');
+  const plan: ParagraphStep[] = [];
+  for (const {p,raw} of rows) {
     if (type==='list-level') {
-      if(nested(p))throw Error('중첩 셀 문단 번호 변경은 기존 미지원 경계를 유지합니다.');
+      const childCell = nested(p);
+      if (childCell && (direction !== 1 || (raw.headType !== 'None' && raw.headType !== 'Outline')))
+        throw Error('중첩 셀에서는 한 수준 감소로만 개요를 변경할 수 있습니다.');
+      if (raw.headType === 'Bullet' ||
+          (raw.headType === 'None' && (direction < 0 || containsList))) continue;
       if (!['None', 'Number', 'Outline'].includes(String(raw.headType)))
-        throw Error('일반·문단 번호·개요 문단에서 수준을 변경할 수 있습니다.');
-      if (raw.headType === 'None' && direction < 0) continue;
+        throw Error('문단 번호 수준을 조회할 수 없습니다.');
       const level = raw.headType === 'None' ? -1 : Number(raw.paraLevel);
+      if (rows.length > 1 && level === 0 && direction < 0) continue;
       if (!Number.isSafeInteger(level)) throw Error('문단 번호 수준을 조회할 수 없습니다.');
       const next = level + direction;
       if (next < -1 || next > 6) continue;
       // A named outline style supplies the full paragraph shape, not just the level.
-      if (raw.headType === 'None' || (raw.headType === 'Outline' && raw.numberingId === 0)) {
+      if (!childCell && (raw.headType === 'None' || (raw.headType === 'Outline' && raw.numberingId === 0))) {
         styles ??= a.call<StyleRow[]>('getStyleList');
         if (level < 0 || outlineStyle(styles, level)?.id === styleAt(a, p).id) {
           const style = outlineStyle(styles, next);
@@ -64,7 +71,8 @@ export function paragraphStepPlan(a:RhwpAdapter,targets:{p:Position}[],type:'lis
         }
       }
       if (next < 0) continue;
-      const {props} = listPlan(raw, {level: next}, catalog!);
+      const change = childCell && level === -1 ? {mode: 'Outline' as const, level: next} : {level: next};
+      const {props} = listPlan(raw, change, catalog!);
       if (Object.keys(props).length) plan.push({p, props});
       continue;
     }

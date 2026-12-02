@@ -5,7 +5,7 @@ import { nested, type CellBox, type Props, type Selection } from "./model.js";
 
 type Side = typeof sides[number];
 type Line = { type: number; width: number; color: string };
-type Cell = CellBox & { lines: Record<Side, Line>; fill: string; decorativeFill: boolean; mask?: Props };
+type Cell = CellBox & { lines: Record<Side, Line>; fill: string; decorativeFill: boolean; hasGradient: boolean; mask?: Props };
 type Segment = { side: Side; cell: Cell };
 const hex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
 const svgNS = "http://www.w3.org/2000/svg";
@@ -20,10 +20,8 @@ export function readCellBorderPreview(editor: Interaction, selection: Selection,
   // Bound diagram work independently of editing and import limits.
   if (!chosen.length || chosen.reduce((n, c) => n + c.rowSpan + c.colSpan, 0) > 2048) return;
   let masks: ReturnType<typeof cellBlockMasks> | undefined;
-  if (!nested(p)) {
-    try { masks = cellBlockMasks(all, chosen.map(c => c.cellIdx)); }
-    catch { /* Merged cells retain the existing per-cell preview and format path. */ }
-  }
+  try { masks = cellBlockMasks(all, chosen.map(c => c.cellIdx)); }
+  catch { /* A nonrectangular selection retains its per-cell preview. */ }
   const path = nested(p) ? a.path(p) : undefined;
   const zone = block && masks ? cellBlockZone(a, p, cellBlockRectangle(all, chosen.map(c => c.cellIdx))) : undefined;
   return chosen.map((cell): Cell => {
@@ -39,12 +37,13 @@ export function readCellBorderPreview(editor: Interaction, selection: Selection,
     return {
       ...cell, lines, fill: hex(rawFill) ? rawFill : "#ffffff", mask: masks ? masks.get(cell.cellIdx) ?? {} : undefined,
       decorativeFill: fillSource.fillType !== "none" && !hex(rawFill),
+      hasGradient: fillSource.fillType === "gradient",
     };
   }).sort((a,b) => a.cellIdx - b.cellIdx);
 }
 export type CellBorderPreview = NonNullable<ReturnType<typeof readCellBorderPreview>>;
 
-export function mountCellBorderPreview(target: HTMLElement, cells: CellBorderPreview | undefined) {
+export function mountCellBorderPreview(target: HTMLElement, cells: CellBorderPreview | undefined, block = false) {
   if (!cells?.length) {
     target.textContent = "이 범위의 셀 배치를 미리 볼 수 없습니다.";
     return (_delta: Props) => {};
@@ -83,7 +82,8 @@ export function mountCellBorderPreview(target: HTMLElement, cells: CellBorderPre
     }
     return {rect, cell: c};
   });
-  const strokes = Array.from(segments, ([key, candidates]) => {
+  const visibleSegments = [...segments].filter(([, candidates]) => !block || candidates.length === 1);
+  const strokes = visibleSegments.map(([key, candidates]) => {
     const [axis, fixed, at] = key.split(":");
     const n = Number(fixed), i = Number(at);
     const coords = axis === "h" ? {x1: x(i), y1: y(n), x2: x(i + 1), y2: y(n)}

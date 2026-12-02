@@ -4,6 +4,7 @@ import {
   type FormatKind,
   type FormatState,
   assertFormatFontName,
+  paragraphAutoTabs,
   toCoreCharacter,
   toCoreParagraph,
 } from "./formatting.js";
@@ -164,6 +165,26 @@ export function mountFields(
       label.append(custom);
     }
   }
+  const autoTabs = new Map<string, HTMLInputElement>();
+  if (kind === "paragraph") {
+    const group = document.createElement("fieldset");
+    const heading = document.createElement("legend");
+    heading.textContent = "자동 탭";
+    group.append(heading);
+    for (const [name, caption] of paragraphAutoTabs) {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.name = name;
+      checkbox.type = "checkbox";
+      checkbox.checked = state[name] === true;
+      checkbox.indeterminate = typeof state[name] !== "boolean";
+      checkbox.disabled = Array.isArray(state.__unavailableFields) && state.__unavailableFields.some((field: unknown) => field === name);
+      label.append(checkbox, caption);
+      group.append(label);
+      autoTabs.set(name, checkbox);
+    }
+    container.append(group);
+  }
   connectUnderlineDraft(controls);
   const lists = kind === "paragraph" && listCatalog ? mountParagraphLists(container, state, listCatalog) : undefined;
   const read = (): Props => {
@@ -173,6 +194,10 @@ export function mountFields(
       if (!v || v === initial.get(f.name)) continue;
       if (f.name === "fontFamily") assertFormatFontName(v);
       props[f.name] = readFormatScalar(f, v, ["bold", "italic", "underline", "applyInnerMargin"].includes(f.name));
+    }
+    for (const [name, checkbox] of autoTabs) {
+      if (!checkbox.disabled && !checkbox.indeterminate && checkbox.checked !== state[name])
+        props[name] = checkbox.checked;
     }
     if (kind === "paragraph" && "lineSpacing" in props)
       props.lineSpacingType = "Percent";

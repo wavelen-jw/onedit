@@ -1012,16 +1012,6 @@ export class RhwpAdapter {
         );
   }
   paragraph(p: Position, props: Props, target?: ParagraphTarget) {
-    if (nested(p)) {
-      const resolved = this.resolveParagraph(
-        target ?? this.captureParagraph(p),
-      );
-      return this.call(
-        "applyParaFormatToCellTargets",
-        JSON.stringify([resolved.targetId]),
-        JSON.stringify(props),
-      );
-    }
     const patch: any = { ...props };
     const current: any = this.paraProps(p);
     for (const [key, value] of Object.entries(props)) {
@@ -1049,6 +1039,10 @@ export class RhwpAdapter {
         patch.borderSpacing[Number(key.at(-1))] = value;
       }
     }
+    if (nested(p)) {
+      const resolved = this.resolveParagraph(target ?? this.captureParagraph(p));
+      return this.call("applyParaFormatToCellTargets", JSON.stringify([resolved.targetId]), JSON.stringify(patch));
+    }
     return p.kind === "body"
       ? this.call("applyParaFormat", p.sec, p.para, JSON.stringify(patch))
       : this.call(
@@ -1066,10 +1060,25 @@ export class RhwpAdapter {
       throw Error("Core API 미지원: 중첩 셀 속성 변경");
     return this.call("getCellOwnProperties", p.sec, p.para, p.control, p.cell);
   }
+  get cellZonePathAvailable() {
+    return typeof this.doc.getCellZonePropertiesByPath === "function" &&
+      typeof this.doc.setCellZonePropertiesByPath === "function";
+  }
+  get nestedCellAppearanceAvailable() {
+    return typeof this.doc.getCellOwnPropertiesByPath === "function" &&
+      typeof this.doc.setCellAppearanceByPath === "function";
+  }
+  cellAppearanceProps(p: Position): any {
+    if (p.kind === "cell" && nested(p)) {
+      if (!this.nestedCellAppearanceAvailable) throw Error("중첩 셀의 테두리·배경을 바꿀 수 없습니다.");
+      return this.call("getCellOwnPropertiesByPath", p.sec, p.para, this.path(p));
+    }
+    return this.cellProps(p);
+  }
   cellFormat(p: Position, props: Props, preserveNeighborBorders = false) {
-    if (p.kind !== "cell" || nested(p))
+    if (p.kind !== "cell" || nested(p) && (!preserveNeighborBorders || hasCellLayout(props)))
       throw Error("Core API 미지원: 중첩 셀 속성 변경");
-    const current = this.cellProps(p);
+    const current = this.cellAppearanceProps(p);
     if (hasCellLayout(props)) validateCellLayout(current, props);
     // Clone the existing border-fill in Core; don't reconstruct unrelated fill/diagonal fields.
     const patch: any = { borderFillId: current.borderFillId };
@@ -1096,6 +1105,11 @@ export class RhwpAdapter {
     // The typed Core API recognizes borderLeft as its border-edit discriminator.
     if (Object.keys(props).some((k) => k.startsWith("border")))
       patch.borderLeft ??= current.borderLeft;
+    if (nested(p)) {
+      const target = this.resolveParagraph(this.captureParagraph(p));
+      return this.call("setCellAppearanceByPath", target.sectionIndex, target.parentParaIndex,
+        JSON.stringify(target.path), target.targetId, JSON.stringify(patch));
+    }
     return this.call(
       "setCellProperties",
       p.sec,

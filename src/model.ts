@@ -210,6 +210,7 @@ export type Command =
       after?: boolean;
       fromTableTab?: true;
       fromTableKey?: true;
+      fromCellBlock?: true;
       operation:
         | "merge"
         | "split"
@@ -227,7 +228,14 @@ export type Command =
       /** The document composer has already allocated the empty body paragraph for this block. */
       useEmptyBodyHost?: true;
     }
-  | { type: "convert-body-selection-to-table" }
+  | {
+      type: "convert-body-selection-to-table";
+      options?: {
+        separator?: "tab" | "comma" | "spaces" | "lines" | "characters" | "literal";
+        delimiter?: string;
+        keepSeparator: boolean;
+      };
+    }
   | {
       type: "resize";
       /** Ordinary internal boundary: compensate the immediately adjacent track. */

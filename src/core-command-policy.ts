@@ -54,6 +54,7 @@ const rules: readonly (readonly [CommandPolicy, readonly CoreCommand[]])[] = [
   [uncachedQuery, [
     "captureBodyClipboard", "captureDeleteRange", "captureNestedClipboard", "capturePictureTransform",
     "previewBodySelectionToTable",
+    "previewBodySelectionToTableWithOptions",
     "captureSectionRaw", "getAnnotateMetricFont", "getBodyInlineTableOffsets", "getBookmarks",
     "getCanvasKitDocumentPreflight", "getCanvasKitReplayPlan", "getCanvasKitReplayPlanWithProfile",
     "getCanvasPageLayerTree", "getCaretPosition", "getCellInfo", "getCellInfoByPath",

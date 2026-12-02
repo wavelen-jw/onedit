@@ -40,6 +40,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   let inserting = false;
   let placement:ReturnType<typeof startTextboxPlacement>|undefined;
   let selected: ShapeTarget | undefined, ownerDocument = '', capture: ReturnType<Interaction['capture']> | undefined, factor = 1;
+  let layoutDraft: (() => NonNullable<import('./shapes.js').ShapeSize['layout']>) | undefined;
   let lineDraft: (() => { borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number }) | undefined;
   const key = (t: ShapeTarget) => `${t.sec}:${t.para}:${t.control}:${t.instanceId}:${t.scInstId}`;
   // Structural visibility only: no computed-style/layout read on native input.
@@ -87,7 +88,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       if (!row || !['caret','object'].includes(s.kind) || s.focus.kind !== 'body' || s.focus.sec !== row.target.sec || s.focus.para !== row.target.para || (s.kind==='object'&&s.control!==row.target.control)) selected = undefined;
       list.value = selected ? key(selected) : '';
       const reason = busy() ? '현재 입력·대화상자·파일 작업을 마친 후 사용하세요.' :
-        editor.adapter.scope !== 'edit' || editor.adapter.documentLocked ? '읽기 전용 문서입니다.' : row?.reason || (!selected ? '목록에서 기존 본문 개체를 선택하세요.' : '');
+        editor.adapter.scope !== 'edit' || editor.adapter.documentLocked ? '읽기 전용 문서입니다.' : row?.propertiesReason || (!selected ? '목록에서 기존 본문 개체를 선택하세요.' : '');
       syncInsertion();
       list.disabled = busy(); properties.disabled = !!reason; properties.title = reason; status.textContent = reason;
       copyButton.disabled=busy()||!selected||row?.name!=='글상자'||!actions.copy;
@@ -136,7 +137,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
         },actions.focus,actions.error);
         return;
       }
-      resetHancomObjectDialog(form); lineDraft = undefined; inserting = true; capture = editor.capture(); title.textContent = '글상자 넣기';
+      resetHancomObjectDialog(form); lineDraft = layoutDraft = undefined; width.disabled = height.disabled = ratio.disabled = false; inserting = true; capture = editor.capture(); title.textContent = '글상자 넣기';
       width.min = '10.21'; height.min = '2'; width.value = '72'; height.value = '36'; factor = 2; ratio.checked = true; message.textContent = '';
       guard.open(); showEditorDialog(dialog); width.focus();
     } catch(e) { actions.error(e); }
@@ -148,9 +149,9 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       resetHancomObjectDialog(form); editor.adapter.assertEditable(editor.selection.focus); capture = editor.capture(); inserting = false; title.textContent = row.name + ' 크기';
       width.min = String(row.name === '글상자' ? row.props.width / 100 : 2); height.min = String(row.name === '글상자' ? row.props.height / 100 : 2);
       width.value = String(row.props.width / 100); height.value = String(row.props.height / 100);
-      factor = row.props.width / row.props.height; ratio.checked = true; message.dataset.error='false'; message.textContent = '';
-      const layout=row.name==='글상자'?mountHancomObjectDialog(form,'textbox',row.props,{title,width,height,ratio,message,note,ok,cancel,editLine:true}):undefined;
-      lineDraft = layout?.line;
+      factor = row.props.width / row.props.height; ratio.checked = true; width.disabled = height.disabled = ratio.disabled = !!row.reason; message.dataset.error='false'; message.textContent = '';
+      const layout=row.name==='글상자'?mountHancomObjectDialog(form,'textbox',row.props,{title,width,height,ratio,message,note,ok,cancel,editLine:true,editTextbox:true}):undefined;
+      lineDraft = layout?.line; layoutDraft = layout?.layout;
       guard.open(); showEditorDialog(dialog);if(layout)layout.focus();else width.focus();
     } catch (e) { actions.error(e); }
   };
@@ -165,14 +166,21 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       const size = { width: shapeSizeHu(width.value), height: shapeSizeHu(height.value) };
       if (inserting) {
         const before = new Set(shapeCatalog(editor.adapter).map(r=>key(r.target)));
-        (actions.execute??((command,target)=>editor.execute(command,target)))({ type: 'textbox-insert', change: size }, capture);
+        const {pageIndex, x, y, height:lineHeight} = editor.cursorRect();
+        const page = editor.adapter.readLayout('getPageInfo', pageIndex);
+        const paper = {
+          page: pageIndex,
+          x: Math.max(0, Math.min(Math.round(x * 75), Math.round(page.width * 75) - size.width)),
+          y: Math.max(0, Math.min(Math.round((y + lineHeight) * 75), Math.round(page.height * 75) - size.height)),
+        };
+        (actions.execute??((command,target)=>editor.execute(command,target)))({type:'textbox-insert',change:{...size,paper}},capture);
         selected = shapeCatalog(editor.adapter).find(r=>!before.has(key(r.target)))?.target;
-      } else (actions.execute??((command,target)=>editor.execute(command,target)))({ type: 'shape-size', change: { target: selected!, ...size, ...lineDraft?.() } }, capture);
+      } else (actions.execute??((command,target)=>editor.execute(command,target)))({ type: 'shape-size', change: { target: selected!, ...size, ...lineDraft?.(), layout:layoutDraft?.() } }, capture);
       guard.consume(); closeEditorDialog(dialog); actions.changed();
     } catch (e) { message.dataset.error='true'; message.textContent = editorFeedbackText(e); }
   };
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
-  dialog.addEventListener('close', () => { if (dialog.open) return; capture = undefined; lineDraft = undefined; inserting = false; guard.close(); sync(); });
+  dialog.addEventListener('close', () => { if (dialog.open) return; capture = undefined; lineDraft = layoutDraft = undefined; inserting = false; guard.close(); sync(); });
   dialog.addEventListener('keydown', event => wrapDialogTab(event, dialog));
   // Context menus can read an exact object hit before the shape panel syncs.
   // An ordinary caret can still read only an explicit list target.

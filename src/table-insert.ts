@@ -4,7 +4,9 @@ import {coreRuntimeSupportsNestedTableCreation} from './core-runtime.js';
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
-import { bodyTableSelection, planBodySelectionToTable, planTableInsertionBeforeObject } from "./table-insert-target.js";
+import { bodyTableSelection, planBodySelectionToTable, planTableInsertionBeforeObject, supportsTableConversionOptions } from "./table-insert-target.js";
+
+type EntryMode = "create" | "convert";
 
 // A bounded UI draft, not a new Core limit or a new table/geometry command.
 export function tableInsertCommand(rows: string, cols: string, inline: boolean, widthMm?: string): Extract<Command,{type:"insert-table"}> {
@@ -51,6 +53,39 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
   form.innerHTML='<h2>표 만들기</h2><fieldset><legend>표 크기</legend><label>줄 수 <input name="rows" type="number" min="1" max="20" step="1" value="2"></label><label>칸 수 <input name="cols" type="number" min="1" max="20" step="1" value="2"></label><label data-width-mode>너비 <select name="widthMode"><option value="default">기본 너비</option><option value="fixed">직접 지정</option></select></label><label data-fixed-width>너비 (mm) <input name="widthMm" type="number" min="0.01" step="any" inputmode="decimal"></label></fieldset><p data-table-location></p><output aria-live="polite"></output><div class="table-insert-footer"><button type="submit">만들기</button><button type="button" data-cancel>취소</button></div>';
   dialog.append(form);doc.body.append(dialog);
   const rows=form.querySelector<HTMLInputElement>('[name="rows"]')!,cols=form.querySelector<HTMLInputElement>('[name="cols"]')!,location=form.querySelector<HTMLElement>("[data-table-location]")!,note=form.querySelector("output")!,ok=form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  const heading = form.querySelector('h2')!;
+  const sizeFields = form.querySelector('fieldset')!;
+  const conversionFields = doc.createElement('fieldset');
+  conversionFields.innerHTML = `<legend>분리 방법</legend>
+    <label><input type="radio" name="conversionMode" value="auto" checked>자동으로 넣기</label>
+    <label><input type="radio" name="conversionMode" value="manual">분리 방법 지정</label>
+    <fieldset data-separators aria-label="구분자" disabled>
+      <label><input type="radio" name="separator" value="tab" checked>탭</label>
+      <label><input type="radio" name="separator" value="comma">쉼표</label>
+      <label><input type="radio" name="separator" value="spaces">3칸 이상의 빈칸</label>
+      <label><input type="radio" name="separator" value="lines">선 그리기 문자</label>
+      <label><input type="radio" name="separator" value="characters">기타 문자</label>
+      <label><input type="radio" name="separator" value="literal">문자열</label>
+      <label data-delimiter hidden>구분할 값 <input name="delimiter" type="text" disabled></label>
+    </fieldset>
+    <label><input type="checkbox" name="keepSeparator">구분자 유지</label>`;
+  conversionFields.hidden = conversionFields.disabled = true;
+  sizeFields.after(conversionFields);
+  const automatic = conversionFields.querySelector<HTMLInputElement>('[value="auto"]')!;
+  const tab = conversionFields.querySelector<HTMLInputElement>('[value="tab"]')!;
+  const separatorFields = conversionFields.querySelector<HTMLFieldSetElement>('[data-separators]')!;
+  const delimiterLabel = conversionFields.querySelector<HTMLElement>('[data-delimiter]')!;
+  const delimiter = conversionFields.querySelector<HTMLInputElement>('[name="delimiter"]')!;
+  const keepSeparator = conversionFields.querySelector<HTMLInputElement>('[name="keepSeparator"]')!;
+  type Separator = NonNullable<Extract<Command, {type:"convert-body-selection-to-table"}>["options"]>["separator"];
+  const chosenSeparator = () => conversionFields.querySelector<HTMLInputElement>('[name="separator"]:checked')!.value as Separator;
+  const syncConversion = () => {
+    const separator = chosenSeparator();
+    separatorFields.disabled = automatic.checked;
+    delimiter.disabled = delimiterLabel.hidden = automatic.checked || (separator !== 'characters' && separator !== 'literal');
+  };
+  conversionFields.addEventListener('change', syncConversion);
+  const cancel = form.querySelector<HTMLButtonElement>('[data-cancel]')!;
   const widthMode=form.querySelector<HTMLSelectElement>('[name="widthMode"]')!,widthMm=form.querySelector<HTMLInputElement>('[name="widthMm"]')!;
   const widthModeLabel=form.querySelector<HTMLElement>('[data-width-mode]')!,fixedWidthLabel=form.querySelector<HTMLElement>('[data-fixed-width]')!;
   const syncWidth=()=>{
@@ -60,48 +95,133 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
   };
   widthMode.addEventListener("change",syncWidth);
   const guard=formatInputGuard(form);let captured:ReturnType<Interaction["capture"]>|undefined;
-  const reason=()=>{
-    try{assertTableInsertTarget(editor,editor.capture(),actions.busy());return "";}catch(e){return e instanceof Error?e.message:typeof e==="string"?e:"이 위치에는 표를 넣을 수 없습니다.";}
+  const noTextSelection = "표로 바꿀 본문 문자열을 선택하세요.";
+  const assertConversionTarget = (target: ReturnType<Interaction["capture"]>) => {
+    if (actions.busy()) throw Error("입력·저장·다른 대화상자를 마친 후 사용하세요.");
+    if (!sameFormatTarget(target, editor.capture())) throw Error("삽입 위치가 바뀌었습니다. 닫고 다시 여세요.");
+    const range = bodyTableSelection(target.selection);
+    if (!range) throw Error(noTextSelection);
+    if (!supportsTableConversionOptions(editor.adapter)) throw Error("이 실행 버전은 구분자 지정 변환을 지원하지 않습니다.");
+    for (const position of range) editor.adapter.assertEditable(position);
+    return target;
   };
-  const entries:HTMLButtonElement[]=[];
-  const sync=(menuOpening=false)=>{if(activeWorkset(doc)&&!menuOpening&&!dialog.open&&!entries.some(displayedControl))return;const why=reason();for(const b of entries){b.disabled=!!why||dialog.open;b.title=why||"줄·칸 수를 지정해 표 만들기";}if(dialog.open){const stale=!captured||!sameFormatTarget(captured,editor.capture());ok.disabled=!!why||stale;if(stale){guard.consume();note.textContent="문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.";}else if(why)note.textContent=why;}};
+  const assertTarget = (mode: EntryMode, target: ReturnType<Interaction["capture"]>) =>
+    mode === "convert" ? assertConversionTarget(target) : assertTableInsertTarget(editor, target, actions.busy());
+  const reason=(mode: EntryMode)=>{
+    try{assertTarget(mode,editor.capture());return "";}catch(e){return e instanceof Error?e.message:typeof e==="string"?e:"이 위치에는 표를 넣을 수 없습니다.";}
+  };
+  const entries:{button:HTMLButtonElement;mode:EntryMode}[]=[];
+  const sync=(menuOpening=false)=>{
+    if(activeWorkset(doc)&&!menuOpening&&!dialog.open&&!entries.some(e=>displayedControl(e.button)))return;
+    const reasons = {create: reason("create"), convert: reason("convert")};
+    for(const {button,mode} of entries){
+      const blocked=reasons[mode];
+      button.disabled=!!blocked||dialog.open;
+      button.title=blocked;
+    }
+    if(dialog.open){
+      const why = reasons[sizeFields.disabled ? "convert" : "create"];
+      const stale=!captured||!sameFormatTarget(captured,editor.capture());
+      ok.disabled=!!why||stale;
+      if(stale){guard.consume();note.textContent="문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.";}
+      else if(why)note.textContent=why;
+    }
+  };
   const close=()=>{guard.close();captured=undefined;closeEditorDialog(dialog);sync();};
-  const show=()=>{
+  const open=(mode:EntryMode)=>{
     if(dialog.open)return;
     try {
-      const target=assertTableInsertTarget(editor,editor.capture(),actions.busy());
+      const target=assertTarget(mode,editor.capture());
+      const selected = !!bodyTableSelection(target.selection);
       for(const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu > details[open]"))menu.open=false;
-      if(bodyTableSelection(target.selection)){
-        actions.execute({type:"convert-body-selection-to-table"},target);
+      if (mode === 'create' && selected) {
+        actions.execute({type:'convert-body-selection-to-table'}, target);
         actions.changed();
         return;
       }
       captured=target;
+      const converting = mode === 'convert';
+      const title = converting ? '문자열을 표로' : '표 만들기';
+      heading.textContent = title;
+      dialog.setAttribute('aria-label', title);
+      sizeFields.hidden = sizeFields.disabled = converting;
+      conversionFields.hidden = conversionFields.disabled = !converting;
+      automatic.checked = true;
+      tab.checked = true;
+      keepSeparator.checked = false;
+      delimiter.value = '';
+      syncConversion();
+      ok.textContent = converting ? '설정' : '만들기';
       rows.value=cols.value="2";
       widthMode.value="default";
       widthMm.value="";
       syncWidth();
-      location.textContent=target.selection.kind==="table"?"삽입 위치: 선택한 표 바로 앞":target.selection.focus.kind==="cell"?"삽입 위치: 현재 셀 안 · 셀 너비에 맞춤":"삽입 위치: 본문 커서 · 글자처럼 취급";
+      location.textContent=converting ? '선택한 본문을 표의 셀로 옮깁니다.' :
+        target.selection.kind==="table"?"삽입 위치: 선택한 표 바로 앞":target.selection.focus.kind==="cell"?"삽입 위치: 현재 셀 안 · 셀 너비에 맞춤":"삽입 위치: 본문 커서 · 글자처럼 취급";
       note.textContent="";
       guard.open();
       showDocumentEditingDialog(dialog);
       sync();
-      rows.focus();
-      rows.select();
+      if (converting) automatic.focus();
+      else { rows.focus(); rows.select(); }
     } catch(error){actions.error(error);}
   };
+  const show=()=>open('create');
   doc.addEventListener('rhwp:table-insert',show);
-  const enter=(parent:Element|undefined|null,where:"prepend"|"append")=>{if(!parent)return;const b=doc.createElement("button");b.type="button";b.textContent="표 만들기…";const key=doc.createElement("kbd");key.textContent="Alt+N,T";key.title="Alt+N을 뗀 뒤 T. Ctrl+N,T는 브라우저 예약키이므로 표 만들기 실행 키로 제공하지 않습니다.";b.append(key);b.dataset.tableInsertEntry="true";b.onclick=show;parent[where](b);entries.push(b);};
-  enter(doc.querySelector('#table-menu > [data-table-panel]'),"prepend");
-  enter(doc.querySelector('#insert-menu > div'),"prepend");enter(doc.querySelector('.tool-group[aria-label="표·그림 입력"]'),"prepend");
+  const enter=(parent:Element|null,mode:EntryMode)=>{
+    if(!parent)return;
+    const button=doc.createElement("button");
+    button.type="button";
+    if(mode==="create"){
+      button.textContent="표 만들기…";
+      const key=doc.createElement("kbd");
+      key.textContent="Alt+N,T";
+      key.title="Alt+N을 뗀 뒤 T. Ctrl+N,T는 브라우저 예약키이므로 표 만들기 실행 키로 제공하지 않습니다.";
+      button.append(key);
+      button.dataset.tableInsertEntry="true";
+    }else{
+      button.textContent="문자열을 표로";
+      button.dataset.tableConvertEntry="true";
+    }
+    button.onclick=()=>open(mode);
+    parent.prepend(button);
+    entries.push({button,mode});
+  };
+  for(const selector of ['#table-menu > [data-table-panel]','#insert-menu > div']){
+    const panel=doc.querySelector(selector);
+    enter(panel,"convert");
+    enter(panel,"create");
+  }
+  enter(doc.querySelector('.tool-group[aria-label="표·그림 입력"]'),"create");
   // Preserve the existing immediate 2x2 controls and handlers, but name their scope.
   for(const [selector,text]of [["#table","빠른 표 (2×2)"],["#inline-table","빠른 글자처럼 표 (2×2)"],["[data-command-proxy=\"#table\"]","빠른 표 (2×2)"],["[data-command-proxy=\"#inline-table\"]","빠른 글자처럼 표 (2×2)"]])for(const e of doc.querySelectorAll(selector))e.textContent=text;
-  form.addEventListener("submit",e=>{e.preventDefault();if(!guard.ready())return;try{if(!captured)throw Error("대상 문서를 다시 선택하세요.");const target=assertTableInsertTarget(editor,captured,actions.busy()),command=tableInsertCommand(rows.value,cols.value,true,widthMm.disabled?undefined:widthMm.value);guard.consume();actions.execute(command,target);close();actions.changed();}catch(error){note.textContent=error instanceof Error?error.message:"표를 만들지 못했습니다.";guard.open();sync();}});
-  const cancel=form.querySelector<HTMLButtonElement>("[data-cancel]")!;
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!guard.ready()) return;
+    try {
+      if (!captured) throw Error('대상 문서를 다시 선택하세요.');
+      const target = assertTarget(sizeFields.disabled ? "convert" : "create", captured);
+      const command = bodyTableSelection(target.selection)
+        ? {type: 'convert-body-selection-to-table' as const, options: conversionFields.disabled ? undefined : {
+          separator: automatic.checked ? undefined : chosenSeparator(),
+          delimiter: delimiter.disabled ? undefined : delimiter.value,
+          keepSeparator: keepSeparator.checked,
+        }}
+        : tableInsertCommand(rows.value, cols.value, true, widthMm.disabled ? undefined : widthMm.value);
+      guard.consume();
+      actions.execute(command, target);
+      close();
+      actions.changed();
+    } catch (error) {
+      note.textContent = error instanceof Error ? error.message : typeof error === 'string' ? error : '표를 만들지 못했습니다.';
+      guard.open();
+      sync();
+    }
+  });
   guard.bindCancel(cancel, close);
   const mouseFocus = [ok, cancel].map(button => keepDialogFieldFocus(dialog, button, () => !actions.busy()));
   dialog.addEventListener("close",()=>{if(dialog.open)return;guard.close();captured=undefined;sync();});
-  form.addEventListener("keydown",e=>{if(e.key==="Tab"){const active=[...form.querySelectorAll<HTMLElement>("input:enabled,select:enabled,button:enabled")],at=active.indexOf(doc.activeElement as HTMLElement);if(active.length&&(at<0||(e.shiftKey?at===0:at===active.length-1))){e.preventDefault();active[e.shiftKey?active.length-1:0].focus();}}e.stopPropagation();});
+  form.addEventListener("keydown",e=>{if(e.key==="Tab"){const active=[...form.querySelectorAll<HTMLElement>('input:enabled:not([type="radio"]),input[type="radio"]:checked:enabled,select:enabled,button:enabled')],at=active.indexOf(doc.activeElement as HTMLElement);if(active.length&&(at<0||(e.shiftKey?at===0:at===active.length-1))){e.preventDefault();active[e.shiftKey?active.length-1:0].focus();}}e.stopPropagation();});
   const observer=new MutationObserver(()=>sync());
   if(!activeWorkset(doc))observer.observe(doc.body,{subtree:true,attributes:true,attributeFilter:["open"]});
   else observer.observe(dialog,{attributes:true,attributeFilter:["open"]});
@@ -111,5 +231,5 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
   if(activeWorkset(doc)){doc.addEventListener('rhwp:menu-opening',demand,true);
     for(const root of doc.querySelectorAll('#table-menu > summary,#insert-menu > summary'))root.addEventListener('click',demand,true);}
   sync();
-  return {sync,show,get open(){return dialog.open;},dispose(){doc.removeEventListener('rhwp:menu-opening',demand,true);for(const root of doc.querySelectorAll('#table-menu > summary,#insert-menu > summary'))root.removeEventListener('click',demand,true);doc.removeEventListener('rhwp:table-insert',show);guard.close();mouseFocus.forEach(dispose=>dispose());observer.disconnect();dialog.remove();for(const b of entries)b.remove();}};
+  return {sync,show,get open(){return dialog.open;},dispose(){doc.removeEventListener('rhwp:menu-opening',demand,true);for(const root of doc.querySelectorAll('#table-menu > summary,#insert-menu > summary'))root.removeEventListener('click',demand,true);doc.removeEventListener('rhwp:table-insert',show);guard.close();mouseFocus.forEach(dispose=>dispose());observer.disconnect();dialog.remove();for(const {button} of entries)button.remove();}};
 }

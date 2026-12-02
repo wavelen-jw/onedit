@@ -72,6 +72,7 @@ import { NextHostAdapter } from "./host.js";
 import { mountCompositionInput } from "./composition-input.js";
 import { mountQaInputBoundary } from "./qa-input-boundary.js";
 import { mountKeyboardInput } from "./keyboard-input.js";
+import { mountInlinePictureDelete } from "./inline-picture-delete.js";
 import { mountNativeClipboardInput } from "./native-clipboard-input.js";
 import { writeClipboard, type NativePastePayload } from "./clipboard-transport.js";
 import { selectedCutObject } from './object-clipboard.js';
@@ -1685,7 +1686,13 @@ qaInputBoundary = mountQaInputBoundary(window, input, () => ({
   revision: adapter.revision, selectionGeneration: editor.currentSelectionGeneration, renderGeneration,
   composing, fileBusy: files.busy, clipboardBusy, transientEdit: adapter.transientEdit, selectionKind: editor.selection.kind,
 }));
+const confirmInlinePictureDelete = mountInlinePictureDelete(document, editor, {
+  busy: () => files.busy || composing || clipboardBusy || !!adapter.transientEdit,
+  safe,
+  error: error => files.ui.error(error),
+});
 mountCompositionInput({
+  confirmInlinePictureDelete,
   noteCommit: qaInputBoundary && (() => qaInputBoundary?.("native-composition-committed")),
   input, document, editor, files, compositionKeys, $, cancelComposition, paint, render, finishCompositionPages, safe,
   get composing() { return composing; }, set composing(value) { composing = value; },
@@ -1897,6 +1904,7 @@ async function clipboardAction(
 }
 mountNativeClipboardInput(input, clipboardAction);
 mountKeyboardInput({
+  confirmInlinePictureDelete,
   f5ReadEpoch: f5SliceEnabled ? () => currentF5Epoch(adapter.doc) : undefined,
   input, pages, viewport, dialog, document, window, editor, adapter, files, $, render, focus, revealCursor, safe, updateView, format, save, clipboardAction,
   get composing() { return composing; }, get clipboardBusy() { return clipboardBusy; },

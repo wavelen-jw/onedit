@@ -33,11 +33,11 @@ export function connectCellDialogCommand(doc: Document, ports: Ports) {
       return () => buttons.delete(button);
     },
     publish(surface?: Element, readReason = ports.reason) {
-      const reasons = new Map<"properties" | "block-border", string>();
+      const reasons = new Map<CellDialogMode, string>();
       for (const [button, binding] of buttons) {
         if (!button.isConnected) continue;
         if (surface ? !surface.contains(button) : !menuControlDemanded(button)) continue;
-        const key = binding.mode === "properties" || binding.mode === "border-properties" ? "properties" : "block-border";
+        const key = binding.mode;
         if (!reasons.has(key)) reasons.set(key, readReason(key));
         const reason = reasons.get(key)!, disabled = String(!!reason);
         if (button.disabled !== !!reason) button.disabled = !!reason;

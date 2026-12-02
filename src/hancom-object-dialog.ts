@@ -4,7 +4,7 @@ import { objectLinePalette } from './object-line-palette.js';
 import { editableShapeLineType, shapeLineTypes, editableShapeRoundRate } from './shapes.js';
 type Fields = { title: HTMLElement; width: HTMLInputElement; height: HTMLInputElement;
   ratio: HTMLInputElement; placement?: HTMLSelectElement; file?: HTMLInputElement; description?: HTMLTextAreaElement;
-  message: HTMLElement; note: HTMLElement; ok: HTMLButtonElement; cancel: HTMLButtonElement; remove?: HTMLButtonElement; editLine?: boolean; readOnlyReason?:string };
+  message: HTMLElement; note: HTMLElement; ok: HTMLButtonElement; cancel: HTMLButtonElement; remove?: HTMLButtonElement; editLine?: boolean; editTextbox?: boolean; readOnlyReason?:string };
 const lifetimes = new WeakMap<HTMLElement, () => void>();
 export function resetHancomObjectDialog(form: HTMLElement) { lifetimes.get(form)?.(); lifetimes.delete(form); }
 const unitMM = (n: unknown) => typeof n === "number" && Number.isFinite(n) ? (n * 25.4 / 7200).toFixed(2) : undefined;
@@ -53,6 +53,46 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
     g.append(row);return c;
   }
   const numeric=(g:HTMLElement,label:string,key:string,unit="mm")=>field(g,label,unit==="mm"?unitMM(props[key]):props[key],key,"text",unit);
+  const layoutFields: {key:string; control:HTMLInputElement|HTMLSelectElement; tab:number;
+    initial:string|boolean; read:()=>string|number|boolean}[]=[];
+  const textboxField = (parent:HTMLElement, label:string, key:string, tab:number,
+    type:'number'|'checkbox'|readonly (readonly [string,string])[], limit=32767) => {
+    const value=props[key];
+    if (value === undefined || value === null) return;
+    const row=document.createElement('label');
+    const control=typeof type==='string'?document.createElement('input'):document.createElement('select');
+    control.setAttribute('aria-label', label);
+    control.dataset.textboxProperty=key;
+    let read:()=>string|number|boolean=()=>control.value;
+    let initial:string|boolean;
+    if (control instanceof HTMLSelectElement && typeof type!=='string') {
+      for (const [option, name] of type) control.add(new Option(name,option));
+      if(!type.some(([option])=>option===value)) control.add(new Option(String(value),String(value)));
+      control.value=String(value);
+      initial=control.value;
+    } else if (control instanceof HTMLInputElement && type==='checkbox') {
+      control.type='checkbox';control.checked=value===true;initial=control.checked;read=()=>control.checked;
+    } else if (control instanceof HTMLInputElement) {
+      control.type='number';control.min='0';control.max=String(limit*25.4/7200);control.step='any';
+      control.value=unitMM(value) ?? '';initial=control.value;
+      read=()=>{
+        const result=Math.round(Number(control.value)*7200/25.4);
+        if (control.value.trim()==='' || !Number.isSafeInteger(result) || result < 0 || result > limit) {
+          switchTab(tab);control.focus();throw Error(label+' 값을 확인하세요.');
+        }
+        return result;
+      };
+    } else return;
+    row.append(label+' ',control);
+    if (type==='number') row.append(' mm');
+    parent.append(row);
+    layoutFields.push({key,control,initial,read,tab});
+    return control;
+  };
+  const readLayout = () => Object.fromEntries(layoutFields.flatMap(({key,control,initial,read})=>{
+    const current=control instanceof HTMLInputElement && control.type==='checkbox'?control.checked:control.value;
+    return control.disabled || current===initial?[]:[[key,read()]];
+  }));
   const size=group(panels[0],"크기","object-size");
   const proxies: {source:HTMLInputElement; input:HTMLInputElement; initialPt:string; initialMM:string}[]=[];
   for(const [label,source,key]of [["너비",f.width,"width"],["높이",f.height,"height"]] as const){
@@ -84,16 +124,48 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
     }
     position.append(wrap);inline.onchange=()=>{source.value=inline.checked?"inline":props.textWrap;source.dispatchEvent(new Event("change",{bubbles:true}));};
     syncPlacement=()=>{inline.checked=source.value==="inline";wraps.forEach(b=>{b.disabled=inline.checked;b.setAttribute("aria-pressed",String(source.value===b.dataset.objectWrap));});};source.addEventListener("change",syncPlacement,{signal});syncPlacement();
-  }else{field(position,"글자처럼 취급",props.treatAsChar,"treatAsChar","checkbox");field(position,"본문과의 배치",({Square:"어울림",TopAndBottom:"자리 차지",BehindText:"글 뒤로",InFrontOfText:"글 앞으로"}as Record<string,string>)[props.textWrap]??props.textWrap,"textWrap");}
-  for(const [label,rel,align,offset]of [["가로","horzRelTo","horzAlign","horzOffset"],["세로","vertRelTo","vertAlign","vertOffset"]]){
-    const row=document.createElement("div");row.className="object-coordinate";position.append(row);field(row,label,({Paper:"종이",Page:"쪽",Para:"문단",Column:"단"}as Record<string,string>)[props[rel]]??props[rel],rel);field(row,"의",({Left:"왼쪽",Right:"오른쪽",Top:"위",Bottom:"아래",Center:"가운데",Inside:"안쪽",Outside:"바깥쪽"}as Record<string,string>)[props[align]]??props[align],align);numeric(row,"기준",offset);
+  }else if (!f.editTextbox) {
+    field(position,"글자처럼 취급",props.treatAsChar,"treatAsChar","checkbox");
+    field(position,"본문과의 배치",({Square:"어울림",TopAndBottom:"자리 차지",BehindText:"글 뒤로",InFrontOfText:"글 앞으로"}as Record<string,string>)[props.textWrap]??props.textWrap,"textWrap");
   }
-  field(position,"쪽 영역 안으로 제한",props.restrictInPage,"restrictInPage","checkbox");field(position,"서로 겹침 허용",props.allowOverlap,"allowOverlap","checkbox");field(position,"개체와 조판부호를 항상 같은 쪽에 놓기",undefined,"samePage","checkbox");
+  if(f.editTextbox) {
+    const inline=textboxField(position,'글자처럼 취급','treatAsChar',0,'checkbox');
+    textboxField(position,'가로 위치 기준','horzRelTo',0,[['Paper','종이'],['Page','쪽'],['Column','단'],['Para','문단']]);
+    textboxField(position,'가로 정렬','horzAlign',0,[['Left','왼쪽'],['Center','가운데'],['Right','오른쪽']]);
+    textboxField(position,'가로 위치 값','horzOffset',0,'number',72000);
+    textboxField(position,'세로 위치 기준','vertRelTo',0,[['Paper','종이'],['Page','쪽'],['Para','문단']]);
+    textboxField(position,'세로 정렬','vertAlign',0,[['Top','위'],['Center','가운데'],['Bottom','아래']]);
+    textboxField(position,'세로 위치 값','vertOffset',0,'number',72000);
+    textboxField(position,'쪽 영역 안으로 제한','restrictInPage',0,'checkbox');
+    if (inline instanceof HTMLInputElement) {
+      const sync=()=>{for(const item of layoutFields)if(item.tab===0&&item.control!==inline)item.control.disabled=inline.checked;};
+      inline.addEventListener('change',sync,{signal});sync();
+    }
+  } else {
+    for(const [label,rel,align,offset]of [["가로","horzRelTo","horzAlign","horzOffset"],["세로","vertRelTo","vertAlign","vertOffset"]]){
+      const row=document.createElement("div");row.className="object-coordinate";position.append(row);field(row,label,({Paper:"종이",Page:"쪽",Para:"문단",Column:"단"}as Record<string,string>)[props[rel]]??props[rel],rel);field(row,"의",({Left:"왼쪽",Right:"오른쪽",Top:"위",Bottom:"아래",Center:"가운데",Inside:"안쪽",Outside:"바깥쪽"}as Record<string,string>)[props[align]]??props[align],align);numeric(row,"기준",offset);
+    }
+    field(position,"쪽 영역 안으로 제한",props.restrictInPage,"restrictInPage","checkbox");
+  }
+  field(position,"서로 겹침 허용",props.allowOverlap,"allowOverlap","checkbox");field(position,"개체와 조판부호를 항상 같은 쪽에 놓기",undefined,"samePage","checkbox");
   const transform=document.createElement("div");transform.className="object-transform";panels[0].append(transform);numeric(group(transform,"개체 회전"),"회전각","rotationAngle","°");const skew=group(transform,"기울이기");field(skew,"가로",undefined,"skewX","text","°");field(skew,"세로",undefined,"skewY","text","°");
   const other=group(panels[0],"기타");field(other,"번호 종류",undefined,"numbering");if(kind==='picture'&&f.description)other.append(f.description.closest('label')!);else field(other,"개체 설명문",props.description,"description");field(other,"개체 보호하기",undefined,"objectProtect","checkbox");
-  const margins=(parent:HTMLElement,title:string,prefix:string)=>{const g=group(parent,title,"object-margins");for(const [side,label]of [["Left","왼쪽"],["Top","위쪽"],["Right","오른쪽"],["Bottom","아래쪽"]])numeric(g,label,prefix+side);return g;};
+  const margins=(parent:HTMLElement,title:string,prefix:string)=>{const g=group(parent,title,"object-margins");for(const [side,label]of [["Left","왼쪽"],["Top","위쪽"],["Right","오른쪽"],["Bottom","아래쪽"]]){
+    if (f.editTextbox) textboxField(g,title+' '+label,prefix+side,prefix==='tbMargin'?4:1,'number');
+    else numeric(g,label,prefix+side);
+  }return g;};
   margins(panels[1],"바깥 여백","outerMargin");const caption=group(panels[1],"캡션","object-caption");
-  field(caption,"캡션 있음",props.hasCaption,"hasCaption","checkbox");numeric(caption,"크기","captionWidth");numeric(caption,"개체와의 간격","captionSpacing");field(caption,"여백 부분까지 너비 확대",props.captionIncludeMargin,"captionIncludeMargin","checkbox");field(caption,"한 줄로 입력",undefined,"captionSingleLine","checkbox");
+  field(caption,"캡션 있음",props.hasCaption,"hasCaption","checkbox");
+  if (f.editTextbox && props.hasCaption) {
+    textboxField(caption,'캡션 위치','captionDirection',1,[['Top','위'],['Bottom','아래'],['Left','왼쪽'],['Right','오른쪽']]);
+    textboxField(caption,'캡션 너비','captionWidth',1,'number',72000);
+    textboxField(caption,'개체와의 간격','captionSpacing',1,'number');
+    textboxField(caption,'여백 부분까지 너비 확대','captionIncludeMargin',1,'checkbox');
+  } else if (!f.editTextbox) {
+    numeric(caption,"크기","captionWidth");numeric(caption,"개체와의 간격","captionSpacing");
+    field(caption,"여백 부분까지 너비 확대",props.captionIncludeMargin,"captionIncludeMargin","checkbox");
+  }
+  field(caption,"한 줄로 입력",undefined,"captionSingleLine","checkbox");
   const line=group(panels[2],"선");
   let readLine: () => { borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number } = () => ({});
   let focusLineType: (() => void) | undefined;
@@ -183,7 +255,7 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
         return {...priorRead(), ...(fillBgColor === props.fillBgColor ? {} : {fillBgColor})};
       };
     }else field(fill,"면 색",lineColor(props.fillBgColor),"fillBgColor");field(fill,"무늬 색",color(props.fillPatColor),"fillPatColor");field(fill,"무늬 모양",props.fillPatType,"fillPatType");field(fill,"그라데이션",props.fillType==="gradient","fillGradient","checkbox");for(const [l,k]of [["유형","gradientType"],["기울임","gradientAngle"],["가로 중심","gradientCenterX"],["세로 중심","gradientCenterY"],["번짐 정도","gradientBlur"]])field(fill,l,props[k],k);field(fill,"그림",props.fillType==="image","fillImage","checkbox");field(fill,"그림 파일",undefined,"fillImageFile");field(fill,"문서에 포함",undefined,"fillImageEmbedded","checkbox");field(group(panels[3],"투명도 설정"),"투명도",props.fillAlpha,"fillAlpha","text","/255");
-    margins(panels[4],"안쪽 여백","tbMargin");const text=group(panels[4],"속성");field(text,"세로 정렬",({Top:"위",Center:"가운데",Bottom:"아래"}as Record<string,string>)[props.tbVerticalAlign]??props.tbVerticalAlign,"tbVerticalAlign");field(text,"글자 방향 설정",undefined,"tbDirection","checkbox");field(text,"한 줄로 입력",undefined,"tbSingleLine","checkbox");const fieldGroup=group(panels[4],"필드");field(fieldGroup,"필드 이름",undefined,"tbFieldName");field(fieldGroup,"양식 모드에서 편집 가능",undefined,"tbForm","checkbox");
+    margins(panels[4],"안쪽 여백","tbMargin");const text=group(panels[4],"속성");if(f.editTextbox)textboxField(text,'글상자 안의 세로 정렬','tbVerticalAlign',4,[['Top','위'],['Center','가운데'],['Bottom','아래']]);else field(text,"세로 정렬",({Top:"위",Center:"가운데",Bottom:"아래"}as Record<string,string>)[props.tbVerticalAlign]??props.tbVerticalAlign,"tbVerticalAlign");field(text,"글자 방향 설정",undefined,"tbDirection","checkbox");field(text,"한 줄로 입력",undefined,"tbSingleLine","checkbox");const fieldGroup=group(panels[4],"필드");field(fieldGroup,"필드 이름",undefined,"tbFieldName");field(fieldGroup,"양식 모드에서 편집 가능",undefined,"tbForm","checkbox");
   }
   // Unsupported fields have no command. Keep observed values when the tab has data.
   for (const [i, panel] of panels.entries()) {
@@ -200,5 +272,5 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
   dialog.addEventListener("keydown",e=>{if(e.isComposing||e.keyCode===229||e.repeat)return;if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){const key=e.key.toLowerCase();if(key==='d'){e.preventDefault();e.stopPropagation();f.ok.click();}else if(key==='c'&&openPalette){e.preventDefault();e.stopPropagation();openPalette();}else if(key==='l'&&focusLineType){e.preventDefault();e.stopPropagation();focusLineType();}}},{signal});
   switchTab(current);
   lifetimes.set(form,()=>{life.abort();form.replaceChildren(...original);dialog.classList.remove("object-ui1-dialog");delete dialog.dataset.objectKind;dialog.removeAttribute("aria-labelledby");f.title.textContent=oldTitle;f.ok.textContent=oldOK;f.cancel.textContent=oldCancel;f.ok.formNoValidate=oldNoValidate;for(const source of [f.width,f.height,f.placement])if(source){source.closest("label")!.hidden=false;delete source.dataset.objectBacking;} });
-  return {focus:()=>tabButtons[0].focus(),line:readLine};
+  return {focus:()=>tabButtons[0].focus(),line:readLine,layout:readLayout};
 }

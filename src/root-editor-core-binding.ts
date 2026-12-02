@@ -1,5 +1,5 @@
 // Generated from development-runtime.json by scripts/core-runtime-selection.mjs.
-export const rootEditorCoreSha256: string = "c039a7e7049fadd3e650263dce0b7f3e6765e6b81614cb615dc66c80ce545786";
+export const rootEditorCoreSha256: string = "caa572f96ce94bc7fe93b52ebbfe22980df0fde6af807ed78432ef0c2c8e6e12";
 type CoreAdmission = "checked-external-open" | "editor-format-snapshot" | "editor-owner-bindings";
 const admissions: readonly CoreAdmission[] = [
   "checked-external-open",

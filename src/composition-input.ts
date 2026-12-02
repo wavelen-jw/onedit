@@ -7,12 +7,13 @@ import type { FileLifecycle } from "./file-lifecycle.js";
 import type { compositionCommitKey } from "./composition-commit-key.js";
 import { nativeTextDelta, retainNativeText } from './native-text-delta.js';
 import { runHistory } from './command-state-integration.js';
-import { nested, samePosition, type Position, type Selection } from './model.js';
+import { samePosition, type Position, type Selection } from './model.js';
 
 type CompositionInputContext = {
   input: HTMLTextAreaElement; document: Document; editor: Interaction; files: FileLifecycle;
   compositionKeys: ReturnType<typeof compositionCommitKey>;
   composing: boolean; composition: LiveComposition | undefined; readonly clipboardBusy: boolean;
+  confirmInlinePictureDelete: (backward: boolean) => boolean;
   $: (id: string) => HTMLElement; cancelComposition: () => void; paint: () => void;
   render: (reusePages?: boolean) => void; finishCompositionPages: () => void;
   noteCommit?: () => void;
@@ -26,12 +27,10 @@ export function mountCompositionInput(context: CompositionInputContext) {
   let native: { value: string; start: Position; expected: string; endsAtCaret: boolean } | undefined;
   const identity = () => JSON.stringify([editor.adapter.documentId, editor.adapter.revision, editor.selection]);
   const resetNative = () => { native = undefined; committedTail = undefined; if (!context.composing) input.value = ''; };
-  // A single F5 block is a selection of the cell. A text caret is required
-  // for typing; clipboard and explicit block commands have their own routes.
-  const cellBlockPreventsTyping = () => {
-    const selection = editor.selection;
-    return selection.kind === 'cells' && selection.phase === 1 && !nested(selection.focus);
-  };
+  // A cell block selects cells, including when a dialog returns focus to it.
+  // Typing requires a text caret or text range. Clipboard and explicit block
+  // commands are handled by their own routes.
+  const cellBlockPreventsTyping = () => editor.selection.kind === 'cells';
   const isCharacterInput = (type: string) =>
     type === 'insertText' || type === 'insertReplacementText' || type.toLowerCase().includes('composition');
   const rememberNative = () => {
@@ -78,6 +77,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
     if ((!boundaryDelete || !backward && !forward) && !line && !history) return;
     if (!e.cancelable) return; // Do not run a Command beside an unpreventable native edit.
     e.preventDefault(); resetNative();
+    if (boundaryDelete && (backward || forward) && context.confirmInlinePictureDelete(backward)) return;
     safe(() => {
       editor.history.endTypingRun();
       if (history) runHistory(editor, e.inputType === 'historyRedo', false);

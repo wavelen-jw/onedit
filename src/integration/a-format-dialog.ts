@@ -15,6 +15,8 @@ import {
   type FormatKind,
   type FormatState,
   languages,
+  paragraphAutoTabs,
+  nestedParagraphField,
   assertFormatFontName,
   toCoreCharacter,
   toCoreParagraph,
@@ -255,9 +257,9 @@ export function fields(kind: FormatKind): FormatField[] {
         label: "줄 간격 방식",
         options: lineSpacingModes.map(([type, label]) => [type, label]),
       },
-      ...["tabAutoLeft", "tabAutoRight"].map((name, i) => ({
+      ...paragraphAutoTabs.map(([name, label]) => ({
         name,
-        label: i ? "문단 오른쪽 끝 자동 탭" : "문단 왼쪽 끝 자동 탭",
+        label,
         group: "탭",
         options: toggleOptions,
       })),
@@ -277,16 +279,18 @@ export function mountFields(
   state: FormatState,
   initialGroup = "기본",
   mergedAlignment?: Readonly<{ready:boolean; reason?:string}>,
+  nestedParagraph = false,
 ) {
   initialGroup = dialogGroup(kind, initialGroup);
   resetHancomCharacterDialog(container);
   container.replaceChildren();
   const controls = new Map<string, HTMLInputElement | HTMLSelectElement>();
   const initial = new Map<string, string>();
+  const definitions = fields(kind).filter(field => !nestedParagraph || nestedParagraphField(field.name));
   const groups = [
     "기본",
-    ...new Set(fields(kind).map(f => dialogGroup(kind, f.group, f.name)).filter(g => g !== "기본")),
-    ...(kind === "paragraph" ? [paragraphAdjustmentGroup] : []),
+    ...new Set(definitions.map(f => dialogGroup(kind, f.group, f.name)).filter(g => g !== "기본")),
+    ...(kind === "paragraph" && !nestedParagraph ? [paragraphAdjustmentGroup] : []),
   ];
   const labels: { element: HTMLElement; group: string }[] = [];
   const buttons: HTMLButtonElement[] = [];
@@ -314,7 +318,7 @@ export function mountFields(
     container.append(nav);
     mountFormatTabs(nav, kind, initialGroup);
   }
-  for (const field of fields(kind).sort(
+  for (const field of [...definitions].sort(
     (a, b) => Number(!!a.group) - Number(!!b.group),
   )) {
     const label = document.createElement("label");
@@ -338,7 +342,6 @@ export function mountFields(
         if (
           v === "true" &&
           [
-            "borderIgnoreMargin",
             "fontLineHeight",
             "autoSpaceKrEn",
             "autoSpaceKrNum",
@@ -442,14 +445,8 @@ export function mountFields(
         "본문 자동 간격은 화면에 표시되지 않습니다. 설정을 해제할 수 있습니다.";
       hint.textContent += " · " + control.title;
     }
-    if (
-      bodyGapUnsupported ||
-      (field.name === "borderIgnoreMargin" &&
-        state.__bodyLineProtectionHold === true)
-    ) {
-      control.title = field.name === "borderIgnoreMargin"
-        ? "본문에서는 여백 무시를 새로 켤 수 없습니다. 기존 설정은 끌 수 있습니다."
-        : "본문의 좌우 테두리 간격은 바꿀 수 없습니다. 기존 값은 유지됩니다.";
+    if (bodyGapUnsupported) {
+      control.title = "본문의 좌우 테두리 간격은 바꿀 수 없습니다. 기존 값은 유지됩니다.";
       hint.textContent += " · " + control.title;
     }
     if (field.name === "lineSpacing" && state.lineSpacingType !== "Percent")
@@ -504,7 +501,7 @@ export function mountFields(
   const spacingType = controls.get("lineSpacingType");
   if (spacingType)
     bindSpacingDraft(spacingType as HTMLSelectElement, controls.get("lineSpacing") as HTMLInputElement);
-  const adjustments = kind === "paragraph" ? mountParagraphAdjustments(container, state) : undefined;
+  const adjustments = kind === "paragraph" && !nestedParagraph ? mountParagraphAdjustments(container, state) : undefined;
   if (adjustments) {
     adjustments.panel.hidden = initialGroup !== paragraphAdjustmentGroup;
     labels.push({element: adjustments.panel, group: paragraphAdjustmentGroup});
@@ -544,7 +541,7 @@ export function mountFields(
   const read = (): Props => {
     validateLayout();
     const props: Props = {};
-    for (const f of fields(kind)) {
+    for (const f of definitions) {
       const v = controls.get(f.name)!.value;
       if (!v || v === initial.get(f.name)) continue;
       if (controls.get(f.name)!.disabled)

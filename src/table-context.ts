@@ -14,6 +14,7 @@ import { sameContainer, sameTable, type Position, type Selection } from "./model
 import { pagePoint } from "./integration/a-view-menu.js";
 import { tableMenuState } from "./integration/a-table-menu.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
+import { objectCaptionCommand, type ObjectMenuCommand } from "./object-context-menu.js";
 
 export function keepTableContextSelection(selection: Selection, hit: Position, selectedCells: number[]) {
   if (hit.kind !== "cell") return false;
@@ -48,7 +49,8 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   type Scope = "cell" | "range" | "table" | "paragraph-table";
   type Item = {
     button: HTMLButtonElement;
-    source: () => HTMLButtonElement | null;
+    source?: () => HTMLButtonElement | null;
+    object?: ObjectMenuCommand;
     table?: string;
     edit?: EditAction;
     format?: string;
@@ -65,7 +67,7 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const item=(parent:HTMLElement,id:string,label:string,options:Omit<Item,"button">,key="")=>{
     const button=doc.createElement("button");
     button.type="button";button.setAttribute("role","menuitem");
-    if(options.table)button.dataset.tableContextAction=options.table;
+    if(options.table || options.object)button.dataset.tableContextAction=options.table ?? id;
     else if(options.edit)button.dataset.tableContextClipboard=options.edit;
     else button.dataset.tableContextFormat=id;
     contextRow(button,id,label,key);parent.append(button);items.set(id,{button,...options});
@@ -78,7 +80,9 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
         cellCommand.open(mode, captured, () => close());
         return;
       }
-      const entry=items.get(id)!,source=entry.source();
+      const entry=items.get(id)!;
+      if(entry.object){const target=captured;close();entry.object.run(target);return;}
+      const source=entry.source?.();
       if(!source||(!activeWorkset(doc)&&source.disabled))return;
       if(activeWorkset(doc)&&(entry.edit||entry.table&&tableCommands||entry.format&&source.dataset.formatAction&&tableCommands)){
         const target=captured;close();
@@ -112,9 +116,11 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
 
   table(popup, "properties", "표/셀 속성…");
   table(popup, "table-transpose", "표 뒤집기 · 줄/칸 전치…", "", ["cell", "table"]);
-  table(popup, "border-properties", "셀 테두리·배경…", "", ["cell"]);
-  table(popup, "block-border", "범위 테두리·배경…", "B", ["range"]);
+  const cellAppearance = submenu("셀 테두리/배경");
+  table(cellAppearance, "border-properties", "각 셀마다 적용…", "", cellScopes);
+  table(cellAppearance, "block-border", "하나의 셀처럼 적용…", "B", cellScopes);
   table(popup, "table-object-line", "표 개체 테두리…", "L", ["table"]);
+  item(popup, "caption", "캡션 넣기…", {object:objectCaptionCommand(doc, editor, busy), scopes:["table"]});
   separator();
   editItem("cut", "잘라내기", "Ctrl+X");
   editItem("copy", "복사", "Ctrl+C");
@@ -135,7 +141,7 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   separator();
   table(popup, "merge", "셀 합치기", "M", ["range"]);
   table(popup, "split", "병합 셀 나누기", "", ["cell"]);
-  table(popup, "split-dialog", "셀 나누기…", "S", ["cell"]);
+  table(popup, "split-dialog", "셀 나누기…", "S", cellScopes);
   table(popup, "range-size", "선택 범위 크기 조절…", "", ["range"]);
   const rowsAndColumns = submenu("줄·칸 편집");
   for (const ids of [rowColumnMenuGroups.add, rowColumnMenuGroups.remove]) {
@@ -178,8 +184,9 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
         const mode = table && cellDialogMode(table);
         if (mode && cellCommand)
           available = !cellCommand.reason(mode);
+        else if (entry.object) available = !entry.object.reason();
         else {
-          const source = entry.source();
+          const source = entry.source?.();
           const reason = table ? tableStates.get(table) : edit ? editStates.get(edit) : formats?.get(format!)?.reason;
           available = !!source && !reason && (direct || !source.disabled);
         }

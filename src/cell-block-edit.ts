@@ -44,7 +44,7 @@ export function prepareCellZoneEdit(a: RhwpAdapter, focus: CellPosition, grid: C
     if (!fields.some(field => Object.hasOwn(props, `${name}.${field}`))) continue;
     const previous = before?.[name] as Line | undefined;
     const inherited: Line[] = previous ? [previous] : selected.filter(id =>
-      Object.hasOwn(masks?.get(id) ?? {}, `${name}.type`)).map(id => a.cellProps(point(id))[name]);
+      Object.hasOwn(masks?.get(id) ?? {}, `${name}.type`)).map(id => a.cellAppearanceProps(point(id))[name]);
     if (!inherited.length) throw Error("선택 영역의 테두리를 확인할 수 없습니다.");
     const part = (field: typeof fields[number]) => {
       const v = props[`${name}.${field}`];
@@ -81,8 +81,12 @@ export function prepareCellZoneEdit(a: RhwpAdapter, focus: CellPosition, grid: C
   if (!Object.keys(patch).length) return;
   for (const id of selected) a.assertEditable(point(id));
   return () => {
-    const result = a.call("setCellZoneProperties", focus.sec, focus.para, focus.control, ...range,
-      JSON.stringify({...patch, preserveExistingZone: true}));
+    const payload = JSON.stringify({...patch, preserveExistingZone: true});
+    const target = a.cellZonePathAvailable ? a.resolveParagraph(a.captureParagraph(focus)) : undefined;
+    const result = target
+      ? a.call("setCellZonePropertiesByPath", target.sectionIndex, target.parentParaIndex,
+        JSON.stringify(target.path), target.targetId, ...range, payload)
+      : a.call("setCellZoneProperties", focus.sec, focus.para, focus.control, ...range, payload);
     const after = cellBlockZone(a, focus, range);
     if (!after || result.ok !== true || result.zoneBeforeId !== (before?.borderFillId ?? null) ||
         after.borderFillId !== result.borderFillId ||
@@ -102,7 +106,7 @@ export function prepareCellBlockEdit(a: RhwpAdapter, focus: CellPosition, grid: 
   const rows = new Map(cells.map(cell => {
     const p = position(cell.cellIdx);
     return [cell.cellIdx, {
-      cell, p, before: a.cellProps(p), changes: new Map<Side, Line>(),
+      cell, p, before: a.cellAppearanceProps(p), changes: new Map<Side, Line>(),
       shared: new Map<Side, Piece[]>(), fill: undefined as string | undefined,
     }];
   }));
@@ -168,7 +172,7 @@ export function prepareCellBlockEdit(a: RhwpAdapter, focus: CellPosition, grid: 
         throw Error("공유 테두리 변경을 확인할 수 없습니다. 원래 상태로 되돌렸습니다.");
     }
     for (const row of rows.values()) {
-      const after = a.cellProps(row.p);
+      const after = a.cellAppearanceProps(row.p);
       const kept = {...row.before}, observed = {...after};
       if (row.changes.size || row.fill !== undefined) {
         delete kept.borderFillId; delete observed.borderFillId;

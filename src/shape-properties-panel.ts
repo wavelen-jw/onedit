@@ -24,7 +24,7 @@ export function mountShapePropertiesPanel(doc: Document, readSelected: ReturnTyp
     if (key !== rendered) { rendered = key; values.replaceChildren(); for (const [id, label, text] of rows) {
       const term = doc.createElement("dt"), value = doc.createElement("dd"); term.textContent = label; value.textContent = text; value.dataset.shapeProperty = id; values.append(term, value);
     } }
-    const button = source(), reason = stateReason() || (busy() || doc.querySelector("dialog[open]") ? "입력·저장 또는 열린 대화상자를 먼저 마치세요." : "") || row.reason
+    const button = source(), reason = stateReason() || (busy() || doc.querySelector("dialog[open]") ? "입력·저장 또는 열린 대화상자를 먼저 마치세요." : "") || row.propertiesReason
       || (!button ? "기존 개체 크기 창이 연결되지 않았습니다." : button.disabled ? button.title || "현재 개체는 크기를 편집할 수 없습니다." : "");
     more.disabled = !!reason; more.title = reason || "목록에서 선택한 기존 개체의 크기 창을 엽니다.";
     note.textContent = reason || "목록에서 명시적으로 선택한 본문 개체 한 개입니다. 기존 크기 편집만 사용하며 캔버스 선택·내부 글 편집·이동은 지원하지 않습니다.";

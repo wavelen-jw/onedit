@@ -1,4 +1,5 @@
 import type { TabStop } from "../model.js";
+import { borderLineOptions, validTabStop } from "../formatting.js";
 // Core tab positions use 2x HWPUNIT (200 per pt).
 // Draft-only editor; imported unknown stop types remain untouched unless explicitly removed.
 export function mountTabs(container: HTMLElement, initial: unknown) {
@@ -53,12 +54,8 @@ export function mountTabs(container: HTMLElement, initial: unknown) {
         [2, "가운데"],
         [3, "소수점"],
       ]);
-      const fill = select("채움선", Number(draft?.fill ?? stop.fill), [
-        [0, "없음"],
-        [1, "실선"],
-        [2, "점선"],
-        [3, "파선"],
-      ]);
+      const fill = select("채움선", Number(draft?.fill ?? stop.fill),
+        borderLineOptions.map(([code, label]) => [Number(code), label]));
       const sync = () => {
         changed = true;
         drafts.set(stop, { position: position.value, type: type.value, fill: fill.value });
@@ -116,14 +113,7 @@ export function mountTabs(container: HTMLElement, initial: unknown) {
     }));
     if (
       controls.some(({ position }) => !position.value.trim()) ||
-      result.some(
-        (s) =>
-          !Number.isFinite(s.position) ||
-          s.position < 0 ||
-          s.position > 200000 ||
-          ![0, 1, 2, 3].includes(s.type) ||
-          ![0, 1, 2, 3].includes(s.fill),
-      )
+      !result.every(validTabStop)
     )
       throw Error(
         "탭 위치/종류/채움선을 확인하세요. 미지원 항목은 제거 후 편집할 수 있습니다.",

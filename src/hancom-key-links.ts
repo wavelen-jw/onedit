@@ -30,9 +30,11 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if (e.isComposing || e.keyCode === 229 || e.altGraph || e.metaKey) return;
   const key=e.key.toLowerCase(), letter=/^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase()??key;
   const text=s.kind==='caret'||s.kind==='text';
-  if(e.ctrlKey&&!e.altKey&&e.shiftKey&&s.focus.kind==='cell'&&(s.kind==='caret'||s.kind==='cells')){
-    const choices:Partial<Record<string,readonly string[]>>=s.kind==='cells'?{s:['row','SUM'],a:['row','AVG'],p:['row','PRODUCT']}:{h:['row','SUM'],v:['column','SUM'],j:['row','AVG'],b:['column','AVG'],k:['row','PRODUCT'],n:['column','PRODUCT']};
-    const found=choices[letter];if(found)return {kind:'table-calculation',axis:found[0] as 'row'|'column',operation:found[1] as 'SUM'|'AVG'|'PRODUCT'};
+  if (e.ctrlKey && !e.altKey && e.shiftKey && s.focus.kind === 'cell') {
+    // Consume the historical shortcuts while new calculations are on hold.
+    const keys = s.kind === 'caret' ? ['h', 'v', 'j', 'b', 'k', 'n']
+      : s.kind === 'cells' ? ['s', 'a', 'p'] : [];
+    if (keys.includes(letter)) return { kind: 'table-calculation' };
   }
   if(!e.ctrlKey&&!e.altKey&&e.shiftKey&&s.kind==='cells'&&/^arrow(left|right|up|down)$/.test(key))return {kind:'existing-ui',action:('local-'+key.slice(5)) as 'local-left'|'local-right'|'local-up'|'local-down'};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&key==='f10'&&text)return {kind:'existing-ui',action:'character-map'};

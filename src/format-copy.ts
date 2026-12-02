@@ -9,26 +9,39 @@ import {recordTableRefusal,UnsupportedTableOperation} from './table-capability.j
 import { type Props, nested } from "./model.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
 
-export type FormatCopyMode = "char" | "paragraph" | "both";
+export type FormatCopyMode = "char" | "paragraph" | "both" | "cell";
+type CellCopyParts = { properties: boolean; border: boolean; background: boolean };
 export type FormatCopySample = {
   documentId: string; revision: number; mode: FormatCopyMode;
   character?: Props; paragraph?: Props;
-  snapshot?: Readonly<{ native: HwpDocument; value: OneditPrivateFormatSnapshotV1; paragraphOnly?: OneditPrivateFormatSnapshotV1 }>;
+  snapshot?: Readonly<{ native: HwpDocument; value?: OneditPrivateFormatSnapshotV1;
+    paragraphOnly?: OneditPrivateFormatSnapshotV1; cell?: OneditPrivateFormatSnapshotV1 }>;
 };
+function allowsCellFormatCopy(editor: Interaction) {
+  return formatSnapshotOptIn() &&
+    coreRuntimeIdentity(editor.adapter.doc)?.sha256 === formatSnapshotCoreSha256;
+}
 export function formatCopySelectionReason(editor: Interaction) {
   const s = editor.selection;
-  if (s.kind === "object" || s.kind === "table" || nested(s.focus))
-    return "본문이나 일반 표 셀에서 복사할 모양에 커서를 놓으세요.";
+  if (s.kind === "object" || s.kind === "table")
+    return "본문이나 표 셀에서 모양을 복사할 위치 또는 적용할 블록을 선택하세요.";
+  if (nested(s.focus) && !allowsCellFormatCopy(editor))
+    return "이 문서 편집 환경에서는 중첩 셀의 모양을 복사할 수 없습니다.";
   return "";
 }
-export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode): FormatCopySample {
-  if (!["char", "paragraph", "both"].includes(mode)) throw Error("지원하지 않는 모양 복사 항목입니다.");
+export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode, cell?: CellCopyParts): FormatCopySample {
+  if (!["char", "paragraph", "both", "cell"].includes(mode)) throw Error("지원하지 않는 모양 복사 항목입니다.");
   const reason = formatCopySelectionReason(editor); if (reason) throw Error(reason);
   if (editor.selection.kind !== "caret") throw Error("원본 글자 바로 뒤에 커서를 두세요.");
   const a = editor.adapter, p = editor.selection.focus;
-  a.validate(p); a.assertTextOnly(p);
+  a.validate(p);
+  if (mode !== "cell") a.assertTextOnly(p);
+  if ((mode === "cell" && !cell) || (cell && (p.kind !== "cell" || !allowsCellFormatCopy(editor))))
+    throw Error("셀 모양을 복사할 수 있는 표 셀에 커서를 두세요.");
+  if (cell && !Object.values(cell).some(Boolean))
+    throw Error("복사할 셀 모양을 하나 이상 선택하세요.");
   const sample: FormatCopySample = { documentId: a.documentId, revision: a.revision, mode };
-  if (mode !== "paragraph") {
+  if (mode === "char" || mode === "both") {
     // At the paragraph start, use its first character (or the existing empty
     // paragraph insertion format). Else keep the preceding-character rule.
     // Never cross a paragraph/cell boundary or subtract from offset zero.
@@ -37,7 +50,7 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode): Fo
     sample.character = structuredClone(a.charProps({ ...p, offset: at }));
     if (!Number.isSafeInteger(sample.character.charShapeId)) throw Error("글자 모양 참조 조회 실패");
   }
-  if (mode !== "char") {
+  if (mode === "paragraph" || mode === "both") {
     sample.paragraph = structuredClone(a.paraProps(p));
     if (!Number.isSafeInteger(sample.paragraph.paraShapeId)) throw Error("문단 모양 참조 조회 실패");
   }
@@ -49,23 +62,23 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode): Fo
         path: owner.path, expectedTargetId: owner.expectedTargetId },
       mode, offset: p.kind === "body" ? a.textOffset(p) : p.offset,
     };
-    let value: OneditPrivateFormatSnapshotV1;
+    let value: OneditPrivateFormatSnapshotV1 | undefined;
+    let paragraphOnly: OneditPrivateFormatSnapshotV1 | undefined;
+    let cellValue: OneditPrivateFormatSnapshotV1 | undefined;
     try {
-      value = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify(request));
+      if (mode !== "cell") value = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify(request));
+      if (mode === "both") paragraphOnly = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify({
+        target: request.target, mode: "paragraph", offset: 0,
+      }));
+      if (cell) cellValue = a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify({
+        target: request.target, mode: "cell", offset: 0, cell,
+      }));
+      sample.snapshot = Object.freeze({ native: a.doc, value, paragraphOnly, cell: cellValue });
     } catch (error) {
+      value?.free(); paragraphOnly?.free(); cellValue?.free();
       // Legacy documents can copy the exact shape IDs within the unchanged
       // document. Keep the revision guard used by that existing path.
-      if (editorFeedbackText(error) === "unsupportedDocument") return Object.freeze(sample);
-      throw error;
-    }
-    try {
-      const paragraphOnly = mode === "both" ? a.doc.oneditPrivateCaptureFormatSnapshotV1(JSON.stringify({
-        target: request.target,
-        mode: "paragraph", offset: 0,
-      })) : undefined;
-      sample.snapshot = Object.freeze({ native: a.doc, value, paragraphOnly });
-    } catch (error) {
-      value.free();
+      if (!cell && !nested(p) && editorFeedbackText(error) === "unsupportedDocument") return Object.freeze(sample);
       throw error;
     }
   }
@@ -76,20 +89,41 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
   busy: () => boolean; changed: () => void; focus: () => void; feedback: (error: unknown) => void;
 }) {
   let sample: FormatCopySample | undefined, target: ReturnType<Interaction["capture"]> | undefined;
-  const discardSample = () => { const prior = sample; sample = undefined; prior?.snapshot?.value.free(); prior?.snapshot?.paragraphOnly?.free(); };
+  const discardSample = () => {
+    const prior = sample?.snapshot; sample = undefined;
+    prior?.value?.free(); prior?.paragraphOnly?.free(); prior?.cell?.free();
+  };
   doc.defaultView?.addEventListener("pagehide", discardSample);
   const dialog = doc.createElement("dialog"); dialog.id = "format-copy-dialog";
   dialog.setAttribute("aria-labelledby", "format-copy-title");
-  dialog.innerHTML = `<form id="format-copy-form"><h2 id="format-copy-title">모양 복사</h2><fieldset><legend>무엇을 복사할까요?</legend>
+  dialog.innerHTML = `<form id="format-copy-form"><h2 id="format-copy-title">모양 복사</h2><fieldset id="format-copy-body"><legend>본문 모양</legend>
 <label><input type="radio" name="mode" value="char" checked> 글자 모양</label>
 <label><input type="radio" name="mode" value="paragraph"> 문단 모양</label>
-<label><input type="radio" name="mode" value="both"> 글자·문단 모양</label></fieldset>
-<p>복사 후 적용할 범위를 선택하고 Alt+C를 누르세요.</p>
+<label><input type="radio" name="mode" value="both"> 글자 모양과 문단 모양 둘 다 복사</label></fieldset>
+<fieldset id="format-copy-cell" hidden><legend>표 셀 모양</legend>
+<label><input type="radio" name="cellScope" value="body" checked> 본문 모양만</label>
+<label><input type="radio" name="cellScope" value="combined"> 본문 모양과 셀 모양 둘 다</label>
+<label><input type="radio" name="cellScope" value="cell"> 셀 모양만</label>
+<fieldset id="format-copy-cell-parts" disabled><legend>복사할 셀 모양</legend>
+<label><input type="checkbox" name="properties" checked> 셀 속성</label>
+<label><input type="checkbox" name="border" checked> 셀 테두리</label>
+<label><input type="checkbox" name="background" checked> 셀 배경</label>
+</fieldset></fieldset>
+<p>복사한 뒤 범위를 선택하고 모양 복사를 다시 실행하세요.</p>
 <p id="format-copy-note" role="status"></p><footer><button type="submit">복사</button><button type="button" data-format-copy-cancel>취소</button></footer></form>`;
   doc.body.append(dialog);
   const status = doc.createElement("span"); status.id = "format-copy-status"; status.setAttribute("role", "status");
   doc.getElementById("toolbar")?.append(status);
   const form = dialog.querySelector("form")!, guard = formatInputGuard(form);
+  const bodyOptions = form.querySelector<HTMLFieldSetElement>("#format-copy-body")!;
+  const cellOptions = form.querySelector<HTMLFieldSetElement>("#format-copy-cell")!;
+  const cellParts = form.querySelector<HTMLFieldSetElement>("#format-copy-cell-parts")!;
+  const updateScope = () => {
+    const selected = new FormData(form).get("cellScope");
+    bodyOptions.disabled = selected === "cell";
+    cellParts.disabled = cellOptions.disabled || selected === "body";
+  };
+  cellOptions.addEventListener("change", updateScope);
   const confirm = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   // On mouse confirmation the dialog closes immediately after the button
   // takes focus. Keep the modal's current native focus until its normal
@@ -126,13 +160,24 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
     if (!guard.ready() || hooks.busy()) return;
     try {
       if (!target || !sameFormatTarget(target, editor.capture())) throw Error("원본 문서·선택이 변경되었습니다. 취소 후 다시 여세요.");
-      const mode = (new FormData(form)).get("mode") as FormatCopyMode;
-      const next = captureFormatCopy(editor, mode); guard.consume(); discardSample(); sample = next; closeEditorDialog(dialog); update();
-    } catch (error) { dialog.querySelector("#format-copy-note")!.textContent = editorFeedbackText(error); }
+      const fields = new FormData(form);
+      const cellScope = fields.get("cellScope");
+      const mode = cellScope === "cell" ? "cell" : fields.get("mode") as FormatCopyMode;
+      const parts = cellScope && cellScope !== "body"
+        ? { properties: fields.has("properties"), border: fields.has("border"), background: fields.has("background") }
+        : undefined;
+      const next = captureFormatCopy(editor, mode, parts); guard.consume(); discardSample(); sample = next; closeEditorDialog(dialog); update();
+    } catch (error) {
+      const text = editorFeedbackText(error);
+      dialog.querySelector("#format-copy-note")!.textContent = text === "unsupportedCellBackground"
+        ? "그라데이션·무늬·그림 배경은 복사할 수 없습니다. 셀 배경을 해제하고 복사하세요."
+        : text;
+    }
   };
   dialog.addEventListener("keydown", e => {
     if (e.key !== "Tab" || e.isComposing || e.keyCode === 229) return;
-    const controls = [...form.querySelectorAll<HTMLElement>('input:not(:disabled),button:not(:disabled)')].filter(e => !e.closest('fieldset[disabled]'));
+    const controls = [...form.querySelectorAll<HTMLElement>('input:not(:disabled),button:not(:disabled)')]
+      .filter(e => !e.closest('fieldset[disabled],fieldset[hidden]'));
     const first = controls[0], last = controls.at(-1);
     if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first?.focus(); }
@@ -149,17 +194,32 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
       if (reason) throw Error(reason);
       if (editor.selection.kind === "caret") {
         target = editor.capture(); guard.open(); dialog.querySelector("#format-copy-note")!.textContent = "";
-        showEditorDialog(dialog); form.querySelector<HTMLInputElement>('input[name="mode"]:checked')!.focus();
+        cellOptions.hidden = cellOptions.disabled = editor.selection.focus.kind !== "cell" || !allowsCellFormatCopy(editor);
+        updateScope();
+        showEditorDialog(dialog);
+        form.querySelector<HTMLInputElement>(bodyOptions.disabled ? 'input[name="cellScope"]:checked' : 'input[name="mode"]:checked')!.focus();
       } else {
-        if (!sample) throw Error("원본 커서에서 모양을 먼저 가져오세요.");
+        const reason = pasteReason();
+        if (reason || !sample) throw Error(reason || "원본 커서에서 모양을 먼저 가져오세요.");
         editor.execute({ type: "format-copy", sample }, sample.snapshot ? editor.capture() : undefined);
         if (!sample.snapshot) sample = { ...sample, revision: editor.adapter.revision };
         hooks.changed(); hooks.focus(); update();
       }
     } catch (error) { hooks.feedback(error); hooks.focus(); update(); }
   };
-  const pasteReason = () => !sample ? "원본 커서에서 모양을 먼저 가져오세요." : sample.documentId !== editor.adapter.documentId || (sample.snapshot ? sample.snapshot.native !== editor.adapter.doc : sample.revision !== editor.adapter.revision) ? "원본 모양을 다시 가져오세요." : formatCopySelectionReason(editor) || (!["text", "cells"].includes(editor.selection.kind) ? "대상 블록을 선택하세요." : "");
+  const pasteReason = () => {
+    if (!sample) return "원본 커서에서 모양을 먼저 가져오세요.";
+    if (sample.documentId !== editor.adapter.documentId ||
+        (sample.snapshot ? sample.snapshot.native !== editor.adapter.doc : sample.revision !== editor.adapter.revision))
+      return "원본 모양을 다시 가져오세요.";
+    const reason = formatCopySelectionReason(editor);
+    if (reason) return reason;
+    if (!["text", "cells"].includes(editor.selection.kind)) return "대상 블록을 선택하세요.";
+    if (sample.snapshot?.cell && editor.selection.focus.kind !== "cell")
+      return "셀 모양을 적용할 표 셀의 블록을 선택하세요.";
+    if (nested(editor.selection.focus) && !sample.snapshot) return "현재 복사한 모양은 중첩 셀에 적용할 수 없습니다.";
+    return "";
+  };
   const paste = () => { const reason = pasteReason(); if(reason){hooks.feedback(Error(reason));hooks.focus();return;}run(); };
-  const copy = () => {if(editor.selection.kind!=="caret"){hooks.feedback(Error("원본 글자 바로 뒤에 커서를 두세요."));hooks.focus();return;}run();};
-  return { run, copy, paste, pasteReason, sync: update };
+  return { run, copy: run, paste, pasteReason, sync: update };
 }
