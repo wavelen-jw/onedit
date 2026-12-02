@@ -2,7 +2,7 @@
 
 브라우저에서 **HWP·HWPX 문서를 열고 편집한 결과를 HWPX로 저장**할 수 있는 한글 문서 편집기입니다. 독립 편집기와 다른 앱에 편집 화면을 연결하는 JavaScript·TypeScript Host SDK를 제공합니다.
 
-[온라인 편집기](https://edit.govpress.cloud/) · [v1.3.0 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v1.3.0) · [패치노트](CHANGELOG.md) · [Host SDK](sdk/QUICKSTART.md)
+[온라인 편집기](https://edit.govpress.cloud/) · [최신 버전 다운로드](https://github.com/wavelen-jw/onedit/releases/latest) · [패치노트](CHANGELOG.md) · [Host SDK](sdk/QUICKSTART.md)
 
 ## 주요 기능
 
@@ -19,7 +19,7 @@
 
 ## 로컬 실행
 
-[v1.3.0](https://github.com/wavelen-jw/onedit/releases/tag/v1.3.0)에서 `onedit-browser-runtime.tar.gz`와 `SHA256SUMS`를 내려받으세요. Node.js 22 이상이 필요합니다.
+[최신 릴리스](https://github.com/wavelen-jw/onedit/releases/latest)에서 `onedit-browser-runtime.tar.gz`와 `SHA256SUMS`를 내려받으세요. Node.js 22 이상이 필요합니다.
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
