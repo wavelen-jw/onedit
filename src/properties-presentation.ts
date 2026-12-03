@@ -12,7 +12,7 @@ type Mode="wide"|"overlay"|"sheet";
 
 /** Presentation only. The original aside/forms/owner-bound drafts never move. */
 export function mountPropertiesPresentation(doc:Document,editor:Interaction,panel:HTMLElement,
-  toggle:HTMLButtonElement,close:HTMLButtonElement,options:{busy:()=>boolean;focus:()=>void;sync:()=>void}) {
+  toggle:HTMLButtonElement,close:HTMLButtonElement,options:{busy:()=>boolean;focus:()=>void;sync:()=>void;readShape?:()=>unknown;showShape?:()=>void}) {
   const host=panel.parentElement!,viewport=doc.getElementById("viewport")!,life=new AbortController(),signal=life.signal;
   const pin=doc.createElement("button");pin.type="button";pin.id="properties-pin";pin.textContent="고정";
   panel.querySelector(".ui2-panel-heading")!.append(pin);
@@ -22,8 +22,8 @@ export function mountPropertiesPresentation(doc:Document,editor:Interaction,pane
   doc.getElementById("format-bar")!.append(tools);
   const nearby=doc.createElement("div");nearby.id="adaptive-selection-tools";nearby.setAttribute("role","group");nearby.setAttribute("aria-label","선택 대상 빠른 조작");host.append(nearby);
   const entries:{button:HTMLButtonElement;source:()=>HTMLButtonElement|null;when:()=>boolean}[]=[];
-  const shape=()=>{const s=doc.getElementById("shape-properties") as HTMLButtonElement|null;return !!s&&!s.disabled;};
-  const text=()=>editor.selection.kind==="text"&&!shape(),cell=()=>editor.selection.focus.kind==="cell"&&editor.selection.kind!=="object"&&!shape(),object=()=>editor.selection.kind==="object"||shape();
+  const shape=()=>!!options.readShape?.();
+  const object=()=>editor.selection.kind==="object"||shape();
   function action(label:string,when:()=>boolean,run:()=>void,source:()=>HTMLButtonElement|null=()=>toggle){
     const b=doc.createElement("button");b.type="button";b.textContent=label;b.onclick=()=>{if(allowed()&&!b.disabled)run();};tools.append(b);entries.push({button:b,source,when});return b;
   }
@@ -37,7 +37,7 @@ export function mountPropertiesPresentation(doc:Document,editor:Interaction,pane
 
 
   action("개체 크기",object,()=>showField(shape()?'#ui2-shape-size input':'#ui2-picture-size input'));
-  action("상세 속성…",object,()=>doc.getElementById(shape()?"shape-properties":"picture-properties")!.click(),()=>doc.getElementById(shape()?"shape-properties":"picture-properties") as HTMLButtonElement);
+  action("상세 속성…",object,()=>shape()?options.showShape?.():doc.getElementById("picture-properties")!.click(),()=>shape()?toggle:doc.getElementById("picture-properties") as HTMLButtonElement);
   // One explicitly named launcher near an object, with the same keyboard
   // reachable action in the fixed bar. It does not contain another edit form.
   const near=doc.createElement("button");near.type="button";near.textContent="개체 크기";nearby.append(near);near.onclick=()=>showField(shape()?'#ui2-shape-size input':'#ui2-picture-size input');

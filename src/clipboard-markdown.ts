@@ -25,9 +25,11 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
   let plan: MarkdownPlan;
   try {
     plan = analyzeMarkdown({ source: content });
-    // Heading-led documents use the same block presets as the File menu.
-    // Inline Markdown and individual snippets keep the receiving format.
-    if (plan.blocks.length > 1 && plan.blocks[0].kind === "paragraph" && plan.blocks[0].role === "heading")
+    // Explicit report headings opt into the File menu's numbered block presets.
+    // Ordinary GFM headings retain their source labels, including unnumbered H2s.
+    if (plan.blocks[0]?.kind === "paragraph" && plan.blocks[0].role === "heading" &&
+        plan.blocks.some(block => block.kind === "paragraph" && block.role === "heading" && (block.level ?? 1) > 1 &&
+          /^(?:[IVXLCDM]+[.)]|[\u2160-\u217f]+[.)]?|[□■ㅇ○※])\s+/u.test(block.runs.map(run => run.text).join(""))))
       plan = analyzeMarkdown({ source: content, mode: "report" });
   }
   catch (error) {
@@ -43,7 +45,7 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
   return { ...plan, ready: true };
 }
 
-function hasMarkdownSyntax(text: string) {
+export function hasMarkdownSyntax(text: string) {
   return /^ {0,3}(?:#{1,6}[ \t]+\S|(?:`{3,}|~{3,})|>[ \t]+\S|[-+*][ \t]+\S)/m.test(text) ||
     /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*\|/m.test(text) ||
     /^ {0,3}\S[^\n]*\n {0,3}(?:={3,}|-{3,})[ \t]*$/m.test(text) ||
@@ -95,12 +97,11 @@ export function pasteClipboardMarkdown(editor: Interaction, selection: Selection
   try {
     return editor.history.transact("paste", selection, () => {
       if (!samePosition(from, to)) a.remove(from, to);
-      // Separate the inserted blocks from the surviving text on either side.
       const position = from.offset ? a.split(from) : from;
       if (position.kind !== "body") throw Error("마크다운을 붙일 본문 위치를 확인할 수 없습니다.");
       if (a.length(position)) a.split(position);
       const count = a.doc.getParagraphCount(position.sec);
-      const result = a.call("pasteCapturedBody", fragment, position.sec, position.para, 0);
+      const result = a.call("pasteCapturedBody", fragment, position.sec, position.para, position.offset);
       if (result.ok !== true || result.paraIdx !== position.para + locations.length - 1 ||
           a.doc.getParagraphCount(position.sec) !== count + locations.length - 1)
         throw Error("붙여넣은 마크다운의 문단 위치를 확인할 수 없습니다.");

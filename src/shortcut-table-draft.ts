@@ -21,12 +21,18 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
   const footer=doc.createElement('footer');footer.className='manager-footer';footer.append(cancel,ok);
   form.dataset.ui2Draft='';form.append(title,description,fields,status,footer);dialog.append(form);doc.body.append(dialog);const guard=formatInputGuard(form);
   let target:ReturnType<Interaction['capture']>|undefined,mode:'table-add'|'table-delete'|'cell-split'='table-add',exactTracks:{row?:number;col?:number}|undefined;
+  let nestedOptions: ReturnType<Interaction['nestedTrackDraftOptions']> = [];
   form.onsubmit=e=>{e.preventDefault();try{
     if(!guard.ready())return;
     if(actions.inFlight())throw Error('입력·저장·클립보드 작업을 마친 뒤 설정하세요.');
     if(!target||!sameFormatTarget(target,editor.capture()))throw Error('문서·선택이 변경되었습니다. 취소 후 다시 여세요.');
     if(mode==='cell-split')editor.execute({type:'table-split',rows:Number(rows.value),cols:Number(cols.value),equalHeight:equal.checked},target);
-    else {
+    else if (nestedOptions.length) {
+      const choice = nestedOptions.find(({axis: value}) => value === axis.value);
+      if (!choice) throw Error('편집할 줄이나 칸을 선택하세요.');
+      const settings = mode === 'table-add' ? {count: Number(count.value), after: after.value === 'true'} : {};
+      editor.execute({...choice.command, ...settings}, target);
+    } else {
       const which=axis.value==='row'?'row':'col';
       const selected=exactTracks?.[which];
       if(exactTracks&&(!selected||editor.selectedDeleteTracks()[which]!==selected))
@@ -36,14 +42,20 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
     }
     guard.consume();closeEditorDialog(dialog);actions.changed();
   }catch(error){status.textContent=editorFeedbackText(error);}};
-  dialog.addEventListener('close',()=>{if(dialog.open)return;guard.close();target=undefined;exactTracks=undefined;});
+  dialog.addEventListener('close',()=>{if(dialog.open)return;guard.close();target=undefined;exactTracks=undefined;nestedOptions=[];});
 
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
   bindModalNavigation(form, dialog);
   return {show(next:typeof mode,tracks?:typeof exactTracks){if(actions.blocked()||dialog.open)return;const p=editor.selection.focus;
-    if(p.kind!=='cell'||nested(p))throw Error('일반 표의 셀을 선택하세요.');
+    if(p.kind!=='cell')throw Error('표의 셀을 선택하세요.');
+    const child = nested(p);
+    nestedOptions = child && next !== 'cell-split' && !tracks
+      ? editor.nestedTrackDraftOptions(next === 'table-add' ? 'add' : 'delete') : [];
+    if (child && !nestedOptions.length) throw Error(next !== 'cell-split'
+      ? '중첩 표에서 줄이나 칸을 편집할 기준 셀 하나를 선택하세요.'
+      : '일반 표의 셀을 선택하세요.');
     const split = next === "cell-split" ? editor.tableSplitDraftTarget().merged : undefined;
-    const merged = next !== "cell-split" && !tracks && editor.tableTrackDraftProfile() === "merged";
+    const merged = !child && next !== "cell-split" && !tracks && editor.tableTrackDraftProfile(next === "table-add") === "merged";
     target=editor.capture();mode=next;title.textContent=next==='cell-split'?'셀 나누기':next==='table-add'?'줄/칸 추가하기':'줄/칸 지우기';dialog.setAttribute('aria-label',title.textContent);
     count.max = merged ? "1" : "16";
     status.textContent = next === "table-delete" ? "지정한 줄이나 칸을 내용과 함께 지웁니다."
@@ -63,11 +75,13 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
     }
     axis.replaceChildren(...(tracks?
       [...(tracks.row?[new Option('선택한 '+tracks.row+'줄','row')]:[]),...(tracks.col?[new Option('선택한 '+tracks.col+'칸','col')]:[])]
+      :child ? nestedOptions.map(({axis}) => new Option(axis==='row'?'줄':'칸',axis))
       :[new Option('줄','row'),new Option('칸','col')]));
     if(tracks)status.textContent='';
     ok.textContent=next==='table-delete'?'지우기':next==='table-add'?'추가':'나누기';
+    ok.classList.toggle('popup-destructive', next==='table-delete');
     count.value='1';rows.value=String(split?.rows??1);cols.value=String(split?.cols??2);after.value='true';equal.checked=true;
-    fields.replaceChildren(...(next==='cell-split'?[label('줄 수',rows),label('칸 수',cols),label('줄 높이를 같게',equal)]:[label('줄/칸',axis),...(tracks?[]:[label('개수',count)]),...(next==='table-add'?[label('위치',after)]:[])]));
+    fields.replaceChildren(...(next==='cell-split'?[label('줄 수',rows),label('칸 수',cols),label('줄 높이를 같게',equal)]:[label('줄/칸',axis),...(!tracks&&(!child||next==='table-add')?[label('개수',count)]:[]),...(next==='table-add'?[label('위치',after)]:[])]));
     doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);
     (tracks?keep:next==='cell-split'?rows:axis).focus();},dispose(){guard.close();dialog.remove();}};
 }

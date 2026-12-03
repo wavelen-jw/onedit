@@ -45,7 +45,7 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
   const queueTools=doc.createElement('div');queueTools.className='character-queue';queueTools.append(queue);
   const status=doc.createElement('p');status.setAttribute('role','status');status.className='character-status';
   const footer=doc.createElement('footer'),help=doc.createElement('span'),ok=doc.createElement('button'),close=makeButton('닫기',()=>{if(guard.ready())closeEditorDialog(dialog);});
-  help.textContent='방향키로 이동 · Esc로 닫기';ok.type='submit';ok.textContent='넣기';ok.dataset.remainingApply='';footer.append(help,ok,close);
+  help.textContent='방향키로 이동 · Esc로 닫기';ok.type='submit';ok.textContent='넣기';ok.dataset.remainingApply='';footer.append(help,close,ok);
   form.append(heading,search,fontNote,tools,recentBox,content,queueTools,status,footer);dialog.append(form);doc.body.append(dialog);
   const guard=formatInputGuard(form);
   let target:ReturnType<Interaction['capture']>|undefined,last='★',recent:string[]=[];

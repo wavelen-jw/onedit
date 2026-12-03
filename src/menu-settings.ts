@@ -89,7 +89,8 @@ export function mountMenuSettings(doc: Document, actions: {
   }
   const footer=doc.createElement('div');footer.className='manager-footer';
   const button=(id:string,label:string)=>{const b=doc.createElement('button');b.type='button';b.id=id;b.textContent=label;footer.append(b);return b;};
-  const reset=button('menu-settings-reset','기본값 복원'),apply=button('menu-settings-apply','설정'),cancel=button('menu-settings-cancel','취소');apply.type='submit';
+  const reset=button('menu-settings-reset','기본값 복원'),cancel=button('menu-settings-cancel','취소');
+  const apply=button('menu-settings-apply','설정');apply.type='submit';
   form.append(heading,brief,help,tabs,...panels,status,footer);dialog.append(form);doc.body.append(dialog);
   const guard=formatInputGuard(form), launchers=[...doc.querySelectorAll<HTMLButtonElement>('[data-menu-scope-id="U24"][data-menu-scope-part]:not([data-menu-scope-part="toolbar-settings"])')];
   const draft=(rows:MenuPreference[])=>{for(const row of rows){const c=controls.get(row.id)!;c.visible.checked=row.visible;c.shortcut.value=row.shortcut;}};

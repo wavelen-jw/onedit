@@ -1,3 +1,4 @@
+import { isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { contextMenuAnchor, showContextMenuAt } from "./context-menu-placement.js";
 import { subscribeWhileOpen } from "./ui-demand-lifetime.js";
 import { activeWorkset } from "./active-workset.js";
@@ -20,8 +21,8 @@ export function keepBodyContextSelection(selection: Selection, hit: Position) {
 
 // Only existing editor chords are consumed while this popup owns focus.
 // Browser/OS chords (for example Ctrl+R/T/W and F6/F11) retain their defaults.
-export function bodyContextAppShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">) {
-  const k = e.key.toLowerCase(), primary = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
+export function bodyContextAppShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & {code?: string}) {
+  const k = shortcutLetter({key:e.key, code:e.code ?? ""}), primary = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
   return primary && !e.altKey && (e.shiftKey ? ["z", "s", "v"] : ["z", "y", "b", "i", "u", "s", "o", "p", "a", "c", "x", "v", "f", "h"]).includes(k) ||
     e.altKey && !e.ctrlKey && !e.metaKey && (e.shiftKey ? ["b", "i", "u", "p", "s"] : ["l", "t"]).includes(k) ||
     !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === "F5";
@@ -132,14 +133,15 @@ export function mountBodyContext(doc: Document, editor: Interaction, busy: () =>
     if (popup.hidden || !popup.contains(e.target as Node)) return;
     // Stop editor shortcuts behind the popup, retaining browser/OS defaults.
     e.stopImmediatePropagation();
-    if (e.isComposing || e.keyCode === 229 || e.repeat) { e.preventDefault(); return; }
-    if (bodyContextAppShortcut(e)) { e.preventDefault(); return; }
+    const key = shortcutKeyInput(e, true);
+    if (key.isComposing || key.altGraph || isProcessKey(key) || e.repeat) { e.preventDefault(); return; }
+    if (bodyContextAppShortcut(key)) { e.preventDefault(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const enabled = [...items.values()].map(i => i.button).filter(b => !b.disabled&&!b.hidden), index = enabled.indexOf(doc.activeElement as HTMLButtonElement);
-    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); close(true); }
-    else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+    if (key.key === "Escape" || key.key === "Tab") { e.preventDefault(); close(true); }
+    else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key.key)) {
       e.preventDefault();
-      const next = e.key === "Home" ? 0 : e.key === "End" ? enabled.length - 1 : (index + (e.key === "ArrowUp" ? -1 : 1) + enabled.length) % enabled.length;
+      const next = key.key === "Home" ? 0 : key.key === "End" ? enabled.length - 1 : (index + (key.key === "ArrowUp" ? -1 : 1) + enabled.length) % enabled.length;
       enabled[next]?.focus();
     }
   };

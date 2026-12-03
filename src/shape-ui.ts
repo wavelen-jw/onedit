@@ -31,13 +31,14 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   const ratio = document.createElement('input'); ratio.type = 'checkbox'; ratio.name = 'shapeRatio';
   const label = (text: string, field: HTMLElement) => { const l = document.createElement('label'); l.textContent = text; l.append(field); return l; };
   const message = document.createElement('p'); message.setAttribute('role', 'status');
-  const note = document.createElement('p'); note.textContent = '지원되는 글상자의 크기와 모양을 바꿀 수 있습니다.';
+  const note = document.createElement('p');
   const ok = document.createElement('button'); ok.type = 'submit'; ok.id = 'shape-apply'; ok.textContent = '적용';
   const cancel = document.createElement('button'); cancel.type = 'button'; cancel.id = 'shape-cancel'; cancel.textContent = '취소';
-  form.append(title, label('너비(pt)', width), label('높이(pt)', height), label('가로 세로 비율 유지', ratio), message, note, ok, cancel);
+  const footer = document.createElement('menu'); footer.className = 'manager-footer';
+  footer.append(cancel, ok);
+  form.append(title, label('너비(pt)', width), label('높이(pt)', height), label('가로 세로 비율 유지', ratio), message, note, footer);
   dialog.append(form); document.body.append(dialog);
   const guard = formatInputGuard(form);
-  let inserting = false;
   let placement:ReturnType<typeof startTextboxPlacement>|undefined;
   let selected: ShapeTarget | undefined, ownerDocument = '', capture: ReturnType<Interaction['capture']> | undefined, factor = 1;
   let layoutDraft: (() => NonNullable<import('./shapes.js').ShapeSize['layout']>) | undefined;
@@ -129,30 +130,26 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
     try {
       sync(false,true); if (insert.disabled) throw Error(insert.title);
       placement?.stop();
-      if (editor.selection.kind==='table') {
-        menu.open=false;
-        placement=startTextboxPlacement(editor,document,busy,(change,target)=>{
-          (actions.execute??((command,expected)=>editor.execute(command,expected)))({type:'textbox-insert',change},target);
-          actions.changed();
-        },actions.focus,actions.error);
-        return;
-      }
-      resetHancomObjectDialog(form); lineDraft = layoutDraft = undefined; width.disabled = height.disabled = ratio.disabled = false; inserting = true; capture = editor.capture(); title.textContent = '글상자 넣기';
-      width.min = '10.21'; height.min = '2'; width.value = '72'; height.value = '36'; factor = 2; ratio.checked = true; message.textContent = '';
-      guard.open(); showEditorDialog(dialog); width.focus();
+      menu.open=false;
+      placement=startTextboxPlacement(editor,document,busy,(change,target)=>{
+        (actions.execute??((command,expected)=>editor.execute(command,expected)))({type:'textbox-insert',change},target);
+        actions.changed();
+      },actions.focus,actions.error);
     } catch(e) { actions.error(e); }
   };
   properties.onclick = () => {
     try {
       sync(false,true); if (properties.disabled || !selected) throw Error(status.textContent || '개체를 다시 선택하세요.');
       const row = shapeCatalog(editor.adapter).find(r => key(r.target) === key(selected!))!;
-      resetHancomObjectDialog(form); editor.adapter.assertEditable(editor.selection.focus); capture = editor.capture(); inserting = false; title.textContent = row.name + ' 크기';
-      width.min = String(row.name === '글상자' ? row.props.width / 100 : 2); height.min = String(row.name === '글상자' ? row.props.height / 100 : 2);
+      resetHancomObjectDialog(form); editor.adapter.assertEditable(editor.selection.focus); capture = editor.capture(); title.textContent = row.name + ' 크기';
+      width.min = row.name === '글상자' ? '10.21' : '2'; height.min = '2';
       width.value = String(row.props.width / 100); height.value = String(row.props.height / 100);
       factor = row.props.width / row.props.height; ratio.checked = true; width.disabled = height.disabled = ratio.disabled = !!row.reason; message.dataset.error='false'; message.textContent = '';
-      const layout=row.name==='글상자'?mountHancomObjectDialog(form,'textbox',row.props,{title,width,height,ratio,message,note,ok,cancel,editLine:true,editTextbox:true}):undefined;
-      lineDraft = layout?.line; layoutDraft = layout?.layout;
-      guard.open(); showEditorDialog(dialog);if(layout)layout.focus();else width.focus();
+      const textbox = row.name === '글상자';
+      const layout = mountHancomObjectDialog(form, textbox ? 'textbox' : 'rectangle', row.props,
+        {title, width, height, ratio, message, note, ok, cancel, editLine: textbox, editTextbox: textbox});
+      lineDraft = textbox ? layout.line : undefined; layoutDraft = textbox ? layout.layout : undefined;
+      guard.open(); showEditorDialog(dialog);layout.focus();
     } catch (e) { actions.error(e); }
   };
   bindObjectSizeRatio(width, height, ratio, () => factor);
@@ -161,26 +158,15 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
     try {
       if (!guard.ready()) return;
       if (busy()) throw Error('현재 작업을 마친 후 사용하세요.');
-      if (!capture || (!inserting && !selected) || !sameFormatTarget(capture, editor.capture())) throw Error('문서·선택이 변경되었습니다. 다시 여세요.');
+      if (!capture || !selected || !sameFormatTarget(capture, editor.capture())) throw Error('문서·선택이 변경되었습니다. 다시 여세요.');
       if (!width.value.trim() || !height.value.trim()) throw Error('너비와 높이를 입력하세요.');
       const size = { width: shapeSizeHu(width.value), height: shapeSizeHu(height.value) };
-      if (inserting) {
-        const before = new Set(shapeCatalog(editor.adapter).map(r=>key(r.target)));
-        const {pageIndex, x, y, height:lineHeight} = editor.cursorRect();
-        const page = editor.adapter.readLayout('getPageInfo', pageIndex);
-        const paper = {
-          page: pageIndex,
-          x: Math.max(0, Math.min(Math.round(x * 75), Math.round(page.width * 75) - size.width)),
-          y: Math.max(0, Math.min(Math.round((y + lineHeight) * 75), Math.round(page.height * 75) - size.height)),
-        };
-        (actions.execute??((command,target)=>editor.execute(command,target)))({type:'textbox-insert',change:{...size,paper}},capture);
-        selected = shapeCatalog(editor.adapter).find(r=>!before.has(key(r.target)))?.target;
-      } else (actions.execute??((command,target)=>editor.execute(command,target)))({ type: 'shape-size', change: { target: selected!, ...size, ...lineDraft?.(), layout:layoutDraft?.() } }, capture);
+      (actions.execute??((command,target)=>editor.execute(command,target)))({ type: 'shape-size', change: { target: selected, ...size, ...lineDraft?.(), layout:layoutDraft?.() } }, capture);
       guard.consume(); closeEditorDialog(dialog); actions.changed();
     } catch (e) { message.dataset.error='true'; message.textContent = editorFeedbackText(e); }
   };
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
-  dialog.addEventListener('close', () => { if (dialog.open) return; capture = undefined; lineDraft = layoutDraft = undefined; inserting = false; guard.close(); sync(); });
+  dialog.addEventListener('close', () => { if (dialog.open) return; capture = undefined; lineDraft = layoutDraft = undefined; guard.close(); sync(); });
   dialog.addEventListener('keydown', event => wrapDialogTab(event, dialog));
   // Context menus can read an exact object hit before the shape panel syncs.
   // An ordinary caret can still read only an explicit list target.

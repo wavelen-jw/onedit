@@ -1,15 +1,12 @@
-import { contextMenuAnchor, showContextMenuAt } from "./context-menu-placement.js";
-import { editorFeedbackText } from "./editor-feedback-text.js";
-import {registerPopupLifetime} from './menu-lifetime.js';
+import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
+import { contextMenuAnchor } from "./context-menu-placement.js";
 import type { Interaction } from "./interaction.js";
 import { pictureCanvasBoxes, pictureCanvasHit } from "./picture-canvas.js";
 import { selectedPicture } from "./pictures.js";
-import { clipboardSupport } from "./clipboard-ui-state.js";
-import { sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { pagePoint } from "./integration/a-view-menu.js";
 import { tableContextKey } from "./table-context.js";
 import { bodyContextAppShortcut } from "./body-context.js";
-import { renderObjectContextItems, sharedObjectMenuCommands, type ObjectMenuCommand } from "./object-context-menu.js";
+import { mountDrawingObjectMenu, type ObjectEditActions, type ObjectMenuCommand } from "./object-context-menu.js";
 import { controlPoint, onControlOutline,controlClientPoint,type ControlPointer } from "./object-hit-point.js";
 import type { CellPathEntry, Selection } from "./model.js";
 import { cellPictureSelectionBoxes, selectedCellPicture } from "./inline-cell-picture.js";
@@ -19,70 +16,14 @@ import { selectedCellPictureForRemoval } from "./object-clipboard.js";
 // Keep eligibility for picture properties separate from exact object selection.
 export function mountPictureContext(doc: Document, editor: Interaction, actions: {
   busy: () => boolean; changed: () => void; focus: () => void;
-  properties: () => void; line: ObjectMenuCommand; error: (error: unknown) => void; selectionChanged?:()=>void;
+  properties: ObjectMenuCommand; line: ObjectMenuCommand; edit:ObjectEditActions; error: (error: unknown) => void; selectionChanged?:()=>void;
 }) {
   const win = doc.defaultView!, pages = doc.getElementById("pages")!, input = doc.getElementById("input")!;
-  const popup = doc.createElement("div"); popup.id = "picture-context-menu"; popup.hidden = true;
-  popup.setAttribute("role", "menu"); popup.setAttribute("aria-label", "그림 바로 가기 메뉴"); doc.body.append(popup);
-  let captured: ReturnType<Interaction["capture"]> | undefined;
   let lastPointer:ControlPointer|undefined;
-  const close = (focus = false) => { popup.hidden = true; captured = undefined; if (focus) actions.focus(); };
   const menuPicture = (s: Selection) => s.focus.kind === "cell"
     ? selectedCellPictureForRemoval(editor.adapter, s) : selectedPicture(editor.adapter, s);
-  const valid = () => {
-    try {
-      return !!captured && sameFormatTarget(captured, editor.capture()) &&
-        !!menuPicture(editor.selection);
-    } catch { return false; }
-  };
-  const shared = sharedObjectMenuCommands(doc, editor, actions);
-  const reason = (id: string) => {
-    const command = shared.get(id);
-    if (command) return command.reason();
-    if (id === "copy" || id === "cut") return clipboardSupport(editor, id).reason ?? "";
-    if (actions.busy()) return "입력·저장·대화상자를 마친 후 사용하세요.";
-    try {
-      editor.adapter.assertEditable(editor.selection.focus);
-      if (id === "delete") menuPicture(editor.selection);
-      else selectedPicture(editor.adapter, editor.selection);
-    }
-    catch (error) { return editorFeedbackText(error); }
-    return "";
-  };
-  const sync = () => {
-    if (!captured) return; // No per-pointer picture query while this menu is closed.
-    if (actions.busy() || !valid()) { close(); return; }
-    for (const [id, button] of buttons) button.hidden = button.disabled = !!reason(id);
-  };
-  const removeSelected = (target:ReturnType<Interaction["capture"]>) => {
-    editor.execute({type:"picture",change:{action:"delete"}},target);actions.changed();actions.focus();
-  };
-  const activate = (id: string) => {
-    if (!valid()) { close(true); actions.error("문서나 선택한 그림이 바뀌었습니다. 그림 메뉴를 다시 여세요."); return; }
-    const why = reason(id); if (why) { actions.error(why); sync(); return; }
-    const target = captured!; close();
-    try {
-      const command = shared.get(id);
-      if (command) command.run(target);
-      else if (id === "copy" || id === "cut") {
-        actions.focus();
-        input.dispatchEvent(new ClipboardEvent(id, { bubbles: true, cancelable: true }));
-      }
-      else if (id === "properties") actions.properties();
-      else if (id === "delete") removeSelected(target);
-    } catch (error) { actions.error(error); actions.focus(); }
-  };
-  const buttons = renderObjectContextItems(popup,"picture",activate,"pictureContextAction");
-  const open = (x: number, y: number) => {
-    if (actions.busy()) return;
-    editor.adapter.assertEditable(editor.selection.focus); menuPicture(editor.selection);
-    for (const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open]")) menu.open = false;
-    captured = editor.capture(); sync(); if (!captured) return;
-    const first = [...buttons.values()].find(b => !b.hidden);
-    if (!first) { close(true); return; }
-    showContextMenuAt(popup, x, y);
-    first.focus({preventScroll: true});
-  };
+  const validate=()=>{menuPicture(editor.selection);};
+  const menu=mountDrawingObjectMenu(doc,editor,"picture",{...actions,validate});
   const cellHit = (page: HTMLElement, x: number, y: number) => {
     if(!page.querySelector(":scope > svg"))return; // Existing IME/resize surface restores SVG before hit testing.
     const point=controlPoint(page,x,y), controls=editor.adapter.call("getPageControlLayout",Number(page.dataset.page)).controls??[];
@@ -133,9 +74,9 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
       // Native's eight stream units are not eight Unicode scalar characters.
       // Reuse the accepted whole-cell-picture object block at the exact edge.
       if(properties&&cell?.outline)actions.focus();
-      else if (properties) actions.properties();
-      else open(e.clientX, e.clientY);
-    } catch (error) { e.preventDefault(); e.stopImmediatePropagation(); close(); actions.error(error); }
+      else if (properties) menu.openProperties();
+      else menu.openAt(e.clientX, e.clientY);
+    } catch (error) { e.preventDefault(); e.stopImmediatePropagation(); menu.close(); actions.error(error); }
   };
   const doubleClick = (e: MouseEvent) => { if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) context(e, true); };
   const pointer=(e:PointerEvent)=>{
@@ -148,12 +89,13 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     }catch(error){e.preventDefault();e.stopImmediatePropagation();actions.error(error);}
   };
   const key = (e: KeyboardEvent) => {
+    const keys = shortcutKeyInput(e);
     // The native picture menu advertises Ctrl+E. Keep normal text alignment and
     // other object policies outside this exact, typed picture selection.
-    if(e.target===input&&editor.selection.kind==="object"&&editor.selection.focus.kind==="body"&&e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e") {
+    if(e.target===input&&editor.selection.kind==="object"&&editor.selection.focus.kind==="body"&&e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&shortcutLetter(keys)==="e") {
       try {selectedPicture(editor.adapter,editor.selection);}catch{return;}
-      e.preventDefault();e.stopImmediatePropagation();if(e.isComposing||e.keyCode===229||e.repeat||actions.busy())return;
-      try{removeSelected(editor.capture());}catch(error){actions.error(error);}return;
+      e.preventDefault();e.stopImmediatePropagation();if(keys.isComposing||keys.altGraph||isProcessKey(keys)||e.repeat||!e.cancelable||actions.busy())return;
+      afterShortcutRelease(input, e, () => {try{menu.remove(editor.capture());}catch(error){actions.error(error);}});return;
     }
     if (e.target === input && editor.selection.kind === "object" && tableContextKey(e)) {
       try { menuPicture(editor.selection); } catch { return; }
@@ -168,30 +110,17 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
           .filter(({ box }) => box.sec === s.focus.sec && box.para === s.focus.para && box.control === s.control);
         if (boxes.length !== 1) throw Error("이 그림의 바로 가기 메뉴 좌표는 확인되지 않았습니다. 기존 그림 목록/속성을 사용하세요.");
         const { page, box } = boxes[0];
-        open(...contextMenuAnchor(page, box.x, box.y + box.h));
-      } catch (error) { close(true); actions.error(error); }
+        menu.openAt(...contextMenuAnchor(page, box.x, box.y + box.h));
+      } catch (error) { menu.close(true); actions.error(error); }
       return;
     }
-    if (popup.hidden || !popup.contains(e.target as Node)) return;
-    e.stopImmediatePropagation();
-    if (e.isComposing || e.keyCode === 229 || e.repeat) { e.preventDefault(); return; }
-    if (bodyContextAppShortcut(e) || (e.altKey && e.key.toLowerCase() === "c")) { e.preventDefault(); return; }
-    if(e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="e"){e.preventDefault();activate("delete");return;}
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.toLowerCase()==="p") {e.preventDefault();activate("properties");return;}
-    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); close(true); return; }
-    const enabled = [...buttons.values()].filter(b => !b.disabled), at = enabled.indexOf(doc.activeElement as HTMLButtonElement);
-    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
-      e.preventDefault(); const n = e.key === "Home" ? 0 : e.key === "End" ? enabled.length - 1 : (at + (e.key === "ArrowUp" ? -1 : 1) + enabled.length) % enabled.length;
-      enabled[n]?.focus();
-    } else if (e.key !== "Enter" && e.key !== " ") e.preventDefault();
+    menu.handleKey(e,bodyContextAppShortcut(e) || (e.altKey && shortcutLetter(keys) === "c"));
   };
-  const disposeLifetime=registerPopupLifetime(doc,{root:popup,close:()=>close(),focus:actions.focus});
-  const relocated = () => close();
   win.addEventListener("contextmenu", context, true); win.addEventListener("keydown", key, true);
   win.addEventListener("dblclick", doubleClick, true);
   win.addEventListener("pointerdown",pointer,true);
-  win.addEventListener("resize", relocated);
-  doc.getElementById("viewport")?.addEventListener("scroll", relocated);
-  return { sync, openAt:open, dispose() { disposeLifetime(); close(); popup.remove(); win.removeEventListener("pointerdown",pointer,true); win.removeEventListener("dblclick", doubleClick, true); win.removeEventListener("contextmenu", context, true); win.removeEventListener("keydown", key, true); win.removeEventListener("resize", relocated); doc.getElementById("viewport")?.removeEventListener("scroll", relocated); } };
+  return { sync:menu.sync, openAt:menu.openAt, dispose() {
+    menu.dispose(); win.removeEventListener("pointerdown",pointer,true); win.removeEventListener("dblclick", doubleClick, true);
+    win.removeEventListener("contextmenu", context, true); win.removeEventListener("keydown", key, true);
+  }};
 }

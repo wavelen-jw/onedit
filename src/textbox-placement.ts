@@ -18,7 +18,7 @@ export function startTextboxPlacement(
   const win=doc.defaultView!;
   const target=editor.capture();
   const s=target.selection;
-  if (s.kind!=="table") throw Error("본문 표 개체를 선택하세요.");
+  if (s.kind!=="table" && !(s.kind==="caret" && s.focus.kind==="body")) throw Error("본문 입력 위치를 선택하세요.");
   const pages=doc.getElementById("pages");
   if (!pages) throw Error("문서 용지를 확인할 수 없습니다.");
   const rendered=".page[data-page]:not([data-render-pending])";

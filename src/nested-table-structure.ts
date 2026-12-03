@@ -90,25 +90,25 @@ export function tableOperation(operation: Operation, cells: Cell[], spanExtent =
   switch (operation) {
     case "merge":
       return {
-        kind: "merge",
+        kind: "merge" as const,
         startRow: Math.min(...cells.map((c) => c.row)),
         startCol: Math.min(...cells.map((c) => c.col)),
         endRow: Math.max(...cells.map((c) => c.row + c.rowSpan - 1)),
         endCol: Math.max(...cells.map((c) => c.col + c.colSpan - 1)),
       };
     case "split":
-      return { kind: "split", row: first.row, col: first.col };
+      return { kind: "split" as const, row: first.row, col: first.col };
     case "row-add":
-      return { kind: "insertRow", row: spanExtent && after ? Math.max(...cells.map(c => c.row + c.rowSpan - 1)) : first.row, below: after };
+      return { kind: "insertRow" as const, row: spanExtent && after ? Math.max(...cells.map(c => c.row + c.rowSpan - 1)) : first.row, below: after };
     case "col-add":
-      return { kind: "insertColumn", col: spanExtent && after ? Math.max(...cells.map(c => c.col + c.colSpan - 1)) : first.col, right: after };
+      return { kind: "insertColumn" as const, col: spanExtent && after ? Math.max(...cells.map(c => c.col + c.colSpan - 1)) : first.col, right: after };
     // These explicit row/column delete commands authorize deleting that line's contents.
     // Core still owns the restrictive nested row deletion preflight.
     case "row-delete":
-      return { kind: "deleteRow", row: first.row, allowContentDeletion: true };
+      return { kind: "deleteRow" as const, row: first.row, allowContentDeletion: true };
     case "col-delete":
       return {
-        kind: "deleteColumn",
+        kind: "deleteColumn" as const,
         col: first.col,
         allowContentDeletion: true,
       };
@@ -159,12 +159,18 @@ export function editNestedTable(
     return c;
   });
   const adding = operation.endsWith("-add");
+  const edit = tableOperation(operation, cells, certifiedRoot, trackDraft?.after);
   if (trackDraft) {
     const [cell] = cells;
-    if (!certifiedRoot || cells.length !== 1 || cell.rowSpan !== 1 || cell.colSpan !== 1)
+    if (cells.length !== 1 || !adding && (cell.rowSpan !== 1 || cell.colSpan !== 1))
       throw Error("줄이나 칸의 기준 셀을 확인할 수 없습니다.");
-    const row = operation.startsWith("row");
-    const track = (row ? cell.row : cell.col) + (adding && trackDraft.after ? 1 : 0);
+    const row = edit.kind === "insertRow" || edit.kind === "deleteRow";
+    // Use the same edge for protection checks and for the Core request.
+    const track = edit.kind === "insertRow" ? edit.row + Number(edit.below)
+      : edit.kind === "insertColumn" ? edit.col + Number(edit.right)
+      : edit.kind === "deleteRow" ? edit.row
+      : edit.kind === "deleteColumn" ? edit.col : undefined;
+    if (track === undefined) throw Error("줄이나 칸의 편집 위치를 확인할 수 없습니다.");
     for (const peer of table.cells) {
       const start = row ? peer.row : peer.col;
       const end = start + (row ? peer.rowSpan : peer.colSpan);
@@ -178,7 +184,7 @@ export function editNestedTable(
       ...args,
       JSON.stringify({
         expectedRevision: table.revision,
-        operation: tableOperation(operation, cells, certifiedRoot, trackDraft?.after),
+        operation: edit,
         anchor: {
           targetId: anchor.targetId,
           offset: ("anchor" in s ? s.anchor : p).offset,
@@ -189,7 +195,9 @@ export function editNestedTable(
   const reply = JSON.parse(raw);
   if (trackDraft && (reply.ok === false || reply.error)) {
     if (reply.reason === "table-exceeds-owner-width")
-      throw new UnsupportedTableOperation(reply.reason, "칸을 추가하면 표가 본문 폭을 벗어납니다.");
+      throw new UnsupportedTableOperation(reply.reason, certifiedRoot
+        ? "칸을 추가하면 표가 본문 폭을 벗어납니다."
+        : "표가 바깥 셀의 안쪽 너비를 벗어납니다.");
     throw Error(`표의 줄/칸을 변경할 수 없습니다. (${reply.reason ?? reply.error ?? "invalid-target"})`);
   }
   // Capability refusal is distinct from internal transaction/parse errors.
@@ -220,13 +228,17 @@ export function editNestedTable(
     // Resolve a surviving cell by identity after the focused paragraph is deleted.
     const remaining: Cell[] = result.table.cells;
     const ordinaryChildColumn = !certifiedRoot && operation === "col-delete";
-    const col = ordinaryChildColumn
-      ? Math.min(...cells.map(c => c.col), Math.max(...remaining.map(c => c.col)))
-      : undefined;
-    // In an ordinary child grid the surviving adjacent column starts at row 0.
-    const first = col === undefined ? [...remaining].sort(
-      (x: Cell, y: Cell) => x.row - y.row || x.col - y.col,
-    )[0] : remaining.find(c => c.row === 0 && c.col === col);
+    const rootTrackDelete = certifiedRoot && trackDraft && operation.endsWith("-delete");
+    // A merged cell can cover the surviving track without starting there.
+    // Resolve the leading cell on the next track, or the previous one at the end.
+    const row = rootTrackDelete && operation === "row-delete"
+      ? Math.min(cells[0].row, result.table.rowCount - 1) : 0;
+    const col = (rootTrackDelete || ordinaryChildColumn) && operation === "col-delete"
+      ? Math.min(cells[0].col, result.table.colCount - 1) : 0;
+    const first = rootTrackDelete || ordinaryChildColumn
+      ? remaining.find(c => c.row <= row && row < c.row + c.rowSpan &&
+          c.col <= col && col < c.col + c.colSpan)
+      : [...remaining].sort((x, y) => x.row - y.row || x.col - y.col)[0];
     if (!first) throw Error("삭제 후 남은 자식 셀을 확인할 수 없습니다.");
     const cell = decode(a.doc.resolveTableCell(first.cellId));
     if (!cell.valid || !cell.target ||

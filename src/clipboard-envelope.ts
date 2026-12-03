@@ -14,9 +14,15 @@ export const encodeClipboardBytes = (bytes: Uint8Array) => {
     text += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(text);
 };
+export type ClipboardParagraphMode = "retain-target-for-inline-text" |
+  "retain-target-at-body-end" | "retain-target-for-native-range";
+
+export type ClipboardFragmentMetadata = { scope: "nested"; tableGrid?: true } |
+  { paragraphMode: ClipboardParagraphMode } | { tableGrid: true };
+
 export function clipboardEnvelope(
   bytes: Uint8Array,
-  metadata?: { scope: "nested" } | { paragraphMode: "retain-target-for-native-range" },
+  metadata?: ClipboardFragmentMetadata,
 ) {
   if (bytes.length > MAX_CLIPBOARD_BYTES)
     throw Error("클립보드 크기 제한은 8 MiB입니다.");
@@ -55,6 +61,9 @@ export function decodeEnvelope(wire: string, nativeHancomRange = false) {
   if (data.paragraphMode !== undefined &&
       data.paragraphMode !== "retain-target-at-body-end" && data.paragraphMode !== "retain-target-for-inline-text" && (data.paragraphMode !== "retain-target-for-native-range" || !nativeHancomRange))
     throw Error("지원하지 않는 클립보드 문단 결합 방식입니다.");
+  if (data.tableGrid !== undefined && (data.tableGrid !== true ||
+      data.paragraphMode !== undefined || data.cellBlock !== undefined))
+    throw Error("지원하지 않는 표 클립보드 형식입니다.");
   if (data.cellBlock !== undefined && (data.cellBlock !== "single-content" ||
       data.scope !== undefined || data.paragraphMode !== undefined))
     throw Error("지원하지 않는 셀 블록 클립보드 형식입니다.");

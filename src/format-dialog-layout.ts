@@ -3,6 +3,15 @@ import type { FormatKind, FormatState } from "./formatting.js";
 import { languages } from "./formatting.js";
 import type { Props } from "./model.js";
 
+export function formatDisclosure(label: string, ...content: HTMLElement[]) {
+  const section = document.createElement("details");
+  section.className = "format-disclosure";
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  section.append(summary, ...content);
+  return section;
+}
+
 export function dialogGroup(kind: FormatKind, group = "기본", name = "") {
   return kind === "char" && (["언어별 글꼴", "언어별 폭·간격", "폭·간격"].includes(group) || name === "fontFamily")
     ? "언어별 설정" : group;

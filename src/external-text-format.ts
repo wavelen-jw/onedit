@@ -1,4 +1,6 @@
+import { htmlCellPaddingHu, naturalHtmlColumns, type HtmlTablePlacement } from "./html-table-width.js";
 import type { ClipboardData } from "./clipboard.js";
+import { htmlParagraphFamily, htmlParagraphLineSpacing, htmlHeadingSizePt, htmlListIndentPt } from "./html-block-format.js";
 import { encodeClipboardBytes, hasClipboardMarker, MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
 import { isHancomMixedPicture, type HancomMixedPicture } from "./clipboard-image.js";
 import type { Props } from "./model.js";
@@ -77,7 +79,7 @@ export function normalizeHancomClipboardText(text: string): string {
 // Called only after the visible HTML has passed the ordinary import checks.
 // Accept a linked, resource-free body with text plus standard page settings.
 // Both clipboard representations must agree at every paragraph boundary.
-export function hancomTextDocumentModel(html: string, plain: string): { wire: string; paragraphs: string[] } | undefined {
+export function hancomTextDocumentModel(html: string, plain: string) {
   if (!hasHancomClipboardMetadata(html)) return;
   const comments = [...html.matchAll(/<!--\s*\[data-hwpjson\]([\s\S]*?)-->/gi)];
   if (comments.length !== 1 || comments[0][1].length > 256 * 1024) return;
@@ -127,7 +129,14 @@ export function hancomTextDocumentModel(html: string, plain: string): { wire: st
       !seenKinds.has(0x73656364) || !seenKinds.has(0x636f6c64)) return;
   const text = normalizeHancomClipboardText(paragraphs.join("\n"));
   if (!text.trim() || text !== normalizeHancomClipboardText(plain)) return;
-  return { wire, paragraphs };
+  // A partial selection spanning paragraphs also carries a synthetic section
+  // and columns. The section's memo-shape and outline references are empty
+  // in that carrier. Keep the receiving paper when copying only body content.
+  const section = Object.values(controls).find(control => modelRecord(control) && control.ci === 0x73656364);
+  const carrierSection = modelRecord(section) && section.ms === "" && section.os === "";
+  const singleLine = paragraphs.length === 1 && !/[\r\n]/.test(plain);
+  const bodyOnly = !seenKinds.has(0x70676e70) && (carrierSection || singleLine);
+  return { wire, paragraphs, bodyOnly };
 }
 
 
@@ -242,9 +251,10 @@ function hancomCharacterStyle(values: ReadonlyMap<string, string>) {
 const declarationsCSS = (values: ReadonlyMap<string, string>) =>
   [...values].map(([key, value]) => `${key}:${value};`).join("");
 
-function hancomTableTag(tag: string, attrs: Record<string, string>, refuse: () => never): string | undefined {
+function absoluteTableDimensions(tag: string, attrs: Record<string, string>, hancom: boolean, refuse: () => never): string | undefined {
   if (!["table", "td", "th"].includes(tag)) return;
   const style = new Map(inlineDeclarations(attrs.style ?? ""));
+  const added: string[] = [];
   let changed = false;
   for (const key of ["width", "height"]) {
     const value = attrs[key];
@@ -252,6 +262,7 @@ function hancomTableTag(tag: string, attrs: Record<string, string>, refuse: () =
     if (!style.has(key)) {
       if (!/^\d{1,6}(?:\.\d{1,4})?(?:px)?$/i.test(value) || parseFloat(value) <= 0) refuse();
       style.set(key, parseFloat(value) + "px");
+      added.push(key + ":" + parseFloat(value) + "px");
     }
     delete attrs[key];
     changed = true;
@@ -259,12 +270,14 @@ function hancomTableTag(tag: string, attrs: Record<string, string>, refuse: () =
   // The native importer takes the declared outer track dimensions and
   // verifies that the totals fit the owner. Drop only the equivalent CSS
   // switches, leaving conflicting/relative constraints for the normal checks.
-  if (tag === "table" && style.get("table-layout")?.toLowerCase() === "fixed")
+  if (hancom && tag === "table" && style.get("table-layout")?.toLowerCase() === "fixed")
     changed = style.delete("table-layout") || changed;
-  if (tag !== "table" && style.get("box-sizing")?.toLowerCase() === "border-box")
+  if (hancom && tag !== "table" && style.get("box-sizing")?.toLowerCase() === "border-box")
     changed = style.delete("box-sizing") || changed;
   if (!changed) return;
-  attrs.style = declarationsCSS(style);
+  // Chromium serializes quoted font names as entities containing semicolons.
+  // Keep the original CSS byte-for-byte when translating ordinary HTML sizes.
+  attrs.style = hancom ? declarationsCSS(style) : [attrs.style, ...added].filter(Boolean).join(";");
   return "<" + tag + Object.entries(attrs).map(([key, value]) => ` ${key}="${value.replace(/"/g, "&quot;")}"`).join("") + ">";
 }
 
@@ -319,7 +332,7 @@ function clipboardClassRules(html: string, hancom: boolean, refuse: () => never)
 // Only validated inert markup reaches this projection. Core already imports
 // paragraphs/inline formatting. Its list importer uses a bullet for every ol,
 // so preserve ordered numbers and nested item boundaries explicitly here.
-function webBlocks(fragment: string): string {
+function webBlocks(fragment: string, frame?: () => number, placements?: (HtmlTablePlacement | undefined)[]): string {
   type Node = {tag:string; raw:string; attrs:Record<string,string>; children:(Node|string)[]};
   const root:Node={tag:'',raw:'',attrs:{},children:[]}, stack=[root];
   for (const token of fragment.split(/(<[^<>]*>)/g)) {
@@ -331,29 +344,109 @@ function webBlocks(fragment: string): string {
       ['class','lang','style','align','valign','width','height','cellpadding','cellspacing','border','colspan','rowspan','bgcolor','start','value','data-start','data-end','src'])!,children:[]};
     stack[stack.length-1].children.push(n); if(tag!=='br'&&tag!=='img')stack.push(n);
   }
-  const render=(node:Node|string,depth=0):string=>{
+  // Measure plain tracks, including resolvable horizontal spans.
+  function sizeTable(table: Node) {
+    if (!frame || Object.keys(table.attrs).some(k => k !== 'style') ||
+        inlineDeclarations(table.attrs.style ?? '').some(([key, value]) =>
+          /^(?:width|height|min-|max-|padding|border|table-layout|font-size)/.test(key) ||
+          /^(?:letter|word)-spacing$/.test(key) && !/^(?:normal|0(?:px|pt)?)$/.test(value))) return;
+    const children = (n: Node) => n.children.filter(child => typeof child !== 'string' || child.trim());
+    const rowNodes = children(table).flatMap(child =>
+      typeof child !== 'string' && ['thead','tbody','tfoot'].includes(child.tag) ? children(child) : [child]);
+    const rows: Node[][] = [], text: { text: string; span: number }[][] = [];
+    for (const row of rowNodes) {
+      if (typeof row === 'string' || row.tag !== 'tr' || Object.keys(row.attrs).length) return;
+      const cells: Node[] = [], values: { text: string; span: number }[] = [];
+      for (const cell of children(row)) {
+        if (typeof cell === 'string' || !['td','th'].includes(cell.tag) ||
+            Object.keys(cell.attrs).some(key => key !== 'colspan' && key !== 'valign' && key !== 'style')) return;
+        // Physical top and bottom insets do not change the available line width.
+        if (cell.attrs.style && !cell.attrs.style.split(';').filter(s => s.trim()).every(s =>
+          /^\s*(?:padding-(?:top|bottom)|height)\s*:\s*\d+(?:\.\d+)?(?:pt|px)\s*$/i.test(s))) return;
+        const spanAttr = cell.attrs.colspan ?? '1';
+        if (!/^[1-9]\d{0,3}$/.test(spanAttr)) return;
+        let contents = cell.children;
+        if (contents.length === 1 && typeof contents[0] !== 'string' && contents[0].tag === 'p') {
+          const attrs = contents[0].attrs;
+          // Vertical alignment and paragraph leading leave horizontal measurement unchanged.
+          if (Object.keys(attrs).every(key => key === 'style') &&
+              (!attrs.style || /^\s*line-height\s*:\s*\d+(?:\.\d+)?%\s*;?\s*$/i.test(attrs.style)))
+            contents = contents[0].children;
+        }
+        // A span in the measured face has the same advances as plain text.
+        // Text colour affects painting only; any other style needs normal layout.
+        if (contents.length === 1 && typeof contents[0] !== 'string' && contents[0].tag === 'span') {
+          const span = contents[0];
+          const styles = inlineDeclarations(span.attrs.style ?? '');
+          if (Object.keys(span.attrs).every(key => key === 'style') && styles.every(([key, value]) =>
+              key === 'font-family' && value === htmlParagraphFamily || key === 'color' && paragraphForeground('color:' + value)))
+            contents = span.children;
+        }
+        if (!contents.every(c => typeof c === 'string')) return;
+        const value = plainText(contents.join('').replace(/[\t\r\n ]+/g,' ').trim());
+        if (value === undefined) return;
+        cells.push(cell); values.push({text:value,span:Number(spanAttr)});
+      }
+      rows.push(cells); text.push(values);
+    }
+    const widths = naturalHtmlColumns(text, frame());
+    if (!widths) return;
+    const total = widths.reduce((sum, w) => sum + w, 0);
+    const style = `width:${total / 100}pt;`;
+    table.raw = table.attrs.style === undefined ? `<table style="${style}">` :
+      table.raw.replace(/(\sstyle\s*=\s*["'])/i, '$1' + style);
+    rows.forEach((row, r) => {
+      let col = 0;
+      row.forEach((cell, i) => {
+        const end = col + text[r][i].span;
+        const width = widths.slice(col, end).reduce((sum, w) => sum + w, 0);
+        const defaults = `width:${width / 100}pt;padding:${htmlCellPaddingHu / 100}pt;`;
+        cell.raw = cell.attrs.style === undefined ? cell.raw.replace(/>$/, ` style="${defaults}">`) :
+          cell.raw.replace(/(\sstyle\s*=\s*["'])/i, '$1' + defaults);
+        col = end;
+      });
+    });
+    if (!inlineDeclarations(table.attrs.style ?? '').some(([key]) =>
+      /^(?:position|top|right|bottom|left|float|clear|margin|inset|transform|align|vertical-align)/.test(key))) return total;
+  }
+  const render=(node:Node|string,depth=0,inTable=false):string=>{
     if(typeof node==='string')return node;
-    const body=()=>node.children.map(n=>render(n,depth)).join('');
+    if(node.tag==='table'&&!inTable){
+      const width=sizeTable(node);
+      placements?.push(depth===0 && width!==undefined ? {width,
+        repeatHeader:node.children.some(child => typeof child !== "string" && child.tag === "thead")} : undefined);
+    }
+    const body=()=>node.children.map(n=>render(n,depth,inTable||node.tag==='table')).join('');
     if(node.tag==='ol'||node.tag==='ul'){
       let count=Number(node.attrs.start??1);
       return node.children.map(item=>{
         if(typeof item==='string')return item;
         if(item.tag!=='li')throw new PasteFormatUnavailable('목록의 항목 구조를 확인할 수 없습니다.');
         if(item.attrs.value!==undefined)count=Number(item.attrs.value);
-        const prefix='&#160;'.repeat(depth*2)+(node.tag==='ol'?String(count++)+'. ':'• ');
+        const prefix=node.tag==='ol'?String(count++)+'. ':'• ';
+        const margin=`margin-left:${htmlListIndentPt*(depth+1)}pt`;
+        const paragraphTag=(paragraph?:Node)=>{
+          if(!paragraph)return `<p style="${margin}">`;
+          if(paragraph.attrs.style===undefined)return paragraph.raw.replace(/>$/, ` style="${margin}">`);
+          if(/(?:^|;)\s*margin(?:-left)?\s*:/i.test(paragraph.attrs.style))return paragraph.raw;
+          return paragraph.raw.replace(/(\sstyle\s*=\s*["'])/i, `$1${margin};`);
+        };
         let first=true,inline='',out='';
-        const flush=()=>{if(inline&&!/^[\t\n\f\r ]*$/.test(inline)){out+='<p>'+ (first?prefix:'')+inline+'</p>';first=false;}inline='';};
+        const flush=()=>{if(inline&&!/^[\t\n\f\r ]*$/.test(inline)){out+=paragraphTag()+ (first?prefix:'')+inline+'</p>';first=false;}inline='';};
         for(const child of item.children){
-          if(typeof child!=='string'&&(child.tag==='ol'||child.tag==='ul')){flush();out+=render(child,depth+1);}
+          if(typeof child!=='string'&&(child.tag==='ol'||child.tag==='ul')){flush();out+=render(child,depth+1,inTable);}
           else if(typeof child!=='string'&&child.tag==='p'){
-            flush();out+=child.raw+(first?prefix:'')+child.children.map(c=>render(c,depth)).join('')+'</p>';first=false;
-          }else inline+=render(child,depth);
+            flush();out+=paragraphTag(child)+(first?prefix:'')+child.children.map(c=>render(c,depth,inTable)).join('')+'</p>';first=false;
+          }else inline+=render(child,depth,inTable);
         }
-        flush();return out||'<p>'+prefix+'</p>';
+        flush();return out||paragraphTag()+prefix+'</p>';
       }).join('');
     }
     if(node.tag==='li')throw Error('목록 밖의 항목은 지원하지 않습니다.');
-    if(/^h[1-6]$/.test(node.tag))return '<p><strong>'+body()+'</strong></p>';
+    if(/^h[1-6]$/.test(node.tag)){
+      const size=htmlHeadingSizePt(Number(node.tag[1]));
+      return `<p style="line-height:${htmlParagraphLineSpacing}%;text-align:justify"><span style="font-size:${size}pt;font-family:${htmlParagraphFamily}">${body()}</span></p>`;
+    }
     if(node.tag==='blockquote')return '<div>'+body()+'</div>';
     if(node.tag==='code')return '<span>'+body()+'</span>';
     if(!node.tag)return body();
@@ -377,7 +470,7 @@ function paragraphForeground(css: string): string | undefined {
 
 /** Admission to the existing Core parser, not another HTML importer/renderer.
  * No incoming markup is attached to DOM or allowed to request resources. */
-export function externalCoreHTML(html: string, text: string, picture?: HancomMixedPicture, dpi = 96): string | undefined {
+export function externalCoreHTML(html: string, text: string, picture?: HancomMixedPicture, dpi = 96, frame?: () => number, placements?: (HtmlTablePlacement | undefined)[]): string | undefined {
   if (!html || hasClipboardMarker(html) || externalTextFormat(html, text)) return;
   const refuse: (code: string) => never = (code) => { throw new PasteFormatUnavailable(`NOT_SUPPORTED: 이 HTML 구조·리소스는 서식 붙여넣기에서 지원하지 않습니다. [${code}]`); };
   if (html.length > MAX_CLIPBOARD_BYTES * 2) refuse("HTML_SIZE");
@@ -492,7 +585,8 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
       for (const key of ['start','value']) if (a[key] !== undefined &&
           (!/^-?\d{1,6}$/.test(a[key]) || (key==='start'?tag!=='ol':tag!=='li'))) refuse('HTML_LIST_NUMBER');
       if (/url\s*\(|expression\s*\(|@import|javascript\s*:/i.test(a.style ?? "")) refuse("CSS_RESOURCE");
-      let openingTag = hancom && hancomTableTag(tag, a, () => refuse("HTML_TABLE_DIMENSION")) || token[0];
+      const hasDimension = a.width !== undefined || a.height !== undefined;
+      let openingTag = (hancom || hasDimension) && absoluteTableDimensions(tag, a, hancom, () => refuse("HTML_TABLE_DIMENSION")) || token[0];
       const classValues = new Map<string, string>();
       const own = new Map(hancom || rules.length ? inlineDeclarations(a.style ?? "") : []);
       if (rules.length && a) {
@@ -535,5 +629,7 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
   }
   if (replacements.length) fragment = chunks.join("") + fragment.slice(cursor);
   if ((addedTokens || picture) && fragment.length > MAX_CLIPBOARD_BYTES * 2) refuse("HTML_SIZE");
-  return /<(?:ol|ul|li|h[1-6]|blockquote|code)\b/i.test(fragment) ? webBlocks(fragment) : fragment;
+  const measure = hancom ? undefined : frame;
+  return /<(?:ol|ul|li|h[1-6]|blockquote|code)\b/i.test(fragment) || measure && /<table\b/i.test(fragment)
+    ? webBlocks(fragment, measure, measure ? placements : undefined) : fragment;
 }

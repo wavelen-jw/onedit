@@ -37,7 +37,7 @@ export function panelParagraphDelta(initial: Record<string,string>, draft: Recor
 
 /** Selection-aware panel. Existing draft admission and Command/History own all edits. */
 export function mountPropertiesPanel(doc: Document, editor: Interaction, busy: () => boolean,
-  execute: (props: Props, target: ReturnType<Interaction["capture"]>) => void, restoreFocus: () => void, stateReason: () => string = () => "", openLists?: () => void, readShape?: ReturnType<typeof mountShapes>["readSelected"], runCommand?: (command:Command,target:ReturnType<Interaction["capture"]>)=>void) {
+  execute: (props: Props, target: ReturnType<Interaction["capture"]>) => void, restoreFocus: () => void, stateReason: () => string = () => "", openLists?: () => void, readShape?: ReturnType<typeof mountShapes>["readSelected"], runCommand?: (command:Command,target:ReturnType<Interaction["capture"]>)=>void, showShape?:()=>void) {
   const aside = doc.querySelector<HTMLElement>("aside")!, bar = doc.getElementById("format-bar")!;
   const oldId=aside.getAttribute("id"), oldLabel=aside.getAttribute("aria-label");
   aside.id = "selection-properties"; aside.setAttribute("aria-label", "선택 속성");
@@ -102,7 +102,7 @@ export function mountPropertiesPanel(doc: Document, editor: Interaction, busy: (
   if (lists) paragraph.append(lists.root);
   const context=modern&&runCommand?mountContextProperties(doc,editor,{character:char,paragraph,cell:cell.root,picture:picture.root,shape:shape?.root},
     {busy,reason:stateReason,focus:restoreFocus,execute:runCommand,readShape}):undefined;
-  presentation=context?mountPropertiesPresentation(doc,editor,aside,toggle,close,{busy,focus:restoreFocus,sync}):undefined;
+  presentation=context?mountPropertiesPresentation(doc,editor,aside,toggle,close,{busy,focus:restoreFocus,sync,readShape,showShape}):undefined;
   const modalObserver=new MutationObserver(()=>sync());
   const attachModal=()=>{modalObserver.disconnect();if(activeWorkset(doc)&&!aside.hidden)
     modalObserver.observe(doc.body,{subtree:true,attributes:true,attributeFilter:["open"]});};

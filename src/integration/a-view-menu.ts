@@ -1,3 +1,4 @@
+import { sequenceHint } from "../editor-key-sequence.js";
 import { editorFeedbackText } from "../editor-feedback-text.js";
 import {firstPageBelow, activeMenuDemand} from '../active-workset.js';
 import {mountEditorFullscreen} from '../fullscreen-view.js';
@@ -189,8 +190,8 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   const status = document.getElementById("view-status")!;
   for (const [, action, key] of viewSequenceItems) {
     const b = panel.querySelector<HTMLButtonElement>(`[data-view-action="${action}"]`)!;
-    const hint = document.createElement("kbd"); hint.textContent = `Ctrl+G,${key}`;
-    b.append(hint); b.title = `본문 편집기에서 Ctrl+G를 누른 뒤 ${key}`;
+    const hint = document.createElement("kbd"); hint.textContent = sequenceHint("Ctrl+G", key);
+    b.append(hint); b.title = `본문 편집기 · ${hint.textContent}`;
   }
   function restoreField(field: HTMLInputElement, value: string) {
     if (field.value !== value) field.value = value;
@@ -241,7 +242,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
       button.toggleAttribute("disabled", !!reason);
       const description = reason ? editorFeedbackText(reason) : (item.id === "transparent-borders" ? "선 없음 표·셀 경계를 화면에 점선으로 표시 · 저장/인쇄 제외" : item.id === "paragraph-marks" ? "문단 끝·기존 줄바꿈 표시 · 공백 표시는 조판 부호로 제어합니다." : "공백·조판 부호와 기존 문단 부호를 화면에 표시 · 저장/인쇄 제외");
       const shortcut = viewSequenceItems.find(([, action]) => action === item.id);
-      const title = !reason && shortcut ? description + ` · 본문에서 Ctrl+G를 누른 뒤 ${shortcut[2]}` : description;
+      const title = !reason && shortcut ? description + ` · ${sequenceHint("Ctrl+G", shortcut[2])}` : description;
       setViewAttribute(button, "title", title);
       setViewAttribute(button, "aria-pressed", String(value === true));
       setViewAttribute(button, "aria-disabled", String(!!reason));

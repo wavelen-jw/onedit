@@ -1,15 +1,18 @@
 /** First-party, content-free diagnostics. No DOM, Core, network or storage access. */
-export type Command = 'insert'|'delete'|'enter'|'undo'|'redo'|'format'|'open'|'save'|'other';
+export type ResizeTrace = `resize.${'height'|'width'|'both'}.${'increase'|'decrease'|'mixed'}${''|'.range'}`
+ | `resize.reason.${'content-floor'|'frame'|'stale'|'protected'|'unsupported'}`;
+export type TableEditTrace = `table.${'merge'|'split'|'row-add'|'row-delete'|'col-add'|'col-delete'}`;
+export type Command = ResizeTrace|TableEditTrace|'table-select'|'cell-block'|'cell-range'|import('../model.js').Command['type']|'enter'|'undo'|'redo'|'format'|'open'|'save'|'other';
 export type Result = 'start'|'ok'|'noop'|'cancel'|'fail';
 export type Selection = 'caret'|'range'|'cell'|'object'|'none';
 export type Focus = 'editor'|'toolbar'|'dialog'|'other'|'none';
 export type Queue = 'start'|'stop';
-export type SaveState = 'start'|'success'|'cancel'|'fail';
+export type SaveState = 'start'|'waiting_ack'|'success'|'cancel'|'fail';
 export type Phase = 'input'|'command'|'layout'|'render'|'save';
-export type ErrorCode = 'STARTUP_FAILED'|'COMMAND_FAILED'|'SAVE_FAILED'|'RENDER_FAILED'|'UNKNOWN_ERROR';
-export type SourceFrame = 'workspace-startup'|'interaction'|'file-lifecycle'|'page-presenter'|'unknown';
+export type ErrorCode = 'STARTUP_FAILED'|'LOAD_FAILED'|'COMMAND_FAILED'|'SAVE_FAILED'|'RENDER_FAILED'|'UNKNOWN_ERROR';
+export type SourceFrame = 'workspace-startup'|'interaction'|'file-lifecycle'|'file-open'|'page-presenter'|'unknown';
 export type DiagnosticEvent =
- | {type:'command'; command:Command; result:Result; durationMs:number}
+ | {type:'command'; command:Command; result:Result; durationMs?:number}
  | {type:'selection'; selection:Selection; count:number}
  | {type:'state'; revision:number; undoCount:number; redoCount:number; dirty:boolean}
  | {type:'focus'; focus:Focus}
@@ -25,10 +28,10 @@ const results:readonly string[]=['start','ok','noop','cancel','fail'];
 const selections:readonly string[]=['caret','range','cell','object','none'];
 const focuses:readonly string[]=['editor','toolbar','dialog','other','none'];
 const queues:readonly string[]=['start','stop'];
-const saves:readonly string[]=['start','success','cancel','fail'];
+const saves:readonly string[]=['start','waiting_ack','success','cancel','fail'];
 const phases:readonly string[]=['input','command','layout','render','save'];
-const codes:readonly string[]=['STARTUP_FAILED','COMMAND_FAILED','SAVE_FAILED','RENDER_FAILED','UNKNOWN_ERROR'];
-const framesAllowed:readonly string[]=['workspace-startup','interaction','file-lifecycle','page-presenter','unknown'];
+const codes:readonly string[]=['STARTUP_FAILED','LOAD_FAILED','COMMAND_FAILED','SAVE_FAILED','RENDER_FAILED','UNKNOWN_ERROR'];
+const framesAllowed:readonly string[]=['workspace-startup','interaction','file-lifecycle','file-open','page-presenter','unknown'];
 const contains=(a:readonly string[],x:unknown):x is string=>typeof x==='string'&&a.includes(x);
 const number=(x:unknown,max:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=max;
 const integer=(x:unknown):x is number=>number(x,1_000_000_000)&&Number.isSafeInteger(x);

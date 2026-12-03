@@ -1,4 +1,5 @@
 import {activeWorkset} from "./active-workset.js";
+import {isProcessKey, shortcutKeyInput, shortcutLetter} from "./shortcut-letter.js";
 // Keyboard presentation of the existing main-menu entries. No command dispatch,
 // document selection or History lives here; native fields and nested owners keep
 // their own keys. WorkspaceAccess still owns Alt/F10 entry.
@@ -8,35 +9,43 @@ export function mountMainMenuNavigation(menu: HTMLElement, blocked: () => boolea
     element?.focus({preventScroll: true});
     element?.scrollIntoView({block: "nearest", inline: "nearest"});
   };
+  const itemOwner = (item: HTMLElement) => item.tagName === "SUMMARY"
+    ? item.parentElement?.parentElement?.closest("details") : item.closest("details");
   const items = (root: HTMLDetailsElement) =>
     [...root.querySelectorAll<HTMLElement>("button:not(:disabled),summary")].filter(item => {
-      const owner = item.tagName === "SUMMARY"
-        ? item.parentElement?.parentElement?.closest("details") : item.closest("details");
       // A notice-only subtree (for example the non-provided style UI) is
       // not an executable submenu. Keep supported nested entries reachable.
       const actionable = item.tagName !== "SUMMARY" || !!item.parentElement?.querySelector("button:not(:disabled),input:not(:disabled),select:not(:disabled)");
-      return actionable && owner === root && !item.hidden && item.getAttribute("aria-disabled") !== "true" && !!item.getClientRects().length;
+      return actionable && itemOwner(item) === root && !item.hidden && item.getAttribute("aria-disabled") !== "true" && !!item.getClientRects().length;
     });
   const key = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    const {key, keyCode, altGraph} = shortcutKeyInput(e);
+    if (e.defaultPrevented || e.isComposing || isProcessKey({key, keyCode}) || altGraph || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.closest("input,select,textarea,[contenteditable=true]")) return;
-    const root = target.closest<HTMLDetailsElement>("details");
-    // Nested menus retain the existing owner-specific keyboard contracts.
-    if (!root || root.parentElement !== menu || !["BUTTON", "SUMMARY"].includes(target.tagName)) return;
     const keys = ["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End"];
-    if (!keys.includes(e.key)) return;
+    if (!keys.includes(key) || !["BUTTON", "SUMMARY"].includes(target.tagName)) return;
+    const nearest = target.closest<HTMLDetailsElement>("details");
+    let root = nearest;
+    while (root && root.parentElement !== menu) root = root.parentElement?.closest("details") ?? null;
+    if (!root) return;
+    if (nearest !== root) {
+      // A closed submenu's summary is a row of the parent menu. Once
+      // inside, Left returns to that row; Right from a leaf can move on.
+      const closedTrigger = target.tagName === "SUMMARY" && !nearest?.open && itemOwner(target) === root;
+      if (!closedTrigger && !(key === "ArrowRight" && target.tagName === "BUTTON")) return;
+    }
     e.preventDefault(); e.stopImmediatePropagation();
     if (blocked()) return;
     const summary = root.querySelector<HTMLElement>(":scope > summary")!;
-    if ((target === summary && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) ||
-        (target !== summary && ["ArrowLeft", "ArrowRight"].includes(e.key))) {
+    if ((target === summary && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) ||
+        (target !== summary && ["ArrowLeft", "ArrowRight"].includes(key))) {
       const entries = [...menu.querySelectorAll<HTMLDetailsElement>(":scope > details")]
         .filter(d => !d.hidden && !!d.getClientRects().length);
       const index = entries.indexOf(root);
       if (index < 0) return;
-      const next = e.key === "Home" ? 0 : e.key === "End" ? entries.length - 1
-        : (index + (e.key === "ArrowLeft" ? -1 : 1) + entries.length) % entries.length;
+      const next = key === "Home" ? 0 : key === "End" ? entries.length - 1
+        : (index + (key === "ArrowLeft" ? -1 : 1) + entries.length) % entries.length;
       const destination = entries[next];
       if (root.open || target !== summary) {
         openMenu(destination.id);
@@ -52,9 +61,9 @@ export function mountMainMenuNavigation(menu: HTMLElement, blocked: () => boolea
       root.open = true;
     }
     const choices = items(root), index = choices.indexOf(target);
-    const next = e.key === "Home" || target === summary && e.key === "ArrowDown" ? 0
-      : e.key === "End" || target === summary && e.key === "ArrowUp" ? choices.length - 1
-      : (index + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length;
+    const next = key === "Home" || target === summary && key === "ArrowDown" ? 0
+      : key === "End" || target === summary && key === "ArrowUp" ? choices.length - 1
+      : (index + (key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length;
     focus(choices[next] ?? summary);
   };
   // Capture before legacy per-menu Escape/selection listeners. Enter, Escape,
@@ -66,13 +75,13 @@ export function mountMainMenuNavigation(menu: HTMLElement, blocked: () => boolea
 // File and Edit share dropdown-only letter/outside behavior. These events do
 // not own editor shortcuts, selection, Commands, native fields or composition.
 export function localMenuLetter(e: KeyboardEvent): HTMLButtonElement | undefined {
-  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat ||
+  if (e.defaultPrevented || e.isComposing || e.repeat ||
       e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.getModifierState("AltGraph") ||
       !(e.target instanceof HTMLElement) || e.target.closest("input,textarea,select,[contenteditable=true]")) return;
   const root = e.target.closest<HTMLDetailsElement>("details[open][data-dropdown-letters]");
   return root ? [...root.querySelectorAll<HTMLButtonElement>("button[data-menu-letter]")]
     .find(button => button.closest("details") === root && !!button.getClientRects().length &&
-      button.dataset.menuLetter === e.key.toLowerCase()) : undefined;
+      button.dataset.menuLetter === shortcutLetter(e)) : undefined;
 }
 export function mountDropdownKeys(root: HTMLDetailsElement, blocked: () => boolean) {
   root.dataset.dropdownLetters = "true";

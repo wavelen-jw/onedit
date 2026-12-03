@@ -12,6 +12,17 @@ export async function offerPlainPaste(doc: Document, reason?: string, fileOption
   open: () => void;
   canPasteText: boolean;
 }): Promise<boolean> {
+  return offerPasteChoice(doc, "붙여넣기", fileOption
+    ? "클립보드에서 한/글 문서의 원본 구성 전체를 확인하지 못했습니다. 한/글에서 HWPX로 저장한 파일을 불러올 수 있습니다."
+    : reason ? `${reason} 텍스트만 붙일까요?` : "원본 형식을 적용하기 어렵습니다. 텍스트만 붙일까요?", "텍스트로 붙이기", fileOption);
+}
+
+export function offerNestedTablePaste(doc: Document) {
+  return offerPasteChoice(doc, "셀 붙이기", "현재 셀의 커서 위치에 복사한 표를 넣습니다.", "셀 안에 표로 넣기");
+}
+
+async function offerPasteChoice(doc: Document, heading: string, description: string, action: string,
+  fileOption?: { open: () => void; canPasteText: boolean }): Promise<boolean> {
   const dialog = doc.createElement("dialog");
   dialog.id = "paste-format-fallback";
   dialog.className = "manager-dialog";
@@ -19,17 +30,15 @@ export async function offerPlainPaste(doc: Document, reason?: string, fileOption
   dialog.setAttribute("aria-describedby", "paste-format-fallback-message");
   const title = doc.createElement("h2"), message = doc.createElement("p");
   title.id = "paste-format-fallback-title";
-  title.textContent = "붙여넣기";
+  title.textContent = heading;
   message.id = "paste-format-fallback-message";
-  message.textContent = fileOption
-    ? "클립보드에서 한/글 문서의 원본 구성 전체를 확인하지 못했습니다. 한/글에서 HWPX로 저장한 파일을 불러올 수 있습니다."
-    : reason ? `${reason} 텍스트만 붙일까요?` : "원본 형식을 적용하기 어렵습니다. 텍스트만 붙일까요?";
+  message.textContent = description;
   const form = doc.createElement("form"), actions = doc.createElement("footer");
   actions.className = "dialog-actions";
   const confirm = doc.createElement("button"), cancel = doc.createElement("button");
   confirm.type = cancel.type = "submit";
   confirm.value = "text";
-  confirm.textContent = "텍스트로 붙이기";
+  confirm.textContent = action;
   confirm.className = "primary";
   confirm.hidden = fileOption?.canPasteText === false;
   confirm.autofocus = !fileOption;

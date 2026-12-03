@@ -16,7 +16,7 @@ import { editMenuState } from "./integration/a-edit-menu.js";
 import {screenSelection,visibleSelectionPages as readVisibleSelectionPages} from './screen-selection-projection.js';
 import type {OwnerProjection} from './owner-projection.js';
 import {configureReporting,declareReportingRuntime} from './diagnostics/report-ui.js';
-import {freezeDiagnostic,knownDiagnosticError} from './diagnostics/runtime.js';
+import {freezeDiagnostic,freezeDiagnosticFor,knownDiagnosticError} from './diagnostics/runtime.js';
 import {documentFontNames} from './font-provider.js';
 import {mountTypingFormatPresentation,keepTypingFormatPresentation,checkpointFormatPresentation,withFormatPresentationRead,readFormatPresentation} from './typing-format-presentation.js';
 import { connectConfiguredAIHost } from "./ai-integration/channel.js";
@@ -44,10 +44,9 @@ import { clipboardPictureSize } from "./clipboard-image.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
 import { adoptPreparedHancomPaste } from "./hancom-paste-adoption.js";
 import { clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
-import { hancomFragmentRequested } from "./hancom-native-qa.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
-import { offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
+import { offerPlainPaste, offerNestedTablePaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
 import { invalidatePaintedGlyphs, selectionPaintBoxes } from "./selection-display.js";
 import { viewportPoint,pagePoint } from "./integration/a-view-menu.js";
 import { paintTableGuides } from "./table-guides.js";
@@ -62,7 +61,6 @@ import {
 } from "./clipboard-ui-state.js";
 import { editTarget } from "./edit-target.js";
 import { mountWorkingCopyRecovery } from "./working-copy-recovery.js";
-import { nativeSavePicker } from "./native-save-picker.js";
 import { FileLifecycle, downloadHwpx } from "./file-lifecycle.js";
 import { type FormatKind, type FormatState } from "./formatting.js";
 import { formatInputGuard } from "./integration/a-format-input-guard.js";
@@ -72,7 +70,9 @@ import { NextHostAdapter } from "./host.js";
 import { mountCompositionInput } from "./composition-input.js";
 import { mountQaInputBoundary } from "./qa-input-boundary.js";
 import { mountKeyboardInput } from "./keyboard-input.js";
-import { mountInlinePictureDelete } from "./inline-picture-delete.js";
+import { InlineTableRecoveryRequired } from "./inline-table-recovery.js";
+import { mountInlineTableRecoveryDialog } from "./inline-table-recovery-dialog.js";
+import { mountObjectDeleteConfirmation } from "./inline-picture-delete.js";
 import { mountNativeClipboardInput } from "./native-clipboard-input.js";
 import { writeClipboard, type NativePastePayload } from "./clipboard-transport.js";
 import { selectedCutObject } from './object-clipboard.js';
@@ -133,9 +133,7 @@ const files = new FileLifecycle(adapter, editor, {
   localWorkspace,
   confirm: (message) => confirm(message),
   prompt: (message, name) => prompt(message, name),
-  pickSaveTarget: nativeSavePicker(window),
   download: downloadHwpx,
-  copyDownloaded: showCopyNotice,
   loadOpenFonts,
   prepareDisplay: (candidate, localOpen) => {
     if (localOpen) {
@@ -183,65 +181,37 @@ bindEditorPopupFocus(document, () => composing || clipboardBusy || files.busy ||
     adapter.revision === revision && editor.currentSelectionGeneration === selection;
 });
 bindEditorDialogFormSubmit(document.getElementById("format-form") as HTMLFormElement);
-let saveNoticeToken: string | undefined;
-let saveNoticeTimer: number | undefined;
-let saveNoticeExpired = false;
-let copyNoticeDoc: string | undefined;
-let copyNoticeTimer: number | undefined;
-function showCopyNotice() {
-  copyNoticeDoc = adapter.documentId;
-  window.clearTimeout(copyNoticeTimer);
-  copyNoticeTimer = window.setTimeout(() => {
-    copyNoticeDoc = undefined;
-    copyNoticeTimer = undefined;
-    projectSaveNotice();
-  }, 3500);
-  projectSaveNotice();
-}
-function saveSuccessToken() {
-  const message = files.notice;
-  if (!message.endsWith(" 저장 완료") && !message.endsWith(" 다운로드 파일 저장 확인됨")) return;
-  const request = files.state().request;
-  const name = request?.confirmedFilename;
-  if (request?.status === "completed" && request.documentId === adapter.documentId && name &&
-      (message === `${name} 저장 완료` || message === `${name} 다운로드 파일 저장 확인됨`))
-    return request.requestId;
-}
 function projectSaveNotice() {
-  const panel = $("file-notice");
-  const copyFeedback = copyNoticeDoc === adapter.documentId;
-  panel.toggleAttribute("data-copy-notice", copyFeedback);
-  if (copyFeedback) {
-    projectText("file-status", "HWPX 사본 다운로드를 시작했습니다.");
-    panel.hidden = false;
-    return;
-  }
-  const token = saveSuccessToken();
-  if (token !== saveNoticeToken) {
-    if (saveNoticeTimer !== undefined) window.clearTimeout(saveNoticeTimer);
-    saveNoticeTimer = undefined;
-    saveNoticeToken = token;
-    saveNoticeExpired = false;
-    if (token) saveNoticeTimer = window.setTimeout(() => {
-      if (saveNoticeToken !== token || saveSuccessToken() !== token) return;
-      saveNoticeExpired = true;
-      panel.hidden = true;
-    }, 3500);
-  }
-  projectText("file-status", files.notice);
-  panel.toggleAttribute("data-save-success", token !== undefined);
-  // Persistent viewer restrictions are displayed outside this panel.
+  const panel = $("file-notice"), message = files.notice;
+  const routineDownload = !!files.pending || message.endsWith(" 다운로드 파일 저장 확인됨") ||
+    message === "원본과 같은 파일을 사본으로 내려받았습니다." || message.startsWith("다운로드 확인 취소됨");
   const viewerRestriction = !!adapter.viewerOnlyReason && !files.canDownloadOriginal &&
-    files.notice.startsWith("읽기 전용 표시 · ");
-  panel.hidden = !files.notice || viewerRestriction || saveNoticeExpired;
+    message.startsWith("읽기 전용 표시 · ");
+  panel.hidden = !message || routineDownload || viewerRestriction;
+  projectText("file-status", panel.hidden ? "" : message);
 }
-configureReporting({wasmDeclared:coreRuntimeSha256,wasmObserved:()=>coreRuntimeIdentity(adapter.doc)?.sha256??null,state:()=>({
- revision:adapter.revision,undoCount:editor.history.undoStack.length,redoCount:editor.history.redoStack.length,dirty:files.dirty,
- selection:editor.selection.kind==='caret'?'caret':editor.selection.kind==='text'?'range':editor.selection.kind==='object'?'object':'cell',
- // Exact selection geometry/count would require new Core reads. Only the known
- // single caret/object count is recorded; compound cell/range count is unknown0.
- selectionCount:editor.selection.kind==='caret'||editor.selection.kind==='object'?1:0,composing,
-})});
+const reportSaveState = {
+  preparing: "start", "awaiting-file": "waiting_ack", completed: "success", failed: "fail", canceled: "cancel",
+} as const;
+configureReporting({
+  scope: () => adapter.documentId,
+  wasmDeclared: coreRuntimeSha256,
+  wasmObserved: () => coreRuntimeIdentity(adapter.doc)?.sha256 ?? null,
+  state: () => {
+    const { selection } = editor, request = files.state().request;
+    const save = request?.documentId === adapter.documentId && request.status !== "superseded"
+      ? reportSaveState[request.status] : undefined;
+    return {
+      revision: adapter.revision, undoCount: editor.history.undoStack.length,
+      redoCount: editor.history.redoStack.length, dirty: files.dirty, save,
+      selection: selection.kind === "caret" ? "caret" : selection.kind === "text" ? "range"
+        : selection.kind === "object" || selection.kind === "objects" ? "object" : "cell",
+      // Counting a cell block or text range would require an additional Core query.
+      selectionCount: selection.kind === "objects" ? selection.members.length
+        : selection.kind === "caret" || selection.kind === "object" ? 1 : 0,
+    };
+  },
+});
 mountTypingFormatPresentation(editor,input,
   () => `${fontSupplyRevision()}:${devicePixelRatio}:${adapter.presentationDpi()}`,
   () => files.busy || clipboardBusy || hasOpenDialog(document));
@@ -293,6 +263,7 @@ function presentSafeCommand(before: PresentationTarget, visibleBodyEdit = false,
   }
   return revealCommandSelection(document, before, presentationTarget());
 }
+const confirmInlineTableRecovery = mountInlineTableRecoveryDialog(document, action => safe(action, false, true));
 function safe(action: () => void, visibleBodyEdit = false, resizing = false) {
   try {
     $("error").hidden = true;
@@ -305,6 +276,7 @@ function safe(action: () => void, visibleBodyEdit = false, resizing = false) {
       $("error").hidden = false;
       return;
     }
+    if (e instanceof InlineTableRecoveryRequired) { confirmInlineTableRecovery(e); return; }
     if(showTableNotice(e))return;
     if(e instanceof UnsupportedTableOperation){recordTableRefusal(document,e,editor.selection);$("error").hidden=true;$("clipboard-status").textContent=editorFeedbackText(e);return;}
     knownDiagnosticError(e);
@@ -786,7 +758,12 @@ function activePageReady(page:HTMLElement):boolean {
 }
 function renderPage(page: number, info: BodyPageInfo, div: HTMLElement | undefined, fontRevision: number, reusePages: boolean, hangulUpdate = false, resizeCanvas = false, receiptView?: ScreenReceiptView) {
   const native=screenInputDispatchEpoch(adapter.doc),environment=adapter.observedLocalBodyEnvironment();
-  pagePresenter.renderPage(page, info, div, fontRevision, reusePages, hangulUpdate, resizeCanvas, receiptView);
+  try {
+    pagePresenter.renderPage(page, info, div, fontRevision, reusePages, hangulUpdate, resizeCanvas, receiptView);
+  } catch (error) {
+    freezeDiagnosticFor(error, 'RENDER_FAILED', 'page-presenter');
+    throw error;
+  }
   const mounted=pages.children[page] as HTMLElement|undefined,svg=mounted?.querySelector(':scope > svg');
   if (mounted) paintBodyCorners(mounted, info);
   if(activeWorkset(document)&&mounted&&svg&&native!==undefined&&native===screenInputDispatchEpoch(adapter.doc)&&
@@ -1266,7 +1243,6 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
   $("download-confirm").hidden = !files.pending;
   const saveBlocked = files.saveBlockReason !== null;
   $("save").toggleAttribute("disabled", saveBlocked);
-  $("export-hwpx-copy").toggleAttribute("disabled", !files.ui.standalone || !!files.transitionBlockReason);
   $("save-as").toggleAttribute("disabled", saveBlocked || !files.ui.standalone);
   $("download-confirm").toggleAttribute("disabled", files.busy || !files.ui.standalone);
   if(!activeWorkset(document))for (const id of ["new", "open", "close-document"])
@@ -1386,7 +1362,7 @@ function format(kind: FormatKind) {
         "선택한 자식 셀 문단에 변경한 속성만 적용합니다. 혼합 값과 빈 항목은 유지합니다.";
     const changes = mountFields($("fields"), kind, state);
     const form = $<HTMLFormElement>("format-form");
-    const guard = embeddedFormatGuard ??= formatInputGuard(form);
+    const guard = embeddedFormatGuard ??= formatInputGuard(form, {deferPointerSubmit: true});
     guard.open();
     if (kind === "char" || kind === "paragraph") showDocumentEditingDialog(dialog);
     else showEditorDialog(dialog);
@@ -1522,11 +1498,6 @@ $("save").onclick = (e) => {
 };
 $("save-as").onclick = (e) => {
   if (e.detail < 2) void save(true);
-};
-$("export-hwpx-copy").onclick = async () => {
-  $("error").hidden = true;
-  await files.exportCopy();
-  input.focus({preventScroll: true});
 };
 $("download-confirm").onclick = () => {
   const pending = files.pending;
@@ -1686,7 +1657,7 @@ qaInputBoundary = mountQaInputBoundary(window, input, () => ({
   revision: adapter.revision, selectionGeneration: editor.currentSelectionGeneration, renderGeneration,
   composing, fileBusy: files.busy, clipboardBusy, transientEdit: adapter.transientEdit, selectionKind: editor.selection.kind,
 }));
-const confirmInlinePictureDelete = mountInlinePictureDelete(document, editor, {
+const {inlinePicture: confirmInlinePictureDelete, lineEnd: confirmLineEndDelete} = mountObjectDeleteConfirmation(document, editor, {
   busy: () => files.busy || composing || clipboardBusy || !!adapter.transientEdit,
   safe,
   error: error => files.ui.error(error),
@@ -1740,8 +1711,7 @@ async function clipboardAction(
     const captured = editor.capture();
     restoreTarget = captured;
     if (kind !== "copy") editor.assertVisibleTextEdit(captured.selection);
-    const support = clipboardSupport(editor, kind === "paste-text" ? "paste" : kind,
-      kind === "paste" && hancomFragmentRequested() && native?.hancomQaPrepared === true && !native.structured);
+    const support = clipboardSupport(editor, kind === "paste-text" ? "paste" : kind);
     if (!support.supported) {
       // Known selection limits are admission decisions, not failed OS work.
       // Keep them explicit and do not enter a clipboard transport or Command.
@@ -1774,6 +1744,7 @@ async function clipboardAction(
       target.assertCurrent();
       let { data, refused } = source;
       let markdown: ReturnType<typeof clipboardMarkdownPlan>;
+      let nativeTableApplied = false;
       if (data?.image) {
         const size = clipboardPictureSize(data.image);
         const image = data.image;
@@ -1781,7 +1752,15 @@ async function clipboardAction(
       } else if (data) {
         try {
           markdown = clipboardMarkdownPlan(data, plain);
-          const { prepared, fragment, mixedRange } = await source.plan(data, markdown);
+          const { prepared, fragment, mixedRange, nestedTable } = await source.plan(data, markdown);
+          if (nestedTable) {
+            target.assertCurrent();
+            fallbackDialog = true;
+            if (!await offerNestedTablePaste(document)) {
+              $("clipboard-status").textContent = "붙여넣기 취소";
+              return;
+            }
+          }
           const content = data;
           if (prepared) {
             const assertDestination = () => {
@@ -1794,9 +1773,11 @@ async function clipboardAction(
               next => files.ui.prepareDisplay?.(next, true), assertDestination);
           } else target.apply(capture => editor.execute({
             type: "paste", text: content.text, html: content.html, structured: mixedRange ?? content.structured,
+            responseSpacing: content.responseSpacing,
             markdown, mixedPicture: content.mixedPicture, nativeHancomRange: !!(fragment || mixedRange),
-            hancomMixedBody: !!mixedRange,
+            hancomMixedBody: !!mixedRange && !nestedTable,
           }, capture));
+          nativeTableApplied = nestedTable;
         } catch (e) {
           const refusedRichScope = e instanceof UnsupportedTableOperation &&
             ["clipboard-target-scope", "clipboard-owner-width", "clipboard-body-oversized-table"].includes(e.code);
@@ -1850,11 +1831,11 @@ async function clipboardAction(
       if(adapter.doc!==nativeDoc) files.ui.change(true);
       else publishBodyPaste(captured, !data.image);
       const markdownApplied = !!markdown && !plain;
-      const detail = markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
+      const detail = nativeTableApplied ? "셀 안에 표 넣기 완료" : markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
         : data.mixedPicture ? "한/글 본문과 그림 붙여넣기 완료" : pasteCompletion(data);
       $("clipboard-status").textContent = pasteApplied ? `${plain ? "텍스트만" : "서식 포함"} 붙이기 · ${detail}` : "붙여넣기 · 문서 변경 없음";
       pasteResult.applied({ detail, changed: pasteApplied, formatted: !!(markdownApplied || data.image || data.structured || data.html),
-        extensionMetadata: !markdownApplied && !data.structured && !hasClipboardMarker(data.html) && /hwpEditorBoardContent|data-hjsonver|hwpjson/i.test(data.html) });
+        extensionMetadata: !nativeTableApplied && !markdownApplied && !data.structured && !hasClipboardMarker(data.html) && /hwpEditorBoardContent|data-hjsonver|hwpjson/i.test(data.html) });
     } else {
       const objectSource = kind === 'cut' && captured.selection.kind === 'object'
         ? selectedCutObject(adapter, captured.selection) : undefined;
@@ -1905,6 +1886,7 @@ async function clipboardAction(
 mountNativeClipboardInput(input, clipboardAction);
 mountKeyboardInput({
   confirmInlinePictureDelete,
+  confirmLineEndDelete,
   f5ReadEpoch: f5SliceEnabled ? () => currentF5Epoch(adapter.doc) : undefined,
   input, pages, viewport, dialog, document, window, editor, adapter, files, $, render, focus, revealCursor, safe, updateView, format, save, clipboardAction,
   get composing() { return composing; }, get clipboardBusy() { return clipboardBusy; },

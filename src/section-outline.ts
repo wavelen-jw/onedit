@@ -34,7 +34,7 @@ export function mountSectionOutline(host:HTMLElement, editor:Interaction, action
   const footer=document.createElement('footer');footer.className='manager-footer';
   const apply=document.createElement('button');apply.type='submit';apply.textContent='적용';
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='취소';
-  footer.append(apply,cancel);form.append(footer);dialog.append(form);host.append(dialog);
+  footer.append(cancel,apply);form.append(footer);dialog.append(form);host.append(dialog);
 
   const guard=formatInputGuard(form);
   let captured:ReturnType<Interaction['capture']>|undefined;

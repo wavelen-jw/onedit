@@ -116,7 +116,8 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   // Hidden menu projection must not prepare two full-table mutations on every
   // editing paint. Opening/clicking and the actual Command still check fully.
   const equalReasons=new Map<string,string>();if(inspectEqual)for(const axis of ['width','height']as const)try{prepareEqualCells(editor.adapter,editor.selection,axis);}catch(error){equalReasons.set('equal-'+axis,String(error));}
-  let splitDraftReason = "", trackDraftReason = "";
+  let splitDraftReason = "", addTrackReason = "", deleteTrackReason = "";
+  const nestedFocus = nested(editor.selection.focus);
   let ordinaryGrid: ReturnType<Interaction["adapter"]["cells"]> | undefined;
   if(!base)try{
     const p=editor.selection.focus;
@@ -126,13 +127,24 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
     try {
       editor.tableSplitDraftTarget(editor.selection,cells);
     } catch(error) { splitDraftReason=editorFeedbackText(error); }
-    try {
-      editor.tableTrackDraftProfile(editor.selection, cells);
-    } catch(error) { trackDraftReason=editorFeedbackText(error); }
-  }catch(error){splitDraftReason=trackDraftReason=editorFeedbackText(error);}
-  const dialogReason = (id: string) => id === "split-dialog"
-    ? splitDraftReason
-    : id === "add-dialog" || id === "delete-dialog" ? trackDraftReason : "";
+    const trackReason = (adding: boolean) => {
+      try {
+        editor.tableTrackDraftProfile(adding, editor.selection, cells);
+        return "";
+      } catch (error) { return editorFeedbackText(error); }
+    };
+    addTrackReason = trackReason(true);
+    deleteTrackReason = trackReason(false);
+  }catch(error){
+    splitDraftReason=addTrackReason=deleteTrackReason=editorFeedbackText(error);
+  }
+  const dialogReason = (id: string) => {
+    if (id === "split-dialog") return splitDraftReason;
+    if (id !== "add-dialog" && id !== "delete-dialog") return "";
+    if (!nestedFocus) return id === "add-dialog" ? addTrackReason : deleteTrackReason;
+    return editor.nestedTrackDraftOptions(id === "add-dialog" ? "add" : "delete").length
+      ? "" : "중첩 표에서 줄이나 칸을 편집할 기준 셀 하나를 선택하세요.";
+  };
   const objectReason=(transpose:boolean,pagination=false)=>{
     const batch=transpose && batchView ? (focus:Position)=>{
       const owner=editor.tableDisplayGridOwner("table");

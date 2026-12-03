@@ -1,4 +1,5 @@
 import { closeEditorDialog, showUtilityDialog } from "./editor-popup-focus.js";
+import { mountFeatureUsage } from "./feature-usage.js";
 const sha256 = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -14,7 +15,7 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   const intro = doc.createElement('p'); intro.className = 'product-intro';
   intro.textContent = '브라우저에서 쓰는 한글 문서 편집기';
   const buildBox = doc.createElement('div'); buildBox.className = 'product-build';
-  const version = doc.createElement('p'); version.textContent = '제품 버전 1.3.1';
+  const version = doc.createElement('p'); version.textContent = '제품 버전 1.3.2';
   const tab = doc.createElement('p'), server = doc.createElement('p');
   // The running module URL belongs to this tab even after the public entry changes.
   const assetDirectory = new URL('./', import.meta.url);
@@ -42,7 +43,9 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   productLicense.append(licenseSummary, core, links, licenseText);
   const close = doc.createElement('button'); close.type = 'button'; close.textContent = '닫기';
   close.onclick = () => closeEditorDialog(d);
-  d.append(h, intro, buildBox, technical, productLicense, close); doc.body.append(d);
+  const usage = doc.createElement('div');
+  d.append(h, intro, buildBox, technical, usage, productLicense, close); doc.body.append(d);
+  mountFeatureUsage(doc, usage, busy);
   d.addEventListener('keydown', event => {
     if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing ||
         event.altKey || event.ctrlKey || event.metaKey) return;

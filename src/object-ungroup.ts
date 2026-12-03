@@ -6,10 +6,10 @@ import {copy,type Selection} from './model.js';
 export function selectedGroup(a:RhwpAdapter,s:Selection) {
   if(s.kind!=='object'||s.focus.kind!=='body')throw Error('본문의 묶음 개체 한 개를 선택하세요.');
   const p=s.focus;a.assertEditable(p);
-  const box=a.call('getShapeBBox',p.sec,p.para,s.control);
-  if(!Number.isSafeInteger(box.pageIndex)||box.pageIndex<0||box.pageIndex>=a.pageCount)throw Error('묶음 개체의 실제 쪽을 확인할 수 없습니다.');
-  const candidates=(a.call('getPageControlLayout',box.pageIndex).controls??[]).filter((r:any)=>r.secIdx===p.sec&&r.paraIdx===p.para&&r.controlIdx===s.control&&!r.path?.length&&!r.cellPath?.length);
-  if(candidates.length!==1||candidates[0].type!=='group'||JSON.stringify(candidates[0].stableIndex)!==JSON.stringify([p.sec,p.para,s.control]))throw Error('선택한 대상은 지원되는 본문 묶음 개체가 아닙니다.');
+  const id=JSON.stringify([p.sec,p.para,s.control]);
+  const candidates=Array.from({length:a.pageCount},(_,page)=>a.call('getPageControlLayout',page).controls??[]).flat()
+    .filter((r:any)=>r.type==='group'&&!r.path?.length&&!r.cellPath?.length&&JSON.stringify(r.stableIndex)===id);
+  if(candidates.length!==1)throw Error('선택한 대상은 지원되는 본문 묶음 개체가 아닙니다.');
   const props=a.call('getShapeProperties',p.sec,p.para,s.control);
   let global=p.para;for(let sec=0;sec<p.sec;sec++)global+=a.doc.getParagraphCount(sec);
   const owner=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===s.control);

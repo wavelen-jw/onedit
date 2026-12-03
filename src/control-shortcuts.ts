@@ -20,25 +20,37 @@ export function prepareControlOffset(a:RhwpAdapter,s:Selection,dx:number,dy:numb
   if(!row||!['gso','tbl'].includes(row.ctrlId)||row.props?.Lock)throw Error('개체 소유권·보호 상태를 확인할 수 없습니다.');
   const props=row.props;
   if(props.TreatAsChar)throw Error('글자처럼 취급 개체는 본문 삽입 위치로 옮기세요.');
-  if(!['HorzOffset','VertOffset'].every(k=>Number.isSafeInteger(props[k])&&props[k]>=0))throw Error('기존 개체 위치를 확인할 수 없습니다.');
-  const getter=row.ctrlId==='tbl'?'getTableProperties':'getPictureProperties',setter=row.ctrlId==='tbl'?'setTableProperties':'setPictureProperties';
+  if(!['HorzOffset','VertOffset'].every(k=>Number.isSafeInteger(props[k])&&props[k]>=0&&props[k]<=0xffffffff))throw Error('기존 개체 위치를 확인할 수 없습니다.');
+  const table=row.ctrlId==='tbl';
+  const getter=table?'getTableProperties':'getPictureProperties',setter=table?'setTableProperties':'setPictureProperties';
   const typed=a.call<any>(getter,p.sec,p.para,control);
-  if(typed.horzAlign!=='Left'||typed.vertAlign!=='Top'||typed.horzOffset!==props.HorzOffset||typed.vertOffset!==props.VertOffset)
-    throw Error('왼쪽·위 기준 위치가 확인된 떠 있는 개체만 이 손잡이로 옮길 수 있습니다.');
+  // The table getter and setter use signed HWPUNIT, while getControls exposes
+  // the same fields as raw u32. Right/bottom anchors measure inward offsets.
+  const x=table ? props.HorzOffset|0 : props.HorzOffset;
+  const y=table ? props.VertOffset|0 : props.VertOffset;
+  const dpi=a.presentationDpi();
+  if(typed.horzOffset!==x||typed.vertOffset!==y||!(dpi>0&&Number.isFinite(dpi))||
+    (!table&&(typed.horzAlign!=='Left'||typed.vertAlign!=='Top')))
+    throw Error('개체의 배치 기준을 확인할 수 없습니다.');
+  const horzOffset=x+(['Right','Outside'].includes(typed.horzAlign)?-dx:dx);
+  const vertOffset=y+(['Bottom','Outside'].includes(typed.vertAlign)?-dy:dy);
+  if([horzOffset,vertOffset].some(v=>v<(table?-2147483648:0)||v>2147483647))
+    throw Error('현재 배치 기준에서 표현할 수 없는 위치입니다.');
+  if(horzOffset===x&&vertOffset===y)return;
   const expected=structuredClone(before),next=expected.find(c=>c.list===0&&c.para===root&&c.controlIndex===control)!;
-  next.props.HorzOffset=props.HorzOffset+dx;next.props.VertOffset=props.VertOffset+dy;
-  if([next.props.HorzOffset,next.props.VertOffset].some(v=>v<0||v>2147483647))throw Error('현재 배치 기준의 시작점 밖에는 놓을 수 없습니다.');
-  if(next.props.HorzOffset===props.HorzOffset&&next.props.VertOffset===props.VertOffset)return;
-  const expectedTyped={...typed,horzOffset:next.props.HorzOffset,vertOffset:next.props.VertOffset};
+  next.props.HorzOffset=table ? horzOffset>>>0 : horzOffset;
+  next.props.VertOffset=table ? vertOffset>>>0 : vertOffset;
+  const expectedTyped={...typed,horzOffset,vertOffset};
   const boxes=()=>Array.from({length:a.pageCount},(_,page)=>(a.call('getPageControlLayout',page).controls??[])
     .filter((c:any)=>c.secIdx===p.sec&&c.paraIdx===p.para&&c.controlIdx===control&&JSON.stringify(c.stableIndex)===JSON.stringify([p.sec,p.para,control]))
     .map((c:any)=>({page,x:c.x,y:c.y,w:c.w,h:c.h}))).flat();
   const oldBoxes=boxes();if(oldBoxes.length!==1)throw Error('한 쪽 안의 정확한 개체 배치를 확인할 수 없습니다.');
   const ref=a.captureSelection(s);
-  return()=>{a.call(setter,p.sec,p.para,control,JSON.stringify({horzOffset:next.props.HorzOffset,vertOffset:next.props.VertOffset}));
+  return()=>{a.call(setter,p.sec,p.para,control,JSON.stringify({horzOffset,vertOffset}));
     if(JSON.stringify(controls())!==JSON.stringify(expected))throw Error('개체 이동 후 대상·배치 또는 비대상 개체가 달라 취소했습니다.');
     if(JSON.stringify(a.call(getter,p.sec,p.para,control))!==JSON.stringify(expectedTyped))throw Error('개체 이동 후 비대상 속성이 달라 취소했습니다.');
-    const after=boxes();if(after.length!==1||after[0].page!==oldBoxes[0].page||Math.abs(after[0].x-oldBoxes[0].x-dx/75)>.11||Math.abs(after[0].y-oldBoxes[0].y-dy/75)>.11||after[0].w!==oldBoxes[0].w||after[0].h!==oldBoxes[0].h)
+    const pxPerUnit=dpi/7200;
+    const after=boxes();if(after.length!==1||after[0].page!==oldBoxes[0].page||Math.abs(after[0].x-oldBoxes[0].x-dx*pxPerUnit)>.11||Math.abs(after[0].y-oldBoxes[0].y-dy*pxPerUnit)>.11||after[0].w!==oldBoxes[0].w||after[0].h!==oldBoxes[0].h)
       throw Error('실제 표시 위치가 이동 요청과 달라 원문을 복원했습니다.');
     a.exportChecked();return a.resolveSelection(ref);};
 }

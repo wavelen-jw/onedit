@@ -2,17 +2,23 @@ import { characterStyleCommand } from "./character-style-commands.js";
 import { paragraphMarginShortcut } from './paragraph-adjustments.js';
 import type { KeyInput, KeyRoute } from './keyboard.js';
 import type { Command, Selection } from './model.js';
+import { shortcutLetter } from './shortcut-letter.js';
 
 export type ShortcutPlatform = 'windows' | 'mac';
 export function shortcutPlatform(): ShortcutPlatform {
   return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'mac' : 'windows';
+}
+export function isWindowsScreenStep(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+    platform = shortcutPlatform()) {
+  return platform === 'windows' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+    (e.key === 'PageDown' || e.key === 'PageUp');
 }
 
 // User-supplied Hancom Web help. Lower to existing Commands/Interaction only.
 // IME, AltGraph, context ownership and command validation remain authoritative.
 export function hancomWebKey(e: KeyInput, s: Selection, platform = shortcutPlatform()): KeyRoute | undefined {
   if (e.isComposing || e.keyCode === 229 || e.altGraph) return;
-  const k = e.key.toLowerCase(), letter = /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() ?? k;
+  const k = e.key.toLowerCase(), letter = shortcutLetter(e);
   const text = s.kind === 'caret' || s.kind === 'text';
   const command = (command: Command): KeyRoute => ({kind: 'command', command});
   const view = (operation: Extract<KeyRoute,{kind:'view'}>['operation'], key = e.key): KeyRoute =>
@@ -20,6 +26,7 @@ export function hancomWebKey(e: KeyInput, s: Selection, platform = shortcutPlatf
   if (!e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey && letter === 't' && text)
     return command({type:'delete-word',backward:false});
   if (!e.metaKey && e.ctrlKey && e.altKey && !e.shiftKey && letter === 'c') return {kind:'format-copy'};
+  // Desktop Ctrl+PageUp/Down is claimed by browser tabs in the editor.
   if (!e.metaKey && e.ctrlKey && e.altKey && !e.shiftKey && ['pageup','pagedown'].includes(k))
     return view('document', k === 'pagedown' ? 'End' : 'Home');
   if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && k === 'f5' && s.focus.kind === 'cell' && ['caret','text','cells'].includes(s.kind))

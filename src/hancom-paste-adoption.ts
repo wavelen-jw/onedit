@@ -7,6 +7,7 @@ import type { Selection } from "./model.js";
 
 type PreparedPaste = {
   bytes: Uint8Array;
+  sections: number;
   expectedLink?: HancomClipboardLink;
 };
 
@@ -14,10 +15,11 @@ export async function inspectPreparedHancomPaste(
   bytes: Uint8Array | undefined,
   expectedLink: HancomClipboardLink | undefined,
   keepPrintSettings: boolean,
+  sections = 1,
 ): Promise<PreparedPaste | undefined> {
   if (!bytes) return;
   if (keepPrintSettings) await validateClipboardPrintSettings(bytes);
-  return { bytes, expectedLink };
+  return { bytes, expectedLink, sections };
 }
 
 /** The caller revalidates the paste destination after its last async read.
@@ -34,7 +36,8 @@ export function adoptPreparedHancomPaste(
   try {
     const candidate = new RhwpAdapter(prepared);
     candidate.scope = editor.adapter.scope;
-    if (prepared.getSectionCount() !== 1 || prepared.getParagraphCount(0) < 1)
+    if (prepared.getSectionCount() !== paste.sections || paste.sections < 1 ||
+        Array.from({ length: paste.sections }, (_, section) => prepared.getParagraphCount(section)).some(count => count < 1))
       throw Error("구역을 확인하지 못했습니다.");
     prepareDisplay(candidate);
 
@@ -52,7 +55,8 @@ export function adoptPreparedHancomPaste(
     }
 
     candidate.exportChecked();
-    const focus = { kind: "body" as const, sec: 0, para: prepared.getParagraphCount(0) - 1, offset: 0 };
+    const lastSection = paste.sections - 1;
+    const focus = { kind: "body" as const, sec: lastSection, para: prepared.getParagraphCount(lastSection) - 1, offset: 0 };
     focus.offset = candidate.length(focus);
     candidate.validate(focus);
     assertDestination();

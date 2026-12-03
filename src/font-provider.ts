@@ -36,11 +36,31 @@ const aliases = [
   ['함초롬바탕','함초롬 바탕','HCR Batang','HCRBatang'],
   ['함초롬돋움','함초롬 돋움','HCR Dotum','HCRDotum'],
   ['맑은 고딕','맑은고딕','Malgun Gothic'],
+  ['함초롬바탕 확장','HCR Batang Ext','HCRBatangExt'],
+  ['함초롬바탕 확장B','HCR Batang ExtB','HCRBatangExtB'],
+  ['함초롬돋움 확장','HCR Dotum Ext','HCRDotumExt'],
 ];
 // User-selected startup families. Other definitions stay demand-loaded.
 const startupFamilies = ['함초롬바탕','함초롬돋움','맑은 고딕'];
 // Offering a configured name is not evidence that its bytes or local face loaded.
 export const configuredFontFamilies:readonly string[]=[...startupFamilies,...catalog.flatMap(f=>[f.family,...f.aliases]),...testServiceFonts.map(f=>f.family)];
+const configuredFamilyNames = new Map<string,string>();
+for (const family of catalog) for (const name of [family.family,...family.aliases])
+  configuredFamilyNames.set(fontFamilyKey(name),family.family);
+for (const family of aliases) for (const name of family)
+  configuredFamilyNames.set(fontFamilyKey(name),family[0]);
+export const configuredFontFamily = (name:string) => configuredFamilyNames.get(fontFamilyKey(name))??name;
+const localHcrVariants=aliases.slice(3).map(group=>group[0]);
+const hcrCycleFamilies=new Set([...startupFamilies.slice(0,2),...localHcrVariants]);
+let pendingHcrVariants: Promise<void> | undefined;
+let checkedHcrVariants = false;
+/** Existing HCR faces have optional installed variants. Check on demand,
+ * without requesting Local Font Access or loading a substitute as a choice. */
+export function prepareInstalledFontCycle(family:string) {
+  if (checkedHcrVariants || !hcrCycleFamilies.has(configuredFontFamily(family))) return;
+  return pendingHcrVariants ??= Promise.all(localHcrVariants.map(ensureFont))
+    .then(()=>{checkedHcrVariants=true;});
+}
 const serviceFont=(family:string)=>testServiceFonts.find(f=>!hftFamilies.has(f.family)&&[f.family,...f.aliases].some(n=>familyKey(n)===familyKey(family)));
 const substitutedHanyang = '한양신명조';
 const hanyangDisplayFace = 'Noto Serif KR';
@@ -547,7 +567,7 @@ function ensureFontFaces(family:string,regularOnly:boolean):Promise<void>{
         const group=aliases[alias]??[family],bundled=bundledHCR[alias],service=serviceFont(family);
         for(const weight of regularOnly?['400']:['400','700']){
           if(weights.includes(weight))continue;
-          const local=localFaceFor(family,weight);
+          const local=group.map(name=>localFaceFor(name,weight)).find(Boolean);
           if(local){
             try{
               const bytes=await localFaceBytes(local);

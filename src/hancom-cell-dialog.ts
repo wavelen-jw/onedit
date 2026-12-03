@@ -2,6 +2,9 @@ import { sides } from './formatting.js';
 import type { Props } from './model.js';
 import { mountCellBorderPreview, type CellBorderPreview } from './cell-border-preview.js';
 import { objectLinePalette } from './object-line-palette.js';
+import { formatDisclosure } from './format-dialog-layout.js';
+import { bodyTextWrapOptions, isBodyTextWrap } from './body-text-wrap.js';
+import { bodyWrapPicker } from './body-wrap-picker.js';
 // UI1-TABLE-PROPERTIES-{EXISTING,MARGIN-CAPTION,TABLE,CELL} and
 // UI1-CELL-BORDER-{EACH,BACKGROUND,DIAGONAL}. Presentation of existing cell drafts.
 const lifetimes = new WeakMap<HTMLElement, AbortController>();
@@ -10,7 +13,22 @@ export function resetHancomCellDialog(root: HTMLElement) {
   root.closest("dialog")?.querySelector(".cell-close")?.remove();
   root.closest("dialog")?.querySelector(".cell-scope-note")?.remove();
 }
-export type TablePaginationDisplay = {treatAsChar:boolean; pageBreak:0|1|2};
+export type TablePaginationDisplay = {
+  treatAsChar: boolean;
+  pageBreak: 0 | 1 | 2;
+  textWrap?: string;
+  horzRelTo?: string;
+  vertRelTo?: string;
+  horzAlign?: string;
+  vertAlign?: string;
+  horzOffset?: number;
+  vertOffset?: number;
+};
+const placementLabels = new Map([
+  ["Paper", "종이"], ["Page", "쪽"], ["Column", "단"], ["Para", "문단"],
+  ["Top", "위"], ["Left", "왼쪽"], ["Center", "가운데"], ["Right", "오른쪽"],
+  ["Bottom", "아래"], ["Inside", "안쪽"], ["Outside", "바깥쪽"],
+]);
 
 export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, nestedOwner = false, blockScope = false, nestedValign = false, pagination?: TablePaginationDisplay, inspectOnly = false, preview?: CellBorderPreview) {
   const lifetime = new AbortController(); lifetimes.set(root, lifetime);
@@ -26,26 +44,21 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
       control.title = "이 중첩 셀의 속성은 조회할 수 있습니다.";
     }
   }
-  const panels: HTMLElement[] = [];
   const borderOnly = borderFirst || blockScope;
-  let page = 0;
-  const pageOf = new Map<string, number>();
-  const nav = document.createElement("nav"), tabs = document.createElement("div");
-  tabs.className = "cell-dialog-tabs"; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "표/셀 속성 탭"); nav.append(tabs);
-  function panel() { const p = document.createElement("section"); p.className = "cell-tab-panel"; p.setAttribute("role", "tabpanel"); return p; }
-  for (let i = 0; i < (borderOnly ? 1 : 2); i++) panels.push(panel());
-  const layout = panels[1] ?? panel();
+  const panel = document.createElement("section");
+  panel.className = "cell-tab-panel cell-format-controls";
+  const layout = document.createElement("div");
   function group(p: HTMLElement, title: string, cls = "") {
     const f = document.createElement("fieldset"), l = document.createElement("legend");
     f.className = cls; l.textContent = title; f.append(l); p.append(f); return f;
   }
-  function move(name: string, target: HTMLElement, at: number, caption?: string) {
+  function move(name: string, target: HTMLElement, caption?: string) {
     const row = rows.get(name); if (!row) return;
-    target.append(row); pageOf.set(name, at);
+    target.append(row);
     if (caption) { const span = row.querySelector("span"); if (span?.firstChild) span.firstChild.textContent = caption; }
   }
   function marginProxy(name: string, target: HTMLElement, caption: string) {
-    move(name, target, 1); const source = controls.get(name) as HTMLInputElement;
+    move(name, target); const source = controls.get(name) as HTMLInputElement;
     const row = rows.get(name)!; row.dataset.cellBacking = "true";
     const label = document.createElement("label"), text = document.createElement("span"), input = document.createElement("input");
     text.textContent = caption; input.type = "number"; input.min = "0"; input.max = String(327.67 * 25.4 / 72); input.step = "any";
@@ -58,12 +71,13 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
       source.value = input.value === "" ? "" : String(Math.round(Number(input.value) * 72 / 25.4 * 100) / 100);
       source.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    input.addEventListener("invalid", () => { page = 1; marginDetails.open = true; sync(); }, true);
+    input.addEventListener("invalid", () => { marginDetails.open = true; }, true);
     label.append(text, input, document.createTextNode("mm")); target.append(label);
   }
-  const breaks = group(layout, "표 배치와 쪽 나누기", "cell-placement-controls");
+  const breaks = group(layout, "위치와 본문 배치", "cell-placement-controls");
   const inline = document.createElement("input");
   const pageBreak = document.createElement("select");
+  const wrap = document.createElement("select");
   if (!borderOnly && pagination) {
     const placement = document.createElement("label");
     inline.type = "checkbox";
@@ -71,6 +85,14 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     inline.dataset.tablePagination = "inline";
     inline.disabled = nestedOwner;
     placement.append(inline, document.createTextNode("글자처럼 취급"));
+    wrap.dataset.tablePagination = "wrap";
+    const wrapLabel = document.createElement("label");
+    const originalWrap = pagination.textWrap ?? "";
+    for (const [mode, name] of bodyTextWrapOptions) wrap.add(new Option(name, mode));
+    if (!isBodyTextWrap(originalWrap)) wrap.add(new Option("기존 배치", originalWrap));
+    wrap.value = originalWrap;
+    wrapLabel.append("본문과의 배치", wrap);
+    const wrapPicker = bodyWrapPicker(wrap, lifetime.signal);
     const boundary = document.createElement("label");
     pageBreak.dataset.tablePagination = "mode";
     pageBreak.setAttribute("aria-label", "쪽 경계에서");
@@ -80,24 +102,46 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     boundary.append(document.createTextNode("쪽 경계에서"), pageBreak);
     const detail = document.createElement("p");
     const syncPlacement = () => {
-      pageBreak.disabled = nestedOwner || inline.checked;
+      wrap.disabled = nestedOwner || inline.checked;
+      wrapPicker.sync();
+      pageBreak.disabled = wrap.disabled || wrap.value !== "TopAndBottom";
       detail.textContent = nestedOwner ? "중첩 표의 배치를 조회할 수 있습니다."
-        : inline.checked ? "표를 글자처럼 배치할 때는 쪽 나누기를 설정할 수 없습니다." : "";
+        : inline.checked ? "글자처럼 취급을 끄면 본문과의 배치를 선택할 수 있습니다."
+          : pageBreak.disabled ? "쪽 나누기는 자리 차지에서 설정할 수 있습니다." : "";
       detail.hidden = !detail.textContent;
     };
-    inline.onchange = syncPlacement;
+    const position = document.createElement("dl");
+    position.className = "cell-table-position";
+    const value = (caption: string, text?: string) => {
+      if (!text) return;
+      const title = document.createElement("dt"), item = document.createElement("dd");
+      title.textContent = caption;
+      item.textContent = text;
+      position.append(title, item);
+    };
+    const coordinate = (origin?: string, alignment?: string, offset?: number) => {
+      if (!origin || !alignment || typeof offset !== "number" || !Number.isFinite(offset)) return;
+      return `${placementLabels.get(origin) ?? origin} 기준 ${placementLabels.get(alignment) ?? alignment} ${(offset * 25.4 / 7200).toFixed(2)} mm`;
+    };
+    const {horzRelTo, horzAlign, horzOffset, vertRelTo, vertAlign, vertOffset} = pagination;
+    value("가로 위치", coordinate(horzRelTo, horzAlign, horzOffset));
+    value("세로 위치", coordinate(vertRelTo, vertAlign, vertOffset));
+    position.hidden = inline.checked;
+    inline.onchange = () => {
+      syncPlacement();
+      position.hidden = inline.checked;
+    };
+    wrap.onchange = syncPlacement;
     syncPlacement();
-    breaks.append(placement, boundary, detail);
+    breaks.append(placement, wrapLabel, wrapPicker.group, boundary, detail);
+    if (position.childElementCount) breaks.append(position);
     detail.className = "cell-placement-note";
   }
-  const marginDetails = document.createElement("details");
-  marginDetails.className = "cell-margin-details";
-  const marginSummary = document.createElement("summary");
-  marginSummary.textContent = "안쪽 여백";
-  marginDetails.append(marginSummary);
+  const marginDetails = formatDisclosure("안쪽 여백");
+  marginDetails.classList.add("cell-margin-details");
   const margins = group(marginDetails, "", "cell-margins");
   margins.querySelector("legend")!.remove();
-  move("applyInnerMargin", margins, 1, "안 여백 지정");
+  move("applyInnerMargin", margins, "안 여백 지정");
   const apply = controls.get("applyInnerMargin") as HTMLSelectElement;
   rows.get("applyInnerMargin")!.dataset.cellBacking = "true";
   const applyLabel = document.createElement("label"), applyProxy = document.createElement("input"); applyProxy.type = "checkbox"; applyProxy.dataset.cellInnerMargin = "true";
@@ -105,8 +149,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   applyLabel.className = "cell-inner-toggle"; applyLabel.append(applyProxy, document.createTextNode("안 여백 지정")); margins.append(applyLabel);
   for (const [side, label] of [["Left", "왼쪽"], ["Top", "위쪽"], ["Right", "오른쪽"], ["Bottom", "아래쪽"]]) marginProxy("padding" + side, margins, label);
   const properties = group(layout, "셀 속성", "cell-properties");
-  layout.append(marginDetails);
-  move("verticalAlign", properties, 1); rows.get("verticalAlign")!.dataset.cellBacking = "true";
+  move("verticalAlign", properties); rows.get("verticalAlign")!.dataset.cellBacking = "true";
   const align = controls.get("verticalAlign") as HTMLSelectElement, aligns = document.createElement("div"); aligns.className = "cell-aligns";
   const alignTitle = document.createElement("span"); alignTitle.textContent = "세로 정렬"; aligns.append(alignTitle);
   const alignButtons: HTMLButtonElement[] = [];
@@ -131,8 +174,8 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
       control.add(new Option(value, value));
     control.value = value;
   }
-  function colorProxy(name: string, parent: HTMLElement, caption: string, label: string, at: number) {
-    move(name, parent, at, caption);
+  function colorProxy(name: string, parent: HTMLElement, caption: string, label: string) {
+    move(name, parent, caption);
     const backing = controls.get(name)!, row = rows.get(name)!;
     row.dataset.cellBacking = 'true';
     const palette = objectLinePalette(backing.value, lifetime.signal, {
@@ -149,7 +192,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     trigger.disabled = backing.disabled; trigger.title = backing.disabled ? backing.title : label;
     parent.append(palette.row); palettes.set(name, palette);
   }
-  const border = group(panels[0], "테두리", "cell-border-controls");
+  const border = group(panel, "테두리", "cell-border-controls");
   const editor = document.createElement("div");
   editor.className = "cell-border-editor";
   const lineSamples: Record<string, string> = {"1":"━━━━━", "2":"━ ━ ━", "3":"·······"};
@@ -222,8 +265,8 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     edges.append(button); edgeButtons.set(button, side);
   }
   for (const side of sides) {
-    for (const [key, text] of [["type", "선 모양"], ["width", "굵기"]]) move(`border${side}.${key}`, editor, 0, text);
-    colorProxy(`border${side}.color`, editor, "색", `${labels[side]} 테두리 색`, 0);
+    for (const [key, text] of [["type", "선 모양"], ["width", "굵기"]]) move(`border${side}.${key}`, editor, text);
+    colorProxy(`border${side}.color`, editor, "색", `${labels[side]} 테두리 색`);
   }
   const singleOuter = () => chosen.size === 1 ? sides.find(side => chosen.has(side)) : undefined;
   const selectedFieldNames = (key: string) => [...chosen].map(side => `border${side}.${key}`);
@@ -279,8 +322,8 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   sample.append(caption);
   const renderPreview = mountCellBorderPreview(sample, preview, blockScope);
   border.append(presets, edges, editor, sample);
-  const background = group(panels[0], "배경");
-  colorProxy("background", background, "배경색", "셀 배경 면 색", 0);
+  const background = group(panel, "배경");
+  colorProxy("background", background, "배경색", "셀 배경 면 색");
   if (preview?.some(cell => cell.hasGradient)) {
     const mark = document.createElement("small");
     mark.textContent = "기존 그라데이션은 배경색을 바꾸기 전까지 유지됩니다.";
@@ -290,57 +333,34 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   note.hidden = !blockScope && !inspectOnly;
   if (inspectOnly) note.textContent = "중첩 표에서 선택한 셀의 속성을 보고 있습니다.";
   if(blockScope)note.textContent='선택한 선에 변경값을 적용합니다. 이웃 셀과 맞닿은 선은 양쪽에서 함께 바뀝니다.';
-  for(const p of panels)for(const f of p.querySelectorAll<HTMLFieldSetElement>('fieldset'))
-    if(!f.querySelector('input,select,button,output,[data-table-pagination]'))f.hidden=true;
-  root.replaceChildren(nav, ...panels);
+  if (!borderOnly) {
+    const appearance = document.createElement("div");
+    appearance.className = "cell-appearance";
+    appearance.append(background, properties);
+    panel.prepend(appearance);
+    if (pagination) panel.prepend(breaks);
+    panel.append(marginDetails);
+  }
+  root.replaceChildren(panel);
   // Keep admission/preservation guidance visible beside the action buttons,
   // without adding another footer row to the captured native window height.
   dialog.querySelector("form")!.append(note);
   const close = document.createElement("button"); close.type = "button"; close.className = "cell-close"; close.setAttribute("aria-label", "표/셀 대화상자 닫기"); close.textContent = "×"; close.onclick = () => dialog.querySelector<HTMLButtonElement>("#cancel")!.click(); root.before(close);
-  const tabButtons = panels.length === 1 ? [] : ["테두리·배경", "표·셀 배치"].map((label, index) => {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.textContent = label;
-    tab.setAttribute("role", "tab");
-    tab.id = index === 0 ? "cell-border-tab-0" : "cell-properties-tab-1";
-    tab.onclick = () => { page = index; sync(); };
-    tab.onkeydown = event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-          event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-      event.preventDefault();
-      const next = tabButtons[event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index];
-      next.click();
-      next.focus();
-    };
-    panels[index].id = tab.id + "-panel";
-    tab.setAttribute("aria-controls", panels[index].id);
-    panels[index].setAttribute("aria-labelledby", tab.id);
-    tabs.append(tab);
-    return tab;
-  });
-  nav.hidden = !tabButtons.length;
-  if (!tabButtons.length) panels[0].removeAttribute("role");
   dialog.querySelector("#format-title")!.textContent = borderOnly
     ? blockScope ? "선택 범위 테두리·배경" : "셀 테두리·배경"
     : "표/셀 속성";
   function sync() {
     dialog.dataset.cellPage = borderOnly ? "border" : "properties";
     dialog.dataset.cellScope = blockScope ? "block" : "each";
-    tabButtons.forEach((tab, index) => {
-      const active = index === page;
-      tab.setAttribute("aria-selected", String(active));
-      (tab as HTMLElement).tabIndex = active ? 0 : -1;
-    });
-    panels.forEach((panel, i) => panel.hidden = page !== i);
     for (const [name, row] of rows) {
       const side = /^border(Left|Right|Top|Bottom)\./.exec(name)?.[1];
-      row.hidden = pageOf.get(name) !== page || !!side && side !== singleOuter();
+      row.hidden = !!side && side !== singleOuter();
     }
     for (const [name, palette] of palettes) {
       palette.row.hidden = rows.get(name)!.hidden; palette.setValue(controls.get(name)!.value);
       if (palette.row.hidden) palette.close(false);
     }
-    allBorders.hidden = page !== 0 || !!singleOuter();
+    allBorders.hidden = !!singleOuter();
     for (const [key, select] of allSelectors) {
       const value = commonValue(key);
       select.value = [...select.options].some(option => option.value === value) ? value : "";
@@ -361,18 +381,22 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     for (const [b, edge] of edgeButtons) b.setAttribute("aria-pressed", String(chosen.has(edge)));
     for (const [b, group] of presetButtons)
       b.setAttribute("aria-pressed", String(group.length === chosen.size && group.every(side => chosen.has(side))));
-    if (page === 0) {
-      const delta: Props = {};
-      for (const [name, initial] of borderInitial) {
-        const control = controls.get(name)!;
-        if (!control.disabled && control.value && control.value !== initial)
-          delta[name] = /\.(type|width)$/.test(name) ? Number(control.value) : control.value;
-      }
-      renderPreview({...delta, ...readInsideBorders()});
+    const delta: Props = {};
+    for (const [name, initial] of borderInitial) {
+      const control = controls.get(name)!;
+      if (!control.disabled && control.value && control.value !== initial)
+        delta[name] = /\.(type|width)$/.test(name) ? Number(control.value) : control.value;
     }
+    renderPreview({...delta, ...readInsideBorders()});
   }
   root.addEventListener("change", sync, { signal: lifetime.signal });
-  root.addEventListener("invalid", event => { const name = (event.target as HTMLInputElement).name, at = pageOf.get(name); if (at !== undefined) { page = at; if (name.startsWith("padding")) marginDetails.open = true; const side = sides.find(side => name.startsWith(`border${side}.`)); if (side) { chosen.clear(); chosen.add(side); } sync(); } }, { capture: true, signal: lifetime.signal });
+  root.addEventListener("invalid", event => {
+    const field = event.target as HTMLInputElement;
+    const disclosure = field.closest("details");
+    if (disclosure) disclosure.open = true;
+    const side = sides.find(side => field.name.startsWith(`border${side}.`));
+    if (side) { chosen.clear(); chosen.add(side); sync(); }
+  }, { capture: true, signal: lifetime.signal });
   dialog.addEventListener("keydown", e => { if (e.isComposing || e.keyCode === 229 || e.getModifierState("AltGraph") || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return; if (e.key.toLowerCase() === "d") { e.preventDefault(); dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); } }, { signal: lifetime.signal });
   sync();
   return {
@@ -382,8 +406,13 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
       const treatAsChar = inline.checked;
       const next = Number(pageBreak.value);
       if (next !== 0 && next !== 1 && next !== 2) throw Error("표의 쪽 나누기 방식을 선택하세요.");
-      if (treatAsChar !== pagination.treatAsChar || !treatAsChar && next !== pagination.pageBreak)
-        return {treatAsChar, pageBreak: next};
+      const wrapChanged = !treatAsChar && wrap.value !== pagination.textWrap && isBodyTextWrap(wrap.value);
+      const pageBreakChanged = !pageBreak.disabled && next !== pagination.pageBreak;
+      if (treatAsChar !== pagination.treatAsChar || wrapChanged || pageBreakChanged) {
+        const keepWrap = !treatAsChar && isBodyTextWrap(wrap.value);
+        return {treatAsChar, pageBreak: pageBreak.disabled && keepWrap ? 0 : next,
+          ...(keepWrap ? {textWrap: wrap.value} : {})};
+      }
     },
   };
 }

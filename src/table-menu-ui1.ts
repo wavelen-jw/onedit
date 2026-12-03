@@ -1,6 +1,7 @@
 import { placeSubmenu } from "./context-menu-placement.js";
 import { rowColumnItem, rowColumnMenuGroups } from "./table-menu-items.js";
 import { mountDropdownKeys } from "./workspace-menu-navigation.js";
+import { shortcutLetter } from "./shortcut-letter.js";
 
 // Observed table-only groups in UI1-CONTEXT-CELL-CARET/BLOCK. The received
 // TABLE-DESIGN-MENU image is not expanded: top-level/native submenu parity NV.
@@ -17,14 +18,14 @@ export function mountTableMenuUI1(root: HTMLDetailsElement, buttons: Map<string,
   const referenceKey=(parent:HTMLElement,key:string)=>{const k=doc.createElement('kbd');k.textContent=key;k.title='원캡처의 참조키이며 현재 직접 키 연결은 없습니다.';parent.append(k);};
   const held=(letter:string,label:string,reason:string,key?:string)=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.disabled=true;b.dataset.tableHeld=letter;b.dataset.menuLetter=letter;b.title=reason;b.setAttribute('role','menuitem');b.setAttribute('aria-disabled','true');b.setAttribute('aria-description',reason);if(key)referenceKey(b,key);panel.append(b);};
   const make=(id:string,label:string,letter?:string)=>{const d=doc.createElement('details'),s=doc.createElement('summary'),p=doc.createElement('div');d.id=id;s.textContent=label;if(letter)s.dataset.tableSubkey=letter;d.append(s,p);panel.append(d);return{d,s,p};};
-  live(panel,'properties','표/셀 속성(Q)…','q','P',true);
+  live(panel,'properties','표/셀 속성…','p','P');
   const border=make('table-border-submenu','셀 테두리/배경(B)','b');live(border.p,'border-properties','셀 테두리/배경…');
   live(border.p,'block-border','하나의 셀처럼 · 테두리…',undefined,'B');
   live(border.p,'block-background','하나의 셀처럼 · 배경…',undefined,'F');
-  separator();live(panel,'equal-height','셀 높이를 같게(R)','r','H');
-  live(panel,'equal-width','셀 너비를 같게(W)','w','W');
+  separator();live(panel,'equal-height','셀 높이를 같게','h','H');
+  live(panel,'equal-width','셀 너비를 같게','w','W');
   live(panel,'range-size','선택 범위 크기 조절…');
-  live(panel,'merge','셀 합치기(J)','j','M');live(panel,'split-dialog','셀 나누기(V)…','v','S');
+  live(panel,'merge','셀 합치기','m','M');live(panel,'split-dialog','셀 나누기…','s','S');
   const add = make('table-add-submenu', '줄/칸 추가하기(I)…', 'i');
   const remove = make('table-delete-submenu', '줄/칸 지우기(E)…', 'e');
   for (const [menu, ids] of [[add, rowColumnMenuGroups.add], [remove, rowColumnMenuGroups.remove]] as const) {
@@ -37,7 +38,7 @@ export function mountTableMenuUI1(root: HTMLDetailsElement, buttons: Map<string,
     hint.title = '기존 Command의 줄/칸 선택 창';
     menu.s.append(hint);
   }
-  separator();held('a','채우기(A)','연속 데이터 채우기 명령은 미연결입니다. 지원하는 셀 배경색은 테두리/배경 창에서 변경합니다.');held('k','블록 계산식(K)','셀 계산식 편집은 연결돼 있지 않습니다. 기존 표 내용은 유지합니다.');
+  separator();held('k','블록 계산식(K)','셀 계산식 편집은 연결돼 있지 않습니다. 기존 표 내용은 유지합니다.');
   separator();live(panel,'table-transpose','표 뒤집기 · 줄/칸 전치…',undefined,'T');live(panel,'table-object-line','표 개체 테두리…',undefined,'L');live(panel,'table-object-background','표 개체 채우기…',undefined,'C');live(panel,'table-object-pagination','표 쪽 나누기…');separator();panel.append(extra);
   const menus=[border.d,add.d,remove.d,extra],disposers:(()=>void)[]=[];
   const close=()=>menus.forEach(d=>d.open=false);
@@ -68,7 +69,7 @@ export function mountTableMenuUI1(root: HTMLDetailsElement, buttons: Map<string,
   };
   menus.forEach(flyout);
   const rootToggle=()=>{if(!root.open)close();};
-  const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.repeat||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLElement)||e.target.closest('details')!==root)return;const open=openers.get(e.key.toLowerCase());if(open){e.preventDefault();e.stopPropagation();if(!busy())open();}};
+  const key=(e:KeyboardEvent)=>{if(e.defaultPrevented||e.isComposing||e.repeat||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!(e.target instanceof HTMLElement)||e.target.closest('details')!==root)return;const open=openers.get(shortcutLetter(e));if(open){e.preventDefault();e.stopPropagation();if(!busy())open();}};
   root.addEventListener('toggle',rootToggle);root.addEventListener('keydown',key);doc.defaultView!.addEventListener('resize',close);doc.getElementById('viewport')!.addEventListener('scroll',close);disposers.push(mountDropdownKeys(root,busy));
   return{owns:(id:string)=>layouts.some(item=>item.button.dataset.tableAction===id),sync(isNested:boolean){
     for(const item of layouts){const label=item.button.dataset.tableAction==='split'&&isNested?'병합 해제 (원래 그리드)':item.label;

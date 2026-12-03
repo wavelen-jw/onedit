@@ -9,6 +9,7 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     menu = doc.getElementById("main-menu")!, toolbar = doc.getElementById("toolbar")!,
     format = doc.getElementById("format-bar")!, quick = doc.getElementById("workspace-quickbar")!;
   doc.body.classList.add("workspace-modern");
+  doc.body.toggleAttribute("data-windows-paper-view", /^Win/.test(doc.defaultView?.navigator.platform ?? ""));
   header.setAttribute("aria-label", "문서 작업");
   const title = doc.getElementById("workspace-document-title")!;
   const identity = doc.createElement("div"); identity.id = "workspace-document-identity";
@@ -83,14 +84,12 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     const pendingCurrent=!!state.pending&&state.pending.documentId===files.adapter.documentId&&state.pending.revision===files.adapter.revision;
     const failure = state.request?.status === "failed" ? state.request.failure : undefined;
     const label = state.saving ? "저장 중" : state.busy ? "파일 처리 중"
-      : failure === "unavailable" ? "사본 다운로드 필요"
-      : failure === "permission" ? "저장 권한 없음"
       : failure ? "저장 실패"
-      : pendingCurrent ? "내려받은 파일 확인 필요"
+      : pendingCurrent ? "다운로드 요청됨"
       : state.dirty ? "저장 필요" : state.request?.status === "completed" ? "저장됨" : "변경 없음";
     if (saved.textContent !== label) saved.textContent = label;
-    saved.dataset.state = state.busy ? "busy" : failure && failure !== "unavailable" ? "error"
-      : pendingCurrent || failure === "unavailable" ? "pending" : state.dirty ? "dirty" : "clean";
+    saved.dataset.state = state.busy ? "busy" : failure ? "error"
+      : pendingCurrent ? "pending" : state.dirty ? "dirty" : "clean";
     saved.title = state.notice || label;
   };
   const observer = new MutationObserver(sync);

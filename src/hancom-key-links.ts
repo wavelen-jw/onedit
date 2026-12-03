@@ -4,6 +4,7 @@ import type { KeyInput, KeyRoute } from './keyboard.js';
 import type { Selection } from './model.js';
 import type { Interaction } from './interaction.js';
 import { formatValueState } from './format-value-state.js';
+import { shortcutLetter } from './shortcut-letter.js';
 
 // UI lowering only; the existing explicit character Commands own the edit.
 export function hancomScriptCycle(editor: Interaction) {
@@ -28,7 +29,7 @@ export const hancomColorKeys = [
 ] as const;
 export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if (e.isComposing || e.keyCode === 229 || e.altGraph || e.metaKey) return;
-  const key=e.key.toLowerCase(), letter=/^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase()??key;
+  const key=e.key.toLowerCase(), letter=shortcutLetter(e);
   const text=s.kind==='caret'||s.kind==='text';
   if (e.ctrlKey && !e.altKey && e.shiftKey && s.focus.kind === 'cell') {
     // Consume the historical shortcuts while new calculations are on hold.
@@ -42,6 +43,7 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(e.ctrlKey&&e.altKey&&!e.shiftKey&&key===' '&&text)return {kind:'command',command:{type:'insert',text:'\u00a0'}};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.kind==='table'&&['t','l','c'].includes(letter))return {kind:'existing-ui',action:letter==='t'?'table-transpose':letter==='l'?'table-object-line':'table-object-background'};
 
+  if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&letter==='g'&&s.kind==='objects')return {kind:'command',command:{type:'object-group'}};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&letter==='g'&&s.kind==='object')return {kind:'existing-ui',action:'object-group'};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&letter==='u'&&s.kind==='object')return {kind:'command',command:{type:'object-ungroup'}};
   if(!e.ctrlKey&&e.altKey&&e.shiftKey&&text&&(key==='arrowup'||key==='arrowdown'))return {kind:'command',command:{type:'paragraph-move',direction:key==='arrowup'?-1:1}};
@@ -89,7 +91,6 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
     return {kind:'view',operation:'paragraph',key:e.key,extend:false};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.kind==='cells'&&(key==='f8'||key==='f3'))
     return {kind:'view',operation:key==='f8'?'cell-rows':'cell-extend',key:e.key,extend:false};
-  if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.kind==='cells'&&letter==='a')return {kind:'existing-ui',action:'table-autofill'};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.kind==='cells'&&(letter==='b'||letter==='f'))
     return {kind:'cell-block-format',background:letter==='f'};
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&key==='home'&&(s.kind==='caret'||s.kind==='text'))

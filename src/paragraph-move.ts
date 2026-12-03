@@ -17,12 +17,25 @@ export function prepareParagraphMove(a:RhwpAdapter,s:Selection,direction:-1|1){
   const reordered=direction<0?[...group.slice(1),group[0]]:[group.at(-1)!,...group.slice(0,-1)];
   for(let i=0;i<reordered.length;i++){const index=expected.body.findIndex(r=>r.sec===p.sec&&r.para===lo+i);expected.body[index]={...copy(reordered[i]),para:lo+i};}
   const styles=body.map((_,para)=>a.call('getStyleAt',p.sec,para));const nextStyles=[...styles];for(let i=lo;i<=hi;i++)nextStyles[i]=styles[direction<0?(i===hi?lo:i+1):(i===lo?hi:i-1)];
-  return () => {
+  // History lands after the moved paragraphs in the document restored by
+  // that action. The live selection still highlights the moved paragraphs.
+  const caretAfter = (end: number): Selection => {
+    const para = Math.min(end + 1, count - 1);
+    const focus = { ...p, para, offset: 0 };
+    if (para === end) focus.offset = a.length(focus);
+    return { kind: 'caret', focus };
+  };
+  const apply = () => {
     a.call('movePlainBodyParagraphs',p.sec,first,last,direction<0);
     if(JSON.stringify(a.semantic())!==JSON.stringify(expected)||JSON.stringify(Array.from({length:a.doc.getParagraphCount(p.sec)},(_,para)=>a.call('getStyleAt',p.sec,para)))!==JSON.stringify(nextStyles))throw Error('문단 이동의 정확한 내용·서식·비대상 보존을 확인하지 못했습니다. 변경을 취소했습니다.');
     const start = {...p, para:first+direction, offset:0};
     const finish = {...p, para:last+direction, offset:0};
     finish.offset = a.length(finish);
     return {kind:'text' as const, anchor:start, focus:finish};
+  };
+  return {
+    apply,
+    undo: caretAfter(last),
+    redo: () => caretAfter(last + direction),
   };
 }

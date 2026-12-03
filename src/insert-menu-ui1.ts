@@ -1,3 +1,4 @@
+import { shortcutLetter } from "./shortcut-letter.js";
 import {heldMenuItem} from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset} from './active-workset.js';
@@ -16,7 +17,6 @@ export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: 
   const panel = root.querySelector<HTMLElement>(":scope>div")!;
   const picture = doc.querySelector<HTMLDetailsElement>("#picture-menu")!, pictureSummary = picture.querySelector<HTMLElement>("summary")!;
   const pictureInsert = picture.querySelector<HTMLButtonElement>("button")!;
-  const tableInsert = panel.querySelector<HTMLButtonElement>("[data-table-insert-entry]")!;
   const memo = panel.querySelector<HTMLButtonElement>('[data-menu-scope-id="I35"]')!;
   const tools = doc.createElement("details"), toolsSummary = doc.createElement("summary"), toolsPanel = doc.createElement("div");
   tools.id = "input-existing-tools"; toolsSummary.textContent = "기존 입력·개체 도구"; tools.append(toolsSummary, toolsPanel);
@@ -111,11 +111,6 @@ export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: 
   separator(picturePanel); held(picturePanel, "a", "그림에서 글자 가져오기(A)…", unavailable);
   separator(picturePanel); picturePanel.append(pictureTools); picture.append(picturePanel); panel.append(picture);
   guardEntry(pictureInsert); const openPicture = submenu(picture, picturePanel, "p"); submenu(pictureTools, pictureToolsPanel);
-  const table = doc.createElement("details"), tableSummary = doc.createElement("summary"), tablePanel = doc.createElement("div");
-  table.id = "input-table-menu"; tableSummary.textContent = "표(T)"; table.append(tableSummary, tablePanel); tablePanel.append(tableInsert); tableInsert.dataset.insertEntry = "table";
-  tableInsert.setAttribute("role", "menuitem"); guardEntry(tableInsert); panel.append(table); const openTable = submenu(table, tablePanel, "t");
-  const syncTable = () => { tableSummary.setAttribute("aria-disabled", String(tableInsert.disabled)); tableSummary.title = tableInsert.title; if (tableInsert.disabled) table.open = false; };
-  const tableObserver = new MutationObserver(syncTable); if(!activeWorkset(doc))tableObserver.observe(tableInsert, { attributes:true, attributeFilter:["disabled","title"] }); syncTable();
   held(panel, "j", "차트(J)", unavailable + " 표 데이터 차트·셀 필드/양식 제외 범위는 유지합니다.", "", true);
   const textboxSource = toolsPanel.querySelector<HTMLButtonElement>("#textbox-insert-open")!, textbox = doc.createElement("button");
   textbox.type = "button"; textbox.textContent = "글상자(Q)"; textbox.dataset.insertEntry = "textbox"; textbox.dataset.menuLetter = "q"; textbox.setAttribute("role", "menuitem");
@@ -165,12 +160,11 @@ export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: 
       captured=activeWorkset(doc)?captured??editor.capture():editor.capture(); syncTextbox();syncShy();
       if(activeWorkset(doc)){
         pictureObserver.observe(pictureInsert,{attributes:true,attributeFilter:["disabled"]});
-        tableObserver.observe(tableInsert,{attributes:true,attributeFilter:["disabled","title"]});
         observer.observe(textboxSource,{attributes:true,attributeFilter:["disabled","title"]});
-        syncPicture();syncTable();
+        syncPicture();
       }
     } else {
-      if(activeWorkset(doc)){pictureObserver.disconnect();tableObserver.disconnect();observer.disconnect();}
+      if(activeWorkset(doc)){pictureObserver.disconnect();observer.disconnect();}
       captured=undefined;close();
     }
   };
@@ -179,11 +173,10 @@ export function mountInsertMenuUI1(doc: Document, editor: Interaction, actions: 
   const rootKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
       !(e.target instanceof HTMLElement) || e.target.closest("details") !== root || e.target.closest("input,select,textarea,[contenteditable=true]")) return;
-    const open = e.key.toLowerCase() === "p" ? openPicture : e.key.toLowerCase() === "t" ? openTable : undefined;
-    if (open) { e.preventDefault(); e.stopPropagation(); if (!actions.busy()) open(); }
+    if (shortcutLetter(e) === "p") { e.preventDefault(); e.stopPropagation(); if (!actions.busy()) openPicture(); }
   };
   root.addEventListener("toggle",toggle); root.addEventListener("pointerdown",pointer); root.addEventListener("focusin",focusEntry); root.addEventListener("keydown",rootKey);
   const relocate = () => close(); doc.defaultView!.addEventListener("resize",relocate); doc.getElementById("viewport")!.addEventListener("scroll",relocate);
   disposers.push(mountDropdownKeys(root,actions.busy)); syncTextbox();
-  return { dispose() { observer.disconnect(); pictureObserver.disconnect(); tableObserver.disconnect(); for (const dispose of disposers) dispose(); root.removeEventListener("toggle",toggle); root.removeEventListener("pointerdown",pointer); root.removeEventListener("focusin",focusEntry); root.removeEventListener("keydown",rootKey); doc.defaultView!.removeEventListener("resize",relocate); doc.getElementById("viewport")!.removeEventListener("scroll",relocate); } };
+  return { dispose() { observer.disconnect(); pictureObserver.disconnect(); for (const dispose of disposers) dispose(); root.removeEventListener("toggle",toggle); root.removeEventListener("pointerdown",pointer); root.removeEventListener("focusin",focusEntry); root.removeEventListener("keydown",rootKey); doc.defaultView!.removeEventListener("resize",relocate); doc.getElementById("viewport")!.removeEventListener("scroll",relocate); } };
 }

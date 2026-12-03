@@ -1,4 +1,5 @@
-import { mountReportMenuEntry } from "./diagnostics/report-ui.js";
+import { shortcutKeyInput } from "./shortcut-letter.js";
+import { sequenceHint } from "./editor-key-sequence.js";
 import { mountProductInfo } from "./product-info.js";
 import {activeWorkset} from './active-workset.js';
 import {subscribeWhileOpen} from './ui-demand-lifetime.js';
@@ -206,9 +207,15 @@ export function mountWorkspaceUI(
   fileSeparator(); fileHeld("XML 문서(M)", heldFile, "", true, "F13"); fileSeparator();
   fileLive("s", "저장하기(S)", "#save", fileAccessShortcuts[2].shortcut);
   fileLive("a", "다른 이름으로 저장하기(A)…", "#save-as", fileAccessShortcuts[3].shortcut);
-  fileLive("", "HWPX로 내보내기", "#export-hwpx-copy");
+  for (const id of ["download-confirm", "download-cancel"]) {
+    const action = doc.getElementById(id);
+    if (action) {
+      action.setAttribute("role", "menuitem");
+      file.p.append(action);
+    }
+  }
   fileHeld("모바일 최적화 문서로 저장하기(B)…", heldFile, "", false, "F12");
-  fileSeparator(); fileLive("i","문서 정보(I)… · 지원 조회","#document-info-open","Ctrl+Q,I / Ctrl+Q,D");
+  fileSeparator(); fileLive("i","문서 정보(I)… · 지원 조회","#document-info-open",sequenceHint("Ctrl+Q", "I"));
   fileHeld("DAISY 문서(W)", heldFile, "", true, "F16");
   fileHeld("CCL 넣기(Q)…", heldFile, "", false, "F17"); fileHeld("공공누리 넣기(K)…", heldFile, "", false, "F17");
   fileSeparator(); fileHeld("점자로 바꾸기(L)", heldFile, "", true, "F18"); fileHeld("보내기(E)", heldFile, "", true, "F19");
@@ -221,7 +228,6 @@ export function mountWorkspaceUI(
   fileSeparator(); fileLive("close", "문서 닫기(C)", "#close-document");
   fileHeld("끝(X)", "브라우저 창 종료 명령은 제공하지 않습니다.", "Alt+X", false, "HK041");
   mountProductInfo(doc,file.p,busy);
-  mountReportMenuEntry(file.p,busy);
   mountDropdownKeys(file.d, () => busy() || !!doc.querySelector("dialog[open]"));
   if(onDemand){
     const refresh=()=>{for(const button of file.p.querySelectorAll<HTMLButtonElement>('button[data-command-proxy]'))proxyRefresh.get(button)?.();};
@@ -579,7 +585,6 @@ export function mountWorkspaceUI(
     tab.textContent = label;
     tab.setAttribute("aria-label", label + " 도구 상자 선택");
     tab.setAttribute("aria-controls", toolbar.id);
-    tab.title = label + " 도구 상자 선택 · 메뉴는 옆 화살표 또는 아래 방향키";
     tab.onclick = () => {
       if (busy() || doc.querySelector("dialog[open]")) return;
       closePeers(tab);
@@ -726,10 +731,7 @@ export function mountWorkspaceUI(
     const summary = doc
       .getElementById(id)
       ?.querySelector<HTMLElement>("summary");
-    if (summary) {
-      summary.dataset.accessKey = letter.toUpperCase();
-      summary.title = `Alt를 눌렀다 뗀 후 ${letter.toUpperCase()} · 편집기에 F10이 전달될 때 메뉴 접근(브라우저 도구막대와 충돌 가능)`;
-    }
+    if (summary) summary.dataset.accessKey = letter.toUpperCase();
   }
   const announcement = doc.createElement("span");
   announcement.className = "workspace-sr-only";
@@ -770,7 +772,7 @@ export function mountWorkspaceUI(
       // event, even if F10/Alt previously armed the top-level menu hints.
       if (localMenuLetter(e)) { cancelAccess(); return; }
       const action = access.keydown(
-        { ...keyData(e), altGraph: e.getModifierState("AltGraph") },
+        { ...shortcutKeyInput(e), repeat: e.repeat },
         allowed(e),
       );
       hints();

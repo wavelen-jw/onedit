@@ -371,8 +371,11 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
           for(const run of block.runs){const size=[...run.text].length;if(size)character({...p,offset:a.logical(p,at)},{...p,offset:a.logical(p,at+size)},{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run)});at+=size;}
           if(a.text(p)!==prefix+text)throw Error('기본블록 입력 내용이 일치하지 않습니다.');editor.point(end);locations.push({kind:'paragraph',paragraph:p.para,text:prefix+text});
         }else{
-          const text=populate(p,[...(block.prefix?[{text:block.prefix}]:[]),...block.runs],{fontFamily:'함초롬바탕',fontSize:block.role==='heading'?2000-Math.min(5,(block.level??1)-1)*150:1000,bold:block.role==='heading',underline:false,italic:false,strikethrough:false,textColor:'#000000'});
-          const marginLeft=block.role==='list'||block.role==='quote'?600*(block.level??1):0;
+          const level = block.level ?? 1;
+          const heading = block.role === 'heading';
+          const fontSize = heading ? 2000-Math.min(5,level-1)*150 : 1000;
+          const text=populate(p,[...(block.prefix?[{text:block.prefix}]:[]),...block.runs],{fontFamily:'함초롬바탕',fontSize,bold:heading,underline:false,italic:false,strikethrough:false,textColor:'#000000'});
+          const marginLeft = block.role === 'list' || block.role === 'quote' ? 600 * level : 0;
           execute({type:'paragraph',props:{alignment:'left',marginLeft,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent'}});
           locations.push({kind:'paragraph',paragraph:p.para,text});
         }

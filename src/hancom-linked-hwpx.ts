@@ -104,6 +104,9 @@ function extract(html:string,plain:string):{wire:string;link:Link;bodyCount:numb
               }
               seenCells.add(header);seenCells.add(paragraphId);
               captions.push({table,paragraphId,source,width:caption.wi,gap:caption.ga,full:caption.fs,outerWidth:obj.swi});
+              // This compatibility importer restores the caption from the
+              // staged paragraph. New Core versions can also emit the list.
+              delete object(metadata).so;
             }
           }
           for(const row of array(obj.tr))for(const c of array(row)){

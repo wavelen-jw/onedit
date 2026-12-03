@@ -22,7 +22,7 @@ export function receiptFrom(value:unknown):ReportReceipt {
  if(v.attachmentUploadToken!==undefined||v.attachmentUploadExpiresAt!==undefined){if(typeof v.attachmentUploadToken!=='string'||!/^[-A-Za-z0-9_]{43,128}$/.test(v.attachmentUploadToken)||!utc(v.attachmentUploadExpiresAt))throw Error('RECEIPT_INVALID');r.attachmentUploadToken=v.attachmentUploadToken;r.attachmentUploadExpiresAt=v.attachmentUploadExpiresAt;}
  return r;
 }
-const source:Record<SourceFrame,Source>={'workspace-startup':'runtime',interaction:'command','file-lifecycle':'save','page-presenter':'render',unknown:'unknown'};
+const source:Record<SourceFrame,Source>={'workspace-startup':'runtime',interaction:'command','file-lifecycle':'save','file-open':'load','page-presenter':'render',unknown:'unknown'};
 /** Translate existing R primitives only at submission/preview boundaries.
  * atMs is relative to the frozen three-minute window, not an absolute clock.
  * R dirty and phase-only fields have no v1 variant and are explicitly omitted.
@@ -30,31 +30,31 @@ const source:Record<SourceFrame,Source>={'workspace-startup':'runtime',interacti
 function wireEvent(e:TimedEvent,capturedAt:number):WireEvent|null {
  const age=capturedAt-e.atMs;if(!Number.isFinite(age)||age<0||age>180000)return null;const atMs=180000-age;
  switch(e.type){
-  case 'command':return {type:'command',atMs,commandId:e.command,phase:e.result==='start'?'started':e.result==='cancel'?'cancelled':'finished',...(e.result==='ok'||e.result==='noop'?{result:e.result}:e.result==='fail'?{result:'failed' as const}:{}),...(e.durationMs<=600000?{durationMs:e.durationMs}:{})};
+  case 'command':return {type:'command',atMs,commandId:e.command,phase:e.result==='start'?'started':e.result==='cancel'?'cancelled':'finished',...(e.result==='ok'||e.result==='noop'?{result:e.result}:e.result==='fail'?{result:'failed' as const}:{}),...(e.durationMs!==undefined&&e.durationMs<=600000?{durationMs:e.durationMs}:{})};
   case 'selection':return e.count<=100000?{type:'selection',atMs,selectionType:e.selection==='range'?'text':e.selection,count:e.count}:null;
   case 'state':return {type:'history',atMs,revision:e.revision,undoCount:e.undoCount,redoCount:e.redoCount};
   case 'focus':return {type:'focus',atMs,role:e.focus==='other'?'outside':e.focus==='none'?'unknown':e.focus};
   case 'queue':return e.depth<=100000?{type:'queue',atMs,phase:e.state==='start'?'started':'stopped',depth:e.depth}:null;
-  case 'save':return {type:'save',atMs,state:e.state==='start'?'requested':e.state==='success'?'saved':e.state==='cancel'?'cancelled':'failed'};
+  case 'save':return {type:'save',atMs,state:e.state==='start'?'requested':e.state==='success'?'saved':e.state==='cancel'?'cancelled':e.state==='fail'?'failed':e.state};
   case 'phase':return null;
  }
 }
 /** Canonical diagnostic preview and wire projection share these exact fields.
  * Detail seconds describes the active configured budget, not elapsed CPU time.
  * Symbolic frame line/column zero means unavailable, not a measured source line. */
-export function diagnosticView(s:DiagnosticSnapshot|null,at:number|null|undefined){
- const events=s&&typeof at==='number'&&Number.isFinite(at)?s.events.map(e=>wireEvent(e,at)).filter((e):e is WireEvent=>e!==null):[];
+export function diagnosticView(s:DiagnosticSnapshot|null,at:number|null|undefined,context:readonly TimedEvent[]=[]){
+ const events=typeof at==='number'&&Number.isFinite(at)?[...(s?.events??[]),...context].map(e=>wireEvent(e,at)).filter((e):e is WireEvent=>e!==null):[];
  return {diagnostics:{windowMs:180000,detailSeconds:s?.detail?60:0,events},...(s?{error:{code:s.code,frames:s.frames.map(f=>({source:source[f],line:0,column:0}))}}:{})};
 }
 /** Trusted immutable recorder snapshot only; no arbitrary Error/stack/log reads. */
-export function makeReport(input:{id:string;sessionId:string;build:BuildIdentity;environment:Environment;category:Category;automatic:boolean;description:string;expected:string;diagnostics:boolean;snapshot:DiagnosticSnapshot|null;snapshotAtMs?:number|null;files:readonly ReportFile[]}):ReportPayload {
+export function makeReport(input:{id:string;sessionId:string;build:BuildIdentity;environment:Environment;category:Category;automatic:boolean;description:string;expected:string;diagnostics:boolean;snapshot:DiagnosticSnapshot|null;snapshotAtMs?:number|null;events?:readonly TimedEvent[];files:readonly ReportFile[]}):ReportPayload {
  if(!isUUID(input.id)||!isUUID(input.sessionId)||!validBuild(input.build))throw Error('IDENTITY_UNAVAILABLE');
  if(!['input','clipboard','table','layout','save','load','performance','other'].includes(input.category))throw Error('CATEGORY_INVALID');
  if(input.files.length>REPORT_LIMITS.attachments||input.files.some(x=>!isUUID(x.info.attachmentId)||x.info.size!==x.file.size||x.info.size<=0||x.info.size>REPORT_LIMITS.fileBytes)||input.files.reduce((n,x)=>n+x.info.size,0)>REPORT_LIMITS.totalFileBytes)throw Error('ATTACHMENT_LIMIT');
  if(input.description.length>REPORT_LIMITS.description||input.expected.length>REPORT_LIMITS.expected||!input.automatic&&!input.description.trim())throw Error('DESCRIPTION_INVALID');
  if(input.automatic&&(input.files.length||!input.diagnostics||!input.snapshot))throw Error('AUTOMATIC_CONSENT_INVALID');
  const s=input.diagnostics?input.snapshot:null,at=input.snapshotAtMs;
- const view=diagnosticView(s,at);
+ const view=diagnosticView(s,at,input.diagnostics?input.events:[]);
  const common={schemaVersion:1 as const,clientReportId:input.id,ephemeralSessionId:input.sessionId,occurredAt:s?.occurredAt??new Date().toISOString(),build:{...input.build},environment:{...input.environment},category:input.category,diagnostics:view.diagnostics};
  const error=view.error;
  const consent={diagnostics:input.diagnostics,detailCapture:s?.detail===true,screenshot:input.files.some(f=>f.info.kind==='screenshot'),document:input.files.some(f=>f.info.kind==='document'),file:input.files.some(f=>f.info.kind==='file')};

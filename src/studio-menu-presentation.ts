@@ -1,3 +1,4 @@
+import { sequenceHint } from "./editor-key-sequence.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset} from './active-workset.js';
 import {subscribeWhileOpen} from './ui-demand-lifetime.js';
@@ -14,6 +15,7 @@ import {dialogShortcutPrefix} from './browser-shortcut-scope.js';
 // A menu row is never evidence that its feature is implemented.
 const selectors:Record<string,string>={
  'edit:undo':'[data-edit-entry="undo"]','edit:redo':'[data-edit-entry="redo"]','edit:cut':'[data-edit-entry="cut"]','edit:copy':'[data-edit-entry="copy"]','edit:paste':'[data-edit-entry="paste"]',
+ 'edit:object-group':'[data-remaining-entry="object-group"]',
  'edit:delete':'[data-edit-entry="delete"]','edit:all':'[data-edit-entry="all"]','edit:find':'[data-edit-entry="find"]','edit:replace':'[data-edit-entry="replace"]','edit:format-copy':'[data-edit-entry="format-copy"]','edit:format-paste':'[data-edit-entry="format-paste"]',
  'tools:settings':'#tools-user-settings','tools:environment':'[data-local-font-settings]','tools:shortcut-results':'#shortcut-results-open','tools:properties':'#properties-toggle',
  'tools:navigation':'#navigation-toggle','edit:goto':'#status-page','tools:command-search':'#command-search-open',
@@ -40,10 +42,10 @@ const selectors:Record<string,string>={
  'table:block-sum':'[data-table-action="calc-SUM"]','table:block-avg':'[data-table-action="calc-AVG"]','table:block-product':'[data-table-action="calc-PRODUCT"]',
 };
 const browserInsertKeys: Partial<Record<string,string>> = {
- 'insert:textbox':`${dialogShortcutPrefix} → B`,
- 'insert:image':`${dialogShortcutPrefix} → I`,
- 'insert:footnote':'Alt+N,N',
- 'insert:endnote':'Alt+N,E',
+ 'insert:textbox':sequenceHint(dialogShortcutPrefix, "B"),
+ 'insert:image':sequenceHint(dialogShortcutPrefix, "I"),
+ 'insert:footnote':sequenceHint("Alt+N", "N"),
+ 'insert:endnote':sequenceHint("Alt+N", "E"),
 };
 type CommandPorts={
  edit:()=>ReadonlyMap<EditAction,string>;table:()=>ReadonlyMap<string,string>;tablePressed:(id:string)=>string|null;
@@ -84,16 +86,15 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
       e.preventDefault();e.stopPropagation();
       if(unavailable())return;
       d.open=true;position();
-      // Enter reveals the choices; Right also enters the first choice.
-      if(e.key==='ArrowRight')
-        p.querySelector<HTMLElement>('button:not(:disabled),summary:not([aria-disabled="true"])')?.focus();
+      // Top-level Left/Right can leave a closed submenu; Enter opens it.
+      p.querySelector<HTMLElement>('button:not(:disabled),summary:not([aria-disabled="true"])')?.focus();
     });
     d.addEventListener('keydown',e=>{
       if(submenuKey(e))return;
       if(e.key==='Escape'||e.key==='ArrowLeft'){
         // Once dismissed, Escape belongs to the parent popup even if its
         // submenu trigger still has focus.
-        if(e.key==='Escape'&&!d.open)return;
+        if(!d.open)return;
         e.preventDefault();e.stopPropagation();d.open=false;s.focus();
         return;
       }
@@ -111,8 +112,9 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    if(!cellMode&&!source&&!row.retainUnavailable)continue;
    // Use Edit's real shortcut where different; Studio reference chords are not bindings.
    const hint=source?.querySelector('kbd');
+   if(name==='table'&&source?.dataset.menuLetter)b.dataset.menuLetter=source.dataset.menuLetter;
    const key=hint && (name==='insert' ? browserInsertKeys[command] ?? hint.textContent : hint.textContent);
-   if(key){const k=doc.createElement('kbd');k.textContent=key;b.append(k);}
+   if(key){const k=doc.createElement('kbd');k.textContent=key;if(hint?.title)k.title=hint.title;b.append(k);}
    if (cellMode && cellCommand) {
      cellCommand.bind(b, cellMode, row.label!);
      b.onclick = () => openCellDialog!(cellMode);
@@ -133,6 +135,7 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
   };
   const range=name==='table'?sources.get('table:range-size'):null;
   const menuRows = name === 'table' ? [...rows, {label:'표 쪽 나누기…',command:'table:pagination'}]
+    : name === 'edit' ? [...rows, {label:'개체 묶기',command:'edit:object-group',key:'G'}]
     : name === 'format' ? [...rows, {label:'개체 풀기',command:'format:object-ungroup',key:'U'}]
     : rows;
   build(panel,range&&!range.hidden?[...menuRows,{label:'선택 범위 크기 조절…',command:'table:range-size'}]:menuRows);

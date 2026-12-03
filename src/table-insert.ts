@@ -1,3 +1,4 @@
+import { sequenceHint } from "./editor-key-sequence.js";
 import { closeEditorDialog, keepDialogFieldFocus, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import {activeWorkset,displayedControl} from './active-workset.js';
 import {coreRuntimeSupportsNestedTableCreation} from './core-runtime.js';
@@ -50,7 +51,7 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
 }) {
   const dialog=doc.createElement("dialog"),form=doc.createElement("form");
   dialog.id="table-insert-dialog";dialog.setAttribute("aria-label","표 만들기");form.id="table-insert-form";form.noValidate=true;
-  form.innerHTML='<h2>표 만들기</h2><fieldset><legend>표 크기</legend><label>줄 수 <input name="rows" type="number" min="1" max="20" step="1" value="2"></label><label>칸 수 <input name="cols" type="number" min="1" max="20" step="1" value="2"></label><label data-width-mode>너비 <select name="widthMode"><option value="default">기본 너비</option><option value="fixed">직접 지정</option></select></label><label data-fixed-width>너비 (mm) <input name="widthMm" type="number" min="0.01" step="any" inputmode="decimal"></label></fieldset><p data-table-location></p><output aria-live="polite"></output><div class="table-insert-footer"><button type="submit">만들기</button><button type="button" data-cancel>취소</button></div>';
+  form.innerHTML='<h2>표 만들기</h2><fieldset><legend>표 크기</legend><label>줄 수 <input name="rows" type="number" min="1" max="20" step="1" value="2"></label><label>칸 수 <input name="cols" type="number" min="1" max="20" step="1" value="2"></label><label data-width-mode>너비 <select name="widthMode"><option value="default">기본 너비</option><option value="fixed">직접 지정</option></select></label><label data-fixed-width>너비 (mm) <input name="widthMm" type="number" min="0.01" step="any" inputmode="decimal"></label></fieldset><p data-table-location></p><output aria-live="polite"></output><div class="table-insert-footer"><button type="button" data-cancel>취소</button><button type="submit">만들기</button></div>';
   dialog.append(form);doc.body.append(dialog);
   const rows=form.querySelector<HTMLInputElement>('[name="rows"]')!,cols=form.querySelector<HTMLInputElement>('[name="cols"]')!,location=form.querySelector<HTMLElement>("[data-table-location]")!,note=form.querySelector("output")!,ok=form.querySelector<HTMLButtonElement>('[type="submit"]')!;
   const heading = form.querySelector('h2')!;
@@ -175,8 +176,8 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
     if(mode==="create"){
       button.textContent="표 만들기…";
       const key=doc.createElement("kbd");
-      key.textContent="Alt+N,T";
-      key.title="Alt+N을 뗀 뒤 T. Ctrl+N,T는 브라우저 예약키이므로 표 만들기 실행 키로 제공하지 않습니다.";
+      key.textContent=sequenceHint("Ctrl+N", "T");
+      key.title="브라우저가 Ctrl+N을 새 창에 사용하면 Alt+N+T 또는 메뉴를 사용하세요.";
       button.append(key);
       button.dataset.tableInsertEntry="true";
     }else{
@@ -187,11 +188,10 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
     parent.prepend(button);
     entries.push({button,mode});
   };
-  for(const selector of ['#table-menu > [data-table-panel]','#insert-menu > div']){
-    const panel=doc.querySelector(selector);
-    enter(panel,"convert");
-    enter(panel,"create");
-  }
+  const tablePanel = doc.querySelector('#table-menu > [data-table-panel]');
+  enter(tablePanel, "convert");
+  enter(tablePanel, "create");
+  enter(doc.querySelector('#insert-menu > div'), "convert");
   enter(doc.querySelector('.tool-group[aria-label="표·그림 입력"]'),"create");
   // Preserve the existing immediate 2x2 controls and handlers, but name their scope.
   for(const [selector,text]of [["#table","빠른 표 (2×2)"],["#inline-table","빠른 글자처럼 표 (2×2)"],["[data-command-proxy=\"#table\"]","빠른 표 (2×2)"],["[data-command-proxy=\"#inline-table\"]","빠른 글자처럼 표 (2×2)"]])for(const e of doc.querySelectorAll(selector))e.textContent=text;

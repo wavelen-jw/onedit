@@ -57,6 +57,6 @@ await fs.mkdir(path.join(out,'public'),{recursive:true});for(const e of await fs
 for(const name of ['index.html','style.css','workspace-ui.css'])await fs.copyFile(name,path.join(out,name));
 await bundleDevelopment(root,out,source,manifest);
 await fs.writeFile(path.join(out,'runtime-files.json'),JSON.stringify(await browserRuntimeInventory(out),null,2)+'\n');
-const outputs={};async function hashOutputs(dir){for(const e of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())await hashOutputs(p);else outputs[path.relative(out,p)]=sha(await fs.readFile(p));}}await hashOutputs(out);
+const outputs={};async function hashOutputs(dir){for(const e of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())await hashOutputs(p);else outputs[path.relative(out,p).split(path.sep).join('/')]=sha(await fs.readFile(p));}}await hashOutputs(out);
 await fs.writeFile(path.join(out,'development-build.json'),JSON.stringify({scope:'A non-product development; no release/candidate replacement',source,inputs,outputs,runtime:manifest},null,2)+'\n');
 console.log(JSON.stringify({status:'PASS',runtime:out,source,WASM:manifest.files['rhwp_bg.wasm']}));

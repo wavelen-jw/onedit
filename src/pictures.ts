@@ -2,6 +2,7 @@ import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import type { RhwpAdapter } from './adapter.js';
 import { copy, ordered, sameContainer, paraIndex, withPara, type Selection } from './model.js';
 import { inlineCellPicture } from './inline-cell-picture.js';
+import { isBodyTextWrap } from './body-text-wrap.js';
 export const cellPictureSizeNote='일반셀 단일 인라인 그림의 크기만 변경합니다. 배치·교체·삭제·설명문·자르기 편집은 이 입구에서 지원하지 않습니다. 미변경 값과 원본 자원은 유지합니다.';
 export const cellPicturePropertiesHold=cellPictureSizeNote;
 export type PictureFile = { bytes: Uint8Array; extension: 'png'|'jpg'; naturalWidth: number; naturalHeight: number };
@@ -37,6 +38,7 @@ export function pictureFile(file:PictureFile) {
 export async function decodePictureBytes(
   bytes: Uint8Array<ArrayBuffer>,
   source?: Blob,
+  preview?: (bitmap: ImageBitmap) => void,
 ): Promise<PictureFile> {
   const {width, height, extension} = imageDimensions(bytes);
   const picture = {bytes, extension, naturalWidth: width, naturalHeight: height};
@@ -48,6 +50,7 @@ export async function decodePictureBytes(
   try {
     if (bitmap.width !== width || bitmap.height !== height)
       throw Error('그림 원본 크기와 브라우저 해석이 다릅니다. 원본은 변경하지 않았습니다.');
+    preview?.(bitmap);
     return picture;
   } finally {
     bitmap.close();
@@ -217,7 +220,7 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
     if(!['width','height','treatAsChar','textWrap','description'].includes(key))throw Error('지원하지 않는 그림 속성입니다.');
     if(key==='width'||key==='height'){dimension(value as number);if(p.sizeProtect||p.rotationAngle)throw Error('크기 보호·회전 그림의 크기 변경은 미지원입니다.');}
     if(key==='treatAsChar'&&typeof value!=='boolean')throw Error('잘못된 그림 배치입니다.');
-    if(key==='textWrap'&&!['Square','TopAndBottom','BehindText','InFrontOfText'].includes(String(value)))throw Error('지원하지 않는 본문 배치입니다.');
+    if(key==='textWrap'&&!isBodyTextWrap(value))throw Error('지원하지 않는 본문 배치입니다.');
     if(key==='description'){
       if(typeof p.description!=='string')throw Error('현재 그림의 개체 설명문을 조회할 수 없습니다. 원본을 유지합니다.');
       if(typeof value!=='string'||Array.from(value).some(c=>{const n=c.codePointAt(0)!;return !(n===9||n===10||n===13||n>=32&&n<=0xd7ff||n>=0xe000&&n<=0xfffd||n>=0x10000&&n<=0x10ffff);}))throw Error('개체 설명문에 저장할 수 없는 문자가 있습니다.');

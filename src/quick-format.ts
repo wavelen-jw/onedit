@@ -1,4 +1,5 @@
 import { readFontSize, readTracking } from "./character-number-fields.js";
+import { recordToolbarFormat } from "./feature-usage.js";
 import { lineSpacingMode, lineSpacingModes, readLineSpacing } from "./line-spacing.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {selectNumericDraftOnClick} from "./numeric-draft-selection.js";
@@ -110,7 +111,7 @@ export function bindQuickDraft(form: HTMLFormElement, editor: Interaction, busy:
   note: HTMLOutputElement, blockedReason: () => string = () => "", readBusy = busy) {
   const root = form.ownerDocument.getElementById('format-bar')!, life = new AbortController();
   const owns = (target: EventTarget | null) => toolbarFormContains(form, target);
-  const guard = formatInputGuard(form, {root, owns});
+  const guard = formatInputGuard(form, {view: {root, owns}});
   const on = <K extends keyof HTMLElementEventMap>(type: K, action: (event: HTMLElementEventMap[K]) => void, capture = false) => {
     root.addEventListener(type, event => { if (owns(event.target)) action(event); }, {capture, signal: life.signal});
   };
@@ -181,7 +182,11 @@ export function bindQuickDraft(form: HTMLFormElement, editor: Interaction, busy:
       const malformed = controls.find(control => control instanceof HTMLInputElement && control.validity.badInput);
       if (malformed) { malformed.focus(); throw Error("숫자를 끝까지 입력하세요. 빈칸은 기존 값 유지에만 사용합니다."); }
       const props = read();
-      if (Object.keys(props).length) target.apply(capture => execute(props, capture));
+      const keys = Object.keys(props);
+      if (keys.length) {
+        target.apply(capture => execute(props, capture));
+        recordToolbarFormat(form.ownerDocument,keys);
+      }
       guard.consume(); captured = undefined; invalidated = false; sync(); restoreFocus();
     } catch (error) { note.title = note.textContent = editorFeedbackText(error); }
   };
@@ -297,7 +302,10 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   });
   const colorLabel = color.closest("label")!;
   colorSplit = mountTextColorSplit(doc, editor, color, {busy,readBusy,focus:restoreFocus,
-    apply:(props,target)=>execute({type:"char",props},target)});
+    apply:(props,target)=>{
+      execute({type:"char",props},target);
+      recordToolbarFormat(doc,Object.keys(props));
+    }});
   colorLabel.replaceWith(colorSplit.row);
   scope.addEventListener("change", () => {
     // A scope switch is view-only; never apply the previous scope's font draft.

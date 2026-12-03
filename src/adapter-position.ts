@@ -111,7 +111,7 @@ export function resolveSelection(this: RhwpAdapter, ref: SelectionReference, obs
     if (ref.documentId !== this.documentId)
       throw Error("선택 대상 문서가 변경되었습니다.");
     const selection = structuredClone(ref.selection);
-    const endpoint = (e: NonNullable<SelectionReference["focus"]>, observe?: (target:ParagraphTarget)=>void) => {
+    const endpoint = (e: NonNullable<SelectionReference["focus"]>, original: Position, observe?: (target:ParagraphTarget)=>void) => {
       const t = this.resolveParagraph(e.target);
       if (
         !Number.isSafeInteger(e.offset) ||
@@ -121,12 +121,12 @@ export function resolveSelection(this: RhwpAdapter, ref: SelectionReference, obs
         throw Error("선택 문단의 문자 위치가 만료되었습니다.");
       const position=this.fromPath(t.sectionIndex, t.parentParaIndex, t.path, e.offset);
       observe?.(t);
-      return position;
+      return original.kind==="cell" && original.textbox ? {...position,textbox:true as const} : position;
     };
     if (ref.focus)
-      selection.focus = endpoint(ref.focus,observeFocus) as typeof selection.focus;
+      selection.focus = endpoint(ref.focus,selection.focus,observeFocus) as typeof selection.focus;
     if (ref.anchor && "anchor" in selection)
-      selection.anchor = endpoint(ref.anchor) as typeof selection.anchor;
+      selection.anchor = endpoint(ref.anchor,selection.anchor) as typeof selection.anchor;
     return selection.kind === "object" && selection.textbox ? resolveTextboxSelection(this, selection) : selection;
   }
 
@@ -134,6 +134,13 @@ export function list(this: RhwpAdapter, p: Position, owners?: OwnerProjection, f
     if (p.kind !== "cell") throw Error("셀 경로가 필요합니다.");
     const lists = owners ? owners.lists(this) :
       (fresh ? this.readOwnerModelFresh() : this.readCursorModelForLookup()).lists;
+    if (p.textbox) {
+      const textbox = lists.find((l:any)=>!l.isCell && l.hostListId===0 && l.sectionIndex===p.sec &&
+        l.hostPara===p.para && l.controlIndex===p.control);
+      if (p.ancestors?.length || p.cell!==0 || !textbox || p.cellPara>=textbox.paraCount)
+        throw Error("선택한 글상자 문단을 찾을 수 없습니다.");
+      return textbox;
+    }
     let host = 0,
       hostPara = p.para;
     let found: any;
@@ -188,7 +195,7 @@ export function listPosition(this: RhwpAdapter, entry: any, lists: readonly any[
   }
 
 export function child(this: RhwpAdapter, p: Position, last = false): Position | undefined {
-    if (p.kind !== "cell") return;
+    if (p.kind !== "cell" || p.textbox) return;
     const lists = this.readCursorModelForLookup().lists,
       host = this.list(p).listId;
     const children = lists.filter(
@@ -227,7 +234,7 @@ export function assertTextOnly(this: RhwpAdapter, p: Position, endPara = paraInd
 
 /** Return the single floating table when the cell position model is unambiguous. */
 export function floatingCellTable(this: RhwpAdapter, p: Position) {
-  if (p.kind !== "cell" || nested(p)) return;
+  if (p.kind !== "cell" || p.textbox || nested(p)) return;
   const list = this.list(p).listId;
   const controls = this.call<{
     list: number; para: number; ctrlId: string; pos: number; controlIndex: number;

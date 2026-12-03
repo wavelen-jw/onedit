@@ -1,5 +1,5 @@
 import type { FormatKind, FormatState } from "./formatting.js";
-import {freezeDiagnosticFor} from './diagnostics/runtime.js';
+import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
 import { composeDocumentPlan, applyDocumentPlan } from "./markdown-compose.js";
 import type { MarkdownPlan } from "./markdown-import.js";
 import { initializeBlankDocument } from './blank-document-defaults.js';
@@ -20,7 +20,8 @@ type Download = {
   sequence: number;
   filename: string;
   confirmedFilename?: string;
-  failure?: "unavailable" | "permission" | "write" | "export" | "download" | "readback";
+  failure?: "export" | "download";
+  allowRename: boolean;
   documentId: string;
   revision: number;
   status:
@@ -35,15 +36,6 @@ type SavedFile = Pick<File, "name" | "size" | "arrayBuffer">;
 export type UnsavedChoice = "save" | "keep" | "continue" | "cancel";
 const trackedChangesRestriction = "변경 추적 이력이 있는 문서입니다. HWPX 사본 다운로드로 원본을 받을 수 있습니다";
 const trackedSaveRestriction = "변경 추적 이력이 있는 문서는 편집·저장할 수 없습니다. HWPX 사본 다운로드로 원본을 받아 주세요.";
-export type NativeSaveTarget = {
-  name: string;
-  createWritable: () => Promise<{
-    write: (data: Uint8Array<ArrayBuffer>) => Promise<void>;
-    close: () => Promise<void>;
-    abort: () => Promise<void>;
-  }>;
-  getFile: () => Promise<SavedFile>;
-};
 type UI = {
   standalone: boolean;
   localWorkspace?: boolean;
@@ -52,7 +44,6 @@ type UI = {
   keepWorkingCopy?: () => Promise<boolean>;
   prepareDiscard?: () => () => void;
   prompt: (message: string, name: string) => string | null;
-  pickSaveTarget?: (suggestedName: string) => Promise<NativeSaveTarget | null>;
   copyDownloaded?: () => void;
   download: (bytes: Uint8Array, name: string, requestId: string) => void;
   prepareDisplay?: (candidate: RhwpAdapter, localOpen: boolean) => void;
@@ -85,7 +76,6 @@ export class FileLifecycle {
   busy = false;
   saving = false;
   private sequence = 0;
-  private nativeTarget: { documentId: string; target: NativeSaveTarget } | null = null;
   private request: Download | null = null;
   private exported: Uint8Array | null = null;
   private restrictedOriginal: { documentId: string; bytes: Uint8Array } | null = null;
@@ -189,13 +179,7 @@ export class FileLifecycle {
           );
         if (choice === "cancel") return false;
         if (choice === "save") {
-          if (!await this.prepareSave(false, !this.ui.pickSaveTarget)) return false;
-          if (!this.pending) {
-            // Native read-back may finish the save immediately (e.g. repair of
-            // an opened filename). Continue only the same, now-clean document.
-            return documentId === this.adapter.documentId && revision === this.adapter.revision && !this.dirty
-              ? action() : false;
-          }
+          if (!await this.prepareSave(false) || !this.pending) return false;
           beforeDeferredSave?.();
           this.continuation = {
             requestId: this.pending.requestId,
@@ -293,7 +277,6 @@ export class FileLifecycle {
       restrictedOriginal: this.restrictedOriginal,
       notice: this.notice,
       continuation: this.continuation,
-      nativeTarget: this.nativeTarget,
     };
     this.localOpenPaint = localOpen;
     try {
@@ -301,7 +284,6 @@ export class FileLifecycle {
         unsaved,
         initialize: () => {
           this.filename = name;
-          this.nativeTarget = null;
           this.request = null;
           this.exported = null;
           this.restrictedOriginal = originalBytes?.[0] === 0x50 && originalBytes[1] === 0x4b &&
@@ -441,6 +423,7 @@ export class FileLifecycle {
           const next = candidate!;
           candidate = undefined; // adoptCandidate now owns the handle, including rollback.
           this.adoptCandidate(next, file.name, !!recovered, undefined, true, bytes);
+          recordDiagnosticCommand("open", "ok");
           recovered?.();
           return true;
         } finally {
@@ -451,6 +434,10 @@ export class FileLifecycle {
       // A deferred download confirmation may stay pending indefinitely.
       // Keep only the imported bytes after handing off to that continuation.
       release,
+      error => {
+        freezeDiagnosticFor(error, "LOAD_FAILED", "file-open", "open");
+        this.reportError(error);
+      },
     ).finally(release);
   }
   /** Local generated-file adoption. Reuses the atomic open/History rollback path;
@@ -552,10 +539,10 @@ export class FileLifecycle {
         this.notice = "원본과 같은 파일을 사본으로 내려받았습니다.";
         return true;
       }
-      return this.prepareSave(false, true);
+      return this.prepareSave(false);
     });
   }
-  private async prepareSave(as: boolean, copy = false) {
+  private async prepareSave(as: boolean) {
     if (this.canDownloadOriginal)
       throw Error(this.originalSaveRestriction);
     if (as && !this.ui.standalone) return false;
@@ -571,99 +558,42 @@ export class FileLifecycle {
       documentId: this.adapter.documentId,
       revision: this.adapter.revision,
       status: "preparing",
+      allowRename: as,
     };
     this.request = this.ui.standalone ? request : null;
     this.exported = null;
     this.saving = true;
-    let phase: "picker" | "write" | "export" | "download" | "readback" = "picker";
+    let phase: "export" | "download" = "export";
     try {
-      if (this.ui.standalone && !copy && !this.ui.pickSaveTarget) {
-        request.status = "failed";
-        request.failure = "unavailable";
-        this.notice = "이 브라우저에서는 저장 위치를 직접 선택할 수 없습니다. HWPX 사본을 내려받아 저장하세요.";
-        return false;
-      }
       let name: string;
-      let needsTarget = !copy && (as || !!this.ui.pickSaveTarget);
       try { name = hwpxName(this.filename); }
-      catch { name = "새 문서.hwpx"; needsTarget = true; }
-      let target: NativeSaveTarget | null = null;
-      if (!copy && needsTarget && this.ui.standalone && this.ui.pickSaveTarget) {
-        // Invoke the native chooser before export/any unrelated async work so the
-        // original click/shortcut user activation reaches the browser unchanged.
-        const choice = !as && this.nativeTarget?.documentId === this.adapter.documentId
-          ? Promise.resolve(this.nativeTarget.target)
-          : this.ui.pickSaveTarget(name);
-        this.ui.change(false);
-        target = await choice;
-        if (target === null) {
-          request.status = "canceled";
-          this.notice = "저장 취소됨 · 문서는 변경되지 않았습니다.";
-          return false;
-        }
-        // Use exactly the user-approved handle name; never rename a different
-        // physical target behind the native chooser or relax file verification.
-        name = hwpxName(target.name);
-        if (name !== target.name)
-          throw Error("저장 창에서 확장자가 .hwpx인 파일 이름을 선택하세요.");
-      }
+      catch { name = "새 문서.hwpx"; }
       const current = () => this.request === (this.ui.standalone ? request : null) &&
         request.documentId === this.adapter.documentId && request.revision === this.adapter.revision &&
         (request.status === "preparing" || request.status === "awaiting-file");
       if (!current())
-        throw Error("저장 창이 열린 동안 문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
-      phase = "export";
+        throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
       const { bytes, documentId, revision } = await exportDocumentHwpx(this.adapter, current);
       Object.assign(request, { filename: name, documentId, revision });
       // Keep a private copy of the checked export, independent of the transport.
       this.exported = this.ui.standalone ? new Uint8Array(bytes) : null;
       request.status = "awaiting-file";
-      if (target) {
-        phase = "write";
-        const writable = await target.createWritable();
-        try {
-          if (!current()) throw Error("저장 대상 또는 문서가 변경되어 저장을 취소했습니다.");
-          await writable.write(new Uint8Array(bytes));
-          if (!current()) throw Error("저장 중 문서가 변경되어 저장을 취소했습니다.");
-          await writable.close();
-        } catch (error) {
-          try { await writable.abort(); } catch { /* preserve original write error */ }
-          throw error;
-        }
-        if (!current()) throw Error("저장 요청이 변경되었습니다. 현재 문서는 저장 완료로 처리하지 않습니다.");
-        // Read the actual selected file back; close() alone is not a clean claim.
-        phase = "readback";
-        const saved = await target.getFile();
-        const confirmed = await this.confirmFile(request.requestId, saved, true);
-        if (confirmed) {
-          this.nativeTarget = { documentId: request.documentId, target };
-          this.notice = `${saved.name} 저장 완료`;
-        }
-        if (!confirmed) throw Error("선택한 파일의 저장 내용을 확인하지 못했습니다.");
-        return true;
-      }
       phase = "download";
       this.ui.download(bytes, name, request.requestId);
       if (request.status === "awaiting-file")
         this.notice = this.ui.standalone
-          ? "HWPX 사본 다운로드를 요청했습니다. 저장을 완료하려면 내려받은 파일을 선택해 확인하세요."
+          ? "다운로드를 요청했습니다. 내려받은 파일을 확인하면 저장으로 표시됩니다."
           : `${name} 다운로드 요청됨 · 호스트 저장 상태는 호스트에서 확인하세요.`;
       this.ui.change(false);
       return true;
     } catch (error) {
       request.status = "failed";
-      freezeDiagnosticFor(error,'SAVE_FAILED','file-lifecycle');
+      freezeDiagnosticFor(error, "SAVE_FAILED", "file-lifecycle", "save");
       this.exported = null;
-      const code = error instanceof DOMException ? error.name : "";
-      request.failure = (phase === "picker" || phase === "write") && ["NotAllowedError", "SecurityError"].includes(code)
-        ? "permission" : phase === "picker" ? "write" : phase;
-      this.notice = request.failure === "permission"
-        ? "저장 권한이 허용되지 않았습니다. 다른 위치에서 다시 시도하거나 HWPX 사본을 내려받으세요."
-        : phase === "export" ? "문서를 HWPX로 안전하게 만들지 못했습니다. 현재 문서는 그대로 유지됩니다."
-        : phase === "readback" ? "파일이 올바르게 저장됐는지 확인할 수 없습니다. 현재 문서는 그대로 유지됩니다."
-        : phase === "download" ? "HWPX 사본을 내려받지 못했습니다. 다시 시도하세요."
-        : code === "NoModificationAllowedError" ? "선택한 파일에 쓸 수 없습니다. 파일을 닫거나 다른 위치를 선택하세요."
-        : "파일을 저장하지 못했습니다. 다른 위치에서 다시 시도하거나 HWPX 사본을 내려받으세요.";
+      request.failure = phase;
+      this.notice = phase === "export"
+        ? "문서를 HWPX로 안전하게 만들지 못했습니다. 현재 문서는 유지됩니다."
+        : "다운로드를 시작하지 못했습니다. 다시 저장하세요.";
       if (!this.ui.standalone) throw error;
       return false;
     } finally {
@@ -691,14 +621,11 @@ export class FileLifecycle {
     return true;
   }
   async confirmDownloaded(requestId?: string, file?: SavedFile) {
-    return this.confirmFile(requestId, file);
-  }
-  private async confirmFile(requestId?: string, file?: SavedFile, duringNativeSave = false) {
     const pending = this.request,
       exported = this.exported;
     const current = () =>
       this.ui.standalone &&
-      (!this.busy || duringNativeSave) &&
+      !this.busy &&
       this.request === pending &&
       pending?.requestId === requestId &&
       pending?.status === "awaiting-file" &&
@@ -708,21 +635,21 @@ export class FileLifecycle {
     if (!pending || !exported || !file || !current()) return false;
     const selectedName = file.name;
     try {
-      verifySavedHwpxMetadata(pending.filename, selectedName, exported.length, file.size);
+      // Chrome's Save As can change the filename. The request and exact export
+      // bytes still have to match, and only a valid .hwpx name can be confirmed.
+      const expectedName = pending.allowRename ? hwpxName(selectedName) : pending.filename;
+      verifySavedHwpxMetadata(expectedName, selectedName, exported.length, file.size);
       const bytes = new Uint8Array(await file.arrayBuffer());
       // Save/cancel/replace or another completion may have invalidated the token
       // while this file was being read. No old callback may promote a new request.
       if (!current()) return false;
       verifySavedHwpxBytes(exported, bytes);
     } catch (error) {
-      if (current()) {
-        if (duringNativeSave) throw error;
-        this.reportError(error);
-      }
+      if (current()) this.reportError(error);
       return false;
     }
     // An edit after the export remains dirty; acknowledgment covers that export only.
-    const continuation = this.commitFileConfirmation(pending, selectedName, duringNativeSave);
+    const continuation = this.commitFileConfirmation(pending, selectedName);
     if (continuation && continuation.requestId === requestId) {
       if (
         continuation.documentId === this.adapter.documentId &&
@@ -742,13 +669,10 @@ export class FileLifecycle {
     }
     return true;
   }
-  private commitFileConfirmation(pending: Download, selectedName: string, native: boolean) {
+  private commitFileConfirmation(pending: Download, selectedName: string) {
     // An edit after the export remains dirty; acknowledgment covers that export only.
     this.adapter.savedRevision = pending.revision;
     this.filename = selectedName;
-    // A confirmed download is now the saved file. The previous native handle
-    // may refer to a different file and must never receive the next Ctrl+S.
-    if (!native) this.nativeTarget = null;
     pending.confirmedFilename = selectedName;
     pending.status = "completed";
     this.exported = null;

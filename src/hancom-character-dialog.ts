@@ -3,6 +3,7 @@
 // authoritative, including mixed values, held properties and language slots.
 import {dialogUnit} from './dialog-support.js';
 import { objectLinePalette } from './object-line-palette.js';
+import { formatDisclosure } from './format-dialog-layout.js';
 const basicFields = {
   z: ["fontSize", "크기"], l: ["dialogLanguage", "언어"], t: ["fontFamily", "글꼴"],
   r: ["relativeSizes", "상대 크기"], w: ["ratios", "장평"], p: ["spacings", "자간"],
@@ -69,13 +70,26 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
   }
   const size = document.createElement("div");size.className = "character-size";
   panels[0].append(size);move(["fontSize"], size, 0);caption("fontSize", "기준 크기");
-  const lang = group(0, "언어별 설정");lang.append(languageRow);
+  const lang = group(0, "글꼴", "언어별 설정");
   // The existing all-language contract is deliberately not relabelled as
   // Hancom's representative-font mode. No implicit source-slot rewrite.
   languageRow.className = "character-language";
-  move(["fontFamily", ...Array.from({length:7}, (_, i) => `fontLanguage${i}`),
-    "relativeSizes", "ratios", "charOffsets", "spacings",
-    ...Array.from({length:7}, (_, i) => ["relativeSizes", "ratios", "charOffsets", "spacings"].map(k => `${k}Language${i}`)).flat()], lang, 0);
+  move(["fontFamily", ...Array.from({length:7}, (_, i) => `fontLanguage${i}`)], lang, 0);
+  const metricRows = (names: string[]) => [
+    ...names, ...Array.from({length:7}, (_, i) => names.map(name => name + "Language" + i)).flat(),
+  ];
+  const spacing = document.createElement("div");
+  spacing.className = "character-metrics character-primary-metrics";
+  move(metricRows(["ratios", "spacings"]), spacing, 0);
+  lang.append(spacing);
+
+  const metrics = document.createElement("div");
+  metrics.className = "character-metrics";
+  move(metricRows(["relativeSizes", "charOffsets"]), metrics, 0);
+  const metricsDisclosure = formatDisclosure("글꼴 상세 설정", languageRow, languageNote, metrics);
+  const metricsTitle = metricsDisclosure.querySelector("summary")!;
+  lang.append(metricsDisclosure);
+  metricsDisclosure.open = nav.querySelector('[data-format-group="언어별 설정"]')?.getAttribute("aria-pressed") === "true";
   for (const name of rows.keys()) {
     if (/^font(Family|Language)/.test(name)) caption(name, "글꼴");
     for (const [prefix, text] of [["relativeSizes", "상대크기"], ["ratios", "장평"], ["charOffsets", "글자 위치"], ["spacings", "자간"]])
@@ -195,7 +209,7 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
   languageNote.className="character-language-note";languageNote.textContent="모든 언어를 선택하면 같은 글꼴을 각 언어에 적용합니다.";
   // Detach only old presentation wrappers. Every existing field/control and
   // its listener has already moved into the new panels.
-  root.replaceChildren(nav,...panels,languageNote);
+  root.replaceChildren(nav,...panels);
 
   const close=document.createElement("button");close.type="button";close.className="character-close";close.setAttribute("aria-label","글자 모양 닫기");close.textContent="×";
   close.onclick=()=>dialog.querySelector<HTMLButtonElement>("#cancel")!.click();
@@ -209,7 +223,7 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
     for(const [name,row] of rows) {
       const side=/^charBorder(Left|Right|Top|Bottom)\./.exec(name)?.[1];
       row.hidden=pageForField.get(name)!==active || !!side&&side!==edge;
-      if (row.parentElement===lang) {
+      if (row.parentElement===lang || row.parentElement===spacing || row.parentElement===metrics) {
         const slot=/Language([0-6])$/.exec(name);
         const languageHidden=language.value==="all"?!!slot:slot?.[1]!==language.value;
         row.dataset.languageHidden=String(languageHidden);
@@ -227,6 +241,8 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
       : shadowRadios.some(radio => radio.checked) ? ""
       : `현재 값 ${shadowSource.value} · 원본 유지`;
     for(const b of edgeButtons)b.setAttribute("aria-pressed",String(b.dataset.characterEdge===edge));
+    metricsTitle.textContent = language.value === "all" ? "글꼴 상세 설정"
+      : `글꼴 상세 설정 · ${language.selectedOptions[0]?.text ?? ""}`;
     const fontName=language.value==="all"?"fontFamily":`fontLanguage${language.value}`;
     for(const box of fontPreviews)box.hidden=box.dataset.fontField!==fontName;
     for(const {button,source,on,off} of proxies){button.dataset.valueState=source.dataset.valueState;
@@ -237,7 +253,10 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
   nav.addEventListener("click",sync,options);language.addEventListener("change",sync,options);
   root.addEventListener("change",sync,options);sync();
   root.addEventListener("invalid", event=>{
-    const name=(event.target as HTMLInputElement).name;
+    const target = event.target as HTMLInputElement;
+    const name=target.name;
+    if (metrics.contains(target)) metricsDisclosure.open = true;
+    if (supplemental.contains(target)) supplemental.open = true;
     const side=/^charBorder(Left|Right|Top|Bottom)\./.exec(name)?.[1];
     if(side){edge=side;sync();}
   },{...options,capture:true});
@@ -257,6 +276,7 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
     const toggle=active===0 ? fieldBinding(basicToggles,key) : undefined;
     const target=toggle?proxies.find(p=>p.button.dataset.characterToggle===toggle)?.button:name==="dialogLanguage"?language:name?controls.get(name):undefined;
     const control=colorButton??target;
+    if (control && !control.disabled && metricsDisclosure.contains(control)) metricsDisclosure.open = true;
     if(active===1&&(name==="shadowColor"||name==="kerning")&&control&&!control.disabled)
       supplemental.open=true;
     if(palette&&colorButton&&!colorButton.disabled&&colorButton.getClientRects().length){event.preventDefault();event.stopPropagation();palette.open();return;}

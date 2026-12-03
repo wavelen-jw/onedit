@@ -1,8 +1,9 @@
+import { isProcessKey, shortcutKeyInput, shortcutLetter } from "../shortcut-letter.js";
+import { shapeRuns, restoreShapeRuns, type ShapeRun } from "../char-shape-runs.js";
 import { editorFeedbackText } from "../editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "../editor-popup-focus.js";
+import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "../editor-popup-focus.js";
 import { assertPictureFreeTextEdit } from "../search-object-safety.js";
 import { formatInputGuard } from "./a-format-input-guard.js";
-import { visibleManagerControls } from "../manager-layout.js";
 import { revealCommandSelection } from "../command-state-integration.js";
 import type { RhwpAdapter } from "../adapter.js";
 import type { Interaction } from "../interaction.js";
@@ -46,14 +47,6 @@ function assertReplaceCell(a: RhwpAdapter, p: Extract<Position, {kind: "cell"}>)
   }
 }
 
-type ShapeRun = { startOffset: number; endOffset: number; charShapeId: number };
-
-function shapeRuns(a: RhwpAdapter, p: Position, from: number, to: number): ShapeRun[] {
-  return p.kind === "body"
-    ? a.call("getCharShapeRuns", p.sec, p.para, from, to)
-    : a.call("getCharShapeRunsInCellByPath", p.sec, p.para, a.path(p), from, to);
-}
-
 function replacementRuns(a: RhwpAdapter, match: { start: Position; end: Position },
   length: number, shift: number): ShapeRun[] {
   const from = a.textOffset(match.start), to = a.textOffset(match.end);
@@ -66,18 +59,6 @@ function replacementRuns(a: RhwpAdapter, match: { start: Position; end: Position
     endOffset: (run.endOffset === to ? end : Math.min(end, run.endOffset)) + shift,
     charShapeId: run.charShapeId,
   }));
-}
-
-function restoreReplacementRuns(a: RhwpAdapter, p: Position, runs: ShapeRun[]) {
-  const from = runs[0].startOffset, to = runs.at(-1)!.endOffset;
-  if (JSON.stringify(shapeRuns(a, p, from, to)) === JSON.stringify(runs)) return;
-  const json = JSON.stringify(runs);
-  if (p.kind === "body")
-    a.call("setCharShapeRuns", p.sec, p.para, from, to, json);
-  else
-    a.call("setCharShapeRunsInCellByPath", p.sec, p.para, a.path(p), from, to, json);
-  if (JSON.stringify(shapeRuns(a, p, from, to)) !== json)
-    throw Error("바꾼 글자의 서식을 확인할 수 없습니다.");
 }
 
 export class TextSearch {
@@ -152,6 +133,8 @@ export class TextSearch {
     if (this.index < 0) this.index = this.backward ? this.matches.length - 1 : 0;
     return this.selectHit();
   }
+  get count() { return this.matches.length; }
+  get hasSelectedHit() { return this.token !== undefined; }
   query = "";
   sensitive = false;
   cells = true;
@@ -180,6 +163,10 @@ export class TextSearch {
       sensitive,
       this.scope !== "body" && cells,
     );
+    // Core enumerates hits in document order. Read a paragraph's text once
+    // even when a short query matches many positions in that paragraph.
+    let paragraph: { owner: Position; characters: string[] } | undefined;
+    const expected = sensitive ? query : query.toLowerCase();
     this.matches = hits.map((h: any) => {
       if (h.equationControl !== undefined)
         throw Error("수식의 검색 결과는 바꿀 수 없습니다.");
@@ -197,14 +184,12 @@ export class TextSearch {
             offset: 0,
           }
         : { kind: "body", sec: h.sec, para: h.para, offset: 0 };
-      a.validate(p);
-      const actual = Array.from(a.text(p))
-        .slice(h.charOffset, h.charOffset + h.length)
-        .join("");
-      if (
-        (sensitive ? actual : actual.toLowerCase()) !==
-        (sensitive ? query : query.toLowerCase())
-      )
+      if (!paragraph || !samePosition(paragraph.owner, p)) {
+        a.validate(p);
+        paragraph = { owner: p, characters: Array.from(a.text(p)) };
+      }
+      const actual = paragraph.characters.slice(h.charOffset, h.charOffset + h.length).join("");
+      if ((sensitive ? actual : actual.toLowerCase()) !== expected)
         throw Error("Core 검색 위치를 확인할 수 없습니다.");
       return {
         start: { ...p, offset: a.logical(p, h.charOffset) },
@@ -365,7 +350,7 @@ export class TextSearch {
         }
       }
       for (const { p, runs } of styles)
-        restoreReplacementRuns(a, p, runs);
+        restoreShapeRuns(a, p, runs);
       a.validate(position);
       return { kind: "caret", focus: position };
     });
@@ -414,7 +399,7 @@ export class TextSearch {
           editor.selection = editor.history.atomic("바꾸기", editor.selection, () => {
             editor.execute(command, token);
             a.completeLocalBodyFlow();
-            restoreReplacementRuns(a, m.start, runs);
+            restoreShapeRuns(a, m.start, runs);
             return editor.selection;
           });
         } catch (error) {
@@ -457,6 +442,18 @@ export function openEditorSearch(editor: Interaction, replace = false) {
   searchOpeners.get(editor)?.(replace);
 }
 
+/** A plain, single-paragraph selection can be searched exactly as displayed. */
+function selectedQuery(editor: Interaction) {
+  const sel = editor.selection;
+  if (sel.kind !== "text" || !sameContainer(sel.anchor, sel.focus) ||
+      paraIndex(sel.anchor) !== paraIndex(sel.focus)) return;
+  const a = editor.adapter;
+  const from = a.textOffset(sel.anchor), to = a.textOffset(sel.focus);
+  if (from === to || Math.abs(to - from) !== Math.abs(sel.focus.offset - sel.anchor.offset)) return;
+  const value = Array.from(a.text(sel.focus)).slice(Math.min(from, to), Math.max(from, to)).join("");
+  if (value && !/[\r\n]/.test(value)) return value;
+}
+
 export function mountSearch(
   editor: Interaction,
   changed: () => void,
@@ -467,16 +464,24 @@ export function mountSearch(
   root.id = "search-dialog";
   root.setAttribute("aria-labelledby", "search-dialog-title");
   root.innerHTML = `
-    <div class="search-heading"><h2 id="search-dialog-title">찾기</h2><button type="button" data-action="close" aria-label="찾기 닫기">닫기</button></div>
-    <div class="search-row"><label>찾을 내용 <input type="search" name="query"></label>
-      <button type="button" data-action="previous" aria-label="이전 결과">↑</button><button type="button" data-action="next" aria-label="다음 결과">↓</button></div>
-    <div class="search-row search-replace-row" hidden><label>바꿀 내용 <input name="replacement"></label>
-      <button type="button" data-action="replace">바꾸기</button><button type="button" data-action="all">모두 바꾸기</button></div>
-    <div class="search-summary"><output aria-live="polite"></output><button type="button" data-action="mode">바꾸기 열기</button></div>
-    <div class="search-row" data-wrap-choice hidden>
-      <button type="button" data-action="continue-search">계속 찾기</button><button type="button" data-action="stop-search">계속 찾지 않기</button></div>
-    <details><summary>범위·옵션</summary><label>검색 범위 <select name="scope"><option value="document">본문·표 셀</option><option value="body">본문만</option><option value="selection">처음 선택한 영역</option></select></label>
-    <label><input type="checkbox" name="case">대소문자 구분</label><label><input type="checkbox" name="cells" checked>표 셀 포함</label></details>`;
+    <div class="find-heading"><h2 id="search-dialog-title">찾기</h2>
+      <button type="button" data-action="close" aria-label="찾기 닫기" title="닫기 (Esc)">×</button></div>
+    <div class="find-body">
+      <label class="find-field">찾을 내용<input type="search" name="query" autocomplete="off" placeholder="단어나 문구 입력"></label>
+      <div class="find-navigation"><output aria-live="polite" aria-atomic="true"></output>
+        <div class="find-steps"><button type="button" data-action="previous" aria-label="이전 결과" title="이전 결과 (Shift+Enter)">이전</button>
+        <button type="button" data-action="next" aria-label="다음 결과" title="다음 결과 (Enter)">다음</button></div></div>
+      <button type="button" class="find-disclosure" data-action="mode" aria-expanded="false" aria-controls="search-replace-fields">바꾸기</button>
+      <div class="search-replace-row" id="search-replace-fields" hidden>
+        <label class="find-field">바꿀 내용<input type="text" name="replacement" autocomplete="off"></label>
+        <div class="find-replace-actions"><button type="button" data-action="all">모두 바꾸기</button>
+          <button type="button" data-action="replace" class="primary">바꾸기</button></div></div>
+      <div class="find-wrap" data-wrap-choice hidden>
+        <button type="button" data-action="continue-search">계속 찾기</button><button type="button" data-action="stop-search">계속 찾지 않기</button></div>
+    </div>
+    <details class="find-options"><summary>검색 옵션<span class="find-option-state"></span></summary>
+      <div><label class="find-field">검색 범위<select name="scope"><option value="document">문서 전체</option><option value="body">본문만</option><option value="selection">처음 선택한 영역</option></select></label>
+        <label><input type="checkbox" name="case">대소문자 구분</label><label><input type="checkbox" name="cells" checked>표 셀 포함</label></div></details>`;
   document.body.append(root);
   const inputGuard = formatInputGuard(root);
   const get = (n: string) =>
@@ -496,17 +501,46 @@ export function mountSearch(
     root.querySelector<HTMLElement>(".search-replace-row")!.hidden = !replace;
     root.querySelector("#search-dialog-title")!.textContent = replace ? "찾기·바꾸기" : "찾기";
     const toggle = root.querySelector<HTMLButtonElement>('[data-action="mode"]')!;
-    toggle.textContent = replace ? "찾기만" : "바꾸기 열기";
     toggle.setAttribute("aria-expanded", String(replace));
     if (focus) get(focus).focus();
   };
   let signature = "";
-  let lastSearchOptions: string | undefined;
   let scopeError = "";
   let dialogTarget = editor.capture();
   let scopeSelection = structuredClone(editor.selection);
   let scopeOrigin = editor.capture();
   let expired = "";
+  const optionsKey = () => JSON.stringify([get("scope").value, get("query").value, get("case").checked, get("cells").checked]);
+  const currentKey = () => JSON.stringify([optionsKey(), editor.adapter.documentId, editor.adapter.revision]);
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  function stopPreview() { clearTimeout(previewTimer); previewTimer = undefined; }
+  function refreshMatches() {
+    const count = search.refresh(get("query").value, get("case").checked, get("cells").checked);
+    signature = currentKey();
+    return count;
+  }
+  function schedulePreview() {
+    stopPreview();
+    signature = "";
+    clearWrap();
+    syncButtons();
+    if (expired || scopeError) return;
+    status.textContent = "";
+    if (!root.open || !get("query").value) return;
+    previewTimer = setTimeout(() => {
+      previewTimer = undefined;
+      if (!root.open || !inputGuard.ready()) return;
+      sync();
+      if (expired || scopeError) return;
+      try {
+        const total = refreshMatches();
+        status.textContent = total ? `검색 결과 ${total}개` : "검색 결과 없음";
+      } catch (e) {
+        status.textContent = editorFeedbackText(e);
+      }
+      syncButtons();
+    }, 280);
+  }
   // Search-owned navigation/edits advance dialogTarget before repaint. External
   // changes must not silently refresh an old draft against a different target.
   function sync() {
@@ -521,6 +555,7 @@ export function mountSearch(
         expired = "대화상자 대상 선택이 변경되었습니다. 닫고 다시 여세요.";
     }
     if (expired) {
+      stopPreview();
       clearWrap();
       signature = "";
       status.textContent = expired;
@@ -539,13 +574,7 @@ export function mountSearch(
       sync();
       if (expired) throw Error(expired);
       if (scopeError) throw Error(scopeError);
-      const options = JSON.stringify([
-        get("scope").value,
-        get("query").value,
-        get("case").checked,
-        get("cells").checked,
-      ]);
-      const currentKey = () => JSON.stringify([options, editor.adapter.documentId, editor.adapter.revision]);
+      stopPreview();
       const key = currentKey();
       if (action === "replace" && pendingWrap) return;
       let reveal = false;
@@ -568,26 +597,17 @@ export function mountSearch(
           throw Error("대화상자 대상 문서가 변경되었습니다. 닫고 다시 여세요.");
         if (JSON.stringify(dialogTarget.selection) !== JSON.stringify(editor.selection))
           throw Error("대화상자 대상 선택이 변경되었습니다. 닫고 다시 여세요.");
-        search.refresh(
-          get("query").value,
-          get("case").checked,
-          get("cells").checked,
-        );
+        if (signature !== key) refreshMatches();
         const count = search.replaceAll(get("replacement").value);
-        lastSearchOptions = options;
-        signature = "";
+        signature = currentKey();
         status.textContent = `${count}개 바꾸기 완료 (지정 범위)`;
       } else if (action === "replace") {
-        if (key !== signature) {
-          if (lastSearchOptions === undefined) throw Error("먼저 찾을 내용을 검색하세요.");
-          if (lastSearchOptions !== options) throw Error("검색 조건이 바뀌었습니다. 다시 찾으세요.");
-          throw Error("바꿀 항목을 다시 찾으세요.");
-        }
+        if (key !== signature) throw Error("바꿀 항목을 다시 찾으세요.");
         const result = search.replace(get("replacement").value);
         clearWrap();
         status.textContent = result.message;
         reveal = result.kind === "selected";
-        signature = reveal ? currentKey() : "";
+        signature = currentKey();
         if (result.kind === "boundary") {
           pendingWrap = currentKey();
           wrapChoice.hidden = false;
@@ -595,15 +615,7 @@ export function mountSearch(
         }
       } else {
         clearWrap();
-        if (key !== signature) {
-          search.refresh(
-            get("query").value,
-            get("case").checked,
-            get("cells").checked,
-          );
-          signature = key;
-          lastSearchOptions = options;
-        }
+        if (key !== signature) refreshMatches();
         status.textContent = search.move(action === "previous", replacing);
         reveal = true;
       }
@@ -614,6 +626,8 @@ export function mountSearch(
         revealCommandSelection(root.ownerDocument, prior, dialogTarget);
     } catch (e) {
       status.textContent = editorFeedbackText(e);
+    } finally {
+      if (root.open) syncButtons();
     }
   }
   root
@@ -633,28 +647,29 @@ export function mountSearch(
       else closeEditorDialog(root);
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
-        ["f", "h"].includes(e.key.toLowerCase())) {
+    const keys = shortcutKeyInput(e);
+    const letter = shortcutLetter(keys);
+    if (e.ctrlKey !== e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing &&
+        !keys.altGraph && !isProcessKey(keys) && ["f", "h"].includes(letter)) {
       e.preventDefault();
       e.stopPropagation();
-      if (!e.repeat && inputGuard.ready()) mode(e.key.toLowerCase() === "h", "query");
+      if (!e.repeat && inputGuard.ready()) {
+        const replace = letter === "h";
+        mode(replace, replace && get("query").value ? "replacement" : "query");
+      }
       return;
     }
     if (e.key === "Tab" && !e.isComposing && e.keyCode !== 229) {
-      const controls = visibleManagerControls(root),
-        at = controls.indexOf(document.activeElement as HTMLElement);
-      if (controls.length && (at < 0 || (e.shiftKey ? at === 0 : at === controls.length - 1))) {
-        e.preventDefault();
-        controls[e.shiftKey ? controls.length - 1 : 0].focus();
-      }
+      wrapDialogTab(e, root);
       e.stopPropagation();
       return;
     }
     const target = e.target as HTMLElement,
       button = target.closest<HTMLButtonElement>("button[data-action]");
     if (e.key !== "Enter" && !(e.key === " " && button)) return;
+    const inSearchField = target === get("query") || target === get("replacement");
     if (e.isComposing || e.keyCode === 229 || e.repeat || !inputGuard.ready() ||
-        e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+        e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && !inSearchField)) {
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -662,28 +677,40 @@ export function mountSearch(
     if (e.key === "Enter" && button) {
       e.preventDefault(); // Suppress the native click: exactly one existing action.
       if (!button.disabled) button.click();
-    } else if (e.key === "Enter" && (target === get("query") || target === get("replacement"))) {
+    } else if (e.key === "Enter" && inSearchField) {
       e.preventDefault();
-      act("next");
+      const action = e.shiftKey ? "previous" : "next";
+      if (!actionButton(action).disabled) act(action);
     }
   });
-  function syncAll() {
-    search.cells = get("cells").checked;
-    const button = root.querySelector<HTMLButtonElement>(
-      '[data-action="all"]',
-    )!;
-    const reason = expired || scopeError || search.allReason();
-    button.disabled = !!reason;
-    button.title = reason ? editorFeedbackText(reason) : "선택한 검색 범위의 일치 항목을 한 번에 바꿉니다.";
+  function actionButton(name: string) {
+    return root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
   }
-  get("cells").addEventListener("change", syncAll);
+  function syncButtons() {
+    const current = signature !== "" && signature === currentKey();
+    const available = !expired && !scopeError && !!get("query").value && (!current || search.count > 0);
+    for (const name of ["next","previous"]) actionButton(name).disabled = !available;
+    const reason = expired || scopeError || search.allReason();
+    const bulk = actionButton("all"), single = actionButton("replace");
+    bulk.disabled = !available || !!reason;
+    bulk.title = reason ? editorFeedbackText(reason) : "검색 범위 안의 모든 결과를 바꿉니다.";
+    single.disabled = bulk.disabled || !current || !search.hasSelectedHit || !!pendingWrap;
+    single.title = reason ? editorFeedbackText(reason) : single.disabled ? "이전 또는 다음으로 바꿀 결과를 선택하세요." : "선택한 결과 한 곳을 바꿉니다.";
+    const scope = get("scope").value;
+    get("cells").closest("label")!.hidden = scope === "body";
+    const conditions = [];
+    if (scope === "selection") conditions.push("선택 영역");
+    if (scope === "body" || !get("cells").checked) conditions.push("본문만");
+    if (get("case").checked) conditions.push("대소문자 구분");
+    root.querySelector(".find-option-state")!.textContent = conditions.join(" · ");
+  }
   for (const name of ["case", "cells"])
-    get(name).addEventListener("change", clearWrap);
-  get("query").addEventListener("input", () => {
-    clearWrap();
-    signature = "";
-    if (!expired) status.textContent = "";
-  });
+    get(name).addEventListener("change", schedulePreview);
+  get("query").addEventListener("input", schedulePreview);
+  get("query").addEventListener("compositionstart", stopPreview);
+  // Some IMEs commit without a trailing input event. The delayed preview
+  // checks the guard after the composition transition has settled.
+  get("query").addEventListener("compositionend", schedulePreview);
   get("scope").addEventListener("change", () => {
     clearWrap();
     try {
@@ -700,23 +727,21 @@ export function mountSearch(
       );
       scopeError = "";
       signature = "";
-      syncAll();
+      schedulePreview();
     } catch (e) {
       scopeError = String(e);
       status.textContent = editorFeedbackText(scopeError);
       signature = "";
-      syncAll();
+      stopPreview();
+      syncButtons();
     }
   });
-  root.addEventListener("close", () => { clearWrap(); inputGuard.close(); closed(); });
+  root.addEventListener("close", () => { stopPreview(); clearWrap(); inputGuard.close(); closed(); });
   function show(replace: boolean) {
     if (root.open || blocked()) return;
     inputGuard.open();
     expired = "";
-    for (const action of ["next", "previous", "replace", "all"])
-      root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.disabled = false;
     signature = "";
-    lastSearchOptions = undefined;
     scopeError = "";
     status.textContent = "";
     dialogTarget = editor.capture();
@@ -724,11 +749,14 @@ export function mountSearch(
     scopeSelection = structuredClone(editor.selection);
     get("scope").value = "document";
     search.setScope("document");
-    syncAll();
+    const selected = selectedQuery(editor);
+    if (selected) get("query").value = selected;
     mode(replace);
     root.querySelector("details")!.open = false;
     showEditorDialog(root);
     get("query").focus();
+    get("query").select();
+    schedulePreview();
   }
   searchOpeners.set(editor, show);
   return {
@@ -746,6 +774,7 @@ export function mountSearch(
     },
     dispose() {
       if (searchOpeners.get(editor) === show) searchOpeners.delete(editor);
+      stopPreview();
       inputGuard.dispose();
       root.remove();
     },

@@ -24,7 +24,7 @@ const buildSearchCommands=():SearchCommand[]=>[
   ...formatMenuItems.filter(x=>x.command||x.dialog==="char"||x.dialog==="paragraph").map(x=>({id:x.id,label:x.label,group:x.group,aliases:aliases[x.id],command:x.command,dialog:x.dialog==="char"||x.dialog==="paragraph"?x.dialog:undefined,selector:`[data-format-action="${x.id}"]`,groupTab:x.dialogGroup,unavailable:x.unsupported})),
   {id:"styles",label:"문단 스타일",group:"서식",aliases:"스타일 제목 본문",unavailable:stylesUnavailable},
   {id:"cell-properties",label:"셀 테두리·배경…",group:"표",aliases:"셀 색 배경 채우기 선 테두리",dialog:"cell",cellDialog:"border-properties",groupTab:"테두리·배경",selector:"#cell-format"},
-  {id:"insert-table",label:"표 만들기…",group:"입력",aliases:"표 테이블 행 열",insertion:"table",selector:"[data-insert-entry=table]"},
+  {id:"insert-table",label:"표 만들기…",group:"표",aliases:"표 테이블 행 열",insertion:"table",selector:'#table-menu [data-table-insert-entry], #table-menu [data-studio-command="table:create"]'},
   {id:"insert-picture",label:"그림 넣기…",group:"입력",aliases:"사진 이미지 picture image",insertion:"picture",selector:"[data-insert-entry=picture]"},
   {id:"insert-textbox",label:"빈 글상자 넣기…",group:"입력",aliases:"텍스트상자 글상자 textbox",insertion:"textbox",selector:"[data-insert-entry=textbox]"},
   {id:"page-break",label:pageBreakLabels.page,group:"쪽",aliases:"페이지 나누기 다음 쪽",command:{type:"page-break"},selector:"#page-break"},

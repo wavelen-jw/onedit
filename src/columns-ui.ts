@@ -22,7 +22,7 @@ export function mountColumns(doc:Document,editor:Interaction,actions:{busy:()=>b
   const note=doc.createElement('p');note.className='manager-note';note.textContent='현재 구역 전체에 적용합니다.';
   const status=doc.createElement('p');status.className='manager-status';status.setAttribute('role','status');
   const footer=doc.createElement('div');footer.className='manager-footer';const ok=doc.createElement('button');ok.type='submit';ok.id='columns-apply';ok.textContent='설정';
-  const cancel=doc.createElement('button');cancel.type='button';cancel.id='columns-cancel';cancel.textContent='취소';footer.append(ok,cancel);
+  const cancel=doc.createElement('button');cancel.type='button';cancel.id='columns-cancel';cancel.textContent='취소';footer.append(cancel,ok);
   form.append(title,target,fields,status,note,footer);dialog.append(form);doc.body.append(dialog);const guard=formatInputGuard(form);
   let captured:ReturnType<Interaction['capture']>|undefined,view:ColumnView|undefined;
   const busy=()=>actions.busy()||hasOpenDialog(doc, "columns-dialog");

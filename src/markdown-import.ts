@@ -7,7 +7,7 @@ export type MarkdownMode = 'source' | 'report';
 export type MarkdownDiagnostic = { id: string; code: string; line: number; column: number; source: string; message: string; severity: 'error' | 'confirm'; treatment: string };
 export type MarkdownRun = { text: string; bold?: boolean; italic?: boolean; strikethrough?: boolean; code?: boolean };
 export type MarkdownBlock = { kind: 'paragraph'; runs: MarkdownRun[]; role: 'body' | 'heading' | 'code' | 'quote' | 'list'; level?: number; prefix?: string; reportRole?: ReportBlockRole; quoteGroup?: number } | { kind: 'table'; rows: MarkdownRun[][][]; align: ('left' | 'center' | 'right' | null)[] };
-export type MarkdownPlan = { version: 1; mode: MarkdownMode; blocks: MarkdownBlock[]; diagnostics: MarkdownDiagnostic[]; ready: boolean; preview: string };
+export type MarkdownPlan = { version: 1; mode: MarkdownMode; blocks: MarkdownBlock[]; diagnostics: MarkdownDiagnostic[]; ready: boolean; preview: string; renderedHtml?: boolean; trailingParagraphBreaks?: number };
 export type MarkdownRequest = { source: string; mode?: MarkdownMode; acceptedDiagnostics?: string[]; fitShortLastLine?:boolean };
 export const markdownLimits = Object.freeze({ characters: 100000, blocks: 500, cells: 1000, columns: 12, depth: 8 });
 export function decodeMarkdownFile(bytes: Uint8Array): string {

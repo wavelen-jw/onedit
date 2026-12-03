@@ -21,11 +21,14 @@ export type Position =
       control: number;
       cell: number;
       cellPara: number;
+      // A flat drawing text list uses Core’s existing cell-path coordinates.
+      textbox?: true;
       offset: number;
       // Ancestor cells retain the exact paragraph hosting the next table.
       // The leaf is held in control/cell/cellPara so spread navigation stays safe.
       ancestors?: CellPathEntry[];
     };
+export type BodyObjectTarget={sec:number;para:number;control:number;page:number};
 export type Selection =
   | {
       kind: "caret";
@@ -33,9 +36,9 @@ export type Selection =
       // The native join Redo leaves a paragraph insertion point after the table.
       // This is a selection state. The paragraph is created by the next input.
       tableContinuation?: number;
-      // The new floating table takes no logical body slot. Retain its exact
-      // stream boundary for the first text insertion after conversion.
-      afterConvertedTable?: number;
+      // A floating table takes no logical body slot. Preserve which side of
+      // its stream position owns the next text insertion.
+      afterBodyTable?: number;
     }
   | {
       kind: "text";
@@ -68,6 +71,11 @@ export type Selection =
           kind: "cell";
         }
       >;
+    }
+  | {
+      kind: "objects";
+      focus: Extract<Position,{kind:"body"}>;
+      members: BodyObjectTarget[];
     }
   | {
       kind: "object";
@@ -123,6 +131,7 @@ export type Run = {
   cellIdx?: number;
   cellParaIdx?: number;
   cellPath?: CellPathEntry[];
+  isTextBox?: true;
 };
 export type TabStop = { position: number; type: number; fill: number };
 export type Props = Record<
@@ -133,7 +142,7 @@ export type Command =
   | {type:"textbox-edit";change:import("./textbox-edit.js").TextboxEdit}
   | {type:'remaining-edit';change:import('./remaining-shortcut-commands.js').RemainingEdit}
   | {type:'table-object';action:'transpose'|'format'|'pagination';props?:Props}
-  | {type:'object-ungroup'}
+  | {type:'object-ungroup'|'object-group'}
   | {type:'paper';change:import('./shortcut-supported2.js').PaperChange}
   | {type:'cell-equal';axis:'width'|'height'}
   | {type:'paragraph-move';direction:-1|1}
@@ -141,9 +150,8 @@ export type Command =
   | {type:"script";mode:"superscript"|"subscript"|"normal"}
   | {type:"toggle-char";property:"italic"|"strikethrough"}
   | {type:"underline"}
-  | {type:"delete-line-end"}
+  | {type:"delete-line-end";confirmedObjectIndices?:readonly number[]}
   | {type:"delete-current-line"}
-  | {type:"table-autofill";repeat?:boolean}
   | {type:"delete-word";backward:boolean}
   | {type:"table-split";rows:number;cols:number;equalHeight:boolean}
   | {type:"control-key";action:import("./control-shortcuts.js").ControlKey}
@@ -225,6 +233,8 @@ export type Command =
       rows: number;
       cols: number;
       widthHu?: number;
+      /** Unstyled HTML grid in the document composer's fresh host. */
+      htmlColumnWidthsHu?: number[];
       /** The document composer has already allocated the empty body paragraph for this block. */
       useEmptyBodyHost?: true;
     }
@@ -243,6 +253,7 @@ export type Command =
       /** Existing localResize: only the selected cell and its one neighbor. */
       cellOnly?: true;trackBoundary?:true;
       nativeTrackKeys?: true;
+      nativeTrackStepKey?: true;
       splitRowKey?: true;
       splitRangeKey?: true;
       nativeTrackRequired?: true;
@@ -259,6 +270,7 @@ export type Command =
       structured?: string;
       nativeHancomRange?: boolean;
       hancomMixedBody?: boolean;
+      responseSpacing?: import("./clipboard-rendered-response.js").ResponseTableSpacing[];
       markdown?: MarkdownPlan;
       mixedPicture?: import("./clipboard-image.js").HancomMixedPicture;
     };
@@ -286,11 +298,12 @@ export const sameContainer = (a: Position, b: Position) =>
     (b.kind === "cell" &&
       a.para === b.para &&
       a.control === b.control &&
+      a.textbox === b.textbox &&
       sameAncestors(a.ancestors, b.ancestors) &&
       a.cell === b.cell));
 export const sameTable = (a: Position, b: Position) =>
-  a.kind === "cell" &&
-  b.kind === "cell" &&
+  a.kind === "cell" && !a.textbox &&
+  b.kind === "cell" && !b.textbox &&
   a.sec === b.sec &&
   a.para === b.para &&
   a.control === b.control &&

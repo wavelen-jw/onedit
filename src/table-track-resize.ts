@@ -2,7 +2,11 @@ import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
 import type {RhwpAdapter} from './adapter.js';
 import {coreRuntimeIdentity,tableTrackResizeOptIn} from './core-runtime.js';
 import {cellPath, sameTable,type CellBox,type Position,type Selection} from './model.js';
+import {cellBlockRectangle} from './cell-block-scope.js';
 import {UnsupportedTableOperation} from './table-capability.js';
+import {prepareNestedTrackResize} from './fragmented-child-track-resize.js';
+import {bodyPageBounds} from './body-corner-guides.js';
+import {prepareInlineTableRecovery} from './inline-table-recovery.js';
 
 type Cell=Extract<Position,{kind:'cell'}>;
 type Axis='column'|'row';
@@ -13,13 +17,13 @@ export type NativeResizeEdge=Readonly<{owner:Cell;page:number;axis:Axis;boundary
 type TrackIntent={intent:'selectedTracks';tracks:{track:number;delta:number}[]}|
   {intent:BoundaryIntent;boundary:number;delta:number}|
   {intent:'selectionRange';rangeEnd:RangeEnd;delta:number}|
-  {intent:'stepSelectionRows'|'resizeSelectionRows';rangeEnd?:RangeEnd;delta:number}|
-  {intent:'fitSelectedRows';rangeEnd:RangeEnd};
+  {intent:'stepSelectionRows'|'resizeSelectionRows';rangeEnd?:RangeEnd;delta:number};
 type Request=Readonly<{section:number;root:number;path:ReturnType<typeof cellPath>;targetId:string;
   page:number;axis:Axis}&TrackIntent>;
 type Outcome={status:'unchanged'}|{status:'refused';reason:string}|
   {status:'planned'|'applied';plan:Record<string,unknown>};
 type CorePort={oneditResizeTableTracksV1:(request:string)=>string};
+const hancomTrackStepHU = 283;
 // Admit only documents constructed by the matched, verified Core runtime.
 const resizeTrackCoreDigest=rootEditorCoreSha256;
 const cellAxis=(c:CellBox,axis:Axis)=>axis==='column'?[c.col,c.colSpan]:[c.row,c.rowSpan];
@@ -72,6 +76,30 @@ export function hasSplitTableFrames(owner:Cell,grid:readonly CellBox[]){
     seen.add(key);pages.add(c.pageIndex);
   }
   return pages.size>1;
+}
+function logicalColumnBlock(grid:readonly CellBox[],painted:readonly CellBox[],
+    anchor:number,focus:number) {
+  const key=(box:CellBox)=>`${box.pageIndex}:${box.cellIdx}`;
+  const same=(a:CellBox,b:CellBox)=>a.row===b.row&&a.col===b.col&&
+    a.rowSpan===b.rowSpan&&a.colSpan===b.colSpan;
+  const frames=new Map(grid.map(box=>[key(box),box]));
+  const byCell=new Map<number,CellBox>();
+  if(frames.size!==grid.length)throw refusal('unownedRangeFrame');
+  for(const box of painted){
+    const frame=frames.get(key(box)), previous=byCell.get(box.cellIdx);
+    if(!frame||!same(frame,box)||previous&&!same(previous,box))throw refusal('unownedRangeFrame');
+    byCell.set(box.cellIdx,box);
+  }
+  const first=byCell.get(anchor),last=byCell.get(focus),members=[...byCell.values()];
+  if(!first||!last||members.length<2)throw refusal('unownedRangeFrame');
+  let range:ReturnType<typeof cellBlockRectangle>;
+  try {range=cellBlockRectangle(members,[...byCell.keys()]);}
+  catch{throw refusal('unownedRangeFrame');}
+  const endpoints=[Math.min(first.row,last.row),Math.min(first.col,last.col),
+    Math.max(first.row+first.rowSpan,last.row+last.rowSpan)-1,
+    Math.max(first.col+first.colSpan,last.col+last.colSpan)-1];
+  if(range.some((value,index)=>value!==endpoints[index]))throw refusal('unownedRangeFrame');
+  return {members,columnCount:range[3]-range[1]+1};
 }
 export function splitTableResizeRefusal(){
   return new UnsupportedTableOperation('resize-track-split-table','여러 쪽에 걸친 표는 현재 크기를 조절할 수 없습니다.');
@@ -252,7 +280,7 @@ export function previewSharedTrackBoundary(a:RhwpAdapter,edge:NativeResizeEdge,d
 }
 export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:number;height:number;
   redistribute?:'x'|'y';cellOnly?:true;nativeTrackKeys?:true;nativeTrackRequired?:true;nativeTrackMenu?:true;nativeEdge?:NativeResizeEdge;
-  nativeEdgePlan?:Record<string,unknown>;splitRowKey?:true;splitRangeKey?:true},
+  nativeEdgePlan?:Record<string,unknown>;splitRowKey?:true;splitRangeKey?:true;nativeTrackStepKey?:true},
   readSelectedBoxes?:()=>readonly CellBox[],hitPage?:number){
   const trial=tableTrackResizeOptIn();
   // The menu expresses an explicit track resize. Ctrl+Up/Down over a cell
@@ -260,7 +288,12 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
   // Other gestures have their own semantics pending migration.
   const selectedRows=c.nativeTrackKeys&&c.width===0&&c.height!==0&&!c.redistribute&&
     !c.cellOnly&&s.kind==='cells'&&s.phase!==3;
-  const plannerAvailable=trial||c.nativeTrackMenu||selectedRows||c.nativeEdge;
+  const stepKey=c.nativeTrackStepKey&&
+    !c.cellOnly&&s.kind==='cells'&&s.phase!==3&&s.anchor.kind==='cell'&&s.focus.kind==='cell';
+  const selectedColumnKey=stepKey&&c.width!==0&&!c.redistribute;
+  const boundaryKey=stepKey&&c.redistribute;
+  const explicitTrack=c.nativeTrackMenu||stepKey;
+  const plannerAvailable=trial||explicitTrack||selectedRows||c.nativeEdge;
   const d=plannerAvailable?port(a):undefined;
   if(!d){
     if(c.nativeEdge)throw refusal('unboundCore');
@@ -277,12 +310,12 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
     throw refusal('invalidDelta');
   const axis:Axis=c.width!==0?'column':'row';
   let delta=c.width||c.height;
+  if(stepKey)delta=Math.sign(delta)*hancomTrackStepHU;
   const coarseCut=c.nativeTrackRequired&&c.splitRowKey&&c.splitRangeKey&&axis==='row'&&
     (Math.abs(delta)===1200||Math.abs(delta)===1500);
   let owner=s.focus;
   let selectedOwners:Cell[]=[];
   let rangeEnd:Cell|undefined;
-  let fitSelectedRows=false;
   let directCut=false;
   let useRenderedRows=false;
   let intent:TrackIntent|undefined;
@@ -295,15 +328,43 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
   }else{
     if(s.kind!=='cells'||s.anchor.kind!=='cell'||!sameTable(owner,s.anchor))return;
     const grid=a.cells(owner);
-    const splitRoot=!owner.ancestors?.length&&rootTableIsSplit(d,owner);
-    // Crossing a fragment boundary has a separate placement contract. Keep
-    // the existing admission until that contract also covers normal keys.
-    if(!trial&&!c.nativeTrackMenu&&splitRoot){
+    const root=!owner.ancestors?.length;
+    const splitRoot=root&&rootTableIsSplit(d,owner);
+    const oneSplitRow=splitRoot&&selectedRows&&c.splitRowKey&&s.anchor.cell===owner.cell;
+    if(root&&!splitRoot){
+      const focusFrame=grid.find(box=>box.cellIdx===owner.cell);
+      const paper=focusFrame&&bodyPageBounds(a.readLayout('getPageInfo',focusFrame.pageIndex));
+      if(focusFrame&&paper&&grid.some(box=>box.pageIndex===focusFrame.pageIndex&&box.y+box.h>paper.bottom+.2)){
+        // A clipped inline object cannot fit on any page of this body.
+        const table=a.call<{treatAsChar:boolean;tableHeight:number}>('getTableProperties',owner.sec,owner.para,owner.control);
+        if(table.treatAsChar&&table.tableHeight*a.doc.getDpi()/7200>paper.bottom-paper.top+.2){
+          if(c.splitRowKey&&axis==='row'&&delta<0&&!coarseCut&&!c.redistribute&&s.anchor.cell===owner.cell){
+            // The native planner checks object and ancestor protection before
+            // reporting the clipped frame. Never repair a protected target.
+            const target=a.captureParagraph(owner);
+            const proof=result(a.call<unknown>('oneditResizeTableTracksV1',JSON.stringify({
+              mode:'plan',section:target.sectionIndex,root:target.parentParaIndex,
+              path:target.path,targetId:target.targetId,page:focusFrame.pageIndex,
+              axis:'row',intent:'resizeSelectionRows',delta,
+            })));
+            if(proof.status==='refused'){
+              if(proof.reason!=='clippedBefore')throw refusal(proof.reason);
+              const repair=prepareInlineTableRecovery(a,owner);
+              if(repair)return repair;
+            }
+          }
+          throw refusal('clippedBefore');
+        }
+      }
+    }
+    // The physical split-row planner, not the older single-frame command,
+    // owns a Ctrl step on one row of a continuing table.
+    if(!trial&&!explicitTrack&&splitRoot&&!oneSplitRow){
       if(c.splitRowKey&&c.height<0||c.splitRangeKey&&s.anchor.cell!==owner.cell)
         throw refusal('unboundCore');
       return;
     }
-    const splitRange=splitRoot&&axis==='row'&&s.anchor.cell!==owner.cell;
+    const splitRange=splitRoot&&axis==='row'&&s.anchor.cell!==owner.cell&&!boundaryKey;
     const splitShrinkKey=c.splitRowKey&&axis==='row'&&delta<0&&
       splitRoot;
     if(splitRange&&c.nativeTrackMenu){
@@ -346,7 +407,7 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
       selectedOwners=frame.filter(x=>x!==f&&x!==t)
         .map(x=>({...owner,cell:x.cellIdx,cellPara:0,offset:0}));
     }else{
-    if(splitShrinkKey&&(!hasSplitTableFrames(owner,grid)||s.phase!==2||
+    if(splitShrinkKey&&(!hasSplitTableFrames(owner,grid)||s.phase===3||
       s.anchor.cell!==owner.cell||c.redistribute))throw splitTableResizeRefusal();
     if(s.phase===3&&grid.length!==1){
       // F5 phase 3 is the entire table, not the caret's (often identical)
@@ -379,10 +440,9 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
         current.find(x=>x.pageIndex===hitPage);
       if(!frame)throw refusal('splitPageUnconfirmed');
       assertSplitTrackEditable(a,owner,grid,frame,axis);
-      if(c.nativeTrackMenu&&s.phase===1){
-        // The pointer's current owner and page picked this frame. An offset
-        // on the cut can have two caret frames; Core verifies the page and
-        // the complete logical row without re-picking the caret's frame.
+      if(s.phase===1&&(c.nativeTrackMenu||(c.splitRowKey&&current.length===1))){
+        // The selected physical frame owns an ordinary row. Core verifies
+        // the full track and contents before either a menu or key edit.
         page=frame.pageIndex;
         intent={intent:'resizeSelectionRows',delta};
       }else{
@@ -420,39 +480,54 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
           throw splitTableResizeRefusal();
       }
       page=frame.pageIndex;
-      intent={intent:'selectedTracks',tracks:[{track:frame.row,delta}]};
+      intent=directCut||cutPredecessor
+        ? {intent:'selectedTracks',tracks:[{track:frame.row,delta}]}
+        : {intent:'resizeSelectionRows',delta};
       }
     }else{
-    const occurrences=axis==='column'&&hitPage!==undefined?
-      current.filter(box=>box.pageIndex===hitPage):current;
+    // A step uses the current rendered caret frame after a layout revision.
+    const focusPage=axis==='column'||boundaryKey||owner.ancestors?.length ? hitPage ?? (
+      (explicitTrack&&splitRoot||owner.ancestors?.length)&&current.length>1
+        ? a.rect(owner)?.pageIndex : undefined) : undefined;
+    const occurrences=focusPage===undefined?current:
+      current.filter(box=>box.pageIndex===focusPage);
     if(occurrences.length!==1)throw refusal('unownedFrame');
     const [start,count]=cellAxis(occurrences[0],axis);
     page=occurrences[0].pageIndex;
     useRenderedRows=axis==='row'&&!splitRoot&&!c.redistribute&&grid.every(box=>box.pageIndex===page);
-    if(s.anchor.cell!==owner.cell){
-      // Both endpoints and every selected physical cell must belong to a
-      // single rendered fragment. Core independently resolves the canonical
-      // endpoints and the logical tracks, merge boundaries and affected cells.
-      const members=readSelectedBoxes?.();
-      const byCell=new Map<number,CellBox|null>();
-      for(const cell of grid)byCell.set(cell.cellIdx,byCell.has(cell.cellIdx)?null:cell);
-      if(!members||members.length<2||
-          !members.some(x=>x.cellIdx===owner.cell)||!members.some(x=>x.cellIdx===s.anchor.cell)||
-          new Set(members.map(x=>x.cellIdx)).size!==members.length||
-          members.some(x=>byCell.get(x.cellIdx)?.pageIndex!==page||x.pageIndex!==page))
-        throw refusal('unownedRangeFrame');
+    const explicitColumns=axis==='column'&&explicitTrack&&!c.redistribute;
+    let selectedColumnCount=count;
+    // Alt+arrow moves the focused cell's trailing shared edge in either
+    // block direction. A track resize without redistribution uses the block.
+    if(s.anchor.cell!==owner.cell&&!boundaryKey){
+      const boxes=readSelectedBoxes?.()??[];
+      const logical=explicitColumns&&(!owner.ancestors?.length||grid.every(box=>box.pageIndex===page))
+        ? logicalColumnBlock(grid,boxes,s.anchor.cell,owner.cell) : undefined;
+      const members=logical?.members??boxes;
+      if(!logical){
+        const byCell=new Map<number,CellBox|null>();
+        for(const cell of grid)byCell.set(cell.cellIdx,byCell.has(cell.cellIdx)?null:cell);
+        if(members.length<2||
+            !members.some(x=>x.cellIdx===owner.cell)||!members.some(x=>x.cellIdx===s.anchor.cell)||
+            new Set(members.map(x=>x.cellIdx)).size!==members.length||
+            members.some(x=>byCell.get(x.cellIdx)?.pageIndex!==page||x.pageIndex!==page))
+          throw refusal('unownedRangeFrame');
+      }
       const oneTrack=count===1&&members.every(x=>{const [i,n]=cellAxis(x,axis);return i===start&&n===1;});
       if(c.redistribute&&!oneTrack)return;
+      if(selectedColumnKey&&!logical&&!oneTrack)throw refusal('unownedRangeFrame');
+      if(logical)selectedColumnCount=logical.columnCount;
       selectedOwners=members.filter(x=>x.cellIdx!==owner.cell)
         .map(x=>({...owner,cell:x.cellIdx,cellPara:0,offset:0}));
-      if(!c.redistribute&&!oneTrack){
-        rangeEnd=s.anchor;
-        if(c.splitRangeKey&&delta===-300&&axis==='row'&&!splitRoot&&!owner.ancestors?.length&&
-            grid.every(x=>x.rowSpan===1&&x.colSpan===1)){
-          const t=a.call<{treatAsChar:boolean;textWrap:string}>('getTableProperties',owner.sec,owner.para,owner.control);
-          fitSelectedRows=t.treatAsChar&&t.textWrap==='TopAndBottom';
-        }
-      }
+      if(!c.redistribute&&!oneTrack)rangeEnd=s.anchor;
+    }else if(explicitColumns&&count>1){
+      rangeEnd=s.anchor;
+    }
+    // A merged cell and a block of distinct cells both select logical columns.
+    // The menu supplies a total; the shortcut applies the same step to each column.
+    if(selectedColumnKey){
+      delta*=selectedColumnCount;
+      if(!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)throw refusal('invalidDelta');
     }
     if(c.redistribute){
       if(c.redistribute!==(axis==='column'?'x':'y'))throw refusal('invalidDelta');
@@ -503,8 +578,8 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
       throw refusal('invalidRangeEnd');
     endpointTarget=endpoint;
     const bound={path:endpoint.path,targetId:endpoint.targetId};
-    intent=fitSelectedRows?{intent:'fitSelectedRows',rangeEnd:bound}:
-      useRenderedRows?{intent:c.nativeTrackMenu?'resizeSelectionRows':'stepSelectionRows',rangeEnd:bound,delta}:
+    // Both directions step from the actual row frame and use its content floor.
+    intent=useRenderedRows?{intent:c.nativeTrackMenu?'resizeSelectionRows':'stepSelectionRows',rangeEnd:bound,delta}:
         {intent:'selectionRange',rangeEnd:bound,delta};
   }
   if(!intent)throw refusal('invalidIntent');
@@ -513,7 +588,30 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
   // Use the ordinary Adapter dispatch to retire update/view projections.
   const execute=(wire:unknown)=>result(a.call<unknown>('oneditResizeTableTracksV1',JSON.stringify(wire)));
   const reply=execute({mode:'plan',...request});
-  if(reply.status==='refused'){report(reply.status,request,reply.reason);throw refusal(reply.reason);}
+  if(reply.status==='refused'){
+    if(owner.ancestors?.length&&['unavailableFrame','splitOrMovedFrame','incompleteFrame','unprovenFragmentAncestor'].includes(reply.reason)){
+      if(request.intent==='selectedTracks'&&request.tracks.length===1){
+        const [{track,delta}]=request.tracks;
+        const child=prepareNestedTrackResize(a,owner,page,{axis,index:track,delta});
+        if(child)return child;
+      }else if((request.intent==='stepSelectionRows'||request.intent==='resizeSelectionRows')&&
+          !request.rangeEnd&&s.kind==='cells'&&s.anchor.cell===owner.cell){
+        const box=a.cells(owner).find(cell=>cell.pageIndex===page&&cell.cellIdx===owner.cell);
+        if(box?.rowSpan===1){
+          const child=prepareNestedTrackResize(a,owner,page,{axis:'row',index:box.row,delta:request.delta});
+          if(child)return child;
+        }
+      }else if(request.intent==='selectionRange'&&axis==='column'&&selectedColumnKey&&
+          s.kind==='cells'&&s.anchor.kind==='cell'&&s.anchor.cell===owner.cell){
+        const box=a.cells(owner).find(cell=>cell.pageIndex===page&&cell.cellIdx===owner.cell);
+        if(box&&box.colSpan>1&&request.delta%box.colSpan===0){
+          const child=prepareNestedTrackResize(a,owner,page,{axis,index:box.col,count:box.colSpan,delta:request.delta/box.colSpan});
+          if(child)return child;
+        }
+      }
+    }
+    report(reply.status,request,reply.reason);throw refusal(reply.reason);
+  }
   if(reply.status==='unchanged'){
     if(directCut)throw splitTableResizeRefusal();
     report(reply.status,request);return {unchanged:true} as const;

@@ -39,6 +39,19 @@ export function shapeCatalog(a: RhwpAdapter) {
   });
 }
 
+export function selectedBodyTextbox(a: RhwpAdapter, s: Selection) {
+  if (s.kind !== 'object' || s.focus.kind !== 'body') return;
+  return shapeCatalog(a).find(({name,target}) => name === '글상자' &&
+    target.sec === s.focus.sec && target.para === s.focus.para && target.control === s.control);
+}
+
+export function textboxPaperOffsets(p: Record<string, any>) {
+  if (p.treatAsChar || p.horzRelTo !== 'Paper' || p.vertRelTo !== 'Paper' ||
+      p.horzAlign !== 'Left' || p.vertAlign !== 'Top' ||
+      ![p.horzOffset, p.vertOffset].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+  return {horzOffset:p.horzOffset as number, vertOffset:p.vertOffset as number};
+}
+
 function shapeReason(a: RhwpAdapter, p: Record<string, any>, locked: boolean, properties = false) {
   if (locked || p.sizeProtect) return '보호된 개체의 크기는 변경할 수 없습니다.';
   // roundRate is returned only for Rectangle, including its textbox variant.
@@ -46,7 +59,6 @@ function shapeReason(a: RhwpAdapter, p: Record<string, any>, locked: boolean, pr
   if (!Object.hasOwn(p, 'roundRate')) return '현재는 본문의 일반 사각형 크기만 지원합니다.';
   if (Object.hasOwn(p, 'tbVerticalAlign')) {
     if (!coreRuntimeHasCapability(a.doc, 'textbox')) return '글상자 내부 폭 보존을 검증한 개발 Core가 아닙니다. 기존 글상자를 유지합니다.';
-    if (!properties && (p.treatAsChar !== false || p.textWrap !== 'InFrontOfText')) return '글상자는 본문 글 앞으로 배치의 크기 늘리기만 지원합니다. 기존 배치는 유지합니다.';
   }
   if (p.hasCaption && (!properties || !Object.hasOwn(p, 'tbVerticalAlign'))) return '캡션이 있는 개체는 보존만 지원합니다.';
   if (p.rotationAngle || p.horzFlip || p.vertFlip) return '회전·대칭 개체 크기 변경은 미지원입니다.';
@@ -72,7 +84,8 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
     throw Error(row.reason);
   for (const n of [change.width, change.height])
     if (!Number.isInteger(n) || n < 200 || n > 72000) throw Error('개체 크기는 2~720pt 범위입니다.');
-  if (Object.hasOwn(row.props, 'tbVerticalAlign') && (change.width < row.props.width || change.height < row.props.height)) throw Error('글상자 축소는 내용 보존 검증 전 미지원입니다. 현재 크기를 유지하세요.');
+  if (row.name==='글상자' && change.width<=row.props.tbMarginLeft+row.props.tbMarginRight)
+    throw Error('안쪽 여백을 제외하고 글을 넣을 공간이 남아야 합니다.');
   const props: Record<string, number | string | boolean> = {};
   if (change.width !== row.props.width) props.width = change.width;
   if (change.height !== row.props.height) props.height = change.height;
@@ -108,6 +121,7 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
     const choices: Record<string, readonly string[]> = {
       vertRelTo: ['Paper', 'Page', 'Para'], horzRelTo: ['Paper', 'Page', 'Column', 'Para'],
       vertAlign: ['Top', 'Center', 'Bottom'], horzAlign: ['Left', 'Center', 'Right'],
+      textWrap: ['Square','TopAndBottom','BehindText','InFrontOfText','Tight','Through'],
       tbVerticalAlign: ['Top', 'Center', 'Bottom'], captionDirection: ['Top', 'Bottom', 'Left', 'Right'],
     };
     for (const [key, value] of Object.entries(change.layout)) {
@@ -136,12 +150,15 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
     a.call('setShapeProperties', t.sec, t.para, t.control, JSON.stringify(props));
     const after = a.call('getShapeProperties', t.sec, t.para, t.control);
     const expected = { ...row.props, ...props };
+    // Native reflow may raise the requested frame to fit the measured content.
+    const grew = row.name==='글상자' && Number.isSafeInteger(after.height) && after.height>expected.height;
+    if(grew) expected.height=after.height;
     // lineType occupies only bits0..5; all cap/arrow/fill bits must stay exact.
     if (props.lineType !== undefined) expected.borderAttr = ((row.props.borderAttr & ~0x3f) | Number(props.lineType)) >>> 0;
-    if (Object.entries(props).some(([k,v]) => after[k] !== v) ||
+    if (Object.entries(props).some(([k,v]) => after[k] !== v && !(grew && k==="height")) ||
         Object.keys(expected).some(k => JSON.stringify(expected[k]) !== JSON.stringify(after[k])))
       throw Error('개체 속성 변경 후 재조회 값이 일치하지 않습니다.');
-    if (change.layout && Object.keys(change.layout).length) a.exportChecked();
+    if (row.name==='글상자' || change.layout && Object.keys(change.layout).length) a.exportChecked();
     return copy(s);
   };
 }
@@ -163,11 +180,7 @@ function textboxHost(a: RhwpAdapter, s: Selection) {
     throw Error('본문 입력 위치 또는 본문 표 개체를 선택하세요.');
   a.validate(s.focus);
   a.assertEditable(s.focus);
-  const p = s.focus;
-  const para = p.para + Array.from({ length:p.sec }, (_,sec)=>a.doc.getParagraphCount(sec)).reduce((sum,count)=>sum+count,0);
-  if (a.call<any[]>('getControls').some(c=>c.list===0 && c.para===para && !['secd','cold'].includes(c.ctrlId)))
-    throw Error('다른 개체·필드가 없는 본문 문단에서 넣으세요. 표가 있다면 표 개체를 선택하세요.');
-  return p;
+  return s.focus;
 }
 
 export function textboxInsertReason(a: RhwpAdapter, s: Selection): string {
@@ -201,7 +214,7 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
     if (paper.x+change.width>Math.round(dimensions.width*75) ||
         paper.y+change.height>Math.round(dimensions.height*75))
       throw Error('글상자 전체가 용지 안에 들어오게 놓으세요.');
-    if (originalTable) p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
+    p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
   }
   const before=shapeCatalog(a);
   const rootControl=originalTable && (originalTable.ancestors?.[0]?.controlIndex ?? originalTable.control);
@@ -219,7 +232,6 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
     if (paper && !originalTable) {
       if (row.props.horzOffset!==paper.x || row.props.vertOffset!==paper.y || a.rect(p).pageIndex!==paper.page)
         throw Error('글상자를 커서가 있는 쪽에 배치하지 못했습니다.');
-      return {kind:'object',focus:p,control:r.controlIdx} satisfies Selection;
     }
     if (paper && originalTable && rootControl !== undefined) {
       const sharesHost=p.sec===selectedHost.sec && p.para===selectedHost.para;
@@ -243,9 +255,9 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
           !controls.some((control:any)=>control.type==='shape'&&control.secIdx===p.sec&&
             control.paraIdx===p.para&&control.controlIdx===r.controlIdx))
         throw Error('삽입한 글상자 또는 기존 표의 배치가 일치하지 않습니다.');
-      const selection:Selection={kind:'object',focus:p,control:r.controlIdx};
-      return selection;
     }
+    if (paper) return {kind:'caret',focus:{kind:'cell',textbox:true,sec:p.sec,para:p.para,
+      control:r.controlIdx,cell:0,cellPara:0,offset:0}};
     return copy(s);
   };
 }

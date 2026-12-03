@@ -110,7 +110,7 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
 <label><input type="checkbox" name="background" checked> 셀 배경</label>
 </fieldset></fieldset>
 <p>복사한 뒤 범위를 선택하고 모양 복사를 다시 실행하세요.</p>
-<p id="format-copy-note" role="status"></p><footer><button type="submit">복사</button><button type="button" data-format-copy-cancel>취소</button></footer></form>`;
+<p id="format-copy-note" role="status"></p><footer><button type="button" data-format-copy-cancel>취소</button><button type="submit">복사</button></footer></form>`;
   doc.body.append(dialog);
   const status = doc.createElement("span"); status.id = "format-copy-status"; status.setAttribute("role", "status");
   doc.getElementById("toolbar")?.append(status);

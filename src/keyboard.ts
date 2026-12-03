@@ -5,6 +5,7 @@ import { relativeCharacterShortcut } from "./character-increments.js";
 import { hangingIndentCommand, paragraphAlignmentCommand } from "./paragraph-adjustments.js";
 import { hancomKeyLink } from "./hancom-key-links.js";
 import { hancomWebKey, shortcutPlatform, type ShortcutPlatform } from "./hancom-web-shortcuts.js";
+import { commandSelection, isProcessKey, normalizeProcessShortcut, shortcutLetter } from "./shortcut-letter.js";
 
 // One exact-modifier route, shared by every editor keyboard surface. Native
 // character/IME input is committed by the input event, never by keydown.
@@ -28,7 +29,7 @@ export type KeyRoute =
   | { kind: "save"; as?: true }
   | { kind: "print" }
   | { kind: "format-copy" }
-  | { kind: "existing-ui"; action: "table-autofill" | "local-left" | "local-right" | "local-up" | "local-down" | "object-group" | "textbox-edit" | "character-map" | "table-transpose" | "table-object-line" | "table-object-background" | "toolbox" | "page-goto" | "paste-choose" | "object-line" | "object-background" | "table-add" | "table-delete" | "table-smart-delete" | "cell-split" | "paper" | "font-next" | "font-previous" | "equal-width" | "equal-height" | "selected-object-delete" }
+  | { kind: "existing-ui"; action: "local-left" | "local-right" | "local-up" | "local-down" | "object-group" | "textbox-edit" | "character-map" | "table-transpose" | "table-object-line" | "table-object-background" | "toolbox" | "page-goto" | "paste-choose" | "object-line" | "object-background" | "table-add" | "table-delete" | "table-smart-delete" | "cell-split" | "paper" | "font-next" | "font-previous" | "equal-width" | "equal-height" | "selected-object-delete" }
   | { kind: "table-calculation" }
   | { kind: "script-cycle" }
   | { kind: 'cell-block-format'; background: boolean }
@@ -44,21 +45,23 @@ export type KeyRoute =
 
 // Existing search commands: retain Ctrl/Meta F/H and the published Han/word
 // Ctrl+F2 alias. Do not infer Meta+F2 or any Ctrl+Q/OS sequence.
-export function searchShortcut(e: KeyInput): "find" | "replace" | undefined {
-  if (!e.isComposing && e.keyCode !== 229 && !e.altGraph && !e.altKey && !e.ctrlKey && e.metaKey && e.shiftKey && e.key.toLowerCase() === "h" && shortcutPlatform() === "mac") return "replace";
-  if (e.isComposing || e.keyCode === 229 || e.altGraph || e.altKey || e.shiftKey ||
+export function searchShortcut(input: KeyInput): "find" | "replace" | undefined {
+  const e = normalizeProcessShortcut(input);
+  if (!e.isComposing && !isProcessKey(e) && !e.altGraph && !e.altKey && !e.ctrlKey && e.metaKey && e.shiftKey && shortcutLetter(e) === "h" && shortcutPlatform() === "mac") return "replace";
+  if (e.isComposing || isProcessKey(e) || e.altGraph || e.altKey || e.shiftKey ||
       !(e.ctrlKey || e.metaKey) || (e.ctrlKey && e.metaKey)) return;
-  const key = e.key.toLowerCase();
+  const key = shortcutLetter(e);
   if (key === "f") return "find";
   if (key === "h" || e.ctrlKey && key === "f2") return "replace";
 }
 
-export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform()): KeyRoute {
-  const key = e.key.toLowerCase();
+export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatform()): KeyRoute {
+  const e = normalizeProcessShortcut(event, commandSelection(s.kind));
+  const key = shortcutLetter(e);
   const ctrl = e.ctrlKey || e.metaKey;
   const plain = !ctrl && !e.altKey;
   const primary = ctrl && !e.altKey && !(e.ctrlKey && e.metaKey);
-  if (!e.isComposing && e.keyCode !== 229 && s.kind === "object" && plain && !e.shiftKey && ["delete", "backspace"].includes(key)) return {kind:"command",command:{type:"picture",change:{action:"delete"}}};
+  if (!e.isComposing && !isProcessKey(e) && !e.altGraph && s.kind === "object" && plain && !e.shiftKey && ["delete", "backspace"].includes(key)) return {kind:"command",command:{type:"picture",change:{action:"delete"}}};
   if(!e.isComposing&&e.keyCode!==229&&!e.altGraph&&s.kind==="object"&&plain&&!e.shiftKey&&e.key==="Enter")return {kind:"existing-ui",action:"textbox-edit"};
   const command = (command: Command): KeyRoute => ({
     kind: "command",
@@ -67,7 +70,7 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
   const view = (
     operation: Extract<KeyRoute, { kind: "view" }>["operation"],
   ): KeyRoute => ({ kind: "view", operation, key: e.key, extend: e.shiftKey });
-  if (e.isComposing || e.keyCode === 229 || e.altGraph)
+  if (e.isComposing || isProcessKey(e) || e.altGraph)
     return { kind: "input" };
   const web = hancomWebKey(e, s, platform);
   if (web) return web;
@@ -112,10 +115,11 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
   if (plain && e.shiftKey && (e.key === "Insert" || e.key === "Delete"))
     return { kind: "clipboard", operation: e.key === "Insert" ? "paste" : "cut" };
   if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Home" || e.key === "End")) {
+    if (platform === "windows" && s.focus.kind === "cell") return view("screen-boundary");
     // Same-input Hancom 12.0.0.535 kept the caret and no selection for both
     // chords. Do not treat a generic browser/word shortcut as a Hancom binding.
     if (e.shiftKey) return { kind: "unsupported", message: "Ctrl+Shift+Home/End는 한컴 기준 선택 명령에 연결하지 않습니다. 기존 선택을 유지합니다. Shift+Home/End·블록 설정(F3)·전체 선택을 사용하세요." };
-    if (platform === "windows" && s.focus.kind === "body" && (s.kind === "caret" || s.kind === "text"))
+    if (platform === "windows" && (s.kind === "caret" || s.kind === "text"))
       return view("screen-boundary");
     return view("document");
   }
@@ -138,22 +142,22 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
   }
   if (primary && e.shiftKey && key === "v") return {kind:"clipboard",operation:"paste-text"};
   if (primary && key === "z") return { kind: "history", redo: e.shiftKey };
-  if (plain && key === "m" && s.kind === "cells")
+  if (plain && !e.shiftKey && key === "m" && s.kind === "cells")
     return command({ type: "table-edit", operation: "merge" });
   if (e.altKey && !ctrl && !e.shiftKey && (key === "l" || key === "t"))
     return { kind: "format", target: key === "l" ? "char" : "paragraph" };
   if (primary && e.shiftKey && e.code === "Backquote")
     return command(hangingIndentCommand());
   if (plain && !e.shiftKey) {
-    if (e.key === "F5") return view("f5");
+    if (e.key === "F5" && !(s.focus.kind==="cell"&&s.focus.textbox)) return view("f5");
     if (e.key === "F3") return view("block");
     if (e.key === "Escape") return view("escape");
   }
   // User 2026-10-20 23:32: the same quick-indent action in body and cells.
   // Previous-cell traversal stays available through its menu, not Shift+Tab.
   if (plain && e.shiftKey && e.key === 'Tab') return command({ type: 'paragraph-current-position' });
-  if (plain && e.key === "Tab" && s.focus.kind === "cell") return view("tab");
-  if (plain && !e.shiftKey && e.key === "Tab" && s.focus.kind === "body" && ["caret", "text"].includes(s.kind))
+  if (plain && e.key === "Tab" && s.focus.kind === "cell" && !s.focus.textbox) return view("tab");
+  if (plain && !e.shiftKey && e.key === "Tab" && (s.focus.kind === "body" || s.focus.textbox) && ["caret", "text"].includes(s.kind))
     return command({ type: "insert", text: "\t" });
   // Coarse split-row adjustment is opt-in per keypress. The table dispatcher
   // checks the current physical closing fragment; no other resize may run.
@@ -165,6 +169,7 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
       splitRowKey:true, splitRangeKey:true, width:0,
       height:(e.key==="ArrowUp"?-1:1)*(e.altKey?1500:1200)});
   const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+  const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
   if (
     !e.shiftKey &&
     (s.kind === "cells" || s.kind === "table") &&
@@ -179,8 +184,11 @@ export function routeKey(e: KeyInput, s: Selection, platform = shortcutPlatform(
         ? {splitRowKey:true as const} : {}),
       ...((e.key==="ArrowUp"||e.key==="ArrowDown")&&e.ctrlKey&&!e.metaKey&&!e.altKey
         ? {splitRangeKey:true as const} : {}),
-      ...(!e.altKey&&["ArrowLeft","ArrowRight"].includes(e.key)?{trackBoundary:true}:{}),
-      ...(e.altKey?{redistribute:(["ArrowLeft","ArrowRight"].includes(e.key)?"x":"y") as "x"|"y",trackBoundary:true}:{}),
+      ...(!e.altKey&&horizontal?{trackBoundary:true}:{}),
+      ...(platform==="windows"&&!e.metaKey&&
+        (horizontal&&e.ctrlKey&&!e.altKey||e.altKey&&!ctrl)
+        ? {nativeTrackStepKey:true as const} : {}),
+      ...(e.altKey?{redistribute:(horizontal?"x":"y") as "x"|"y",trackBoundary:true}:{}),
       width: e.key === "ArrowLeft" ? -300 : e.key === "ArrowRight" ? 300 : 0,
       height: e.key === "ArrowUp" ? -300 : e.key === "ArrowDown" ? 300 : 0,
     });

@@ -71,16 +71,17 @@ export function preparePaper(a:RhwpAdapter,s:Selection,change:PaperChange){
   return()=>{for(const{sec,next,patch}of plans){a.call('setPageDef',sec,JSON.stringify(patch));if(JSON.stringify(a.call('getPageDef',sec))!==JSON.stringify(next))throw Error('용지 설정 재조회가 요청과 다릅니다.');}a.validate(s.focus);return copy(s);};
 }
 
-export function fontCycleCommand(state:FormatState,choices:readonly string[],scope:string,direction:-1|1){
+export function fontCycleCommand(state:FormatState,choices:readonly string[],scope:string,direction:-1|1,
+    familyOf: (name:string)=>string){
   if(scope!=='all'&&!/^[0-6]$/.test(scope))throw Error('언어 범위를 확인하세요.');
   const key=scope==='all'?'fontFamily':`fontLanguage${scope}`,current=state[key];
   // The catalog order is shared with the actual registered-family picker,
   // not a fabricated three-family cycle or an OS-installed-font inventory.
   if(formatValueState(state,key)!=='common')throw Error(formatValueState(state,key)==='mixed'?'현재 글꼴이 혼합입니다. 글꼴을 명시적으로 선택하세요.':'현재 글꼴이 미조회입니다. 기존 값을 유지합니다.');
-  const list=[...new Set(choices.filter(n=>n.trim()))],at=typeof current==='string'?list.indexOf(current):-1;
+  const at=typeof current==='string'?choices.indexOf(familyOf(current)):-1;
   if(at<0)throw Error('현재 글꼴이 혼합·미조회이거나 등록 목록에 없습니다. 글꼴을 명시적으로 선택하세요.');
-  const index=at+direction;if(index<0||index>=list.length)return;
-  const props:Props={[key]:list[index]};return {type:'char' as const,props};
+  const index=at+direction;if(index<0||index>=choices.length)return;
+  const props:Props={[key]:choices[index]};return {type:'char' as const,props};
 }
 
 export function firstBodyPosition(a: RhwpAdapter, runs: Run[], contains: (point: ReturnType<RhwpAdapter["rect"]>) => boolean) {

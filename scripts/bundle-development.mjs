@@ -42,8 +42,10 @@ export async function bundleDevelopment(root,out,source,runtime){
  let html=await fs.readFile(path.join(out,'index.html'),'utf8');
  for(const name of ['workspace-startup','ui']){const old='src/'+name+'.js';if(!html.includes(old))throw Error('HTML entry missing: '+old);html=html.replaceAll(old,emitted[name]);}
  for(const file of ['style.css','workspace-ui.css']){const bytes=await fs.readFile(path.join(out,file)),rel='assets/'+sha(bytes)+'-'+file;await fs.writeFile(path.join(out,rel),bytes);html=html.replace('href="'+file+'"','href="'+rel+'"');}
- await fs.writeFile(path.join(out,'index.html'),html);
  const files={};for(const name of(await fs.readdir(assets)).sort())files['assets/'+name]=sha(await fs.readFile(path.join(assets,name)));
+ if(!html.includes('</head>')) throw Error('Report build identity has no HTML head');
+ html=html.replace('</head>',`<meta name="onedit-report-build" content="${files[emitted.ui]}" data-product="${source}">\n</head>`);
+ await fs.writeFile(path.join(out,'index.html'),html);
  await fs.writeFile(path.join(out,'asset-manifest.json'),JSON.stringify({version:1,app:source,files},null,2)+'\n');
  const meta={...result.metafile}; // Build-local attribution, not shipped script/source maps.
  await fs.writeFile(path.join(out,'bundle-analysis.json'),JSON.stringify({entries:emitted,coreGlue:'assets/'+coreFile,metafile:meta},null,2)+'\n');

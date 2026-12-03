@@ -2,7 +2,6 @@ import {firstPageBelow} from './active-workset.js';
 import { StalePointerTarget } from "./interaction.js";
 import { editorChanged } from "./editor-state-adapter.js";
 import { tableGuideState,setTableGuideMode,type TableGuideMode } from "./table-guides.js";
-import { ViewSequence } from "./view-sequence.js";
 import { TouchIntent } from './touch-intent.js';
 import {mountTouchSelectionHandles} from './touch-selection.js';
 import {pointerTextRange} from './pointer-text-selection.js';
@@ -10,6 +9,7 @@ import {noteAtPoint} from './notes.js';
 import {copy} from './model.js';
 import { setViewMarker, toggleViewMarker, viewMarkerState } from "./view-markers.js";
 import { isPageChrome } from "./page-layers.js";
+import { isWindowsScreenStep } from "./hancom-web-shortcuts.js";
 // D integration only; the A controller is pinned to 9833d714.
 import {
   mountViewMenu,
@@ -40,7 +40,6 @@ export function connectViewIntegration(
   connections.set(document, connection);
   let composing = false,
     pointerId: number | null = null;
-  const sequence = new ViewSequence();
   let root = document.getElementById("view-menu") as HTMLDetailsElement | null;
   if (!root) {
     const nav = document.querySelector("header nav, #workspace-quickbar nav");
@@ -230,7 +229,6 @@ export function connectViewIntegration(
     // measured optimization is limited to committed, non-composing input.
     if (!composing && !connection.files.adapter.transientEdit)
       pageObserver?.takeRecords();
-    sequence.reconcile(connection.files.adapter.documentId, blocked());
     view.refresh();
     let observed: Located | null | undefined;
     const location = () => observed === undefined ? (observed = readLocation()) : observed;
@@ -588,9 +586,9 @@ export function connectViewIntegration(
   }, true);
   // Dismissing the keyboard/control focus ends a double-tap sequence, but must
   // not discard an existing deliberate range while its controls are in use.
-  input.addEventListener("blur", () => { stopPointer(); sequence.cancel(); cancelContact(); });
-  window.addEventListener("blur", () => { stopPointer(); sequence.cancel(); cancelContact(); });
-  window.addEventListener("pointerdown", () => { stopPointer(); sequence.cancel(); }, true);
+  input.addEventListener("blur", () => { stopPointer(); cancelContact(); });
+  window.addEventListener("blur", () => { stopPointer(); cancelContact(); });
+  window.addEventListener("pointerdown", () => { stopPointer(); }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopPointer(); });
   window.addEventListener("keydown", stopPointer, true);
   window.addEventListener(
@@ -599,7 +597,6 @@ export function connectViewIntegration(
       // A local form's start/end cannot acquire OR release body composition.
       if (e.target !== input) return;
       stopPointer();
-      sequence.cancel();
       composing = true;
       refresh();
     },
@@ -615,22 +612,16 @@ export function connectViewIntegration(
     },
     true,
   );
+  document.addEventListener("rhwp:view-sequence", event => {
+    if (blocked()) return;
+    const action = (event as CustomEvent<string | undefined>).detail;
+    const button = root.querySelector<HTMLButtonElement>(`[data-view-action="${action}"]`);
+    if (button && !button.disabled) button.click();
+  });
   window.addEventListener(
     "keydown",
     (e) => {
       const target = e.target as HTMLElement | null;
-      const action = sequence.route(e, connection.files.adapter.documentId,
-        target === input && !blocked() && !e.getModifierState("AltGraph"));
-      if (action) {
-        if(action==='fullscreen'&&!e.cancelable)return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (action !== "prefix" && action !== "cancel") {
-          const button = root!.querySelector<HTMLButtonElement>(`[data-view-action="${action}"]`);
-          if (button && !button.disabled) button.click();
-        }
-        return;
-      }
       if (
         target !== input &&
         target?.closest("input,textarea,select,[contenteditable=true],#body-context-menu")
@@ -661,7 +652,9 @@ export function connectViewIntegration(
       const textEditKey = (e.key === "Enter" || editableDelete) && (selection.kind === "caret" || selection.kind === "text") &&
         !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
         !e.isComposing && e.keyCode !== 229 && !e.getModifierState("AltGraph");
-      if (target === input && !nativeTextKey && !textEditKey && !modifierKey && !blocked())
+      // Screen paging owns reveal after the command. Revealing the previous
+      // caret here would reset the scroll before crossing a blank paper area.
+      if (target === input && !nativeTextKey && !textEditKey && !modifierKey && !isWindowsScreenStep(e) && !blocked())
         queueMicrotask(revealAndPublish);
     },
     true,

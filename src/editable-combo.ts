@@ -19,6 +19,10 @@ export function mountEditableCombo(control: HTMLInputElement, choices: () => Cho
   const mark=()=>{control.removeAttribute('aria-activedescendant');options.forEach((o,i)=>{o.setAttribute('aria-selected',String(i===active));if(i===active)control.setAttribute('aria-activedescendant',o.id);});};
   const choose=(value:string)=>{control.value=value;selected?.();close();choosing=true;try{control.dispatchEvent(new Event('input',{bubbles:true}));control.dispatchEvent(new Event('change',{bubbles:true}));}finally{choosing=false;}};
   const open=(query='',focus=true)=>{if(control.disabled)return;
+    // Focus may initialize a fresh format draft and reset its controls. Open
+    // the list after that reset so the first click survives focus transfer.
+    if(focus&&doc.activeElement!==control)control.focus({preventScroll:true});
+    if(control.disabled)return;
     if(!list.hidden&&lastQuery===query)return;
     // One explicit open/input session owns the inventory. Filtering keystrokes
     // never reacquire documentFontNames/layout; blur/reset/close expires it.
@@ -29,7 +33,7 @@ export function mountEditableCombo(control: HTMLInputElement, choices: () => Cho
       for(const value of group.values){const b=doc.createElement('button');b.type='button';b.tabIndex=-1;b.setAttribute('role','option');b.id=`${list.id}-${options.length}`;b.textContent=value;b.onpointerdown=e=>e.preventDefault();b.onclick=()=>choose(value);options.push(b);list.append(b);}
     }
     if(!options.length&&settings.search){const empty=doc.createElement('div');empty.className='editable-combo-empty';empty.setAttribute('role','status');empty.textContent='일치하는 글꼴이 없습니다.';list.append(empty);}
-    active=Math.max(0,options.findIndex(o=>o.textContent===control.value));mark();list.hidden=false;control.setAttribute('aria-expanded','true');if(focus)control.focus({preventScroll:true});
+    active=Math.max(0,options.findIndex(o=>o.textContent===control.value));mark();list.hidden=false;control.setAttribute('aria-expanded','true');
   };
   toggle.onpointerdown=e=>e.preventDefault();toggle.onclick=()=>list.hidden?open():close();
   if(settings.search){

@@ -721,7 +721,7 @@ export class RhwpAdapter {
   }
   list(p: Position, allowOwnerRead = true) {
     const scope = this.ownerReadScope;
-    if (p.kind !== "cell" || scope || !allowOwnerRead)
+    if (p.kind !== "cell" || p.textbox || scope || !allowOwnerRead)
       return positions.list.call(this, p, allowOwnerRead ? scope?.projection : undefined, !!scope);
     const reads = this.currentCellReads();
     const key = reads && JSON.stringify([p.sec, p.para, cellPath(p)]);
@@ -749,6 +749,18 @@ export class RhwpAdapter {
   }
   length(p: Position) {
     return positions.length.call(this, p);
+  }
+  terminalFloatingTable(p: Extract<Position, {kind: "body"}>): number | undefined {
+    const anchors = this.call<number[]>("getControlTextPositions", p.sec, p.para);
+    const control = anchors.length - 1;
+    if (control < 0 || anchors[control] !== this.textOffset(p)) return;
+    let globalPara = p.para;
+    for (let sec = 0; sec < p.sec; sec++) globalPara += this.count({...p, sec});
+    const owner = this.call<{list:number; para:number; controlIndex:number; ctrlId:string}[]>("getControls")
+      .find(item => item.list === 0 && item.para === globalPara && item.controlIndex === control);
+    if (owner?.ctrlId === "tbl" &&
+        this.call("getTableProperties", p.sec, p.para, control).treatAsChar === false)
+      return control;
   }
   count(p: Position) {
     return positions.count.call(this, p);
@@ -790,22 +802,32 @@ export class RhwpAdapter {
     const positions = this.call<number[]>("getControlTextPositions", p.sec, p.para);
     return pictures.map(c => {
       const props = this.call("getPictureProperties", p.sec, p.para, c.controlIndex);
-      const text = positions[c.controlIndex];
-      if (!props.treatAsChar || !Number.isInteger(text) || text < 0 || text > textEnd)
+      if (!props.treatAsChar)
         throw Error("인라인 그림의 원문 위치를 확인할 수 없습니다.");
-      const first = this.logical(p, text);
-      const after = text === textEnd ? end : this.logical(p, text + 1) - 1;
-      const siblings = controls.filter(other => positions[other.controlIndex] === text &&
-        (other.props?.TreatAsChar === 1 || other.ctrlId === "fn" || other.ctrlId === "en"))
-        .sort((a, b) => a.controlIndex - b.controlIndex);
-      const index = siblings.findIndex(other => other.controlIndex === c.controlIndex);
-      if (index < 0 || siblings.length !== after - first)
-        throw Error("같은 위치의 인라인 개체 순서를 확인할 수 없습니다.");
-      const offset = first + index;
-      if (this.textOffset(p, offset) !== text || this.textOffset(p, offset + 1) !== text)
-        throw Error("인라인 그림의 논리 범위가 일치하지 않습니다.");
-      return { controlIndex: c.controlIndex, offset };
+      return { controlIndex: c.controlIndex,
+        offset: this.inlineControlOffset(p, c.controlIndex, controls, positions, end, textEnd) };
     });
+  }
+  inlineControlOffset(
+    p: Extract<Position, {kind: "body"}>, controlIndex: number,
+    controls: readonly {controlIndex:number; ctrlId:string; props?:{TreatAsChar?:number}}[],
+    positions: readonly number[], end: number, textEnd: number,
+  ) {
+    const text = positions[controlIndex];
+    if (!Number.isInteger(text) || text < 0 || text > textEnd)
+      throw Error("인라인 개체의 원문 위치를 확인할 수 없습니다.");
+    const first = this.logical(p, text);
+    const after = text === textEnd ? end : this.logical(p, text + 1) - 1;
+    const siblings = controls.filter(other => positions[other.controlIndex] === text &&
+      (other.props?.TreatAsChar === 1 || other.ctrlId === "fn" || other.ctrlId === "en"))
+      .sort((a, b) => a.controlIndex - b.controlIndex);
+    const index = siblings.findIndex(other => other.controlIndex === controlIndex);
+    if (index < 0 || siblings.length !== after - first)
+      throw Error("같은 위치의 인라인 개체 순서를 확인할 수 없습니다.");
+    const offset = first + index;
+    if (this.textOffset(p, offset) !== text || this.textOffset(p, offset + 1) !== text)
+      throw Error("인라인 개체의 논리 범위가 일치하지 않습니다.");
+    return offset;
   }
   /** Synchronous ephemeral display identity, never cached or used by a command. */
   displayPathIdentity(p:Position):{ok:boolean;expectedTargetId?:string;kind?:string} {
@@ -1360,6 +1382,7 @@ export class RhwpAdapter {
     >,
     start?: "owner-page",
   ): CellBox[] {
+    if(p.textbox) throw Error("글상자에는 표 셀이 없습니다.");
     this.list({ ...p, cellPara: 0, offset: 0 });
     if (!nested(p)) {
       if (start === "owner-page") {
@@ -1479,6 +1502,7 @@ export class RhwpAdapter {
       control: run.controlIdx!,
       cell: run.cellIdx,
       cellPara: run.cellParaIdx!,
+      ...(run.isTextBox ? {textbox:true as const} : {}),
       offset,
     };
   }
@@ -1690,6 +1714,7 @@ export class RhwpAdapter {
       control: r.controlIndex,
       cell: r.cellIndex,
       cellPara: r.cellParaIndex,
+      ...(r.isTextBox===true ? {textbox:true as const} : {}),
       offset: r.charOffset,
     };
   }
@@ -1724,6 +1749,14 @@ export class RhwpAdapter {
     else this.validate(p, allowOwnerRead, menuDisplay);
     if (this.scope !== "edit" || this.documentLocked)
       throw Error("읽기 전용 문서입니다.");
+    if(p.kind==="cell" && p.textbox){
+      const props=this.call("getShapeProperties",p.sec,p.para,p.control);
+      const host=p.para+Array.from({length:p.sec},(_,sec)=>this.readStructural("getParagraphCount",sec)).reduce((a,b)=>a+b,0);
+      const control=this.call<any[]>("getControls").find(c=>c.list===0&&c.para===host&&c.controlIndex===p.control);
+      if(!Object.hasOwn(props,"tbVerticalAlign")||props.rotationAngle||props.horzFlip||props.vertFlip||
+          props.sizeProtect||!Object.hasOwn(props,"roundRate")||!control||control.props?.Lock) throw Error("편집할 수 있는 일반 글상자를 선택하세요.");
+      return;
+    }
     if (
       p.kind === "cell" &&
       this.call(

@@ -1,12 +1,11 @@
 import { rowColumnItem, rowColumnMenuGroups } from "./table-menu-items.js";
-import { contextMenuAnchor, placeSubmenu, showContextMenuAt } from "./context-menu-placement.js";
+import { contextMenuAnchor, placeSubmenu } from "./context-menu-placement.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
 import {activeWorkset, withMenuDemand} from "./active-workset.js";
 import { cellDialogFor, cellDialogMode } from "./cell-dialog-command.js";
 import { cellParagraphTableBoxes, selectsCellParagraphTable } from "./cell-paragraph-table.js";
 import {readFormatPresentation} from './typing-format-presentation.js';
 import { contextRow, syncContextSeparators } from "./context-row.js";
-import {registerPopupLifetime} from './menu-lifetime.js';
 import type { EditAction } from "./integration/a-edit-menu.js";
 import type { Interaction } from "./interaction.js";
 import type { NavigationRect } from "./adapter.js";
@@ -14,7 +13,8 @@ import { sameContainer, sameTable, type Position, type Selection } from "./model
 import { pagePoint } from "./integration/a-view-menu.js";
 import { tableMenuState } from "./integration/a-table-menu.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
-import { objectCaptionCommand, type ObjectMenuCommand } from "./object-context-menu.js";
+import { objectCaptionCommand, objectContextSession, type ObjectEditActions, type ObjectMenuCommand } from "./object-context-menu.js";
+import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 
 export function keepTableContextSelection(selection: Selection, hit: Position, selectedCells: number[]) {
   if (hit.kind !== "cell") return false;
@@ -31,18 +31,16 @@ export function keepTableContextSelection(selection: Selection, hit: Position, s
 export function sameTableContextTarget(a: ReturnType<Interaction["capture"]>, b: typeof a) {
   return sameFormatTarget(a, b);
 }
-export function tableContextKey(e: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey" | "isComposing" | "keyCode" | "repeat">) {
-  return !e.isComposing && e.keyCode !== 229 && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
-    (e.key === "ContextMenu" && !e.shiftKey || e.key === "F10" && e.shiftKey);
+export function tableContextKey(e: KeyboardEvent) {
+  const key = shortcutKeyInput(e, true);
+  return !key.isComposing && !key.altGraph && !isProcessKey(key) && !e.repeat && !key.ctrlKey && !key.metaKey && !key.altKey &&
+    (key.key === "ContextMenu" && !key.shiftKey || key.key === "F10" && key.shiftKey);
 }
 
 /** A second presentation of the existing menu buttons, not another mutation route. */
 export function mountTableContext(doc: Document, editor: Interaction, busy: () => boolean,
   select: (p: Position, rect?: NavigationRect) => void, restoreFocus: () => void, feedback: (reason: string) => void,
-  edit: {
-    state: () => Map<string, string>;
-    invoke: (id: EditAction, target: ReturnType<Interaction["capture"]>) => void;
-  }, tableCommands?: {invoke:(id:string,target:ReturnType<Interaction["capture"]>)=>void; formatInvoke:(id:string,target:ReturnType<Interaction["capture"]>)=>void}) {
+  edit: ObjectEditActions, tableCommands?: {invoke:(id:string,target:ReturnType<Interaction["capture"]>)=>void; formatInvoke:(id:string,target:ReturnType<Interaction["capture"]>)=>void}) {
   const pages = doc.getElementById("pages")!, input = doc.getElementById("input")!, win = doc.defaultView!;
   const popup = doc.createElement("div"); popup.id = "table-context-menu"; popup.hidden = true;
   popup.setAttribute("role", "menu"); popup.setAttribute("aria-label", "표 바로 가기 메뉴"); doc.body.append(popup);
@@ -60,10 +58,9 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const cellScopes: readonly Scope[] = ["cell", "range"];
   const cellCommand = cellDialogFor(doc);
   const items=new Map<string,Item>(),submenus=new Map<HTMLButtonElement,HTMLElement>();
-  let captured:ReturnType<Interaction["capture"]>|undefined;
   const closeSubmenus=()=>{for(const [button,panel]of submenus){panel.hidden=true;button.setAttribute("aria-expanded","false");}};
-  const close=(focus=false)=>{closeSubmenus();popup.hidden=true;captured=undefined;if(focus)restoreFocus();};
-  const current=()=>{try{return !!captured&&sameTableContextTarget(captured,editor.capture());}catch{return false;}};
+  const session=objectContextSession(popup,editor,{busy,focus:restoreFocus,reset:closeSubmenus});
+  const {close,current}=session;
   const item=(parent:HTMLElement,id:string,label:string,options:Omit<Item,"button">,key="")=>{
     const button=doc.createElement("button");
     button.type="button";button.setAttribute("role","menuitem");
@@ -75,6 +72,7 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
     button.onclick=()=>{
       if(!current()){close(true);feedback("문서·리비전·선택이 바뀌었습니다. 표 메뉴를 다시 여세요.");return;}
       sync();
+      const captured=session.target;
       if (!captured || busy() || button.disabled) return;
       if (mode && cellCommand) {
         cellCommand.open(mode, captured, () => close());
@@ -114,17 +112,17 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   const editItem = (id: EditAction, label: string, key = "", scopes = allScopes, itemId = "edit-" + id) =>
     item(popup, itemId, label, {edit: id, scopes, source: () => doc.querySelector(`#edit-menu [data-edit-action="${id}"]`)}, key);
 
-  table(popup, "properties", "표/셀 속성…");
+  table(popup, "properties", "표/셀 속성…", "P");
   table(popup, "table-transpose", "표 뒤집기 · 줄/칸 전치…", "", ["cell", "table"]);
   const cellAppearance = submenu("셀 테두리/배경");
-  table(cellAppearance, "border-properties", "각 셀마다 적용…", "", cellScopes);
+  table(cellAppearance, "border-properties", "각 셀마다 적용…", "L", cellScopes);
   table(cellAppearance, "block-border", "하나의 셀처럼 적용…", "B", cellScopes);
   table(popup, "table-object-line", "표 개체 테두리…", "L", ["table"]);
   item(popup, "caption", "캡션 넣기…", {object:objectCaptionCommand(doc, editor, busy), scopes:["table"]});
   separator();
   editItem("cut", "잘라내기", "Ctrl+X");
   editItem("copy", "복사", "Ctrl+C");
-  editItem("paste", "붙이기", "Ctrl+V", cellScopes);
+  editItem("paste", "붙이기", "Ctrl+V");
   editItem("paste-special", "텍스트만 붙이기", "Ctrl+Shift+V", cellScopes);
   editItem("clear", "셀 내용 지우기", "", cellScopes);
   editItem("delete", "표 지우기", "Delete", ["table"]);
@@ -140,6 +138,8 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   table(placement, "control-behindText", "글 뒤로", "Shift+End", ["table"]);
   separator();
   table(popup, "merge", "셀 합치기", "M", ["range"]);
+  table(popup, "equal-height", "셀 높이를 같게", "H", ["range"]);
+  table(popup, "equal-width", "셀 너비를 같게", "W", ["range"]);
   table(popup, "split", "병합 셀 나누기", "", ["cell"]);
   table(popup, "split-dialog", "셀 나누기…", "S", cellScopes);
   table(popup, "range-size", "선택 범위 크기 조절…", "", ["range"]);
@@ -157,10 +157,10 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
       source: () => doc.querySelector(`#format-menu [data-format-action="${id}"]`)}, key);
 
   const sync=()=>{
-    if(captured&&(busy()||!current()))close();
+    if(session.target&&!current())close();
     const opener=doc.querySelector<HTMLButtonElement>("[data-table-context-launch]");
     if(opener){opener.disabled=busy()||editor.selection.focus.kind!=="cell";opener.title=opener.disabled?"표 셀에 커서를 놓고 입력·대화상자를 마친 후 사용하세요":"Shift+F10 · 표 바로 가기 메뉴";}
-    if (!captured) return;
+    if (!session.target) return;
 
     const selection = editor.selection;
     const {kind, focus} = selection;
@@ -232,14 +232,9 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
   for(const [button]of submenus){button.onclick=()=>openSubmenu(button,true);button.onpointerenter=e=>{if(e.pointerType!=="touch")openSubmenu(button);};}
   popup.addEventListener("scroll",()=>{for(const [button,panel]of submenus)if(!panel.hidden)position(button,panel);},{passive:true});
   const open=(x:number,y:number)=>{
-    if(busy()||editor.selection.focus.kind!=="cell")return;
-    for(const menu of doc.querySelectorAll<HTMLDetailsElement>("#main-menu details[open], #table-tools"))menu.open=false;
-    captured=editor.capture();
-    sync();
-    const first = enabled(popup)[0];
-    if (!captured || !first) { close(true); return; }
-    showContextMenuAt(popup, x, y);
-    doc.dispatchEvent(new Event("rhwp:table-context"));focus(first);
+    if(editor.selection.focus.kind!=="cell")return;
+    if(session.open(x,y,()=>{sync();return enabled(popup)[0];}))
+      doc.dispatchEvent(new Event("rhwp:table-context"));
   };
   const openKeyboard=()=>{
     if(busy()||editor.selection.focus.kind!=="cell")return;
@@ -267,52 +262,34 @@ export function mountTableContext(doc: Document, editor: Interaction, busy: () =
     }catch(error){e.preventDefault();close();feedback(String(error));}
   };
   const key=(e:KeyboardEvent)=>{
-    if(e.target===input&&tableContextKey(e)&&editor.selection.focus.kind==="cell"){e.preventDefault();e.stopImmediatePropagation();if(!busy())openKeyboard();return;}
+    if(e.target===input&&tableContextKey(e)&&editor.selection.focus.kind==="cell"){e.preventDefault();e.stopImmediatePropagation();if(!busy())afterShortcutRelease(input, e, openKeyboard);return;}
     if(popup.hidden||!popup.contains(e.target as Node))return;
-    if(e.repeat&&["Enter"," "].includes(e.key)||e.isComposing||e.keyCode===229){e.preventDefault();e.stopImmediatePropagation();return;}
+    if(e.isComposing||e.getModifierState("AltGraph")||e.repeat){e.preventDefault();e.stopImmediatePropagation();return;}
+    const keys=shortcutKeyInput(e, true);
+    const shortcut=[e.ctrlKey&&"ctrl",e.altKey&&"alt",e.shiftKey&&"shift",shortcutLetter(keys)].filter(Boolean).join("+");
+    const command=!e.metaKey&&[...items.values()].find(({button})=>!button.hidden&&!button.disabled&&
+      button.dataset.contextKey?.toLowerCase().replaceAll(" ","")===shortcut);
+    if(command&&e.cancelable){e.preventDefault();e.stopImmediatePropagation();command.button.click();return;}
+    if(isProcessKey(keys)){e.preventDefault();e.stopImmediatePropagation();return;}
     if(e.ctrlKey||e.metaKey||e.altKey){e.stopImmediatePropagation();return;}
     const target=e.target as HTMLButtonElement,menu=target.closest<HTMLElement>('[role="menu"]')??popup;
-    if(["ArrowDown","ArrowUp","Home","End","ArrowRight","ArrowLeft","Escape","Tab"].includes(e.key)){
+    if(["ArrowDown","ArrowUp","Home","End","ArrowRight","ArrowLeft","Escape","Tab"].includes(keys.key)){
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.key==="Tab"){close(true);return;}
-      if(["ArrowLeft","Escape"].includes(e.key)){
+      if(keys.key==="Tab"){close(true);return;}
+      if(["ArrowLeft","Escape"].includes(keys.key)){
         const open=[...submenus].find(([,panel])=>!panel.hidden);
-        if(open){closeSubmenus();focus(open[0]);}else if(e.key==="Escape")close(true);return;
+        if(open){closeSubmenus();focus(open[0]);}else if(keys.key==="Escape")close(true);return;
       }
-      if(e.key==="ArrowRight"){if(submenus.has(target))openSubmenu(target,true);return;}
-      const list=enabled(menu),at=list.indexOf(target),n=e.key==="Home"?0:e.key==="End"?list.length-1:(at+(e.key==="ArrowUp"?-1:1)+list.length)%list.length;focus(list[n]);
-    }else if(e.key!=="Enter"&&e.key!==" "){e.preventDefault();e.stopImmediatePropagation();}
+      if(keys.key==="ArrowRight"){if(submenus.has(target))openSubmenu(target,true);return;}
+      const list=enabled(menu),at=list.indexOf(target),n=keys.key==="Home"?0:keys.key==="End"?list.length-1:(at+(keys.key==="ArrowUp"?-1:1)+list.length)%list.length;focus(list[n]);
+    }else if(keys.key!=="Enter"&&keys.key!==" "){e.preventDefault();e.stopImmediatePropagation();}
   };
-  const doubleClick = (e: MouseEvent) => {
-    const page = (e.target as Element).closest<HTMLElement>(".page");
-    if (!page || !pages.contains(page) || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || busy()) return;
-    try {
-      const xy = pagePoint(page, e.clientX, e.clientY), index = Number(page.dataset.page);
-      // An image/shape inside this cell is not the cell background. Its exact
-      // owner handler opens properties, or preserves an unsupported target.
-      // Never fall back to editing the enclosing cell's properties.
-      if((editor.adapter.call("getPageControlLayout",index).controls??[]).some((c:any)=>c.type!=="table"&&
-        [c.x,c.y,c.w,c.h].every(Number.isFinite)&&xy.x>=c.x&&xy.x<=c.x+c.w&&xy.y>=c.y&&xy.y<=c.y+c.h))return;
-      // Text double clicks keep their current text/cell editing route. Only
-      // table lines or cell background are an object-properties entrance.
-      if (editor.adapter.runs(index).some(r => r.text.trim() && xy.x >= r.x && xy.x < r.x+r.w && xy.y >= r.y && xy.y < r.y+r.h)) return;
-      const {position: hit, rect, repeatedHeader, nestedRepeatedHeader} = editor.adapter.hitWithRect(index, xy.x, xy.y);
-      if (nestedRepeatedHeader) return;
-      if (hit.kind !== "cell" || !editor.adapter.cells(hit).some(b => b.pageIndex === index && b.cellIdx === hit.cell && xy.x >= b.x && xy.x <= b.x+b.w && xy.y >= b.y && xy.y <= b.y+b.h)) return;
-      e.preventDefault(); e.stopImmediatePropagation();
-      if (repeatedHeader) return;
-      select(hit, rect); close();
-      cellCommand?.open("properties");
-    } catch (error) { e.preventDefault(); feedback(String(error)); }
-  };
-  const disposeLifetime=registerPopupLifetime(doc,{root:popup,close:()=>close(),focus:restoreFocus});
   const resized = () => close();
   doc.addEventListener("keydown", key, true);
   pages.addEventListener("pointerdown", pointer, true); pages.addEventListener("contextmenu", context);
-  pages.addEventListener("dblclick", doubleClick);
   win.addEventListener("resize", resized);
   const opener = doc.createElement("button"); opener.type = "button"; opener.dataset.tableContextLaunch = "true"; opener.textContent = "셀 바로 가기 메뉴 · Shift+F10"; opener.onclick = openKeyboard;
   doc.querySelector("#table-tools .workspace-menu-panel")?.prepend(opener);
   sync();
-  return { sync, openAt:open, dispose() { disposeLifetime(); close(); popup.remove(); opener.remove(); doc.removeEventListener("keydown", key, true); pages.removeEventListener("dblclick", doubleClick); pages.removeEventListener("pointerdown", pointer, true); pages.removeEventListener("contextmenu", context); win.removeEventListener("resize", resized); } };
+  return { sync, openAt:open, dispose() { session.dispose(); popup.remove(); opener.remove(); doc.removeEventListener("keydown", key, true); pages.removeEventListener("pointerdown", pointer, true); pages.removeEventListener("contextmenu", context); win.removeEventListener("resize", resized); } };
 }

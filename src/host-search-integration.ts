@@ -1,3 +1,4 @@
+import { afterShortcutRelease, shortcutKeyInput } from "./shortcut-letter.js";
 import { closeEditorDialog } from "./editor-popup-focus.js";
 import type { FileLifecycle } from "./file-lifecycle.js";
 import { mountSearch, openEditorSearch } from "./integration/a-search.js";
@@ -27,15 +28,15 @@ export function connectHostSearch(files: FileLifecycle, doc: Document) {
   const observer = new MutationObserver(sync);
   observer.observe(pages, { childList: true, subtree: true });
   const key = (e: KeyboardEvent) => {
-    const action = searchShortcut(e);
-    if (composing || files.busy || e.isComposing || e.keyCode === 229 ||
+    const action = searchShortcut(shortcutKeyInput(e));
+    if (e.defaultPrevented || !e.cancelable || composing || files.busy || e.isComposing ||
         e.getModifierState("AltGraph") || e.altKey || e.shiftKey ||
         !(e.ctrlKey || e.metaKey) || (e.ctrlKey && e.metaKey) ||
         !action || doc.querySelector("dialog[open]")) return;
     if (e.target instanceof Element && e.target !== input &&
         e.target.closest("input,textarea,select,[contenteditable=true]")) return;
     e.preventDefault();e.stopImmediatePropagation();
-    if (!e.repeat) openEditorSearch(files.editor, action === "replace");
+    if (!e.repeat) afterShortcutRelease(input, e, () => openEditorSearch(files.editor, action === "replace"));
   };
   const protectDialog = (e: Event) => e.stopPropagation();
   const start = () => { composing = true; }, end = () => { composing = false; };

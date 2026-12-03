@@ -121,13 +121,21 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
           clipboardSupport(editor, id === "paste-special" ? "paste" : id as "copy" | "cut" | "paste").reason ?? "";
       if (!reason && ["cut", "delete"].includes(id) && nestedObject)
         reason = "중첩 표 객체 삭제·대체 미지원";
+      if (!reason && id === "delete" && s.kind === "table" &&
+          !editor.adapter.inline(s.focus).some(table => table.controlIndex === s.focus.control))
+        reason = "글자처럼 취급하는 표에서 표 개체 지우기를 사용할 수 있습니다.";
       if (!reason && !cross && ["cut", "delete", "clear"].includes(id)) {
         try {
           if (id === "delete" && selectsCellParagraphTable(s)) {
             checkCellParagraphTableEdit(editor.adapter, s, checkEditable);
           } else {
-            for (const t of editor.targets())
-              if (t.p.kind === "cell") textOnly(t.p);
+            const tracks = id === "delete" && s.kind === "cells"
+              ? editor.selectedDeleteTracks()
+              : {};
+            if (!tracks.row && !tracks.col) {
+              for (const t of readTargets())
+                if (t.p.kind === "cell") textOnly(t.p);
+            }
           }
         } catch (e) {
           reason = String(e);

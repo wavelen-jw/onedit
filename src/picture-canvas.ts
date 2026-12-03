@@ -3,6 +3,8 @@ import { selectedPicture, pictureCanvasPlacement, pictureLayoutBoxes, type Pictu
 import { isCurrentPointerTarget } from './integration/a-format-input-guard.js';
 import { pagePoint, pageScale } from './integration/a-view-menu.js';
 import type { Selection } from './model.js';
+import { selectedBodyTextbox, textboxPaperOffsets, type ShapeTarget } from './shapes.js';
+import { registerPageChrome } from './page-layers.js';
 type Box = PictureLayoutBox;
 export function pictureCanvasBoxes(editor:Interaction,page:number):Box[] {
   return pictureLayoutBoxes(editor.adapter,page);
@@ -29,10 +31,18 @@ const pictureHandles = [
 ] as const;
 type PictureHandle = typeof pictureHandles[number];
 type Resize = {width:number;height:number;dx:number;dy:number};
+type CanvasTarget = {
+  box: Box;
+  props: Record<string,any>;
+  shape?: ShapeTarget;
+  handles: boolean;
+  canReposition: boolean;
+  unitsPerPixel: number;
+};
 
-function resizeFrame(width:number,height:number,dx:number,dy:number,handle:PictureHandle):Resize{
-  const dw=dx*75*handle.x,dh=dy*75*handle.y;
-  if(handle.x && handle.y){
+function resizeFrame(width:number,height:number,dw:number,dh:number,handle:PictureHandle,keepRatio:boolean):Resize{
+  dw*=handle.x;dh*=handle.y;
+  if(keepRatio&&handle.x&&handle.y){
     const scale=1+(dw*width+dh*height)/(width*width+height*height);
     const w=Math.round(width*scale),h=Math.round(height*scale);
     return {width:w,height:h,dx:handle.x<0?width-w:0,dy:handle.y<0?height-h:0};
@@ -42,9 +52,8 @@ function resizeFrame(width:number,height:number,dx:number,dy:number,handle:Pictu
 }
 
 export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged?:()=>void;focus:()=>void;error:(e:unknown)=>void;selected?:(selecting:boolean)=>void}){
-  type Drag={id:number;page:HTMLElement;box:Box;target:ReturnType<Interaction['capture']>;
-    width:number;height:number;start:{x:number;y:number};scale:number;handle:PictureHandle;
-    horzOffset:number;vertOffset:number};
+  type Drag={id:number;page:HTMLElement;object:CanvasTarget;target:ReturnType<Interaction['capture']>;
+    start:{x:number;y:number};scale:number;handle:PictureHandle};
   let drag:Drag|undefined;
   let frame:HTMLElement|undefined;
   const doc=pages.ownerDocument,win=doc.defaultView!;
@@ -54,39 +63,60 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     if(!frame)return;
     Object.assign(frame.style,{left:b.x+'px',top:b.y+'px',width:b.w+'px',height:b.h+'px'});
     // Keep the handle hit areas distinct even when the picture is only a few pixels wide.
-    for(const handle of frame.querySelectorAll<HTMLElement>('[data-picture-handle]')){
-      const position=pictureHandles.find(item=>item.name===handle.dataset.pictureHandle)!;
+    for(const handle of frame.querySelectorAll<HTMLElement>('[data-picture-handle],[data-textbox-handle]')){
+      const position=pictureHandles.find(item=>item.name===(handle.dataset.pictureHandle??handle.dataset.textboxHandle))!;
       handle.style.left=(b.w+position.x*Math.max(b.w,32))/2+'px';
       handle.style.top=(b.h+position.y*Math.max(b.h,32))/2+'px';
     }
   };
-  const draw=(b:Box,canReposition:boolean,handles:boolean)=>{
+  const draw=({box:b,canReposition,handles,shape}:CanvasTarget)=>{
     const page=pages.querySelector<HTMLElement>(`[data-page="${b.page}"]`);
     if(!page)return;
-    frame=doc.createElement('div');frame.className='picture-selection';frame.setAttribute('aria-label','선택한 본문 그림');
-    Object.assign(frame.style,{position:'absolute',border:'1px solid #087bbf',boxSizing:'border-box',pointerEvents:'none',zIndex:'3'});
+    const name=shape?'글상자':'그림';
+    frame=doc.createElement('div');frame.className=shape?'textbox-selection':'picture-selection';frame.setAttribute('aria-label',`선택한 본문 ${name}`);
+    Object.assign(frame.style,{position:'absolute',border:'1px solid #087bbf',boxSizing:'border-box',pointerEvents:'none',zIndex:shape?'6':'3'});
     for(const {name,x,y,cursor,label} of pictureHandles){
       if(!handles)break;
-      // Text owns the insertion origin of an inline picture.
+      // Only an object with verified offsets can move its starting edges.
       if(!canReposition&&(x<0||y<0))continue;
       const handle=doc.createElement('button');
-      handle.type='button';handle.dataset.pictureHandle=name;
-      handle.setAttribute('aria-label',`그림 ${label} 크기 조절`);
-      handle.title=`드래그하여 ${x&&y?'비율 유지':x?'너비만 변경':'높이만 변경'} · Esc 취소`;
+      handle.type='button';
+      if(shape)handle.dataset.textboxHandle=name;
+      else handle.dataset.pictureHandle=name;
+      handle.setAttribute('aria-label',`${shape?'글상자':'그림'} ${label} 크기 조절`);
+      handle.title=`드래그하여 ${x&&y?(shape?'너비와 높이 변경':'비율 유지'):x?'너비만 변경':'높이만 변경'} · Esc 취소`;
       Object.assign(handle.style,{position:'absolute',transform:'translate(-50%,-50%)',width:'12px',height:'12px',padding:'0',
         border:'1px solid #087bbf',background:'white',pointerEvents:'auto',touchAction:'none',cursor});
       frame.append(handle);
     }
-    page.append(frame);paint(b);
+    registerPageChrome(page,frame);page.append(frame);paint(b);
   };
-  const currentBox=()=>{
+  const currentTarget=():CanvasTarget|undefined=>{
     const s=editor.selection;
     if(s.kind!=='object'||s.focus.kind!=='body')return;
-    selectedPicture(editor.adapter,s);editor.adapter.assertEditable(s.focus);
-    const matches=Array.from(pages.querySelectorAll<HTMLElement>('.page'))
-      .flatMap(p=>pictureCanvasBoxes(editor,Number(p.dataset.page)))
+    const a=editor.adapter;
+    a.assertEditable(s.focus);
+    const pageIndices=Array.from(pages.querySelectorAll<HTMLElement>('.page')).map(p=>Number(p.dataset.page));
+    const shape=selectedBodyTextbox(a,s);
+    if(shape){
+      if(shape.reason)return;
+      const {props,target}=shape, unitsPerPixel=7200/a.presentationDpi();
+      const id=JSON.stringify([target.sec,target.para,target.control]);
+      const matches=pageIndices.flatMap(page=>(a.call('getPageControlLayout',page).controls??[])
+        .filter((b:any)=>b.type==='shape'&&JSON.stringify(b.stableIndex)===id&&
+          !b.cellPath?.length&&!b.path?.length&&!b.headerFooter&&!b.noteRef&&
+          [b.x,b.y,b.w,b.h].every(Number.isFinite)&&b.w>0&&b.h>0&&
+          Math.abs(b.w-props.width/unitsPerPixel)<=.11&&Math.abs(b.h-props.height/unitsPerPixel)<=.11)
+        .map(({x,y,w,h}:Box)=>({x,y,w,h,page,sec:target.sec,para:target.para,control:target.control,click:false})));
+      if(matches.length===1)return {box:matches[0],props,shape:target,handles:true,
+        canReposition:!!textboxPaperOffsets(props),unitsPerPixel};
+      return;
+    }
+    const {props}=selectedPicture(a,s);
+    const matches=pageIndices.flatMap(page=>pictureCanvasBoxes(editor,page))
       .filter(b=>b.sec===s.focus.sec&&b.para===s.focus.para&&b.control===s.control);
-    return matches.length===1?matches[0]:undefined;
+    if(matches.length===1&&!props.sizeProtect)return {box:matches[0],props,
+      handles:pictureCanvasPlacement(props).handles,canReposition:!props.treatAsChar,unitsPerPixel:75};
   };
   const release=()=>{
     const current=drag;drag=undefined;
@@ -99,47 +129,59 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     release();clear();
     if(actions.busy())return;
     try{
-      const b=currentBox();
-      if(!b)return;
-      const props=selectedPicture(editor.adapter,editor.selection).props;
-      if(!props.sizeProtect)draw(b,!props.treatAsChar,pictureCanvasPlacement(props).handles);
+      const object=currentTarget();
+      if(object)draw(object);
     }catch{/* Unavailable selection has no handles. */}
   };
   const stop=(error?:unknown)=>{release();sync();if(error)actions.error(error);actions.focus();};
   const valid=(d:Drag)=>{
     if(!isCurrentPointerTarget(d.page,actions.busy(),d.target,()=>editor.capture())||pageScale(d.page)!==d.scale)
-      throw Error('문서·선택 또는 배율이 변경되어 그림 크기 조절을 취소했습니다.');
+      throw Error('문서·선택 또는 배율이 변경되어 개체 크기 조절을 취소했습니다.');
   };
   const pointerFrame=(e:PointerEvent,d:Drag):Resize=>{
     const p=pagePoint(d.page,e.clientX,e.clientY);
-    return resizeFrame(d.width,d.height,p.x-d.start.x,p.y-d.start.y,d.handle);
+    const {props,unitsPerPixel,shape}=d.object;
+    return resizeFrame(props.width,props.height,(p.x-d.start.x)*unitsPerPixel,
+      (p.y-d.start.y)*unitsPerPixel,d.handle,!shape);
   };
-  const validDimensions=(next:Resize)=>[next.width,next.height].every(n=>Number.isInteger(n)&&n>=100&&n<=72000);
-  const validOffset=(d:Drag,next:Resize)=>
-    (!next.dx||d.horzOffset+next.dx>=0)&&(!next.dy||d.vertOffset+next.dy>=0);
+  const validDimensions=(d:Drag,{width,height}:Resize)=>{
+    const {shape,props}=d.object, min=shape?200:100;
+    return [width,height].every(n=>Number.isInteger(n)&&n>=min&&n<=72000)&&
+      (!shape||width>props.tbMarginLeft+props.tbMarginRight);
+  };
+  const validOffset=(d:Drag,next:Resize)=>{
+    const {props,shape}=d.object;
+    return [[props.horzOffset,next.dx],[props.vertOffset,next.dy]].every(([offset,delta])=>
+      !delta||(offset+delta>=0&&(!shape||offset+delta<=72000)));
+  };
 
   win.addEventListener('pointerdown',e=>{
     if(drag||e.button!==0||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
     const target=e.target as Element;
     if(target.closest('.object-grip,[data-textbox-placement]'))return;
-    const handle=target.closest<HTMLElement>('[data-picture-handle]'),page=target.closest<HTMLElement>('.page');
+    const handle=target.closest<HTMLElement>('[data-picture-handle],[data-textbox-handle]'),page=target.closest<HTMLElement>('.page');
     if(!page||!pages.contains(page))return;
-    if(handle&&frame?.contains(handle)){e.preventDefault();e.stopImmediatePropagation();}
+    if(handle){
+      if(!frame?.contains(handle))return;
+      e.preventDefault();e.stopImmediatePropagation();
+    }
     try{
       const point=pagePoint(page,e.clientX,e.clientY);
-      const b=handle?currentBox():pictureCanvasHit(editor,Number(page.dataset.page),point.x,point.y);
+      const object=handle?currentTarget():undefined;
+      const b=handle?object?.box:pictureCanvasHit(editor,Number(page.dataset.page),point.x,point.y);
       if(!b)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(actions.busy())throw Error('대화상자·입력 작업을 마친 후 그림을 선택하세요.');
-      const s=selection(b),{props}=selectedPicture(editor.adapter,s);
-      editor.adapter.assertEditable(s.focus);
+      if(actions.busy())throw Error('대화상자·입력 작업을 마친 후 개체를 선택하세요.');
       actions.selected?.(!handle);
-      if(!handle){editor.selection=s;(actions.selectionChanged??actions.changed)();actions.focus();return;}
-      if(props.sizeProtect)throw Error('크기가 보호된 그림입니다.');
-      const direction=pictureHandles.find(item=>item.name===handle.dataset.pictureHandle);
-      if(!direction||Number(page.dataset.page)!==b.page||(props.treatAsChar&&(direction.x<0||direction.y<0)))return;
-      drag={id:e.pointerId,page,box:b,target:editor.capture(),width:props.width,height:props.height,
-        horzOffset:props.horzOffset,vertOffset:props.vertOffset,start:point,handle:direction,scale:pageScale(page)};
+      if(!handle){
+        const s=selection(b);
+        selectedPicture(editor.adapter,s);editor.adapter.assertEditable(s.focus);
+        editor.selection=s;(actions.selectionChanged??actions.changed)();actions.focus();return;
+      }
+      const direction=pictureHandles.find(item=>item.name===(handle.dataset.pictureHandle??handle.dataset.textboxHandle));
+      if(!object?.handles||!direction||Number(page.dataset.page)!==b.page||
+          (!object.canReposition&&(direction.x<0||direction.y<0)))return;
+      drag={id:e.pointerId,page,object,target:editor.capture(),start:point,handle:direction,scale:pageScale(page)};
       pages.setPointerCapture(e.pointerId);
     }catch(error){stop(error);}
   },true);
@@ -150,8 +192,9 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     try{
       valid(d);
       const next=pointerFrame(e,d);
-      if(!validDimensions(next)||!validOffset(d,next)){paint(d.box);return;}
-      paint({...d.box,x:d.box.x+next.dx/75,y:d.box.y+next.dy/75,w:next.width/75,h:next.height/75});
+      const {box,unitsPerPixel:u}=d.object;
+      if(!validDimensions(d,next)||!validOffset(d,next)){paint(box);return;}
+      paint({...box,x:box.x+next.dx/u,y:box.y+next.dy/u,w:next.width/u,h:next.height/u});
     }catch(error){stop(error);}
   },true);
 
@@ -160,18 +203,25 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     e.preventDefault();e.stopImmediatePropagation();
     try{
       valid(d);
-      const current=currentBox();
-      if(!current||JSON.stringify(current)!==JSON.stringify(d.box))
-        throw Error('그림 위치가 변경되었습니다. 다시 선택하세요.');
+      const current=currentTarget();
+      const {box,props,shape}=d.object;
+      if(!current||JSON.stringify(current.box)!==JSON.stringify(box))
+        throw Error('개체 위치가 변경되었습니다. 다시 선택하세요.');
       const next=pointerFrame(e,d);
-      if(!validDimensions(next))throw Error('그림 크기는 1~720pt 범위입니다. 원래 크기를 유지합니다.');
-      if(!validOffset(d,next))throw Error('그림을 현재 배치 기준의 시작점 밖으로 늘릴 수 없습니다.');
+      if(!validDimensions(d,next))throw Error(shape?'글상자는 안쪽 여백을 포함해 2~720pt 범위에서 조절하세요.':'그림 크기는 1~720pt 범위입니다. 원래 크기를 유지합니다.');
+      if(!validOffset(d,next))throw Error('개체를 현재 배치 기준의 시작점 밖으로 늘릴 수 없습니다.');
       release();
-      if(next.width!==d.width||next.height!==d.height){
-        const change=next.dx||next.dy
-          ?{action:'resize-frame' as const,box:d.box,...next}
-          :{action:'properties' as const,width:next.width,height:next.height};
-        editor.execute({type:'picture',change},d.target);
+      if(next.width!==props.width||next.height!==props.height){
+        const {width,height,dx,dy}=next;
+        if(shape){
+          const layout={...(dx&&{horzOffset:props.horzOffset+dx}),...(dy&&{vertOffset:props.vertOffset+dy})};
+          editor.execute({type:'shape-size',change:{target:shape,width,height,layout}},d.target);
+        }else{
+          const change=dx||dy
+            ?{action:'resize-frame' as const,box,...next}
+            :{action:'properties' as const,width,height};
+          editor.execute({type:'picture',change},d.target);
+        }
         actions.changed();actions.focus();
       }else stop();
     }catch(error){stop(error);}

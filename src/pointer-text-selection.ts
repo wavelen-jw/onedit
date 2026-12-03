@@ -115,7 +115,29 @@ function textRange(a: RhwpAdapter, p: Position, from: number, to: number, contro
   return range;
 }
 
-/** Deliberate text gestures only. A click on an object or a cell border has its own owner. */
+function cellBackgroundTextRange(a: RhwpAdapter, page: number, x: number, y: number, hit: Position): [Position,Position] | undefined {
+  if (hit.kind !== 'cell' || hit.textbox || !a.cells(hit).some(box =>
+    box.pageIndex === page && box.cellIdx === hit.cell &&
+    x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h)) return;
+  const layout = a.call<{controls?: {type: string; x: number; y: number; w: number; h: number}[]}>('getPageControlLayout', page);
+  if (layout.controls?.some(box => box.type !== 'table' &&
+    x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h)) return;
+
+  const list = a.list(hit).listId;
+  const controlParas = new Set(a.call<ControlOwner[]>('getControls').filter(c => c.list === list).map(c => c.para));
+  // A plain cell owns one continuous text range. In a mixed cell keep the
+  // range within the clicked text paragraph so it cannot include an object.
+  const first = {...hit, cellPara: controlParas.size ? hit.cellPara : 0, offset: 0};
+  const last = {...first, cellPara: controlParas.size ? hit.cellPara : a.count(hit) - 1};
+  if (controlParas.has(first.cellPara) || last.cellPara < first.cellPara) return;
+  last.offset = a.length(last);
+  if (first.cellPara === last.cellPara && last.offset === 0) return;
+  a.validate(first);
+  a.validate(last);
+  return [first, last];
+}
+
+/** Deliberate text gestures only. Object properties use their own hit targets. */
 export function pointerTextRange(a: RhwpAdapter, page: number, x: number, y: number, unit: 'word' | 'sentence' | 'touch-word'): [Position,Position,number?] | undefined {
   const {position: hit, repeatedHeader, nestedRepeatedHeader} = a.hitWithRect(page, x, y);
   if (nestedRepeatedHeader) {
@@ -128,7 +150,7 @@ export function pointerTextRange(a: RhwpAdapter, page: number, x: number, y: num
   }
   const redirected = repeatedHeader && unit === 'word' ? wordBelowRepeatedHeader(a, page, x, hit) : undefined;
   const p = repeatedHeader ? redirected?.position : glyphAtPoint(a, page, x, y, hit);
-  if (!p) return;
+  if (!p) return !repeatedHeader && unit === 'word' ? cellBackgroundTextRange(a, page, x, y, hit) : undefined;
   const controls = controlsAt(a, p);
   if (controls.some(c => p.kind === 'cell' || !['secd', 'cold', 'tbl', 'gso'].includes(c.ctrlId))) return;
   if (redirected?.wholeParagraph) return textRange(a, p, 0, a.length(p), controls);

@@ -46,10 +46,13 @@ export function connectDocumentTransition(files: FileLifecycle, doc: Document) {
         note = doc.createElement("p");
       title.id = "document-transition-title";
       title.textContent = "저장하지 않은 변경이 있습니다";
-      note.textContent = files.ui.pickSaveTarget
-        ? `${message} 저장 확인이 끝나면 계속합니다.`
-        : `${message} HWPX 사본을 내려받고 저장된 파일을 확인하면 계속합니다.`;
+      note.textContent = `${message} 저장 후 파일 메뉴에서 ‘다운로드 파일 확인’을 선택하면 계속합니다.`;
       dialog.append(title, note);
+      const alternatives = doc.createElement("div");
+      alternatives.className = "popup-alternatives";
+      const footer = doc.createElement("div");
+      footer.className = "popup-actions";
+      dialog.append(alternatives, footer);
       let settled = false;
       const finish = (choice: UnsavedChoice) => {
         if (settled) return;
@@ -61,7 +64,7 @@ export function connectDocumentTransition(files: FileLifecycle, doc: Document) {
         resolve(choice);
       };
       const choices: [UnsavedChoice, string][] = [
-        ["save", files.ui.pickSaveTarget ? "저장하고 계속" : "HWPX 사본 저장 후 계속"],
+        ["save", "저장하고 계속"],
       ];
       if (files.ui.keepWorkingCopy) choices.push(["keep", "복구본으로 남기고 계속"]);
       choices.push(["continue", "저장하지 않고 계속"], ["cancel", "취소"]);
@@ -72,7 +75,9 @@ export function connectDocumentTransition(files: FileLifecycle, doc: Document) {
         button.textContent = label;
         button.onclick = () => finish(choice);
         if (choice === "cancel") button.autofocus = true;
-        dialog.append(button);
+        if (choice === "cancel") footer.prepend(button);
+        else if (choice === "save") footer.append(button);
+        else alternatives.append(button);
       }
       dialog.addEventListener("keydown", guardDocumentTransitionKeys, true);
       dialog.addEventListener("cancel", (event) => {
@@ -108,28 +113,7 @@ export function connectDocumentTransition(files: FileLifecycle, doc: Document) {
 export function syncFileRecovery(files: FileLifecycle, doc: Document) {
   const panel = doc.getElementById("file-notice");
   if (!panel) return;
-  let retry = panel.querySelector<HTMLButtonElement>("[data-retry-save]");
-  if (!retry) {
-    retry = doc.createElement("button");
-    retry.type = "button";
-    retry.dataset.retrySave = "";
-    retry.textContent = "현재 문서 다시 저장";
-    retry.onclick = async () => {
-      if (files.busy || !files.ui.standalone) return;
-      doc.getElementById("error")?.setAttribute("hidden", "");
-      // A failed Save As must not retry into an older cached Save handle.
-      // A new user gesture chooses the target again; no automatic fallback,
-      // permission retry, filename substitution or cached-export replay.
-      await files.save(!!files.ui.pickSaveTarget);
-      doc.getElementById("input")?.focus({ preventScroll: true });
-    };
-    panel.append(retry);
-  }
-  const { request, transition } = files.state();
-  retry.textContent = "다른 이름·위치에 저장";
-  retry.hidden = !files.ui.standalone || !files.ui.pickSaveTarget ||
-    request?.status !== "failed" || request.failure === "export";
-  retry.disabled = files.busy;
+  const { transition } = files.state();
   let copy = panel.querySelector<HTMLButtonElement>("[data-download-save-copy]");
   if (!copy) {
     copy = doc.createElement("button");
@@ -144,7 +128,6 @@ export function syncFileRecovery(files: FileLifecycle, doc: Document) {
     };
     panel.append(copy);
   }
-  // The file menu also invokes this command; only the recovery notice is conditional.
   copy.hidden = !files.canDownloadCopy;
   copy.disabled = files.busy || !!transition;
   copy.title = files.canDownloadOriginal ? "원본과 같은 파일을 사본으로 내려받습니다." : "";

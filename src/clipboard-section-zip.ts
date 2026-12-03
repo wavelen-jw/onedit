@@ -19,7 +19,7 @@ function crc(bytes: Uint8Array): number {
   return (value ^ -1) >>> 0;
 }
 
-type XmlMember = "Contents/section0.xml" | "settings.xml";
+type XmlMember = `Contents/section${number}.xml` | "settings.xml";
 export function rewriteSectionXml(bytes: Uint8Array, edit: (xml:Document)=>void | false) {
   return rewriteHwpxXmlMember(bytes, "Contents/section0.xml", edit);
 }

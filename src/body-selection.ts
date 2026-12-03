@@ -1,4 +1,4 @@
-import type {RhwpAdapter} from './adapter.js';
+import type {NavigationRect, RhwpAdapter} from './adapter.js';
 import {crossSectionBounds,ordered,type Position,type Selection} from './model.js';
 import type {CursorListRow} from './cursor-model-memo.js';
 export function wholeBodySection(a:RhwpAdapter,s:Selection){
@@ -124,6 +124,85 @@ function assertDeletableTables(a: RhwpAdapter, section: number, base: number, ta
       if (nested) cells.push(...nested);
     }
   }
+}
+
+export function prepareBodyObjectLineEnd(
+  a: RhwpAdapter, from: BodyPosition, to: BodyPosition, line: NavigationRect,
+) {
+  const base = Array.from({length: from.sec}, (_, n) => a.count({...from, sec: n}))
+    .reduce((sum, count) => sum + count, 0);
+  const readHost = () => a.call<RootControl[]>('getControls')
+    .filter(c => c.list === 0 && c.para === base + from.para);
+  const controls = readHost();
+  const objects = controls.filter(c => c.ctrlId !== 'secd' && c.ctrlId !== 'cold').map(control => {
+    if (control.ctrlId === 'tbl')
+      return {control, label: '표', remove: 'deleteTableControl', type: 'table'} as const;
+    if (control.ctrlId === 'gso' && control.userDesc === '그림')
+      return {control, label: '그림', remove: 'deletePictureControl', type: 'image'} as const;
+    if (control.ctrlId === 'gso' && control.userDesc === '사각형')
+      return {control, label: '사각형', remove: 'deleteShapeControl', type: 'shape'} as const;
+    throw Error('이 줄에 포함된 개체의 삭제 범위를 확인할 수 없습니다.');
+  });
+  const anchors = a.call<number[]>('getControlTextPositions', from.sec, from.para);
+  const inlineTables = objects.some(o => o.type === 'table' && o.control.props?.TreatAsChar === 1)
+    ? a.inline(from) : [];
+  const text = Array.from(a.text(from));
+  const begin = a.textOffset(from), end = a.textOffset(to);
+  if (begin > end || end > text.length)
+    throw Error('본문 줄 끝의 삭제 범위를 확인할 수 없습니다.');
+  let drawingBoxes: {type:string;stableIndex?:number[];y:number;h:number}[] | undefined;
+  const removed = objects.filter(({control, type}) => {
+    const index = control.controlIndex;
+    const anchor = anchors[index];
+    if (!Number.isSafeInteger(anchor) || anchor < 0 || anchor > text.length)
+      throw Error('개체가 연결된 본문의 위치를 확인할 수 없습니다.');
+    if (control.props?.TreatAsChar === 0)
+      return anchor >= begin && (anchor < end || anchor === end && end === text.length);
+    const table = inlineTables.find(item => item.controlIndex === index);
+    const slot = table?.offset ??
+      a.inlineControlOffset(from, index, controls, anchors, a.length(from), text.length);
+    if (a.textOffset(from, slot) !== anchor)
+      throw Error('글자처럼 취급하는 개체의 삭제 범위를 확인할 수 없습니다.');
+    if (slot < from.offset || slot > to.offset) return false;
+    if (slot < to.offset) return true;
+    const intersectsLine = (box: {y:number;h:number}) =>
+      line.y + line.height > box.y && line.y < box.y + box.h;
+    if (table) return table.boxes.some(box => box.pageIndex === line.pageIndex && intersectsLine(box));
+    drawingBoxes ??= a.call('getPageControlLayout', line.pageIndex).controls;
+    return drawingBoxes?.some(box => box.type === type &&
+      box.stableIndex?.length === 3 && box.stableIndex[0] === from.sec &&
+      box.stableIndex[1] === from.para && box.stableIndex[2] === index && intersectsLine(box)) === true;
+  });
+  if (begin === end && !removed.length) return;
+  a.assertEditable(from);
+  if (removed.some(({control}) => control.props?.Lock)) throw Error('보호된 개체는 삭제할 수 없습니다.');
+  assertDeletableTables(a, from.sec, base, removed.filter(o => o.type === 'table').map(o => o.control));
+  removed.sort((left, right) => right.control.controlIndex - left.control.controlIndex);
+  const indices = removed.map(o => o.control.controlIndex);
+  const labels = [...new Set(removed.map(o => o.label))];
+  const identity = (rows: RootControl[]) =>
+    JSON.stringify(rows.map(c => [c.ctrlId, c.userDesc, c.props]));
+  const expectedControls = identity(controls.filter(c => !indices.includes(c.controlIndex)));
+  const expectedText = [...text.slice(0, begin), ...text.slice(end)].join('');
+  const paragraphCount = a.count(from);
+  return {
+    indices,
+    labels,
+    apply(): Selection {
+      for (const {control, remove} of removed)
+        a.call(remove, from.sec, from.para, control.controlIndex);
+      if (begin < end) a.call('deleteText', from.sec, from.para, begin, end - begin);
+      if (a.count(from) !== paragraphCount || a.text(from) !== expectedText ||
+          identity(readHost()) !== expectedControls)
+        throw Error('줄 끝을 지운 뒤 본문과 개체를 확인할 수 없어 작업을 취소했습니다.');
+      const focus = {...from, offset: a.logical(from, begin)};
+      if (focus.offset !== from.offset && from.offset <= a.length(focus) &&
+          a.textOffset(focus, from.offset) === begin)
+        focus.offset = from.offset;
+      a.validate(focus);
+      return {kind: 'caret', focus};
+    },
+  };
 }
 
 // Admit deletion of a body block containing floating tables through the

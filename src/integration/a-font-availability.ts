@@ -1,8 +1,9 @@
 import {mountEditableCombo, type ChoiceGroup} from '../editable-combo.js';
-import { fontSupply, allFontSupply, availableFontSupply, configuredFontFamilies, ensureFont, displayFont, fontDisplayDescription, retryFailedFontSupply } from "../font-provider.js";
+import { fontSupply, allFontSupply, availableFontSupply, configuredFontFamilies, configuredFontFamily, ensureFont, displayFont, fontDisplayDescription, retryFailedFontSupply } from "../font-provider.js";
 import type { FormatState } from "../formatting.js";
 import { languages } from "../formatting.js";
-import {localFontNames} from '../local-font-access.js';
+import {localFontFamily,localFontNames} from '../local-font-access.js';
+import {fontFamilyKey} from '../font-name.js';
 import {offeredFontFamily} from '../font-offerings.js';
 export type FontStatus = {
   status: "loaded" | "loading" | "unavailable" | "unknown";
@@ -70,6 +71,15 @@ export function fontSuggestions(
     ),
   ].sort((a,b)=>a.localeCompare(b,'ko'));
 }
+export const fontChoiceFamily = (name:string) => configuredFontFamily(localFontFamily(name));
+export function fontFamilyChoices(choices:readonly string[]):string[] {
+  const families=new Map<string,string>();
+  for(const name of choices) {
+    const family=fontChoiceFamily(name);
+    if(offeredFontFamily(family))families.set(fontFamilyKey(family),family);
+  }
+  return [...families.values()].sort((a,b)=>a.localeCompare(b,'ko'));
+}
 // Priority names are product UI order, not substitutes for authored source names.
 export const preferredFontNames=['함초롬바탕','함초롬돋움','맑은 고딕','굴림','바탕'];
 // Compact default list only. Authored document names remain visible, while
@@ -81,10 +91,12 @@ export function fontChoiceGroups(documentNames: readonly string[], state:FormatS
   const unique=(names:readonly string[])=>names.filter(n=>{const k=key(n);if(!k||!offeredFontFamily(n)||seen.has(k))return false;seen.add(k);return true;});
   const preferred=unique(preferredFontNames);
   const documentValues=unique([...documentNames,...(Array.isArray(state.__fontChoices)?state.__fontChoices.filter((n):n is string=>typeof n==='string'):[])]);
-  const supplied=unique(fontSuggestions(state));
+  const suggestions=fontSuggestions(state);
+  const searchable=suggestions.filter(name=>!seen.has(key(name)));
+  const supplied=unique(fontFamilyChoices(suggestions));
   return [{label:'자주 사용하는 글꼴',values:preferred},
     {label:'문서에서 사용된 글꼴',values:documentValues},
-    {label:'기본 제공 글꼴',values:supplied.filter(name=>/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(name)||minimalLatinFontNames.some(n=>key(n)===key(name))),searchValues:supplied}];
+    {label:'기본 제공 글꼴',values:supplied.filter(name=>/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(name)||minimalLatinFontNames.some(n=>key(n)===key(name))),searchValues:searchable}];
 }
 export function fontPreview(
   container: HTMLElement,

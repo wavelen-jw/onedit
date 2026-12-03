@@ -5,14 +5,13 @@ import {fragmentClipboardObjects,selectedCutObject} from './object-clipboard.js'
 import {captureParentTableCut} from './parent-table-cut.js';
 import {isCurrentPointerTarget,sameFormatTarget} from './integration/a-format-input-guard.js';
 import {pagePoint,pageScale} from './integration/a-view-menu.js';
-import {prepareControlOffset} from './control-shortcuts.js';
 import {RhwpAdapter} from './adapter.js';
 import {siblingDocument} from './core-runtime.js';
 import type {ClipboardData} from './clipboard.js';
 import {registerPageChrome} from './page-layers.js';
 
 type Box={page:number;x:number;y:number;w:number;h:number};
-type Item={id:string;name:string;selection:Selection;inline:boolean;boxes:Box[]};
+type Item={id:string;name:'표'|'중첩 표'|'그림'|'글상자';selection:Selection;inline:boolean;boxes:Box[]};
 const tableKey=(p:Extract<Position,{kind:'cell'}>)=>JSON.stringify([p.sec,p.para,...cellPath(p).flatMap((v,i,all)=>[v.controlIndex,i===all.length-1?0:v.cellIndex,i===all.length-1?0:v.cellParaIndex])]);
 const key=(s:Selection)=>s.kind==='table'?tableKey(s.focus):s.kind==='object'?JSON.stringify([s.focus.sec,s.focus.para,...(s.focus.kind==='cell'?cellPath(s.focus).flatMap(v=>[v.controlIndex,v.cellIndex,v.cellParaIndex]):[]),s.control]):'';
 
@@ -27,7 +26,7 @@ export function handleObjects(editor:Interaction):Item[]{
       const item=tableHandleObject(a,p);if(item)items.push(item);
     }catch(error){console.debug('rhwp:object-handle-owner',error);}
   }
-  return items.concat(pictureHandleObjects(editor));
+  return items.concat(drawingHandleObjects(editor));
 }
 
 function tableHandleObject(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,scoped?:ReadonlyArray<Readonly<ReturnType<RhwpAdapter["cells"]>[number]>>):Item|undefined{
@@ -44,19 +43,24 @@ function tableHandleObject(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,scope
     return{id:tableKey(p),name:nested(p)?'중첩 표':'표',selection:{kind:'table',focus:p},inline,boxes};
 }
 
-function pictureHandleObjects(editor:Interaction,selected?:string):Item[]{
+function drawingHandleObjects(editor:Interaction,selected?:string):Item[]{
   const a=editor.adapter,items:Item[]=[];
-  let pictures:ReturnType<typeof fragmentClipboardObjects>=[];
-  try{pictures=fragmentClipboardObjects(a).filter(r=>r.kind==='그림'&&
-    (selected===undefined||key({kind:'object',focus:r.focus,control:r.control})===selected));}catch(error){console.debug('rhwp:picture-handle-owner',error);}
-  const layouts=pictures.length?Array.from({length:a.pageCount},(_,page)=>({page,controls:a.call('getPageControlLayout',page).controls??[]})):[];
-  for(const r of pictures){
+  let drawings:ReturnType<typeof fragmentClipboardObjects>=[];
+  const textbox=(r:ReturnType<typeof fragmentClipboardObjects>[number])=>
+    r.focus.kind==='body'&&Object.hasOwn(r.props,'roundRate')&&Object.hasOwn(r.props,'tbVerticalAlign');
+  try{drawings=fragmentClipboardObjects(a).filter(r=>(r.kind==='그림'||textbox(r))&&
+    (selected===undefined||key({kind:'object',focus:r.focus,control:r.control})===selected));}catch(error){console.debug('rhwp:drawing-handle-owner',error);}
+  const layouts=drawings.length?Array.from({length:a.pageCount},(_,page)=>({page,controls:a.call('getPageControlLayout',page).controls??[]})):[];
+  for(const r of drawings){
+    const isTextbox=textbox(r);
     const s:Selection={kind:'object',focus:r.focus,control:r.control},id=key(s),boxes:Box[]=[];
     for(const {page,controls}of layouts)for(const c of controls){
-      if(c.type==='image'&&JSON.stringify(c.stableIndex)===id&&[c.x,c.y,c.w,c.h].every(Number.isFinite)&&c.w>0&&c.h>0)
+      if(c.type===(isTextbox?'shape':'image')&&JSON.stringify(c.stableIndex)===id&&
+          (!isTextbox||(!c.cellPath?.length&&!c.path?.length&&!c.headerFooter&&!c.noteRef))&&
+          [c.x,c.y,c.w,c.h].every(Number.isFinite)&&c.w>0&&c.h>0)
         boxes.push({page,x:c.x,y:c.y,w:c.w,h:c.h});
     }
-    if(boxes.length===1)items.push({id,name:'그림',selection:s,inline:!!r.props.treatAsChar,boxes});
+    if(boxes.length===1)items.push({id,name:isTextbox?'글상자':'그림',selection:s,inline:!!r.props.treatAsChar,boxes});
   }
   return items;
 }
@@ -64,13 +68,14 @@ function pictureHandleObjects(editor:Interaction,selected?:string):Item[]{
 function handleTarget(selection:Selection):Selection|undefined{
   if(selection.kind==='object')return copy(selection);
   const p=selection.focus;if(p.kind!=='cell')return;
+  if(p.textbox)return {kind:'object',focus:{kind:'body',sec:p.sec,para:p.para,offset:0},control:p.control};
   // Normalize only the last cell of this exact current path. Ancestor cell and
   // paragraph identities stay intact; the native owner check still runs below.
   return{kind:'table',focus:{...copy(p),cell:0,cellPara:0,offset:0}};
 }
 
 /** Presentation demand only. Body typing has no table/image handle demand.
- * A cell cursor materializes its one actual table; object selection its image.
+ * A cell or textbox cursor materializes its one actual container.
  * Commands/drag continue using the complete authoritative handleObjects path. */
 export function activeHandleObjects(editor:Interaction):Item[]{
   const target=handleTarget(editor.selection);if(!target)return[];
@@ -79,16 +84,26 @@ export function activeHandleObjects(editor:Interaction):Item[]{
     const cells=editor.clickedTableDisplayGrid(p,"grip")??editor.adapter.cells(p,"owner-page");
     const item=tableHandleObject(editor.adapter,p,cells);return item?[item]:[];
   }
-  return pictureHandleObjects(editor,key(target));
+  return drawingHandleObjects(editor,key(target));
 }
 
 function sourceReason(editor:Interaction,item:Item){
   const p=item.selection.focus;
   if(item.selection.kind==='table'&&p.kind==='cell'&&nested(p))return '중첩 표는 손잡이로 선택할 수 있습니다. 끌어서 이동할 수는 없습니다.';
   if(item.selection.kind==='object'&&p.kind==='cell'&&!item.inline)return '셀 안의 떠 있는 그림은 전체 선택만 지원합니다. 기존 셀 배치 위치 이동 계약이 필요합니다.';
-  try{editor.adapter.assertEditable(p);if(item.selection.kind==='object'&&p.kind==='cell')selectedCutObject(editor.adapter,item.selection);if(!item.inline)prepareControlOffset(editor.adapter,item.selection,0,0);return '';}
+  try{
+    editor.adapter.assertEditable(p);
+    if(item.selection.kind==='object')selectedCutObject(editor.adapter,item.selection);
+    return '';
+  }
   catch(error){return String(error).replace(/^Error: /,'');}
 }
+type FloatingDrop={
+  page:number;target:Extract<Position,{kind:'body'}>;
+  x:number;y:number;width:number;height:number;
+};
+const fitEdge=(requested:number,pageExtent:number,objectExtent:number)=>
+  Math.max(0,Math.min(requested,pageExtent-objectExtent));
 type Destination={position:Extract<Position,{kind:'body'}>;rect:ReturnType<Interaction['adapter']['rect']>};
 function insertion(editor:Interaction,item:Item,page:number,x:number,y:number,lines:BodyVisualLine[]):Destination{
   const a=editor.adapter;
@@ -98,14 +113,22 @@ function insertion(editor:Interaction,item:Item,page:number,x:number,y:number,li
   const distance=(l:BodyVisualLine)=>Math.max(l.top-y,0,y-l.bottom);
   const line=lines.filter(l=>x>=l.left-40&&x<=Math.max(l.right,l.left+24)+80&&distance(l)<=Math.max(12,(l.bottom-l.top)/2))
     .sort((a,b)=>distance(a)-distance(b)||Math.abs((a.top+a.bottom)/2-y)-Math.abs((b.top+b.bottom)/2-y))[0];
-  if(!line)throw Error('지원되는 본문 글줄 가까이에 놓으세요.');
-  const p=line.start.position;
+  let edge=line?.start;
+  if(!edge&&!lines.length){
+    const {sec,para}=a.call<{sec:number;para:number}>('getFloatingDropAnchor',page);
+    const position={kind:'body' as const,sec,para,offset:0};
+    a.validate(position);
+    const rect=a.rect(position);
+    if(a.length(position)===0&&rect.pageIndex===page)edge={position,rect};
+  }
+  if(!edge)throw Error('본문 글줄 가까이에 놓으세요.');
+  const p=edge.position;
   a.validate(p);a.assertEditable(p);
-  if(p.kind!=='body'||p.sec!==item.selection.focus.sec||p.para===item.selection.focus.para)
-    throw Error('같은 구역의 다른 본문 글줄에 놓으세요. 셀·원래 문단에는 놓을 수 없습니다.');
+  if(p.kind!=='body'||p.sec===item.selection.focus.sec&&p.para===item.selection.focus.para)
+    throw Error('개체를 다른 본문 글줄에 놓으세요.');
   a.assertTextOnly(p);
   if(a.hasBodyLayoutObject(p))throw Error('다른 개체가 있는 문단에는 놓을 수 없습니다.');
-  return{position:p,rect:line.start.rect};
+  return{position:p,rect:edge.rect};
 }
 
 // Reuse immutable capture, exact existing Cut/Delete and Paste Commands. Nothing
@@ -132,7 +155,7 @@ function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:C
       // actual returned paragraph range, never by a recycled ID or geometry.
       const end=editor.selection.focus;
       if(end.kind!=='body')throw Error('이동한 개체의 본문 소유 경로가 다릅니다.');
-      const inserted=handleObjects(editor).filter(i=>i.selection.focus.sec===end.sec&&i.selection.focus.para>=resolved.focus.para&&i.selection.focus.para<=end.para&&
+      const inserted=handleObjects(editor).filter(i=>i.name===item.name&&i.selection.focus.sec===end.sec&&i.selection.focus.para>=resolved.focus.para&&i.selection.focus.para<=end.para&&
         (item.selection.kind==='table'?i.selection.kind==='table'&&!nested(i.selection.focus):i.selection.kind==='object'&&i.selection.focus.kind==='body'));
       if(inserted.length!==1||inserted[0].inline!==item.inline)throw Error('이동한 개체 한 개와 기존 배치를 재식별할 수 없어 원문을 복원합니다.');
       editor.selection=copy(inserted[0].selection);
@@ -141,7 +164,78 @@ function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:C
   }catch(error){editor.selection=original;editor.typing=typing;editor.block=block;editor.preferredX=x;throw error;}
 }
 
-export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged:()=>void;focus:()=>void;properties:()=>void|string;context:(x:number,y:number)=>void;error:(e:unknown)=>void}){
+function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
+  const a=editor.adapter,s=item.selection,p=s.focus;
+  if(s.kind!=='table'&&s.kind!=='object')throw Error('옮길 표, 그림 또는 글상자를 선택하세요.');
+  const table=s.kind==='table',index=table?s.focus.control:s.control;
+  const layoutType=table?'table':item.name==='글상자'?'shape':'image';
+  const properties=table?'getTableProperties':item.name==='글상자'?'getShapeProperties':'getPictureProperties';
+  a.assertEditable(p);
+  a.assertEditable(drop.target);
+  const pxPerUnit=a.presentationDpi()/7200;
+  const position=(size:{w:number;h:number})=>({
+    x:Math.round(fitEdge(drop.x,drop.width,size.w)/pxPerUnit),
+    y:Math.round(fitEdge(drop.y,drop.height,size.h)/pxPerUnit),
+  });
+  const initial=position(box);
+  if(drop.page===box.page&&Math.abs(initial.x*pxPerUnit-box.x)<=pxPerUnit&&
+      Math.abs(initial.y*pxPerUnit-box.y)<=pxPerUnit)return;
+  const moveProperties=(owner:{sec:number;para:number},control:number)=>{
+    const props=a.call(properties,owner.sec,owner.para,control);
+    const size=table?[props.tableWidth,props.tableHeight]:[props.width,props.height];
+    return {size, placement:[props.textWrap,props.treatAsChar,props.restrictInPage,props.allowOverlap]};
+  };
+  const before=moveProperties(p,index);
+  const original=copy(editor.selection);
+  editor.history.endTypingRun();
+  editor.selection=editor.history.atomic('move-floating-object',original,()=>{
+    const {sec,para}=drop.target;
+    let {x,y}=initial;
+    const {controlIndex}=a.call<{controlIndex:number}>('placeFloatingBodyObject',
+      p.sec,p.para,index,sec,para,x,y);
+    const id=JSON.stringify([sec,para,controlIndex]);
+    const paint=()=>{
+      const controls=a.call('getPageControlLayout',drop.page).controls??[];
+      const matches=controls.filter((c:any)=>JSON.stringify(c.stableIndex)===id&&c.type===layoutType);
+      if(matches.length!==1)throw Error('놓은 쪽에서 개체를 찾을 수 없어 이동을 취소했습니다.');
+      return matches[0] as Box;
+    };
+    const atDrop=(c:Box)=>{
+      const target=position(c);
+      const reached=(offset:number,painted:number,requested:number)=> {
+        const difference=painted-requested*pxPerUnit;
+        // A stored outer margin can put the visible edge inside the paper
+        // even when the control offset has already reached zero.
+        return Math.abs(difference)<=.15||(offset===0&&difference>0);
+      };
+      return reached(x,c.x,target.x)&&reached(y,c.y,target.y);
+    };
+    let displayed=paint();
+    for(let pass=0;pass<2&&!atDrop(displayed);pass++){
+      // Calibrate against the actual frame because its outer margins, caption,
+      // and page-dependent table height are accounted for by the renderer.
+      const desired=position(displayed);
+      x=Math.max(0,x+desired.x-Math.round(displayed.x/pxPerUnit));
+      y=Math.max(0,y+desired.y-Math.round(displayed.y/pxPerUnit));
+      a.call('placeFloatingBodyObject',sec,para,controlIndex,sec,para,x,y);
+      displayed=paint();
+    }
+    if(!atDrop(displayed))throw Error('놓은 위치에 개체를 배치할 수 없습니다.');
+    const after=moveProperties(drop.target,controlIndex);
+    if(after.size.some((value,i)=>value!==before.size[i]))throw Error('개체의 저장 크기가 바뀌어 이동을 취소했습니다.');
+    if(after.placement.some((value,i)=>value!==before.placement[i]))
+      throw Error('개체의 본문 배치 설정이 바뀌어 이동을 취소했습니다.');
+    const selection:Selection=table
+      ?{kind:'table',focus:{kind:'cell',sec,para,control:controlIndex,cell:0,cellPara:0,offset:0}}
+      :{kind:'object',focus:{kind:'body',sec,para,offset:0},control:controlIndex};
+    a.validate(selection.focus);
+    a.exportChecked();
+    return selection;
+  });
+  editor.block=false;editor.preferredX=undefined;
+}
+
+export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged:()=>void;focus:()=>void;properties:()=>void|string;context:(kind:Item['name'],x:number,y:number)=>void;error:(e:unknown)=>void}){
   const doc=pages.ownerDocument,win=doc.defaultView!,viewport=doc.getElementById('viewport')!;
   const status=doc.createElement('div');status.className='object-move-status';status.setAttribute('role','status');status.hidden=true;viewport.after(status);
   let items:Item[]=[],catalog:Item[]=[],catalogKey='',signature='',frame=0,task=0;
@@ -149,13 +243,14 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
   type Surface={index:number;page:HTMLElement|null;ink:Element|null;pending?:string;width?:string;height?:string};
   const mountedPages=new Map<number,Surface>();
   const mountedParts:{page:HTMLElement;node:HTMLElement}[]=[];
-  type Drag={id:number;item:Item;box:Box;target:ReturnType<Interaction['capture']>;start:{x:number;y:number};moved:boolean;dx:number;dy:number;to?:Destination;reason:string;button:HTMLButtonElement;scale:number;wire?:ClipboardData;nestedWire?:boolean;fits:Map<string,string>;lines:Map<number,BodyVisualLine[]>};
-  let drag:Drag|undefined,revealed:string|undefined;
+  type Drag={id:number;item:Item;box:Box;target:ReturnType<Interaction['capture']>;start:{x:number;y:number};grab:{x:number;y:number};pointer:{clientX:number;clientY:number};moved:boolean;to?:Destination;floating?:FloatingDrop;sourceError:string;reason:string;button:HTMLButtonElement;scale:number;wire?:ClipboardData;nestedWire?:boolean;fits:Map<string,string>;lines:Map<number,BodyVisualLine[]>};
+  let drag:Drag|undefined,revealed:string|undefined,scrollFrame=0;
   const outlines=()=>pages.querySelectorAll<HTMLElement>('.object-handle-outline');
   const emphasize=(id?:string)=>{for(const e of outlines())e.classList.toggle('is-active',e.dataset.objectId===id);};
   const reveal=(id?:string)=>{if(revealed===id)return;revealed=id;for(const e of pages.querySelectorAll<HTMLElement>('.object-grip,.object-handle-outline'))e.classList.toggle('is-revealed',e.dataset.objectId===id);};
   const clearPreview=()=>{pages.querySelectorAll('.object-move-preview').forEach(e=>e.remove());status.hidden=true;};
-  const cancel=()=>{reveal();if(!drag)return;const d=drag;drag=undefined;d.button.style.cursor='';if(d.button.hasPointerCapture(d.id))d.button.releasePointerCapture(d.id);clearPreview();emphasize();actions.focus();};
+  const stopScroll=()=>{win.cancelAnimationFrame(scrollFrame);scrollFrame=0;};
+  const cancel=()=>{stopScroll();reveal();if(!drag)return;const d=drag;drag=undefined;d.button.style.cursor='';if(d.button.hasPointerCapture(d.id))d.button.releasePointerCapture(d.id);clearPreview();emphasize();actions.focus();};
   const pageElement=(n:number)=>{
     const page=pages.children[n] as HTMLElement|undefined;
     return page?.dataset.page===String(n)&&page.classList.contains('page')
@@ -225,6 +320,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       if(!slot){slot=surface(b.page);mountedPages.set(b.page,slot);}
       const page=slot.page;if(!page||slot.pending!==undefined)continue;
       const line=doc.createElement('div');line.className='object-handle-outline';line.dataset.objectId=item.id;line.dataset.selectionLabel=`${item.name} 전체`;
+      line.dataset.objectKind=item.name;
       line.classList.toggle('is-selected',selected(item));line.setAttribute('aria-hidden','true');
       Object.assign(line.style,{left:b.x+'px',top:b.y+'px',width:b.w+'px',height:b.h+'px'});registerPageChrome(page,line);page.append(line);mountedParts.push({page,node:line});
       const width=parseFloat(page.style.width),height=parseFloat(page.style.height);
@@ -244,8 +340,9 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       occupied.push({page:b.page,x,y});
       const button=doc.createElement('button');button.type='button';button.className='object-grip';button.textContent='⋮⋮';button.dataset.objectId=item.id;
       button.dataset.objectKind=item.name;button.dataset.objectPage=String(b.page);
-      const canMove = item.selection.kind !== 'table' || !nested(item.selection.focus);
-      const label = `${item.name} 전체 선택${canMove ? ' · 선택하거나 끌어서 이동' : ''}`;
+      const canMove = item.name !== '중첩 표';
+      const moveHint = canMove ? ' · 선택하거나 끌어서 이동' : '';
+      const label = `${item.name} 전체 선택${moveHint}`;
       button.setAttribute('aria-label',label);button.title=`${label}${item.boxes.length>1?' · 여러 쪽에 걸친 같은 표 전체':''}`;
       button.setAttribute('aria-pressed',String(selected(item)));
       Object.assign(button.style,{left:x+'px',top:y+'px'});
@@ -267,7 +364,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       throw Error('개체 소유권이 변경되었습니다. 다시 선택하세요.');
     const current = selection.kind === 'table' && selection.focus.kind === 'cell'
       ? tableHandleObject(a, selection.focus)
-      : pictureHandleObjects(editor, item.id)[0];
+      : drawingHandleObjects(editor, item.id)[0];
     if (!current) throw Error('현재 개체를 찾을 수 없습니다. 다시 선택하세요.');
     return current;
   }
@@ -281,15 +378,34 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       throw Error('개체 위치가 변경되어 이동을 취소했습니다.');
     return current;
   };
-  function preview(e:PointerEvent,d:Drag){
-    clearPreview();d.to=undefined;d.reason=sourceReason(editor,d.item);
-    const origin=pageElement(d.box.page)!;if(pageScale(origin)!==d.scale)d.reason='배율이 변경되어 이동을 취소합니다.';
-    const page=doc.elementsFromPoint(e.clientX,e.clientY).map(e=>e.closest<HTMLElement>('.page')).find(p=>p&&pages.contains(p));
+  function dropPage(e:Drag['pointer'],inline:boolean){
+    const hit=doc.elementsFromPoint(e.clientX,e.clientY).map(el=>el.closest<HTMLElement>('.page'))
+      .find(page=>page&&pages.contains(page));
+    if(hit||inline)return hit;
+    // The gutter to the left or right belongs to the nearest paper on the
+    // same visible horizontal band. Vertical space between papers stays empty.
+    const vp=viewport.getBoundingClientRect();
+    if(e.clientX<vp.left||e.clientX>vp.right||e.clientY<vp.top||e.clientY>vp.bottom)return;
+    let nearest:HTMLElement|undefined, distance=Infinity;
+    for(const child of pages.children){
+      if(!(child instanceof HTMLElement)||!child.classList.contains('page'))continue;
+      const r=child.getBoundingClientRect();
+      if(!r.width||e.clientY<r.top||e.clientY>r.bottom)continue;
+      const gap=Math.max(r.left-e.clientX,e.clientX-r.right,0);
+      if(gap<distance){nearest=child;distance=gap;}
+    }
+    return nearest;
+  }
+  function preview(e:Drag['pointer'],d:Drag){
+    clearPreview();d.to=undefined;d.floating=undefined;d.reason=d.sourceError;
+    const origin=pageElement(d.box.page);
+    if(!origin||Math.abs(pageScale(origin)-d.scale)>.002)d.reason='배율이 변경되어 이동을 취소합니다.';
+    const page=dropPage(e,d.item.inline);
     const overlay=doc.createElement('div');overlay.className='object-move-preview';
     if(!d.reason)try{
-      if(!page)throw Error('문서 페이지 안에 놓으세요.');
-      const point=pagePoint(page,e.clientX,e.clientY);
-      if(d.item.inline){const index=Number(page.dataset.page);if(!d.lines.has(index))d.lines.set(index,bodyVisualLines(editor,index));
+      if(!page||page.dataset.renderPending!==undefined)throw Error('표시된 문서 쪽 안에 놓으세요.');
+      const point=pagePoint(page,e.clientX,e.clientY),index=Number(page.dataset.page);
+      if(d.item.inline){if(!d.lines.has(index))d.lines.set(index,bodyVisualLines(editor,index));
         d.to=insertion(editor,d.item,index,point.x,point.y,d.lines.get(index)!);const r=d.to.rect;
         // Capture once without changing the live selection. For the existing
         // table-profile importer, ask its actual admission checks on a detached
@@ -308,24 +424,57 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
           }
           if(d.fits.get(targetKey))throw Error(d.fits.get(targetKey));
         }
-        Object.assign(overlay.style,{left:r.x+'px',top:r.y+'px',width:'2px',height:r.height+'px'});pageElement(r.pageIndex)?.append(overlay);
+        Object.assign(overlay.style,{left:r.x+'px',top:r.y+'px',width:'2px',height:r.height+'px'});
+        const targetPage=pageElement(r.pageIndex);
+        if(targetPage){registerPageChrome(targetPage,overlay);targetPage.append(overlay);}
       }else{
-        if(page!==origin)throw Error('떠 있는 개체는 현재 쪽의 배치 위치로만 옮길 수 있습니다.');
-        const start=pagePoint(origin,d.start.x,d.start.y);d.dx=Math.round((point.x-start.x)*75);d.dy=Math.round((point.y-start.y)*75);
-        prepareControlOffset(editor.adapter,d.item.selection,d.dx,d.dy);
-        const nx=d.box.x+d.dx/75,ny=d.box.y+d.dy/75;
-        if(nx<0||ny<0||nx+d.box.w>parseFloat(origin.style.width)||ny+d.box.h>parseFloat(origin.style.height))throw Error('개체가 현재 쪽 밖으로 나가는 위치에는 놓을 수 없습니다.');
-        Object.assign(overlay.style,{left:nx+'px',top:ny+'px',width:d.box.w+'px',height:d.box.h+'px'});origin.append(overlay);
+        const width=parseFloat(page.style.width),height=parseFloat(page.style.height);
+        const x=point.x-d.grab.x,y=point.y-d.grab.y;
+        const a=editor.adapter,source=d.item.selection.focus;
+        const {sec,para}=index===d.box.page ? source : a.call<{sec:number;para:number}>('getFloatingDropAnchor',index);
+        const target={kind:'body' as const,sec,para,offset:0};
+        a.assertEditable(target);
+        d.floating={page:index,target,x,y,width,height};
+        Object.assign(overlay.style,{left:fitEdge(x,width,d.box.w)+'px',top:fitEdge(y,height,d.box.h)+'px',
+          width:d.box.w+'px',height:d.box.h+'px'});
+        registerPageChrome(page,overlay);page.append(overlay);
       }
     }catch(error){d.reason=String(error).replace(/^Error: /,'');}
     d.button.style.cursor=d.reason?'not-allowed':'grabbing';
-    status.hidden=false;status.textContent=d.reason||`${d.item.inline?'본문 삽입 위치':'기존 배치 위치'}로 이동 · 놓아 확정 · Esc 취소`;
+    status.hidden=false;status.textContent=d.reason||`${d.item.inline?'본문 삽입 위치':'놓은 쪽의 위치'}로 이동 · 놓아 확정 · Esc 취소`;
+  }
+  const edgeSpeed=(d:Drag)=>{
+    const {left,right,top,bottom}=viewport.getBoundingClientRect(),{clientX:x,clientY:y}=d.pointer;
+    if(x<left||x>right||y<top||y>bottom)return 0;
+    const edge=48;
+    if(y<top+edge)return -(top+edge-y)/2;
+    if(y>bottom-edge)return (y-bottom+edge)/2;
+    return 0;
+  };
+  function scrollAtEdge(d:Drag){
+    if(scrollFrame||!edgeSpeed(d))return;
+    scrollFrame=win.requestAnimationFrame(()=>{
+      scrollFrame=0;
+      if(drag!==d)return;
+      const speed=edgeSpeed(d),before=viewport.scrollTop;
+      if(!speed)return;
+      viewport.scrollTop+=speed;
+      if(viewport.scrollTop!==before){
+        preview(d.pointer,d);
+        scrollAtEdge(d);
+      }
+    });
   }
   const down=(e:PointerEvent)=>{
     const button=(e.target as Element).closest<HTMLButtonElement>('.object-grip');if(!button||!pages.contains(button)||e.button!==0)return;
-    e.preventDefault();e.stopImmediatePropagation();if(actions.busy()||editor.adapter.transientEdit||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+    e.preventDefault();e.stopImmediatePropagation();if(drag||actions.busy()||editor.adapter.transientEdit||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
     const item=items.find(i=>i.id===button.dataset.objectId),box=item?.boxes.find(b=>b.page===Number(button.dataset.objectPage));if(!item||!box)return;
-    drag={id:e.pointerId,item,box,target:editor.capture(),start:{x:e.clientX,y:e.clientY},moved:false,dx:0,dy:0,reason:'',button,scale:pageScale(pageElement(box.page)!),fits:new Map(),lines:new Map()};
+    const page=pageElement(box.page),pointer={clientX:e.clientX,clientY:e.clientY};
+    if(!page)return;
+    const point=pagePoint(page,e.clientX,e.clientY);
+    drag={id:e.pointerId,item,box,target:editor.capture(),start:{x:e.clientX,y:e.clientY},
+      grab:{x:point.x-box.x,y:point.y-box.y},pointer,moved:false,sourceError:sourceReason(editor,item),
+      reason:'',button,scale:pageScale(page),fits:new Map(),lines:new Map()};
     button.setPointerCapture(e.pointerId);emphasize(item.id);
   };
   const move=(e:PointerEvent)=>{const d=drag;
@@ -345,17 +494,19 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
     }
     if(e.pointerId!==d.id)return;e.preventDefault();e.stopImmediatePropagation();
     if(Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<6&&!d.moved)return;d.moved=true;
-    if(!sameFormatTarget(d.target,editor.capture())||actions.busy()){cancel();return;}preview(e,d);};
+    if(!sameFormatTarget(d.target,editor.capture())||actions.busy()){cancel();return;}d.pointer={clientX:e.clientX,clientY:e.clientY};preview(d.pointer,d);scrollAtEdge(d);};
   const up=(e:PointerEvent)=>{const d=drag;if(!d||e.pointerId!==d.id)return;e.preventDefault();e.stopImmediatePropagation();
+    stopScroll();
     try{const current=valid(d);if(!d.moved){drag=undefined;choose(current);return;}
       preview(e,d);if(d.reason){drag=undefined;clearPreview();status.hidden=false;status.textContent=d.reason;return;}
-      drag=undefined;clearPreview();const original=copy(editor.selection);
+      drag=undefined;clearPreview();
       if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocate(editor,d.item,d.to.position,d.wire);}
-      else {editor.selection=copy(d.item.selection);try{editor.execute({type:'control-offset',dx:d.dx,dy:d.dy},editor.capture());}catch(error){editor.selection=original;throw error;}}
+      else if(d.floating)moveFloating(editor,d.item,d.floating,d.box);
       signature='';actions.changed();sync();actions.focus();
     }catch(error){drag=undefined;clearPreview();actions.error(error);actions.focus();}
     finally{d.button.style.cursor='';emphasize();}
   };
+  const lostCapture=(e:PointerEvent)=>{if(drag?.id===e.pointerId)cancel();};
   const keydown=(e:KeyboardEvent)=>{if(e.key!=='Escape')return;if(drag){e.preventDefault();e.stopImmediatePropagation();cancel();}else if((e.target as Element)?.closest?.('.object-grip')){e.preventDefault();e.stopImmediatePropagation();emphasize();actions.focus();}};
   // Resolve the grip's owner, never the neighboring ink under its screen box.
   // The existing properties/context entrances capture this fresh selection.
@@ -368,12 +519,12 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       if(!item)throw Error('개체가 변경되었습니다. 다시 선택하세요.');
       choose(resolveGrip(item));status.hidden=true;
       if(e.type==='dblclick'){const reason=actions.properties();if(reason){status.hidden=false;status.textContent=reason;}}
-      else actions.context(e.clientX,e.clientY);
+      else actions.context(item.name,e.clientX,e.clientY);
     }catch(error){actions.error(error);actions.focus();}
   };
   win.addEventListener('pointerdown',down,true);win.addEventListener('pointermove',move,true);win.addEventListener('pointerup',up,true);
   win.addEventListener('dblclick',ownGrip,true);win.addEventListener('contextmenu',ownGrip,true);
-  win.addEventListener('pointercancel',cancel,true);win.addEventListener('blur',cancel);win.addEventListener('keydown',keydown,true);
+  win.addEventListener('pointercancel',cancel,true);win.addEventListener('lostpointercapture',lostCapture,true);win.addEventListener('blur',cancel);win.addEventListener('keydown',keydown,true);
   // These passive handles are not the document ink/caret. Their all-table
   // geometry must not occupy the input's next animation frame. Use the same
   // after-frame task boundary as menu projection; commands still revalidate
@@ -390,5 +541,5 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
     (r.target===pages&&n.matches('.page')||r.target instanceof Element&&r.target.matches('.page')&&n.matches('svg,canvas')))))schedule();});
   observer.observe(pages,{childList:true,subtree:true,attributes:true,attributeFilter:['data-render-pending']});
   sync();
-  return{sync,dispose(){cancel();observer.disconnect();doc.removeEventListener('rhwp:font-layout',fontLayout);win.cancelAnimationFrame(frame);win.clearTimeout(task);status.remove();pages.querySelectorAll('.object-grip,.object-handle-outline').forEach(e=>e.remove());win.removeEventListener('pointerdown',down,true);win.removeEventListener('pointermove',move,true);win.removeEventListener('pointerup',up,true);win.removeEventListener('pointercancel',cancel,true);win.removeEventListener('blur',cancel);win.removeEventListener('keydown',keydown,true);win.removeEventListener('dblclick',ownGrip,true);win.removeEventListener('contextmenu',ownGrip,true);}};
+  return{sync,dispose(){cancel();observer.disconnect();doc.removeEventListener('rhwp:font-layout',fontLayout);win.cancelAnimationFrame(frame);win.clearTimeout(task);status.remove();pages.querySelectorAll('.object-grip,.object-handle-outline').forEach(e=>e.remove());win.removeEventListener('pointerdown',down,true);win.removeEventListener('pointermove',move,true);win.removeEventListener('pointerup',up,true);win.removeEventListener('pointercancel',cancel,true);win.removeEventListener('lostpointercapture',lostCapture,true);win.removeEventListener('blur',cancel);win.removeEventListener('keydown',keydown,true);win.removeEventListener('dblclick',ownGrip,true);win.removeEventListener('contextmenu',ownGrip,true);}};
 }

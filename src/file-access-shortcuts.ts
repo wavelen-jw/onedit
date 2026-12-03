@@ -1,3 +1,4 @@
+import { isProcessKey, shortcutLetter } from "./shortcut-letter.js";
 import type { KeyInput } from "./keyboard.js";
 
 // Published Han/word 2024 file keys; no new file or OS operation.
@@ -9,6 +10,6 @@ export const fileAccessShortcuts = [
 ] as const;
 
 export function fileAccessShortcut(e: KeyInput) {
-  if (e.isComposing || e.keyCode === 229 || e.altGraph || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  return fileAccessShortcuts.find(item => item.shortcut && item.code === e.code)?.id;
+  if (e.isComposing || isProcessKey(e) || e.altGraph || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  return fileAccessShortcuts.find(item => item.shortcut && item.code.slice(3).toLowerCase() === shortcutLetter(e))?.id;
 }

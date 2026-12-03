@@ -40,21 +40,23 @@ export function mountContextProperties(doc:Document,editor:Interaction,roots:Roo
   const setText=(element:HTMLElement,text:string)=>{if(element.textContent!==text)element.textContent=text;};
   function sync(){
     const s=editor.selection,p=s.focus,object=s.kind==="object",shapeActive=!!roots.shape&&!roots.shape.hidden;
+    const textbox=p.kind==="cell"&&p.textbox;
     let label="본문 문단",description=`${p.sec+1}구역 · ${p.para+1}문단`,cellCount=0;
     if(shapeActive){label="선택한 개체 1개";description=roots.shape!.querySelector('[data-shape-property="kind"]')?.textContent+" · "+description;}
     else if(object){label="그림 1개";description+=p.kind==="cell"?` · 셀 ${p.cell+1}`:" · 본문";}
+    else if(textbox){label="글상자 문단";description+=` · 글상자 안 ${p.cellPara+1}문단`;}
     else if(p.kind==="cell"){
       cellCount=s.kind==="cells"||s.kind==="table"?editor.cells().length:1;
       label=s.kind==="table"?`표의 ${cellCount}개 셀`:s.kind==="cells"?`선택한 ${cellCount}개 셀`:"셀의 문단";
       description+=` · 표 ${p.control+1} · 셀 ${p.cell+1} · 문단 ${p.cellPara+1}`+(nested(p)?" · 중첩 소유 경로":"");
     }
     if(s.kind==="text"){
-      try{const targets=editor.targets(s);const count=targets.reduce((n,t)=>n+Math.max(0,editor.adapter.textOffset(t.p,t.end)-editor.adapter.textOffset(t.p)),0);label=`선택한 ${count}글자 · ${targets.length}문단`+(p.kind==="cell"?" (셀)":"");}catch{label="선택 범위 확인 필요";}
+      try{const targets=editor.targets(s);const count=targets.reduce((n,t)=>n+Math.max(0,editor.adapter.textOffset(t.p,t.end)-editor.adapter.textOffset(t.p)),0);label=`선택한 ${count}글자 · ${targets.length}문단`+(textbox?" (글상자)":p.kind==="cell"?" (셀)":"");}catch{label="선택 범위 확인 필요";}
     }
-    setText(title,label);setText(scope,description);panel.dataset.context=shapeActive?"shape":object?"picture":s.kind==="table"||s.kind==="cells"?"cells":p.kind;
+    setText(title,label);setText(scope,description);panel.dataset.context=shapeActive?"shape":object?"picture":s.kind==="table"||s.kind==="cells"?"cells":textbox?"textbox":p.kind;
     panel.dataset.owner=JSON.stringify(s);
     roots.character.hidden=roots.paragraph.hidden=shapeActive||object||s.kind==="table"||s.kind==="cells";
-    roots.picture.hidden=!object||shapeActive;roots.cell.hidden=table.hidden=p.kind!=="cell"||object||shapeActive;
+    roots.picture.hidden=!object||shapeActive;roots.cell.hidden=table.hidden=p.kind!=="cell"||!!textbox||object||shapeActive;
     if(!table.hidden){
       try{const boxes=editor.adapter.cells(p as Extract<typeof p,{kind:"cell"}>);setText(tableInfo,`${Math.max(...boxes.map(c=>c.row+c.rowSpan))}행 × ${Math.max(...boxes.map(c=>c.col+c.colSpan))}열 · 현재 ${cellCount}개 셀에 적용`);}catch{setText(tableInfo,"표 범위 조회 불가 · 원본 유지");}
       const source=doc.getElementById("table-object") as HTMLButtonElement|null;all.disabled=options.busy()||!source||source.disabled;all.title=source?.title||"기존 표 전체 선택 명령";

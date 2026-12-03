@@ -1,3 +1,4 @@
+import { shortcutLetter } from "./shortcut-letter.js";
 import { pageBreakLabels } from "./page-break.js";
 import {heldMenuItem} from "./dialog-support.js";
 import { browserShortcutScope } from "./browser-shortcut-scope.js";
@@ -149,7 +150,7 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   const pointer = (e: PointerEvent) => { if (!root.open && summary.contains(e.target as Node) && !actions.busy()) captured = editor.capture(); };
   const focus = (e: FocusEvent) => { if (!root.open && e.target === summary && !actions.busy()) captured = editor.capture(); };
   const key = (e: KeyboardEvent) => {
-    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "u" && e.target instanceof HTMLElement && e.target.closest("details") === root) {
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && shortcutLetter(e) === "u" && e.target instanceof HTMLElement && e.target.closest("details") === root) {
       e.preventDefault(); e.stopPropagation(); if (!actions.busy()) openColumns();
     }
   };

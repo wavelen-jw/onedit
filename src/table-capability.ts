@@ -43,8 +43,8 @@ export function tableOperationNotice(error:unknown) {
   case 'resize-track-splitPostLayoutFlowChanged':return '표나 주변 문단의 배치가 달라질 수 있어 크기를 변경하지 않았습니다.';
   case 'resize-track-splitPageUnconfirmed':return '조절할 행을 화면에서 다시 선택해 주세요.';
   case 'resize-track-split-table':return '여러 쪽에 걸친 표는 현재 크기를 조절할 수 없습니다.';
-  case 'resize-track-exceedsFrame':
-  case 'resize-track-clippedBefore':return '표가 현재 쪽이나 상위 셀의 가용 범위를 벗어나 크기를 바꾸지 않았습니다.';
+  case 'resize-track-exceedsFrame':return '표가 현재 쪽이나 상위 셀의 가용 공간을 넘어서 크기를 바꾸지 않았습니다.';
+  case 'resize-track-clippedBefore':return '표가 이미 쪽이나 상위 셀의 범위를 벗어나 있습니다. 표 배치를 조정한 뒤 크기를 바꿔 주세요.';
   case 'resize-track-contentWidthFloor':
   case 'resize-track-contentHeightFloor':return '셀 내용을 유지하려면 더 줄일 수 없습니다.';
   case 'resize-track-staleTarget':

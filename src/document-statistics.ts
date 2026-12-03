@@ -20,7 +20,6 @@ class CharacterStatistics {
   private tableTargets?:ParagraphTarget[];
   error='';onchange=()=>{};
   // The existing native textbox form owns its draft/selection, not Core text.
-  selectionOverride:()=>string|undefined=()=>undefined;
   constructor(private editor:Interaction){}
   private paragraph(p:Position){const id=key(p);let value=this.paragraphs.get(id);if(!value){const text=this.editor.adapter.text(p),breaks:number[]=[];let length=0;for(const ch of text){if(/[\r\n\u2028\u2029]/u.test(ch))breaks.push(length);length++;}value={length,breaks};this.paragraphs.set(id,value);}return value;}
   sync():Count|undefined{
@@ -71,10 +70,10 @@ class CharacterStatistics {
     return this.value;
   }
   selection(){
-    const override=this.selectionOverride();if(override!==undefined)return override;
     const e=this.editor,s=e.selection,a=e.adapter;
     if(s.kind==='cells')return `${e.presentationCellCount(s)}개 셀 선택 · Esc/Enter로 입력`;
     if(s.kind==='table')return `표 선택 · ${e.presentationCellCount(s)}개 셀`;
+    if(s.kind==='objects')return `${s.members.length}개 개체 선택`;
     if(s.kind==='object'){
       if(s.textbox){const t=a.resolveParagraph(s.textbox.target),lo=Math.min(s.textbox.anchor,s.textbox.offset),hi=Math.max(s.textbox.anchor,s.textbox.offset);
         if(hi>lo){const text=a.doc.getTextInCellByPath(t.sectionIndex,t.parentParaIndex,JSON.stringify(t.path),lo,hi-lo);return `글상자 선택 ${countCharacters(text).total}자`;}}

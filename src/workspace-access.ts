@@ -1,3 +1,4 @@
+import { isProcessKey, shortcutLetter } from "./shortcut-letter.js";
 // Sequential page-local menu access; never claims an OS/browser Alt chord.
 export const menuAccessKeys: Readonly<Record<string, string>> = Object.freeze({
   f: "file-menu",
@@ -36,7 +37,7 @@ export class WorkspaceAccess {
     this.phase = "idle";
   }
   keydown(e: Key, allowed: boolean): AccessAction {
-    if (!allowed || e.isComposing || e.keyCode === 229 || e.altGraph) {
+    if (!allowed || e.isComposing || (isProcessKey(e) && !this.armed) || e.altGraph) {
       this.cancel();
       return { type: "none" };
     }
@@ -73,9 +74,7 @@ export class WorkspaceAccess {
       ].includes(e.key)
     )
       return { type: "none" };
-    const letter = /^Key[A-Z]$/.test(e.code)
-      ? e.code.slice(3).toLowerCase()
-      : e.key.toLowerCase();
+    const letter = shortcutLetter(e);
     this.cancel();
     return menuAccessKeys[letter]
       ? { type: "open", id: menuAccessKeys[letter] }

@@ -1,6 +1,6 @@
+import {groupSelectionReason} from './object-group-selection.js';
 import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import {editorFeedbackText} from './editor-feedback-text.js';
-import {autofillPlan} from './table-autofill.js';
 import {captionTarget} from './captions.js';
 import {noteInsertion,noteCatalog,noteView,sameNote,noteAtCaret,type NoteKind,type NoteTarget} from './notes.js';
 import {groupCandidates,pageHideTarget,hideKeys} from './group-hide.js';
@@ -9,7 +9,7 @@ import {formatInputGuard,sameFormatTarget} from './integration/a-format-input-gu
 import {tablePartTarget} from './remaining-shortcut-commands.js';
 import {browserShortcutScope} from './browser-shortcut-scope.js';
 import {mountCharacterMap,characterMapAdmission} from './character-map.js';
-export type RemainingDialog='table-autofill'|'caption'|'footnote'|'endnote'|'notes-edit'|'object-group'|'page-hide'|'character-map'|'split-table'|'join-table';
+export type RemainingDialog='caption'|'footnote'|'endnote'|'notes-edit'|'object-group'|'page-hide'|'character-map'|'split-table'|'join-table';
 // Drafts consume existing Core features. No shadow document, persistent settings,
 // new Core object kind, alias key, or source mutation during preview.
 export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions:{blocked:()=>boolean;inFlight:()=>boolean;focus:()=>void;changed:()=>void;error:(error:unknown)=>void}){
@@ -31,13 +31,6 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
  const field=(parent:HTMLElement,label:string,input:HTMLElement)=>{const row=doc.createElement('label'),text=doc.createElement('span');text.textContent=label;input.setAttribute('aria-label',label);row.append(text,input);parent.append(row);return input;};
  const button=(label:string,run:()=>void)=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.onclick=run;return b;};
  const textAdmission=()=>{const s=editor.selection;if(s.kind!=='caret'&&s.kind!=='text')throw Error('본문·일반 셀 문자 위치 또는 텍스트 블록을 선택하세요.');for(const t of editor.targets()){editor.adapter.assertEditable(t.p);editor.adapter.assertTextOnly(t.p);}};
- const fill=make('table-autofill','표 자동 채우기'),fillPreview=doc.createElement('p'),fillMode=doc.createElement('select');fill.ok.textContent='채우기';
- fillMode.add(new Option('숫자 연속값 · 앞뒤 문자','series'));fillMode.add(new Option('문자·서식 반복','repeat'));field(fill.body,'채우기 방식',fillMode);fill.body.append(fillPreview);
- const fillPreviewUpdate=()=>{const repeat=fillMode.value==='repeat';fill.note.textContent=repeat?'첫 빈 셀 앞의 내용과 서식을 반복합니다. 첫 빈 셀 이후의 기존 내용은 덮어씁니다.':'처음 두 셀의 숫자 간격을 이어 채웁니다. 예: 제1차, 제2차. 첫 빈 셀 뒤의 기존 내용은 덮어쓰고 대상 서식은 유지합니다.';
-  try{const plan=autofillPlan(editor.adapter,editor.selection,repeat);fill.ok.disabled=false;fill.status.textContent='';fillPreview.textContent=plan.writes.length?`${plan.writes.length}개 셀: ${plan.writes.slice(0,8).map(w=>w.text).join(', ')}${plan.writes.length>8?' …':''}`:'채울 셀이 없습니다. 변경하지 않습니다.';}catch(e){fill.ok.disabled=true;fillPreview.textContent='';fill.status.textContent=editorFeedbackText(e);}};
- fillMode.onchange=fillPreviewUpdate;
- dialogs.set('table-autofill',()=>{fillMode.value='series';fill.open(()=>editor.execute({type:'table-autofill',repeat:fillMode.value==='repeat'},fill.target),fillMode);fillPreviewUpdate();if(!fill.ok.disabled)fill.ok.focus();});
- const fillEntry=button('표 자동 채우기…',()=>show('table-autofill'));fillEntry.dataset.autofillEntry='';const fillKey=doc.createElement('kbd');fillKey.textContent='A · 셀 블록';fillEntry.append(fillKey);doc.querySelector('#table-menu>div')?.append(fillEntry);disposers.push(()=>fillEntry.remove());
  const guardedMenu=(label:string,id:string,selector:string,run:()=>void)=>{const b=button(label,()=>{try{if(actions.blocked())return;run();doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));actions.changed();actions.focus();}catch(e){actions.error(e);actions.focus();}});b.dataset.pendingShortcut=id;doc.querySelector(selector)?.append(b);disposers.push(()=>b.remove());};
  guardedMenu('표 안에 탭 삽입','cell-tab','#table-menu>div',()=>{if(editor.selection.kind!=='caret'||editor.selection.focus.kind!=='cell')throw Error('표 안의 글자 커서에서 실행하세요.');textAdmission();editor.execute({type:'insert',text:'\t'},editor.capture());});
  guardedMenu('현재 셀 선택 · 방향키로 블록 확장','cell-extension','#table-menu>div',()=>editor.startCellExtension());
@@ -130,7 +123,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
  for(const[selector,label,key,kind]of entries){const b=doc.querySelector<HTMLButtonElement>(selector);if(!b)continue;const original=b.cloneNode(true);b.replaceChildren(doc.createTextNode(label));b.disabled=false;b.setAttribute('aria-disabled','false');b.dataset.remainingEntry=kind;b.removeAttribute('data-insert-held');b.removeAttribute('data-page-held');const k=doc.createElement('kbd');k.textContent=key;if(key.startsWith('Ctrl+N'))browserShortcutScope(k,'new-window');b.append(k);b.onclick=()=>show(kind);buttons.push(b);disposers.push(()=>b.replaceWith(original));}
  for(const[kind,label,key]of[['split-table','표 나누기…','Ctrl+N,A'],['join-table','표 붙이기…','Ctrl+N,Z']]as const){const panel=doc.querySelector<HTMLElement>('#table-menu [data-table-panel]')!;const b=button(label,()=>show(kind)),k=doc.createElement('kbd');k.textContent=key;browserShortcutScope(k,'new-window');b.setAttribute('role','menuitem');b.dataset.remainingEntry=kind;b.append(k);panel.insertBefore(b,panel.querySelector('#table-supported-menu'));buttons.push(b);disposers.push(()=>b.remove());}
  for(const[kind,label,key]of [['footnote','각주 넣기…','Ctrl+N,N'],['endnote','미주 넣기…','Ctrl+N,E'],['notes-edit','각주·미주 편집…','']]as const){const b=button(label,()=>show(kind));b.dataset.remainingEntry=kind;b.setAttribute('role','menuitem');if(key){const k=doc.createElement('kbd');k.textContent=key;browserShortcutScope(k,'new-window');b.append(k);}doc.querySelector('#insert-menu>div')?.append(b);buttons.push(b);disposers.push(()=>b.remove());}
- const groupEntry=button('개체 묶기…',()=>show('object-group'));groupEntry.dataset.remainingEntry='object-group';groupEntry.setAttribute('role','menuitem');const groupKey=doc.createElement('kbd');groupKey.textContent='G';groupEntry.append(groupKey);doc.querySelector('#edit-menu>div')?.append(groupEntry);buttons.push(groupEntry);disposers.push(()=>groupEntry.remove());
+ const groupEntry=button('개체 묶기',()=>{try{editor.execute({type:'object-group'},editor.capture());actions.changed();actions.focus();}catch(error){actions.error(error);}});groupEntry.dataset.remainingEntry='object-group';groupEntry.setAttribute('role','menuitem');const groupKey=doc.createElement('kbd');groupKey.textContent='G';groupEntry.append(groupKey);doc.querySelector('#edit-menu>div')?.append(groupEntry);buttons.push(groupEntry);disposers.push(()=>groupEntry.remove());
  const sync = (entries: readonly HTMLButtonElement[] = buttons) => {
   for (const button of entries) {
    const kind = button.dataset.remainingEntry as RemainingDialog;
@@ -143,7 +136,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
     else if (kind === 'notes-edit') {
      if (!noteCatalog(editor.adapter).length) throw Error('현재 문서에 각주·미주가 없습니다.');
     } else if (kind === 'page-hide') pageHideTarget(editor.adapter, editor.selection);
-    else if (kind === 'object-group') groupCandidates(editor.adapter, editor.selection);
+    else if (kind === 'object-group') why=groupSelectionReason(editor.adapter,editor.selection);
     else tablePartTarget(editor.adapter, editor.selection, kind === 'split-table' ? 'split' : 'join');
    } catch (error) { why = editorFeedbackText(error); }
    button.disabled = !!why;
@@ -161,7 +154,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
    root.removeEventListener('rhwp:menu-opening', demand);
   });
  }
- const shortcut=(e:Event)=>{if((e as CustomEvent).detail==='object-group')show('object-group');if((e as CustomEvent).detail==='table-autofill')show('table-autofill');};doc.addEventListener('rhwp:shortcut-ui',shortcut);disposers.push(()=>doc.removeEventListener('rhwp:shortcut-ui',shortcut));
+ const shortcut=(e:Event)=>{if((e as CustomEvent).detail==='object-group')show('object-group');};doc.addEventListener('rhwp:shortcut-ui',shortcut);disposers.push(()=>doc.removeEventListener('rhwp:shortcut-ui',shortcut));
  const sequence=(e:Event)=>show((e as CustomEvent<RemainingDialog>).detail);doc.addEventListener('rhwp:remaining-open',sequence);disposers.push(()=>doc.removeEventListener('rhwp:remaining-open',sequence));
  return{show,dispose(){for(const d of disposers)d();}};
 }

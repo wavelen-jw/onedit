@@ -36,13 +36,15 @@ function commitLeafRange(source: Source, after: string, first: number, last: num
 
 // Only plain drawing leaves, separated by XML whitespace, form a patch. A group,
 // definition, resource, namespace or complex-text change takes the full parser.
-function plainTexts(value: string): boolean {
-  let end = 0, found = false;
+function plainLeafSpans(value: string): RegExpMatchArray[] | undefined {
+  let end = 0;
+  const spans: RegExpMatchArray[] = [];
   for (const match of value.matchAll(textPattern)) {
-    if (!/^[\t\r\n ]*$/.test(value.slice(end, match.index))) return false;
-    end = match.index! + match[0].length; found = true;
+    if (!/^[\t\r\n ]*$/.test(value.slice(end, match.index))) return;
+    end = match.index! + match[0].length;
+    spans.push(match);
   }
-  return found && /^[\t\r\n ]*$/.test(value.slice(end));
+  if (spans.length && /^[\t\r\n ]*$/.test(value.slice(end))) return spans;
 }
 const safeAttributes = new Set([
   'x', 'y', 'dx', 'dy', 'font-family', 'font-size', 'font-weight', 'font-style',
@@ -62,39 +64,55 @@ function independentLeaf(node: SVGElement): boolean {
 // A scalar coordinate is the only new source admitted without XML parsing.
 // Everything else, including quoting/entities/styles/text, must be identical
 // to a fully validated leaf in this very same, unmodified parent/instance.
+const svgNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 function positionedText(raw: string): { key: string; x: string; y: string } | undefined {
+  // The usual Core spelling puts both coordinates first. Every remaining
+  // attribute and text byte still belongs to the exact same reuse key.
+  const prefix = /^<text x="([^"]+)" y="([^"]+)"/.exec(raw);
+  if (prefix && svgNumber.test(prefix[1]) && svgNumber.test(prefix[2]) &&
+      Number.isFinite(Number(prefix[1])) && Number.isFinite(Number(prefix[2]))) {
+    return { key: '<text x="" y=""' + raw.slice(prefix[0].length), x: prefix[1], y: prefix[2] };
+  }
   const opening = /^<text(?=\s|>)(?:"[^"]*"|'[^']*'|[^'">])*?>/.exec(raw);
   if (!opening) return;
   const tag = opening[0], values: string[] = [];
   const key = tag.replace(/\s+([^\s=/'"<>]+)\s*=\s*("[^"]*"|'[^']*')/g, (all, name, quoted) => {
     if ((name !== 'x' && name !== 'y') || quoted[0] !== '"') return all;
     const value = quoted.slice(1, -1);
-    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) || !Number.isFinite(Number(value))) return all;
+    if (!svgNumber.test(value) || !Number.isFinite(Number(value))) return all;
     values.push(name, value); return all.slice(0, -quoted.length) + '""';
   }) + raw.slice(tag.length);
   if (values.length !== 4 || values[0] !== 'x' || values[2] !== 'y') return;
   return { key, x: values[1], y: values[3] };
 }
 
-function reusePositionedLeaves(
-  oldChunk: string, newChunk: string, oldLeaves: Leaf[], parent: Node,
-  paragraphOnly: boolean, parse: (fragment: string) => SVGSVGElement,
+function reuseDrawingLeaves(
+  oldSpans: RegExpMatchArray[], spans: RegExpMatchArray[], oldLeaves: Leaf[],
+  paragraphOnly: boolean, parse: (fragment: string) => SVGSVGElement, exactOnly: boolean,
 ): { node: SVGElement; raw: RegExpMatchArray }[] | undefined {
-  const oldSpans = [...oldChunk.matchAll(textPattern)], spans = [...newChunk.matchAll(textPattern)];
   if (oldSpans.length !== oldLeaves.length) return;
   const pools = new Map<string, SVGElement[]>();
-  oldSpans.forEach((span, i) => {
-    const value = positionedText(span[0]);
-    if (value) { const list = pools.get(value.key) ?? []; list.push(oldLeaves[i].node); pools.set(value.key, list); }
-  });
+  // On widespread reflow, match by the complete drawing (including x/y).
+  // Glyphs already drawn at their final coordinates need no attribute writes.
+  for (let i = oldSpans.length - 1; i >= 0; i--) {
+    const raw = oldSpans[i][0];
+    const key = exactOnly ? raw : positionedText(raw)?.key;
+    if (key === undefined) continue;
+    const list = pools.get(key);
+    if (list) list.push(oldLeaves[i].node);
+    else pools.set(key, [oldLeaves[i].node]);
+  }
   const chosen = spans.map(raw => {
-    const value = positionedText(raw[0]), node = value && pools.get(value.key)?.shift();
+    const value = exactOnly ? undefined : positionedText(raw[0]);
+    const key = exactOnly ? raw[0] : value?.key;
+    const node = key === undefined ? undefined : pools.get(key)?.pop();
     return { raw, value, node };
   });
   if (!chosen.some(row => row.node)) return;
   // Unmatched text/format/attribute source still passes the complete existing
   // parser and resource/sanitizer checks, before any live DOM mutation.
   const missing = chosen.filter(row => !row.node);
+  if (exactOnly && (chosen.length - missing.length) * 2 <= Math.max(chosen.length, oldLeaves.length)) return;
   if (missing.length) {
     let fresh: SVGSVGElement;
     try { fresh = parse('<svg xmlns="http://www.w3.org/2000/svg">' + missing.map(row => row.raw[0]).join('\n') + '</svg>'); }
@@ -115,6 +133,41 @@ function reusePositionedLeaves(
   return chosen.map(row => ({node: row.node!, raw: row.raw}));
 }
 
+// Core can adjust the page's rectangular text clip while editing a run. Its
+// scoped ID and every reference stay untouched. Only these four scalar values
+// in a previously validated rectangle can change without reparsing the page.
+const clipCoordinates = ['x', 'y', 'width', 'height'] as const;
+const clipRectTag = /^<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"\s*\/>$/;
+function updateClipAndText(
+  svg: SVGSVGElement, source: Source, after: string, head: number,
+  paragraphOnly: boolean, parse: (fragment: string) => SVGSVGElement,
+): boolean {
+  const i = source.leaves.findIndex(leaf => leaf.start <= head && head < leaf.end);
+  const leaf = source.leaves[i];
+  if (!leaf || leaf.node.localName !== 'rect' || leaf.node.parentNode !== leaf.parent ||
+      !(leaf.parent instanceof SVGClipPathElement) || leaf.parent.parentElement?.localName !== 'defs' ||
+      leaf.parent.parentElement.parentNode !== svg || leaf.node.childNodes.length || leaf.node.attributes.length !== 4) return false;
+  const before = source.markup;
+  const oldTag = clipRectTag.exec(before.slice(leaf.start, leaf.end));
+  const close = after.indexOf('>', head);
+  if (!oldTag || close < 0) return false;
+  const newTag = clipRectTag.exec(after.slice(leaf.start, close + 1));
+  if (!newTag || !clipCoordinates.every((name, index) => {
+    const value = newTag[index + 1];
+    return leaf.node.getAttribute(name) === oldTag[index + 1] && svgNumber.test(value) &&
+      Number.isFinite(Number(value)) && (index < 2 || Number(value) >= 0);
+  })) return false;
+  // Validate and apply the ordinary text delta first. Failure leaves the clip
+  // untouched and the caller follows the existing full-page drawing path.
+  const textOnly = after.slice(0, leaf.start) + oldTag[0] + after.slice(close + 1);
+  if (textOnly !== before && !updateTextRegion(svg, source, textOnly, paragraphOnly, parse, false)) return false;
+  clipCoordinates.forEach((name, index) => {
+    if (oldTag[index + 1] !== newTag[index + 1]) leaf.node.setAttribute(name, newTag[index + 1]);
+  });
+  commitLeafRange(source, after, i, i, [{...leaf, end: close + 1}]);
+  return true;
+}
+
 /** Reuse exact validated surrounding source; parse/validate every new byte. */
 export function updateSvgTextRegion(
   svg: SVGSVGElement, before: string, after: string, paragraphOnly: boolean,
@@ -123,6 +176,14 @@ export function updateSvgTextRegion(
   const source = sources.get(svg);
   if (!source || source.markup !== before || before === after || exceptionalXml(after) ||
       svg.querySelector('[data-control-label]')) return false;
+  return updateTextRegion(svg, source, after, paragraphOnly, parse, true);
+}
+
+function updateTextRegion(
+  svg: SVGSVGElement, source: Source, after: string, paragraphOnly: boolean,
+  parse: (fragment: string) => SVGSVGElement, allowClip: boolean,
+): boolean {
+  const before = source.markup;
   const length = Math.min(before.length, after.length);
   // SVG repeats long font chains for every glyph. Let the string engine compare
   // exact spans instead of executing a JS loop for every unchanged code unit.
@@ -135,6 +196,8 @@ export function updateSvgTextRegion(
     if (before.slice(head, mid) === after.slice(head, mid)) head = mid;
     else limit = mid - 1;
   }
+  let start = before.lastIndexOf('<text', head);
+  if (start < 0) return allowClip && updateClipAndText(svg, source, after, head, paragraphOnly, parse);
   let tail = 0;
   limit = length - head;
   while (tail < limit) {
@@ -143,15 +206,18 @@ export function updateSvgTextRegion(
     else limit = mid - 1;
   }
   const oldTail = before.length - tail, newTail = after.length - tail;
-  let start = before.lastIndexOf('<text', head);
   // Include one complete common-tail leaf, giving exact matching outer bytes
   // even for insertions/deletions. No guessed glyph/paragraph coordinates.
   const close = before.indexOf('</text>', oldTail);
-  if (start < 0 || close < 0) return false;
+  if (close < 0) return false;
   let end = close + 7;
   let first = source.leaves.findIndex(leaf => leaf.start === start);
   let last = source.leaves.findIndex(leaf => leaf.end === end);
   if (first < 0 || last < first) return false;
+  // Moving thousands of live glyph coordinates can cost more than a redraw.
+  // Try only already identical drawings on a dense page-wide reflow.
+  const touched = last - first + 1;
+  const dense = !allowClip && touched >= 256 && touched * 2 > source.leaves.length;
   // The screen projection removes space indicators. Widen to real anchors,
   // retaining the exact source between them (including every removed marker).
   // The same-parent/plain-leaf checks below still reject structural crossings.
@@ -174,7 +240,8 @@ export function updateSvgTextRegion(
         ['x', 'y', 'font-size', 'fill'].every(name => leaf.node.hasAttribute(name)) &&
         ['x', 'y', 'font-size'].every(name => Number.isFinite(Number(leaf.node.getAttribute(name))))))) return false;
   const oldChunk = before.slice(start, end), newChunk = after.slice(start, nextEnd);
-  if (!plainTexts(oldChunk) || !plainTexts(newChunk)) return false;
+  const oldSpans = plainLeafSpans(oldChunk), spans = plainLeafSpans(newChunk);
+  if (!oldSpans || !spans) return false;
   // Prove the old DOM range before either the numeric-only path or the full
   // text-region replacement. External mutation always stays on full fallback.
   const attached = oldLeaves.filter(leaf => leaf.node.parentNode === parent);
@@ -184,7 +251,8 @@ export function updateSvgTextRegion(
     if (cursor !== leaf.node) return false;
     cursor = cursor.nextSibling;
   }
-  const positioned = reusePositionedLeaves(oldChunk, newChunk, oldLeaves, parent, paragraphOnly, parse);
+  const positioned = reuseDrawingLeaves(oldSpans, spans, oldLeaves, paragraphOnly, parse, dense);
+  if (dense && !positioned) return false;
   if (positioned) {
     const keep = new Set(positioned.map(row => row.node));
     const previous = attached[0].node.previousSibling;
@@ -226,7 +294,6 @@ export function updateSvgTextRegion(
     // sanitizer/CSS-URL guards. No raw HTML insertion or bypass parser exists.
     fresh = parse('<svg xmlns="http://www.w3.org/2000/svg">' + newChunk + '</svg>');
   } catch { return false; }
-  const spans = [...newChunk.matchAll(textPattern)];
   const freshLeaves = [...fresh.querySelectorAll<SVGElement>('text,circle,line,path,rect')];
   if (spans.length !== freshLeaves.length || freshLeaves.some(node => node.parentNode !== fresh || !independentLeaf(node))) return false;
   const newLeaves = freshLeaves.map((node, i) => ({start: start + spans[i].index!, end: start + spans[i].index! + spans[i][0].length, node, parent}));

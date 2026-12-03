@@ -89,7 +89,7 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell){
   return epoch;
 }
 export function boundaryAt(editor:Interaction,page:number,x:number,y:number,tolerance:number):Edge|undefined{
-  const p=editor.selection.focus;if(p.kind!=='cell')return;
+  const p=editor.selection.focus;if(p.kind!=='cell'||p.textbox)return;
   const native=pickNativeTrackEdge(editor.adapter,p,editor.selection,page,x,y,tolerance);
   if(native)return {p,axis:native.edge.axis==='column'?'x':'y',line:native.line,start:native.start,end:native.end,
     cells:[native.cell],adjacent:[],selection:editor.selection,nativeEdge:native.edge};
@@ -114,7 +114,7 @@ export function boundaryAt(editor:Interaction,page:number,x:number,y:number,tole
   }return hits.length===1?hits[0]:undefined;
 }
 export function boundaryBlockReason(editor:Interaction,page:number,x:number,y:number,tolerance:number):string {
-  const p=editor.selection.focus;if(p.kind!=='cell')return '';
+  const p=editor.selection.focus;if(p.kind!=='cell'||p.textbox)return '';
   const cells=editor.adapter.cells(p),near=cells.some(c=>c.pageIndex===page&&x>=c.x-tolerance&&x<=c.x+c.w+tolerance&&y>=c.y-tolerance&&y<=c.y+c.h+tolerance&&(Math.min(Math.abs(x-c.x),Math.abs(x-c.x-c.w),Math.abs(y-c.y),Math.abs(y-c.y-c.h))<=tolerance));
   if(!near)return '';
   if(p.ancestors?.length)return '중첩 표 경계 조절은 미지원입니다.';
@@ -140,7 +140,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
   const splitPressAt=(e:PointerEvent)=>{
     const page=e.target instanceof Element?e.target.closest<HTMLElement>('.page'):null;
     const owner=editor.selection.focus;
-    if(owner.kind!=='cell'||owner.ancestors?.length||!page||!pages.contains(page)||actions.busy()||actions.layout(page)===undefined)return;
+    if(owner.kind!=='cell'||owner.textbox||owner.ancestors?.length||!page||!pages.contains(page)||actions.busy()||actions.layout(page)===undefined)return;
     const current=frame(page);if(!current)return;
     const grid=editor.adapter.cells(owner);if(!hasSplitTableFrames(owner,grid))return;
     const {x,y}=current.point(e),tol=3/current.scale;

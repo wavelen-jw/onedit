@@ -128,16 +128,18 @@
         <button type="button" id="font-notice-settings" data-local-font-settings hidden>글꼴 설정</button>
       </span>
     </footer>
-    <button id="export-hwpx-copy" type="button" hidden>HWPX 사본 내려받기</button>
     <div id="file-notice" aria-label="파일 저장 안내" hidden>
       <span id="file-status" role="status" aria-live="polite"></span>
       <button
         id="download-confirm"
+        type="button"
         hidden
         title="이번 요청으로 저장한 HWPX 파일을 선택해 이름과 내용을 확인합니다"
       >
-        저장된 파일 선택·확인
+        다운로드 파일 확인…
       </button>
+      <button id="download-cancel" type="button" data-download-cancel data-rhwp-file-command="cancel-download"
+        title="다운로드한 파일은 남기고 이 저장 요청의 확인을 취소합니다." hidden>저장 확인 취소</button>
     </div>
     <div id="error" role="alert" hidden></div>
     <dialog id="working-copy-dialog" aria-labelledby="working-copy-title">
@@ -153,7 +155,7 @@
         <p id="format-note" role="status"></p>
         <div id="fields"></div>
         <menu>
-          <button type="submit" class="primary">적용</button><button type="button" id="cancel">취소</button>
+          <button type="button" id="cancel">취소</button><button type="submit" class="primary">적용</button>
         </menu>
       </form>
     </dialog>

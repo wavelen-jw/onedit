@@ -25,7 +25,8 @@ export function mountNumberManager(host:HTMLElement,editor:Interaction,actions:{
   const bar=document.createElement('div'),footer=document.createElement('footer');footer.className='manager-footer';
   const button=(id:string,text:string,parent:HTMLElement=bar)=>{const b=document.createElement('button');b.id=id;b.type='button';b.textContent=text;parent.append(b);return b;};
   const add=button('number-new','새 번호 만들기'),existing=button('number-existing','기존 번호 보기');
-  const ok=button('number-manager-apply','적용',footer);ok.type='submit';const cancel=button('number-manager-cancel','취소',footer);
+  const cancel=button('number-manager-cancel','취소',footer);
+  const ok=button('number-manager-apply','적용',footer);ok.type='submit';
   const restartButton=button('number-restart','이 문단부터 새 시작'),continueButton=button('number-continue','이전 번호 이어가기');
   const restart=document.createElement('select');restart.name='restartMode';for(const[v,t]of [['','번호 연결 유지'],['0','앞 번호 이어'],['1','이전 번호 목록 이어'],['2','새 번호로 시작']])restart.add(new Option(t,v));
   const start=document.createElement('input');start.name='restartStart';start.type='number';start.min='1';start.max='65535';

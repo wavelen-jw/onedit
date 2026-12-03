@@ -1,3 +1,5 @@
+import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
+import { editorSequenceTakesKey } from "./editor-key-sequence.js";
 import { approvedEmbedChrome } from "./approved-embed-chrome.js";
 import { connectHostViewUI } from "./host-view-ui.js";
 import { connectHostSearch } from "./host-search-integration.js";
@@ -7,6 +9,7 @@ import {observeSelectorMembership} from './selector-membership.js';
 import { openThroughFileMenu, confirmThroughFileMenu, fileMenuEnabled, lifecycleCommands } from "./file-chooser.js";
 export { openThroughFileMenu, confirmThroughFileMenu, fileMenuEnabled } from "./file-chooser.js";
 import { fileAccessShortcut, fileAccessShortcuts } from "./file-access-shortcuts.js";
+import { recordUsageShortcut } from "./feature-usage.js";
 import type { FileLifecycle } from "./file-lifecycle.js";
 import {
   lifecycleCommandState,
@@ -116,20 +119,8 @@ export function syncLifecycleMenu(files: FileLifecycle, document: Document, stat
 
 // The UI must carry the request it displayed, never infer "the latest" on click.
 export function syncDownloadCancel(files: FileLifecycle, document: Document) {
-  const notice = document.getElementById("file-notice");
-  if (!notice) return;
-  let button = notice.querySelector<HTMLButtonElement>(
-    "[data-download-cancel]",
-  );
-  if (!button) {
-    button = document.createElement("button");
-    button.type = "button";
-    button.dataset.downloadCancel = "";
-    button.dataset.rhwpFileCommand = "cancel-download";
-    button.textContent = "저장 확인 취소";
-    button.title = "다운로드한 파일은 남기고 이 저장 요청의 확인을 취소합니다.";
-    notice.append(button);
-  }
+  const button = document.querySelector<HTMLButtonElement>("#download-cancel");
+  if (!button) return;
   const pending = files.pending;
   button.hidden = !files.ui.standalone || !pending;
   button.disabled =
@@ -218,13 +209,14 @@ export function connectFileMenu(files: FileLifecycle) {
   }
   let composing = false,
     active: HTMLInputElement | null = null;
-  const choose = (command = "open", requestId = "") => {
+  const choose = (command = "open", requestId = "", shortcutEvent?: KeyboardEvent) => {
     if (active) return;
     const next =
       command === "open"
         ? openThroughFileMenu(files, document)
         : confirmThroughFileMenu(files, document, requestId);
     if (!next) return;
+    if (shortcutEvent) recordUsageShortcut(document,shortcutEvent,'file:open');
     active = next;
     const release = () => {
       if (active === next) active = null;
@@ -251,13 +243,16 @@ export function connectFileMenu(files: FileLifecycle) {
       composing = false;
     };
   const key = (e: KeyboardEvent) => {
-    const shortcut = fileAccessShortcut(e);
+    const input = document.getElementById("input");
+    if (e.defaultPrevented || input && editorSequenceTakesKey(input, e)) return;
+    const keys = shortcutKeyInput(e);
+    const shortcut = fileAccessShortcut(keys);
     const existingOpenKey = !e.altKey && !e.shiftKey && (e.ctrlKey || e.metaKey) &&
-      !(e.ctrlKey && e.metaKey) && e.key.toLowerCase() === "o";
+      !(e.ctrlKey && e.metaKey) && shortcutLetter(keys) === "o";
     if (
       composing ||
       e.isComposing ||
-      e.keyCode === 229 ||
+      isProcessKey(keys) || !e.cancelable ||
       e.getModifierState("AltGraph") ||
       (!shortcut && !existingOpenKey) ||
       document.querySelector("dialog[open]")
@@ -280,12 +275,19 @@ export function connectFileMenu(files: FileLifecycle) {
     // Existing Ctrl/Meta+O keeps its original exclusive route.
     if (!shortcut) e.stopImmediatePropagation();
     if (e.repeat) return;
-    if (!shortcut || shortcut === "open") choose();
-    else {
+    const run = () => {
+      if (!shortcut || shortcut === "open") {
+        choose("open","",e);
+        return;
+      }
       const source = document.getElementById(shortcut) as HTMLButtonElement | null;
-      // Reuse the real click path and its current lifecycle/admission guards.
-      if (source && !source.disabled) source.click();
-    }
+      if (source && !source.disabled) {
+        recordUsageShortcut(document,e,'file:' + shortcut);
+        source.click();
+      }
+    };
+    if (input) afterShortcutRelease(input, e, run);
+    else run();
   };
   const click = (e: MouseEvent) => {
     const target =
@@ -306,9 +308,10 @@ export function connectFileMenu(files: FileLifecycle) {
     if (lifecycleCommands.has(command ?? "")) {
       if (composing || e.detail >= 2 || document.querySelector("dialog[open]"))
         return;
-      if (command === "confirm-download")
+      if (command === "confirm-download") {
+        target.closest("details")?.removeAttribute("open");
         choose(command, target.dataset.requestId ?? "");
-      else {
+      } else {
         const action = runLifecycleMenu(files, command!);
         syncLifecycleMenu(files, document);
         void action.finally(() => {
@@ -320,6 +323,7 @@ export function connectFileMenu(files: FileLifecycle) {
     }
     if (command === "open" && !composing && e.detail < 2) choose();
     if (command === "cancel-download" && e.detail < 2) {
+      target.closest("details")?.removeAttribute("open");
       cancelThroughFileMenu(files, target.dataset.requestId ?? "");
       syncDownloadCancel(files, document);
       document.getElementById("input")?.focus({ preventScroll: true });

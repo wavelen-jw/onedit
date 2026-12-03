@@ -1,8 +1,9 @@
 import { editTarget } from "./edit-target.js";
 import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { Interaction } from "./interaction.js";
+import type { Command } from "./model.js";
 
-export function mountInlinePictureDelete(document: Document, editor: Interaction, ports: {
+export function mountObjectDeleteConfirmation(document: Document, editor: Interaction, ports: {
   busy(): boolean;
   safe(action: () => void, visibleBodyEdit?: boolean): void;
   error(error: unknown): void;
@@ -17,12 +18,13 @@ export function mountInlinePictureDelete(document: Document, editor: Interaction
       <h2 id="inline-picture-delete-title">지우기</h2>
       <p id="inline-picture-delete-question">[그림]을 지울까요?</p>
       <menu>
-        <button type="submit" autofocus>지움</button>
+        <button type="submit" class="popup-destructive" autofocus>지움</button>
         <button type="button">취소</button>
       </menu>
     </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector("form")!;
+  const question = dialog.querySelector<HTMLParagraphElement>("#inline-picture-delete-question")!;
   const cancel = dialog.querySelector<HTMLButtonElement>('button[type="button"]')!;
   bindModalNavigation(form, dialog);
 
@@ -47,7 +49,14 @@ export function mountInlinePictureDelete(document: Document, editor: Interaction
     else closeEditorDialog(dialog);
   });
 
-  return (backward: boolean, repeat = false): boolean => {
+  const show = (prompt: string, command: Command, message: string) => {
+    const target = editTarget(editor, editor.capture(), { message });
+    question.textContent = prompt;
+    apply = () => target.apply(capture => editor.execute(command, capture));
+    showDocumentEditingDialog(dialog);
+  };
+
+  const inlinePicture = (backward: boolean, repeat = false): boolean => {
     const selection = editor.selection;
     if (selection.kind !== "caret" || selection.focus.kind !== "body") return false;
     const a = editor.adapter;
@@ -61,14 +70,28 @@ export function mountInlinePictureDelete(document: Document, editor: Interaction
           !a.inlinePictures(start).some(picture => picture.offset === offset)) return false;
       if (repeat || dialog.open || ports.busy()) return true;
       a.assertEditable(start);
-      const target = editTarget(editor, editor.capture(), {
-        message: "문서나 삭제 위치가 변경되었습니다. 그림 지우기를 다시 실행하세요.",
-      });
-      apply = () => target.apply(capture => editor.execute({type: "delete", backward}, capture));
-      showDocumentEditingDialog(dialog);
+      show("[그림]을 지울까요?", {type: "delete", backward},
+        "문서나 삭제 위치가 변경되었습니다. 그림 지우기를 다시 실행하세요.");
     } catch (error) {
       ports.error(error);
     }
     return true;
   };
+  const lineEnd = (repeat: boolean): boolean => {
+    try {
+      const targets = editor.lineEndObjectTargets();
+      if (!targets) return false;
+      if (!repeat && !dialog.open && !ports.busy()) {
+        const names = targets.labels.map(label => `[${label}]`).join(", ");
+        const prompt = targets.indices.length === 1 ? `${names}${targets.labels[0] === '표' ? '를' : '을'} 지울까요?`
+          : `줄에 포함된 개체 ${targets.indices.length}개(${names})를 지울까요?`;
+        show(prompt, {type: "delete-line-end", confirmedObjectIndices: targets.indices},
+          "문서나 삭제 위치가 변경되었습니다. 줄 끝 지우기를 다시 실행하세요.");
+      }
+    } catch (error) {
+      ports.error(error);
+    }
+    return true;
+  };
+  return {inlinePicture, lineEnd};
 }

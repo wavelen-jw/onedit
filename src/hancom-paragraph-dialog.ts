@@ -1,5 +1,6 @@
 import { paragraphAutoTabs } from "./formatting.js";
 import { objectLinePalette } from './object-line-palette.js';
+import { formatDisclosure } from './format-dialog-layout.js';
 // UI1-PARA-INITIAL/EXTENDED/TABS/BORDER. Presentation of existing drafts only.
 const lifetimes=new WeakMap<HTMLElement,AbortController>();
 export function resetHancomParagraphDialog(root:HTMLElement){lifetimes.get(root)?.abort();lifetimes.delete(root);root.closest("dialog")?.querySelector(".paragraph-close")?.remove();}
@@ -28,7 +29,7 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
   const panels=[0,1,2,3].map(i=>{
     const tab=tabs[i===3?1:0];
     const p=document.createElement("section");p.className="paragraph-tab-panel";p.id=`paragraph-panel-${i}`;
-    p.setAttribute("role","tabpanel");if(i===0||i===3){tab.id=`paragraph-tab-${i}`;tab.setAttribute("aria-controls",p.id);}p.setAttribute("aria-labelledby",tab.id);return p;
+    if(i===0||i===3){p.setAttribute("role","tabpanel");tab.id=`paragraph-tab-${i}`;tab.setAttribute("aria-controls",p.id);p.setAttribute("aria-labelledby",tab.id);}return p;
   });
   const pageByField=new Map<string,number>();
   function group(page:number,title:string){const f=document.createElement("fieldset"),l=document.createElement("legend");l.textContent=title;f.dataset.paragraphGroup=title;f.append(l);panels[page].append(f);return f;}
@@ -63,6 +64,7 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
 
   const lists=root.querySelector<HTMLElement>("[data-paragraph-lists]");const listMode=lists?.querySelector<HTMLSelectElement>("[name=listMode]");
   const listRadios:HTMLInputElement[]=[];
+  let listDisclosure: HTMLDetailsElement | undefined;
   if(lists&&listMode){
     const listGroup=group(1,"문단 종류");
     const originalLabel=listMode.closest<HTMLElement>("label")!;originalLabel.dataset.paragraphBacking="true";
@@ -71,6 +73,8 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
       radio.oninput=()=>{listMode.value=value;listMode.dispatchEvent(new Event("change",{bubbles:true}));};label.append(radio,document.createTextNode(text));listGroup.append(label);listRadios.push(radio);
     }
     listGroup.append(lists);
+    listDisclosure = formatDisclosure("문단 번호·글머리표", listGroup);
+    listDisclosure.dataset.paragraphOptions = "list";
   }
   const toggles:{proxy:HTMLInputElement;source:HTMLSelectElement}[]=[];
   function toggle(name: string, target: HTMLElement) {
@@ -87,7 +91,8 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     other.append(rows.get('verticalAlign')!);
   }
   const extra=root.querySelector<HTMLSelectElement>("[name=paragraphAdjustment]")?.closest<HTMLElement>("div");
-  const extraDetails=document.createElement("details");const extraSummary=document.createElement("summary");extraSummary.textContent="여백·들여쓰기 증감";extraDetails.append(extraSummary);if(extra){extra.hidden=false;extraDetails.append(extra);panels[1].append(extraDetails);}
+  const extraDetails = extra && formatDisclosure("여백·들여쓰기 증감", extra);
+  if (extra) extra.hidden = false;
   const tabEditor=root.querySelector<HTMLElement>("[data-tab-stops-draft]");
   if(tabEditor){tabEditor.hidden=false;panels[2].append(tabEditor);}
   const autoTabs = group(2, "자동 탭");
@@ -125,12 +130,19 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
   toggle("borderIgnoreMargin",gaps);
   for(let i=0;i<4;i++)caption(`borderGap${i}`,["왼쪽 (pt)","오른쪽 (pt)","위쪽 (pt)","아래쪽 (pt)"][i]);
   const spacingBefore=fields.get("spacingBefore") as HTMLInputElement;
-  const more=document.createElement("details"),moreTitle=document.createElement("summary");more.className="dialog-supported-more";moreTitle.textContent=nestedParagraph?"탭 설정":"번호·탭 및 추가 옵션";more.append(moreTitle);
-  if (panels[1].hasChildNodes()) more.append(panels[1]);
-  more.append(panels[2]);panels[0].append(more);
+  const flow = panels[1].hasChildNodes() ? formatDisclosure("문단 보호·자동 간격", panels[1]) : undefined;
+  const tabSettings = formatDisclosure("탭 설정", panels[2]);
+  for (const section of [listDisclosure, tabSettings, extraDetails, flow]) {
+    if (section) panels[0].append(section);
+  }
   root.replaceChildren(nav,panels[0],panels[3]);
   dialog.querySelector(".paragraph-close")?.remove();const close=document.createElement("button");close.type="button";close.className="paragraph-close";close.setAttribute("aria-label","문단 모양 닫기");close.textContent="×";close.onclick=()=>dialog.querySelector<HTMLButtonElement>("#cancel")!.click();root.before(close);
-  const activeNeedsMore=(name:string)=>[1,2].includes(pageByField.get(name)??-1);
+  function revealRequestedGroup() {
+    const group = nav.querySelector<HTMLElement>('[data-format-group][aria-pressed="true"]')?.dataset.formatGroup;
+    const requested = group === "문단 번호·글머리표" ? listDisclosure : group === "탭" ? tabSettings
+      : group === "여백·들여쓰기 증감" ? extraDetails : group === "문단 보호" || group === "자동 간격" ? flow : undefined;
+    if (requested) requested.open = true;
+  }
   function sync(){
     const active=tabs[1]?.getAttribute("aria-selected")==="true"?3:0;panels.forEach((p,i)=>p.hidden=i===3?active!==3:i===0?active!==0:false);
     for(const [name,row]of rows){const side=/^border(Left|Right|Top|Bottom)\./.exec(name)?.[1];row.hidden=(active===3?pageByField.get(name)!==3:pageByField.get(name)===3)||!!side&&side!==edge;}
@@ -142,13 +154,21 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     for(const r of listRadios)r.checked=r.value===listMode?.value;
     for(const {proxy,source}of toggles){proxy.checked=source.value==="true";proxy.indeterminate=source.value==="";proxy.disabled=source.disabled||(!proxy.checked&&!!source.querySelector<HTMLOptionElement>('option[value="true"]')?.disabled);proxy.title=source.title;}
     for(const b of edgeButtons)b.setAttribute("aria-pressed",String(b.dataset.paragraphEdge===edge));
-    const requestedGroup=[...nav.querySelectorAll<HTMLElement>("[data-format-group]")].find(b=>b.getAttribute("aria-pressed")==="true")?.dataset.formatGroup;
-    if(["문단 번호·글머리표","문단 보호","자동 간격","여백·들여쓰기 증감","탭"].includes(requestedGroup??""))more.open=true;
-    if(requestedGroup==="여백·들여쓰기 증감")extraDetails.open=true;
   }
-  nav.addEventListener("click",sync);for(const panel of panels){panel.addEventListener("change",sync);panel.addEventListener("input",sync);
-    panel.addEventListener("invalid",event=>{const name=(event.target as HTMLInputElement).name,side=/^border(Left|Right|Top|Bottom)\./.exec(name)?.[1];if(side)edge=side;if(name==="firstLineAmount")tabs[0].click();if(activeNeedsMore(name))more.open=true;sync();},true);
-  }
+  nav.addEventListener("click", () => { revealRequestedGroup(); sync(); });
+  revealRequestedGroup();
+  const events = {signal:lifetime.signal};
+  root.addEventListener("change",sync,events);
+  root.addEventListener("input",sync,events);
+  root.addEventListener("invalid",event=>{
+    const field=event.target as HTMLInputElement;
+    const side=/^border(Left|Right|Top|Bottom)\./.exec(field.name)?.[1];
+    if(side) edge=side;
+    if(field.name==="firstLineAmount")tabs[0].click();
+    const details=field.closest("details");
+    if(details)details.open=true;
+    sync();
+  },{...events,capture:true});
   const localKey=(e:KeyboardEvent)=>{
     if(!dialog.open||e.defaultPrevented||e.isComposing||e.keyCode===229||e.getModifierState("AltGraph")||
         e.ctrlKey||e.metaKey||e.shiftKey||e.repeat||!e.cancelable)return;

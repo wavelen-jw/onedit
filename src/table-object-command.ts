@@ -1,6 +1,7 @@
 import {PassiveOwnerBatchRetired} from './passive-owner-batch.js';
 import type {RhwpAdapter} from './adapter.js';
 import {copy,nested,samePosition,sameTable,type Position,type Props,type Selection} from './model.js';
+import {isBodyTextWrap} from './body-text-wrap.js';
 export function selectedTableObject(a:RhwpAdapter,s:Selection,transpose=false, prepareBatch?:(focus:Position)=>((page:number)=> (()=>boolean)|undefined)|undefined, allowCaret=false){
   const caret = s.kind === 'caret' && (transpose || allowCaret);
   const range = allowCaret && (s.kind === 'cells' || s.kind === 'text') && sameTable(s.anchor, s.focus);
@@ -58,21 +59,26 @@ export function tableObjectDelta(props:Props){
   }return patch;
 }
 export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|'format'|'pagination',props:Props={}){
+  if(s.kind==='objects')throw Error('표 한 개를 선택하세요.');
   const {p,cells,raw,row}=selectedTableObject(a,s,action==='transpose',undefined,action==='pagination'),patch=action==='format'?tableObjectDelta(props):undefined;
   const flipMargins = action === 'transpose' && props.flipMargins === true;
   if (action === 'pagination') {
-    const {treatAsChar, pageBreak} = props;
+    const {treatAsChar, pageBreak, textWrap: requestedWrap} = props;
     if (typeof treatAsChar !== 'boolean' || (!treatAsChar && pageBreak !== 0 && pageBreak !== 1 && pageBreak !== 2))
       throw Error('표의 배치와 쪽 나누기 방식을 확인하세요.');
-    if (treatAsChar === raw.treatAsChar && (treatAsChar || pageBreak === raw.pageBreak)) return;
-    const textWrap = !treatAsChar && pageBreak !== 0 ? 'TopAndBottom' : raw.textWrap;
+    if (requestedWrap !== undefined && (!isBodyTextWrap(requestedWrap) || treatAsChar ||
+      (pageBreak !== 0 && requestedWrap !== 'TopAndBottom')))
+      throw Error('본문과의 배치와 쪽 나누기 방식을 확인하세요.');
+    const textWrap = requestedWrap ?? (!treatAsChar && pageBreak !== 0 ? 'TopAndBottom' : raw.textWrap);
+    if (treatAsChar === raw.treatAsChar && (treatAsChar ||
+      (pageBreak === raw.pageBreak && (requestedWrap === undefined || textWrap === raw.textWrap)))) return;
     // An inline table's default page origin becomes active after detaching.
     const inheritedPageOrigin = raw.treatAsChar && !treatAsChar && pageBreak === 0
       && raw.vertRelTo === 'Page' && raw.vertAlign === 'Top' && raw.vertOffset === 0
       && raw.textWrap === 'TopAndBottom' && raw.horzRelTo === 'Para'
       && raw.horzAlign === 'Left' && raw.horzOffset === 0 && !raw.restrictInPage && !raw.allowOverlap;
     const body: Position = {kind:'body', sec:p.sec, para:p.para, offset:0};
-    const originalText = inheritedPageOrigin ? a.text(body) : '';
+    const originalText = inheritedPageOrigin && textWrap === 'TopAndBottom' ? a.text(body) : '';
     const splitOffset = Array.from(originalText).length;
     let splitTerminalTable = false;
     if (inheritedPageOrigin && originalText.trim() !== '') {
@@ -86,8 +92,8 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
         && owner.every(control => control.controlIndex === p.control || ['secd','cold'].includes(control.ctrlId));
       if (!splitTerminalTable) throw Error('같은 문단의 글과 개체 경계를 확인할 수 없어 현재 표를 유지합니다.');
     }
-    const change = treatAsChar ? {treatAsChar, textWrap} : {
-      treatAsChar, pageBreak, textWrap,
+    const change = treatAsChar ? {treatAsChar} : {
+      treatAsChar, pageBreak, ...(isBodyTextWrap(textWrap) ? {textWrap} : {}),
       ...(inheritedPageOrigin ? {vertRelTo:'Para', restrictInPage:true} : {}),
     };
     return () => {
@@ -108,7 +114,7 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
       a.call('setTableProperties', target.sec, target.para, target.control, JSON.stringify(change));
       const after = a.call('getTableProperties', target.sec, target.para, target.control);
       if (JSON.stringify(after) !== JSON.stringify({...raw, ...change}))
-        throw Error('표 쪽 나누기 설정을 적용하지 못했습니다.');
+        throw Error('표의 배치 또는 쪽 나누기 설정을 적용하지 못했습니다.');
       a.validate(target);
       a.exportChecked();
       if (!splitTerminalTable) return copy(s);

@@ -2,9 +2,10 @@ import { clipboardPicture, hancomMixedPicture, imageOnly, type HancomMixedPictur
 import { hasHancomClipboardMetadata } from "./external-text-format.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 import type { ClipboardData } from "./clipboard.js";
+import { renderedResponseHtml, type ResponseTableSpacing } from "./clipboard-rendered-response.js";
 import { CLIPBOARD_MIME, envelopeFromHTML, hasClipboardMarker, MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
 export const MARKDOWN_FLAVORS = ["text/markdown", "web text/markdown"] as const;
-export type ClipboardRead = ClipboardData & { plainAlternative?: string; markdown?: string; mixedPicture?: HancomMixedPicture };
+export type ClipboardRead = ClipboardData & { plainAlternative?: string; markdown?: string; mixedPicture?: HancomMixedPicture; responseSpacing?: ResponseTableSpacing[] };
 export type NativePastePayload = {files: File[]; advertisedFiles?: boolean; trusted?: boolean; hancomQaPrepared?: boolean; html: string; text: string; structured?: string; markdown?: string};
 
 function assertClipboardContext(name: "clipboard-read" | "clipboard-write") {
@@ -135,7 +136,9 @@ async function choosePasteFormat(
   const markdown = await readMarkdown();
   if (!html && !text && !markdown)
     throw new PasteFormatUnavailable("붙일 수 있는 클립보드 내용이 없습니다.");
-  return { text: text || markdown || "", html, markdown };
+  const responseSpacing: ResponseTableSpacing[] = [];
+  const content = renderedResponseHtml(html, text, responseSpacing) ?? html;
+  return { text: text || markdown || "", html: content, markdown, ...(responseSpacing.length ? { responseSpacing } : {}) };
 }
 
 // The browser paste event owns these synchronously captured strings and files.

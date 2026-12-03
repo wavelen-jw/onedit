@@ -46,7 +46,7 @@ export function planBodySelectionToTable(a: RhwpAdapter, selection: Selection,
     a.validate({kind: "cell", sec: from.sec, para: from.para,
       control: result.controlIdx, cell: 0, cellPara: 0, offset: 0});
     a.exportChecked();
-    return {kind: "caret", focus: from, afterConvertedTable: result.controlIdx} as const;
+    return {kind: "caret", focus: from, afterBodyTable: result.controlIdx} as const;
   };
 }
 type RootControl = {
