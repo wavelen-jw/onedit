@@ -2,6 +2,8 @@ import type { RhwpAdapter } from './adapter.js';
 import { nested, paraIndex, type Position, type Props, type Command } from './model.js';
 import type { FormatState } from './formatting.js';
 
+export const horizontalParagraphBoundsPt = { min: -200, max: 1000 } as const;
+
 export const paragraphAdjustmentGroup = '여백·들여쓰기 증감';
 // Existing Ctrl+Shift+Backquote behavior: a fixed value, not a relative step.
 export function hangingIndentCommand(): Command {
@@ -54,10 +56,11 @@ export function prepareParagraphAdjustment(a: RhwpAdapter, targets: {p: Position
   const key = { indent: 'Indentation', marginLeft: 'LeftMargin', marginRight: 'RightMargin' }[change.metric];
   return targets.map(({p}) => {
     checkEditable(p);
-    const old = paragraphAdjustmentRaw(a, p)[key], min = change.metric === 'indent' ? -40000 : 0, max = 200000;
+    const old = paragraphAdjustmentRaw(a, p)[key];
+    const min = horizontalParagraphBoundsPt.min * 200, max = horizontalParagraphBoundsPt.max * 200;
     const next = Number(old) + change.direction * 200; // Existing paragraph IR: 200 units/pt.
     if (typeof old !== 'number' || !Number.isSafeInteger(old) || old < min || old > max || next < min || next > max)
-      throw Error('문단 여백 범위를 벗어나 선택 전체의 증감을 취소했습니다. 여백 0~1000pt, 첫 줄 −200~1000pt.');
+      throw Error('문단 여백 범위를 벗어나 선택 전체의 증감을 취소했습니다. 여백과 첫 줄 범위는 −200~1000pt입니다.');
     return { p, props: { [change.metric]: next }, key, expected: next };
   });
 }

@@ -43,10 +43,12 @@ import { mountTextboxEditor } from "./textbox-edit-ui.js";
 import { clipboardPictureSize } from "./clipboard-image.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
 import { adoptPreparedHancomPaste } from "./hancom-paste-adoption.js";
-import { clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
+import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
-import { offerPlainPaste, offerNestedTablePaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
+import { offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
+import { chooseCellPaste, type CellPasteMode } from "./cell-paste-dialog.js";
+import { nestedTablePastePosition } from "./clipboard.js";
 import { invalidatePaintedGlyphs, selectionPaintBoxes } from "./selection-display.js";
 import { viewportPoint,pagePoint } from "./integration/a-view-menu.js";
 import { paintTableGuides } from "./table-guides.js";
@@ -1657,13 +1659,13 @@ qaInputBoundary = mountQaInputBoundary(window, input, () => ({
   revision: adapter.revision, selectionGeneration: editor.currentSelectionGeneration, renderGeneration,
   composing, fileBusy: files.busy, clipboardBusy, transientEdit: adapter.transientEdit, selectionKind: editor.selection.kind,
 }));
-const {inlinePicture: confirmInlinePictureDelete, lineEnd: confirmLineEndDelete} = mountObjectDeleteConfirmation(document, editor, {
+const {adjacentObject: confirmAdjacentObjectDelete, lineEnd: confirmLineEndDelete} = mountObjectDeleteConfirmation(document, editor, {
   busy: () => files.busy || composing || clipboardBusy || !!adapter.transientEdit,
   safe,
   error: error => files.ui.error(error),
 });
 mountCompositionInput({
-  confirmInlinePictureDelete,
+  confirmAdjacentObjectDelete,
   noteCommit: qaInputBoundary && (() => qaInputBoundary?.("native-composition-committed")),
   input, document, editor, files, compositionKeys, $, cancelComposition, paint, render, finishCompositionPages, safe,
   get composing() { return composing; }, set composing(value) { composing = value; },
@@ -1753,10 +1755,16 @@ async function clipboardAction(
         try {
           markdown = clipboardMarkdownPlan(data, plain);
           const { prepared, fragment, mixedRange, nestedTable } = await source.plan(data, markdown);
-          if (nestedTable) {
+          const sourceGrid = !plain && dest.focus.kind === "cell" &&
+            (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table")
+            ? (nestedTable ? mixedRange : editor.clipboard.tableGridWire(data.html, data.structured))
+            : undefined;
+          let cellPasteMode: CellPasteMode | undefined;
+          if (sourceGrid) {
             target.assertCurrent();
             fallbackDialog = true;
-            if (!await offerNestedTablePaste(document)) {
+            cellPasteMode = await chooseCellPaste(document, !!nestedTablePastePosition(dest));
+            if (!cellPasteMode) {
               $("clipboard-status").textContent = "붙여넣기 취소";
               return;
             }
@@ -1772,18 +1780,31 @@ async function clipboardAction(
             adoptPreparedHancomPaste(editor, dest, prepared,
               next => files.ui.prepareDisplay?.(next, true), assertDestination);
           } else target.apply(capture => editor.execute({
-            type: "paste", text: content.text, html: content.html, structured: mixedRange ?? content.structured,
+            type: "paste", text: content.text, html: content.html, structured: sourceGrid ?? mixedRange ?? content.structured, cellPasteMode,
             responseSpacing: content.responseSpacing,
             markdown, mixedPicture: content.mixedPicture, nativeHancomRange: !!(fragment || mixedRange),
             hancomMixedBody: !!mixedRange && !nestedTable,
           }, capture));
-          nativeTableApplied = nestedTable;
+          nativeTableApplied = cellPasteMode === "nested";
         } catch (e) {
           const refusedRichScope = e instanceof UnsupportedTableOperation &&
             ["clipboard-target-scope", "clipboard-owner-width", "clipboard-body-oversized-table"].includes(e.code);
           if (plain || !(data.html || data.structured || markdown || e instanceof PasteFormatUnavailable && e.alternativeText) ||
               !(e instanceof PasteFormatUnavailable || refusedRichScope)) throw e;
           refused = e instanceof PasteFormatUnavailable ? e : new PasteFormatUnavailable(e.message);
+          const fallback = !markdown && e instanceof PasteFormatUnavailable
+            ? clipboardMarkdownFallback(data) : undefined;
+          if (fallback) {
+            const text = data.text;
+            try {
+              target.apply(capture => editor.execute({type:"paste", text, html:"", markdown:fallback}, capture));
+              markdown = fallback;
+              refused = undefined;
+            } catch (retryError) {
+              if (!(retryError instanceof PasteFormatUnavailable)) throw retryError;
+              refused = retryError;
+            }
+          }
         }
       }
       if (refused) {
@@ -1885,7 +1906,7 @@ async function clipboardAction(
 }
 mountNativeClipboardInput(input, clipboardAction);
 mountKeyboardInput({
-  confirmInlinePictureDelete,
+  confirmAdjacentObjectDelete,
   confirmLineEndDelete,
   f5ReadEpoch: f5SliceEnabled ? () => currentF5Epoch(adapter.doc) : undefined,
   input, pages, viewport, dialog, document, window, editor, adapter, files, $, render, focus, revealCursor, safe, updateView, format, save, clipboardAction,

@@ -56,9 +56,22 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
     showDocumentEditingDialog(dialog);
   };
 
-  const inlinePicture = (backward: boolean, repeat = false): boolean => {
+  const adjacentObject = (backward: boolean, repeat = false): boolean => {
     const selection = editor.selection;
-    if (selection.kind !== "caret" || selection.focus.kind !== "body") return false;
+    if (selection.kind !== "caret") return false;
+    if (selection.focus.kind === "cell") {
+      try {
+        const target = editor.inlineCellTableDeleteTarget(backward);
+        if (!target) return false;
+        if (!repeat && !dialog.open && !ports.busy()) {
+          show("[표]를 지울까요?", {type:"delete", backward, confirmedCellTable:target.table.controlIndex},
+            "문서나 삭제 위치가 변경되었습니다. 표 지우기를 다시 실행하세요.");
+        }
+      } catch (error) {
+        ports.error(error);
+      }
+      return true;
+    }
     const a = editor.adapter;
     const start = {...selection.focus, offset: selection.focus.offset - Number(backward)};
     try {
@@ -93,5 +106,5 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
     }
     return true;
   };
-  return {inlinePicture, lineEnd};
+  return {adjacentObject, lineEnd};
 }

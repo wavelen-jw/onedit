@@ -1,5 +1,6 @@
 import type { OwnerProjection } from './owner-projection.js';
 import type { RhwpAdapter } from "./adapter.js";
+import type { CursorListRow } from "./cursor-model-memo.js";
 import { type Position, type Selection, type SelectionReference, type ParagraphTarget, paraIndex, withPara, cellPath, nested } from "./model.js";
 import { resolveTextboxSelection } from "./textbox-edit.js";
 import { UnsupportedTableOperation } from "./table-capability.js";
@@ -194,25 +195,75 @@ export function listPosition(this: RhwpAdapter, entry: any, lists: readonly any[
     );
   }
 
-export function child(this: RhwpAdapter, p: Position, last = false): Position | undefined {
+function cellEdge(adapter: RhwpAdapter, entry: CursorListRow, lists: readonly CursorListRow[], last: boolean) {
+    let target = adapter.listPosition(entry, lists);
+    if (last) {
+      target = withPara(target, adapter.count(target) - 1);
+      target.offset = adapter.length(target);
+    }
+    return target;
+}
+
+type CellTracks = CursorListRow & {row:number; col:number; rowSpan:number; colSpan:number};
+
+function cellTracks(row: CursorListRow): row is CellTracks {
+    return [row.row,row.col,row.rowSpan,row.colSpan].every(Number.isSafeInteger) &&
+      row.row! >= 0 && row.col! >= 0 && row.rowSpan! > 0 && row.colSpan! > 0;
+}
+
+function cellGrid(cells: CursorListRow[], count?: number) {
+    const tracks = cells.filter(cellTracks);
+    if (!tracks.length || tracks.length !== cells.length || tracks.length !== count) return;
+    return {
+      rows:Math.max(...tracks.map(cell=>cell.row+cell.rowSpan)),
+      cols:Math.max(...tracks.map(cell=>cell.col+cell.colSpan)),
+      owner(row: number, col: number) {
+        const found=tracks.filter(cell=>cell.row<=row && row<cell.row+cell.rowSpan &&
+          cell.col<=col && col<cell.col+cell.colSpan);
+        if(found.length===1) return found[0];
+      },
+    };
+}
+
+export function child(this: RhwpAdapter, p: Position, last = false, control?: number): Position | undefined {
     if (p.kind !== "cell" || p.textbox) return;
     const lists = this.readCursorModelForLookup().lists,
       host = this.list(p).listId;
     const children = lists.filter(
-      (l: any) =>
+      l =>
         l.isCell &&
         l.row !== undefined &&
         l.hostListId === host &&
-        l.hostPara === p.cellPara,
+        l.hostPara === p.cellPara &&
+        (control === undefined || l.controlIndex === control),
     );
-    const entry = last ? children.at(-1) : children[0];
-    if (!entry) return;
-    let target = this.listPosition(entry, lists);
-    if (last) {
-      target = withPara(target, this.count(target) - 1);
-      target.offset = this.length(target);
+    const grid = control === undefined ? undefined : cellGrid(children, children[0]?.cellCount);
+    const entry = control === undefined ? (last ? children.at(-1) : children[0])
+      : grid?.owner(last ? grid.rows - 1 : 0, last ? grid.cols - 1 : 0);
+    if (entry) return cellEdge(this, entry, lists, last);
+}
+
+/** Use the table's owned cells, even when a cell has several rendered fragments. */
+export function cellHorizontalNeighbour(this: RhwpAdapter, p: Extract<Position,{kind:"cell"}>, backward: boolean) {
+    const lists = this.readCursorModelForLookup().lists, current = this.list(p);
+    const siblings = lists.filter(row => row.isCell &&
+      row.sectionIndex === current.sectionIndex && row.hostListId === current.hostListId &&
+      row.hostPara === current.hostPara && row.controlIndex === current.controlIndex);
+    const grid = cellGrid(siblings, current.cellCount);
+    if (!grid || !cellTracks(current)) return;
+    // Move from the active cell's anchored row. The neighbouring grid slot
+    // can belong to a merged cell whose anchor lies on another row.
+    let row = current.row, col = backward ? current.col - 1 : current.col + current.colSpan;
+    if (col < 0) { row--; col = grid.cols - 1; }
+    else if (col >= grid.cols) { row++; col = 0; }
+    if (row < 0 || row >= grid.rows) return null;
+    let next = grid.owner(row, col);
+    if (next?.listId === current.listId) {
+      row = current.row + current.rowSpan;
+      if (row >= grid.rows) return null;
+      next = grid.owner(row, col);
     }
-    return target;
+    if (next) return cellEdge(this, next, lists, backward);
   }
 
 export function assertTextOnly(this: RhwpAdapter, p: Position, endPara = paraIndex(p), owners?:OwnerProjection) {
@@ -254,8 +305,8 @@ export function parent(this: RhwpAdapter, p: Position, backward: boolean): Posit
     let target = this.fromPath(p.sec, p.para, p.ancestors, 0);
     const host = paraIndex(target),
       adjacent = host + (backward ? -1 : 1);
-    // Existing text-offset APIs cannot represent either side of a nested control
-    // in mixed text. Use an adjacent paragraph, never flatten the control slot.
+    // Legacy paragraph navigation used by Tab and for floating table hosts.
+    // Inline table arrow navigation resolves the control boundary separately.
     if (adjacent < 0 || adjacent >= this.count(target))
       throw Error(
         "부모 표의 개체 경계 커서 API가 필요합니다. 부모 셀을 클릭하세요.",

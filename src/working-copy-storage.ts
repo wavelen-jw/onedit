@@ -105,12 +105,22 @@ export function writeWorkingCopy(copy: WorkingCopy, bytes: Uint8Array, previousT
   });
 }
 
-export function removeWorkingCopy(copy: WorkingCopy) {
-  return transaction<boolean>("readwrite", (copies, contents, done) => {
-    withResult(copies.get(copy.id) as IDBRequest<WorkingCopy | undefined>, current => {
-      if (current?.token !== copy.token) return done(false);
-      remove(copies, contents, copy.id);
-      done(true);
+export function removeWorkingCopies(selection: readonly WorkingCopy[]) {
+  const tokens = new Map(selection.map(copy => [copy.id, copy.token]));
+  return transaction<number>("readwrite", (copies, contents, done) => {
+    withResult(copies.getAll() as IDBRequest<WorkingCopy[]>, current => {
+      let removed = 0;
+      for (const copy of current) {
+        const token = tokens.get(copy.id);
+        if (token === undefined || token !== copy.token) continue;
+        remove(copies, contents, copy.id);
+        removed++;
+      }
+      done(removed);
     });
   });
+}
+
+export async function removeWorkingCopy(copy: WorkingCopy) {
+  return (await removeWorkingCopies([copy])) === 1;
 }

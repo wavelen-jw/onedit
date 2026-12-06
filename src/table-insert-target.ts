@@ -3,6 +3,11 @@ import type { Command, Position, Selection } from "./model.js";
 import { crossSectionBounds, ordered, samePosition } from "./model.js";
 
 type Body = Extract<Position, {kind: "body"}>;
+/** A block inserts at the start of its active cell, in either selection direction. */
+export function cellBlockTableInsertion(selection: Selection) {
+  if (selection.kind === "cells") return {...selection.focus, cellPara: 0, offset: 0};
+}
+
 export function bodyTableSelection(selection: Selection) {
   if (selection.kind !== "text" || selection.anchor.kind !== "body" ||
       selection.focus.kind !== "body" || samePosition(selection.anchor, selection.focus)) return;

@@ -13,7 +13,7 @@ type CompositionInputContext = {
   input: HTMLTextAreaElement; document: Document; editor: Interaction; files: FileLifecycle;
   compositionKeys: ReturnType<typeof compositionCommitKey>;
   composing: boolean; composition: LiveComposition | undefined; readonly clipboardBusy: boolean;
-  confirmInlinePictureDelete: (backward: boolean) => boolean;
+  confirmAdjacentObjectDelete: (backward: boolean) => boolean;
   $: (id: string) => HTMLElement; cancelComposition: () => void; paint: () => void;
   render: (reusePages?: boolean) => void; finishCompositionPages: () => void;
   noteCommit?: () => void;
@@ -77,7 +77,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
     if ((!boundaryDelete || !backward && !forward) && !line && !history) return;
     if (!e.cancelable) return; // Do not run a Command beside an unpreventable native edit.
     e.preventDefault(); resetNative();
-    if (boundaryDelete && (backward || forward) && context.confirmInlinePictureDelete(backward)) return;
+    if (boundaryDelete && (backward || forward) && context.confirmAdjacentObjectDelete(backward)) return;
     safe(() => {
       editor.history.endTypingRun();
       if (history) runHistory(editor, e.inputType === 'historyRedo', false);

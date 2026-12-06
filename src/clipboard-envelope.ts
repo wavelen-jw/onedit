@@ -2,6 +2,10 @@ export const CLIPBOARD_MIME = "web application/vnd.rhwp-next.body+json";
 export const MAX_CLIPBOARD_BYTES = 8 * 1024 * 1024;
 const marker = "data-rhwp-next-clipboard";
 const markerAttribute = new RegExp(`${marker}="([A-Za-z0-9+/=]+)"`, "g");
+const chunkSize = 4096;
+const chunkStart = `<!--${marker}:chunks-->`;
+const chunkEnd = `<!--/${marker}:chunks-->`;
+const chunkTag = new RegExp(`<!--${marker}:([A-Za-z0-9+/=]{1,${chunkSize}})-->\\s*`, "y");
 const header = { format: "rhwp-next-body", version: 1, encoding: "hwpx-fragment" } as const;
 
 export function hasClipboardMarker(html: string) {
@@ -17,8 +21,8 @@ export const encodeClipboardBytes = (bytes: Uint8Array) => {
 export type ClipboardParagraphMode = "retain-target-for-inline-text" |
   "retain-target-at-body-end" | "retain-target-for-native-range";
 
-export type ClipboardFragmentMetadata = { scope: "nested"; tableGrid?: true } |
-  { paragraphMode: ClipboardParagraphMode } | { tableGrid: true };
+export type ClipboardFragmentMetadata = { scope: "nested"; tableGrid?: true; cellGrid?: true } |
+  { paragraphMode: ClipboardParagraphMode; completeParagraph?: true } | { tableGrid: true };
 
 export function clipboardEnvelope(
   bytes: Uint8Array,
@@ -29,12 +33,26 @@ export function clipboardEnvelope(
   return { ...header, ...metadata, payload: encodeClipboardBytes(bytes) };
 }
 
-export function clipboardHTMLAttribute(wire: string) {
-  return `${marker}="${encodeClipboardBytes(new TextEncoder().encode(wire))}"`;
+function clipboardHTMLPrefix(wire: string) {
+  const encoded = encodeClipboardBytes(new TextEncoder().encode(wire));
+  if (encoded.length <= chunkSize) return `<div ${marker}="${encoded}">`;
+  // Large attributes make external HTML readers parse megabytes of Onedit
+  // data. Comments carry the same fragment without changing the visible HTML.
+  const chunks = [chunkStart];
+  for (let i = 0; i < encoded.length; i += chunkSize)
+    chunks.push(`<!--${marker}:${encoded.slice(i, i + chunkSize)}-->`);
+  chunks.push(chunkEnd, "<div>");
+  return chunks.join("\n");
 }
 
 export function wrapClipboardHTML(wire: string, content: string) {
-  return `<div ${clipboardHTMLAttribute(wire)}>${content}</div>`;
+  return `${clipboardHTMLPrefix(wire)}${content}</div>`;
+}
+
+export function replaceClipboardHTMLWire(html: string, previous: string, next: string) {
+  const prefix = clipboardHTMLPrefix(previous);
+  if (!html.startsWith(prefix)) throw Error("셀 클립보드 wrapper 갱신 실패");
+  return clipboardHTMLPrefix(next) + html.slice(prefix.length);
 }
 
 const decode = (text: string, limit = MAX_CLIPBOARD_BYTES) => {
@@ -61,9 +79,15 @@ export function decodeEnvelope(wire: string, nativeHancomRange = false) {
   if (data.paragraphMode !== undefined &&
       data.paragraphMode !== "retain-target-at-body-end" && data.paragraphMode !== "retain-target-for-inline-text" && (data.paragraphMode !== "retain-target-for-native-range" || !nativeHancomRange))
     throw Error("지원하지 않는 클립보드 문단 결합 방식입니다.");
+  if (data.completeParagraph !== undefined && (data.completeParagraph !== true ||
+      data.scope !== undefined || data.paragraphMode !== "retain-target-for-inline-text"))
+    throw Error("클립보드의 전체 문단 범위를 확인할 수 없습니다.");
   if (data.tableGrid !== undefined && (data.tableGrid !== true ||
       data.paragraphMode !== undefined || data.cellBlock !== undefined))
     throw Error("지원하지 않는 표 클립보드 형식입니다.");
+  if (data.cellGrid !== undefined &&
+      (data.cellGrid !== true || data.tableGrid !== true || data.scope !== "nested"))
+    throw Error("지원하지 않는 셀 범위 클립보드 형식입니다.");
   if (data.cellBlock !== undefined && (data.cellBlock !== "single-content" ||
       data.scope !== undefined || data.paragraphMode !== undefined))
     throw Error("지원하지 않는 셀 블록 클립보드 형식입니다.");
@@ -88,10 +112,34 @@ export function envelopeFromHTML(html: string): string | undefined {
   if (html.length > MAX_CLIPBOARD_BYTES * 2)
     throw Error("HTML 클립보드 크기 제한을 초과했습니다.");
   if (!hasClipboardMarker(html)) return undefined;
+  const invalid = () => Error("손상되거나 중복된 RHWP HTML 클립보드입니다.");
   const matches = [...html.matchAll(markerAttribute)];
-  if (matches.length !== 1)
-    throw Error("손상되거나 중복된 RHWP HTML 클립보드입니다.");
+  const start = html.indexOf(chunkStart), end = html.indexOf(chunkEnd);
+  let encoded: string;
+  if (start === -1 && end === -1) {
+    if (matches.length !== 1 || html.includes(`<!--${marker}:`)) throw invalid();
+    encoded = matches[0][1];
+  } else {
+    if (matches.length || start === -1 || end <= start ||
+        html.indexOf(chunkStart, start + 1) !== -1 ||
+        html.indexOf(chunkEnd, end + 1) !== -1) throw invalid();
+    const chunks: string[] = [];
+    const first = start + chunkStart.length;
+    const before = html.indexOf(`<!--${marker}:`);
+    if (before !== start || html.indexOf(`<!--${marker}:`, end + chunkEnd.length) !== -1) throw invalid();
+    let cursor = first + (/^\s*/.exec(html.slice(first))?.[0].length ?? 0);
+    while (cursor < end) {
+      chunkTag.lastIndex = cursor;
+      const match = chunkTag.exec(html);
+      if (!match || chunkTag.lastIndex > end ||
+          (chunkTag.lastIndex < end && match[1].length !== chunkSize)) throw invalid();
+      chunks.push(match[1]);
+      cursor = chunkTag.lastIndex;
+    }
+    if (cursor !== end || !chunks.length) throw invalid();
+    encoded = chunks.join("");
+  }
   return new TextDecoder("utf-8", { fatal: true }).decode(
-    decode(matches[0][1], MAX_CLIPBOARD_BYTES * 1.5),
+    decode(encoded, MAX_CLIPBOARD_BYTES * 1.5),
   );
 }

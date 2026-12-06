@@ -289,7 +289,7 @@ export class History {
     const current = this.adapter.doc.saveSnapshot();
     let selection: Selection;
     try {
-      this.adapter.call("restoreSnapshot", e.state.id);
+      this.adapter.call("restoreSnapshot", e.state.id, !this.transient);
       selection = this.adapter.resolveSelection(
         redo ? e.referenceAfter : e.referenceBefore,
       );

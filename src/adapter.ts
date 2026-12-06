@@ -17,6 +17,7 @@ import { exportCheckedCoreHwpx } from "./adapter-save.js";
 import { result, invokeCore, type CoreLayoutResults } from "./adapter-core.js";
 import { widthPreviewReads, type WidthEvent, type WidthMethod } from "./width-preview-reads.js";
 import {UnsupportedTableOperation} from './table-capability.js';
+import { cellTableAnchors } from "./search-object-safety.js";
 import {fragmentClipboardObjects} from './object-clipboard.js';
 import { prepareMixedCellPictureRemoval } from './mixed-cell-picture.js';
 import { cellLayoutKeys, hasCellLayout, validateCellLayout } from "./cell-layout.js";
@@ -735,8 +736,11 @@ export class RhwpAdapter {
   listPosition(entry: any, lists: readonly any[]): Position {
     return positions.listPosition.call(this, entry, lists);
   }
-  child(p: Position, last = false): Position | undefined {
-    return positions.child.call(this, p, last);
+  child(p: Position, last = false, control?: number): Position | undefined {
+    return positions.child.call(this, p, last, control);
+  }
+  cellHorizontalNeighbour(p: Extract<Position,{kind:"cell"}>, backward: boolean) {
+    return positions.cellHorizontalNeighbour.call(this, p, backward);
   }
   assertTextOnly(p: Position, endPara = paraIndex(p)) {
     return positions.assertTextOnly.call(this, p, endPara);
@@ -892,6 +896,26 @@ export class RhwpAdapter {
         bullets.some(d => typeof d.char !== "string")) throw Error("번호 정의 조회 실패");
     return { numbers, bullets };
   }
+  isEmptyBodyParagraph(p: Position): boolean {
+    return p.kind === "body" && p.offset === 0 && this.length(p) === 0 && !this.hasBodyLayoutObject(p);
+  }
+  hasEmptyParagraphMark(p: Position): boolean {
+    if (p.kind === "body") return this.isEmptyBodyParagraph(p);
+    if (p.textbox || p.offset !== 0 || this.length(p) !== 0) return false;
+    // An object-only cell paragraph can also have zero text length.
+    const owner = this.list(p).listId;
+    return !this.call<{list: number; para: number}[]>("getControls")
+      .some(control => control.list === owner && control.para === p.cellPara);
+  }
+  *characterFormatSpans(p: Position, end: number) {
+    const from = this.textOffset(p), to = this.textOffset(p, end);
+    // An empty body paragraph still owns one insertion format at its mark.
+    if (from === to && (this.isEmptyBodyParagraph(p) ||
+        p.kind === "cell" && p.offset === 0 && end === 0 && this.length(p) === 0)) yield {p, end};
+    for (let at = from; at < to; at++) {
+      yield {p: {...p, offset: this.logical(p, at)}, end: this.logical(p, at + 1)};
+    }
+  }
   format(p: Position, end: number, props: Props) {
     this.validate(p);
     if (!Number.isSafeInteger(end) || end < p.offset || end > this.length(p))
@@ -902,9 +926,8 @@ export class RhwpAdapter {
       metricPattern.test(key),
     );
     if (metricChanges.length) {
-      for (let at = this.textOffset(p); at < this.textOffset(p, end); at++) {
-        const here = { ...p, offset: this.logical(p, at) },
-          raw = this.charProps(here);
+      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
+        const raw = this.charProps(here);
         const patch: any = Object.fromEntries(
           Object.entries(props).filter(([key]) => !metricPattern.test(key)),
         );
@@ -924,7 +947,7 @@ export class RhwpAdapter {
             patch[name] = [...(patch[name] ?? raw[name])];
           patch[name][Number(index)] = value;
         }
-        this.format(here, this.logical(p, at + 1), patch);
+        this.format(here, next, patch);
       }
       return;
     }
@@ -938,11 +961,7 @@ export class RhwpAdapter {
         ),
       );
       // Preserve each existing run's OTHER language slots, not just the first run.
-      const from = this.textOffset(p),
-        to = this.textOffset(p, end);
-      for (let at = from; at < to; at++) {
-        const here = { ...p, offset: this.logical(p, at) },
-          next = this.logical(p, at + 1);
+      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
         const families = this.charProps(here).fontFamilies;
         if (!Array.isArray(families) || families.length !== 7)
           throw Error("언어별 글꼴 조회 실패");
@@ -972,9 +991,7 @@ export class RhwpAdapter {
       // The existing Core creates a BorderFill from an original ID. Preserve
       // each selected character's own fill, other sides and dormant metadata;
       // never flatten mixed runs to the selection's first BorderFill.
-      const from = this.textOffset(p), to = this.textOffset(p, end);
-      for (let at = from; at < to; at++) {
-        const here = { ...p, offset: this.logical(p, at) }, next = this.logical(p, at + 1);
+      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
         const current: any = this.charProps(here), patch: any = { ...props, borderFillId: current.borderFillId };
         for (const [key, value] of Object.entries(props)) {
           if (key === "characterBackground") {
@@ -1157,28 +1174,52 @@ export class RhwpAdapter {
     display.presented = true;
     return display.update;
   }
-  private admitTextSplice(from: Position, to: Position = from): boolean {
+  cellTableTextSplice(from: Position, to: Position = from) {
     try {
       this.assertTextOnly(from, paraIndex(to));
-      return false;
+      return;
     } catch (error) {
       if (!(error instanceof UnsupportedTableOperation) || error.code !== "nested-parent-text" ||
-          paraIndex(from) !== paraIndex(to)) throw error;
-      const anchor = positions.floatingCellTable.call(this, from)?.pos;
-      // Cell positions count text scalars. Core inserts before an object
-      // at the same scalar position. A nonempty range beginning at or
-      // spanning the anchor cannot express the object's boundary.
-      if (anchor === undefined || from.offset <= anchor && anchor < to.offset) throw error;
+          from.kind !== "cell" || to.kind !== "cell" || !sameContainer(from, to) ||
+          from.cellPara !== to.cellPara || from.offset > to.offset) throw error;
+      this.validate(to);
+      const anchors = cellTableAnchors(this, from);
+      if (!anchors) throw error;
+      if (anchors.some(anchor => from.offset < anchor && anchor < to.offset))
+        throw new UnsupportedTableOperation("nested-parent-text", "표 기준 위치를 가로지르는 글자는 바꿀 수 없습니다.");
       this.assertEditable(from);
-      return true;
+      const path = cellPath(from);
+      for (const [index, owner] of path.entries()) {
+        const props = this.call("getCellPropertiesByPath", from.sec, from.para,
+          JSON.stringify(path.slice(0, index + 1)), owner.cellIndex);
+        if (props.cellProtect !== false || props.fieldName !== "")
+          throw Error("보호된 셀 또는 양식 셀은 바꿀 수 없습니다.");
+      }
+      return { insertFirst: from.offset < to.offset && anchors.includes(from.offset) };
     }
   }
-  insert(p: Position, text: string, publishCell = false): Position {
+  tryReplaceCellTableText(from: Position, to: Position, text: string): Position | undefined {
+    if (from.kind !== "cell" || /[\u0000-\u001F\u007F\u2028\u2029]/u.test(text)) return;
+    const edit = this.cellTableTextSplice(from, to);
+    if (!edit) return;
+    if (edit.insertFirst && text) {
+      // Text scalars count both sides of an anchor as one offset. Inserting
+      // from the far end of the selected text keeps it on the original side.
+      const end = this.insert(to, text);
+      this.remove(from, to);
+      return { ...end, offset: end.offset - (to.offset - from.offset) };
+    }
+    if (from.offset < to.offset) this.remove(from, to);
+    return text ? this.insert(from, text) : from;
+  }
+  insert(p: Position, text: string, publishCell = false, afterTable?: number, control?: "softHyphen"): Position {
     this.cellInsertDisplay = undefined;
     this.validate(p);
     if (/[\u0000-\u001F\u007F]/u.test(text)) this.assertTextOnly(p);
-    else this.admitTextSplice(p);
-    const r: CellInsertResult = nested(p)
+    else this.cellTableTextSplice(p);
+    const r: CellInsertResult = control === "softHyphen"
+      ? this.call("insertSoftHyphenControl", p.sec, p.para, p.kind === "cell" ? this.path(p) : "", p.offset, afterTable)
+      : (nested(p) || p.kind === "cell" && afterTable !== undefined)
       ? this.call(
           "insertTextInCellByPath",
           p.sec,
@@ -1186,6 +1227,7 @@ export class RhwpAdapter {
           this.path(p),
           p.offset,
           text,
+          afterTable,
         )
       : p.kind === "body"
         ? this.call("insertTextLogical", p.sec, p.para, p.offset, text)
@@ -1256,7 +1298,7 @@ export class RhwpAdapter {
       offset: 0,
     };
   }
-  remove(a: Position, b: Position) {
+  remove(a: Position, b: Position, forwardCaretDelete = false) {
     this.validate(a);
     this.validate(b);
     if (
@@ -1265,8 +1307,15 @@ export class RhwpAdapter {
       (paraIndex(a) === paraIndex(b) && a.offset > b.offset)
     )
       throw Error("잘못된 삭제 범위입니다.");
-    if (this.admitTextSplice(a, b) && a.kind === "cell") {
-      this.call("deleteTextInCell", a.sec, a.para, a.control, a.cell, a.cellPara, a.offset, b.offset - a.offset);
+    const cellTable = this.cellTableTextSplice(a, b);
+    if (cellTable && a.kind === "cell") {
+      // Native Delete at this caret can target the table itself. A scalar
+      // cell caret cannot identify an object side; only an explicit text
+      // range can safely delete characters starting at this anchor.
+      if (forwardCaretDelete && cellTable.insertFirst)
+        throw new UnsupportedTableOperation("nested-parent-text", "표와 맞닿은 위치에서는 지울 글자를 먼저 선택하세요.");
+      if (a.offset < b.offset)
+        this.call("deleteTextInCellByPath", a.sec, a.para, this.path(a), a.offset, b.offset - a.offset);
       return;
     }
     const removePicture = prepareMixedCellPictureRemoval(this, a, b);
@@ -1534,12 +1583,53 @@ export class RhwpAdapter {
   cellRunOwnsPage(run: Run, position: Position, page: number) {
     return this.rect(position).pageIndex === page || this.cellRunOwnsBoundary(run, position, page);
   }
-  matchingCursorHit(page: number, x: number, y: number, expected: Position, run: Run) {
+  private matchingCursorHit(page: number, x: number, y: number, expected: Position, run: Run) {
     const raw = this.call("hitTest", page, x, y);
     if (raw.cursorRect?.pageIndex === page && !raw.isTextBox &&
         raw.innerControlIdx === undefined && samePosition(this.hitPosition(page, x, raw), expected) &&
         this.cellRunOwnsBoundary(run, expected, page))
       return this.navigationRect(raw.cursorRect);
+  }
+  private runCaretRect(run: Run, page: number, index: number) {
+    const advance = run.charX[index];
+    if (advance !== undefined && run.h > 0)
+      return this.navigationRect({pageIndex: page, x: run.x + advance, y: run.y, height: run.h});
+  }
+  visualRunCaret(run: Run, page: number, index: number): {position: Position; rect?: NavigationRect} | undefined {
+    const position = this.position(run, run.charStart + index);
+    const logical = this.rect(position);
+    if (logical.pageIndex === page && logical.y < run.y + run.h && logical.y + logical.height > run.y)
+      return {position};
+    const painted = this.runCaretRect(run, page, index);
+    if (!painted) return logical.pageIndex === page ? {position} : undefined;
+    // A cell copied as a repeated header can paint text without owning it.
+    // A cross-page target needs the same native hit proof as a pointer click.
+    if (position.kind === "cell" && logical.pageIndex !== page) {
+      const adjacent = run.charX[index === 0 ? 1 : index - 1];
+      if (adjacent === undefined) return;
+      const x = painted.x + (run.x + adjacent - painted.x) / 4;
+      const hit = this.matchingCursorHit(page, x, run.y + run.h / 2, position, run);
+      return hit && {position, rect: hit};
+    }
+    return {position, rect: painted};
+  }
+  cellRunStartRect(position: Extract<Position, {kind:"cell"}>, page: number, hit?: NavigationRect) {
+    return this.cellRunEdgeRect(position, page, hit, false);
+  }
+  private cellRunEdgeRect(
+    position: Extract<Position, {kind:"cell"}>, page: number, hit: NavigationRect | undefined, allowEnd: boolean,
+  ) {
+    const matching = this.runs(page).flatMap(run => {
+      const index = position.offset - run.charStart;
+      if (run.cellIdx === undefined || run.isTextBox ||
+          (index !== 0 && (!allowEnd || index !== Array.from(run.text).length)) ||
+          !samePosition(this.position(run, position.offset), position)) return [];
+      const rect = this.runCaretRect(run, page, index);
+      if (!rect || hit && (hit.x !== rect.x || hit.y !== rect.y)) return [];
+      return [rect];
+    });
+    if (matching.length !== 1) return;
+    return hit ? this.navigationRect(hit) : matching[0];
   }
   hitWithRect(page: number, x: number, y: number, needTableWitness=false) {
     const r = this.call("hitTest", page, x, y);
@@ -1558,10 +1648,12 @@ export class RhwpAdapter {
     // the split-cell boundary or the existing body visual-line contract.
     let rect: NavigationRect | undefined, line: BodyLine | undefined;
     let repeatedHeader = false;
+    const cellCaret = position.kind === "cell" && !nestedRepeatedHeader &&
+      r.cursorRect?.pageIndex === page && r.isTextBox !== true && r.innerControlIdx === undefined
+      ? this.rect(position) as NavigationRect : undefined;
     if (nestedRepeatedHeader && r.cursorRect?.pageIndex === page) {
       rect = this.navigationRect(r.cursorRect);
-    } else if (position.kind === "cell" && r.cursorRect?.pageIndex === page &&
-        r.isTextBox !== true && r.innerControlIdx === undefined && this.rect(position).pageIndex !== page) {
+    } else if (position.kind === "cell" && cellCaret && cellCaret.pageIndex !== page) {
       // A repeated frame is painted on this page, but owns no editable text.
       // Classify it before any pointer path can select the original header.
       repeatedHeader = readSplitTableRowEdge(this, position, page, position.cell)?.role === "repeatedHeader";
@@ -1604,7 +1696,24 @@ export class RhwpAdapter {
         }
       }
     }
-    return {position,rect,line,repeatedHeader,nestedRepeatedHeader,tableWitness:needTableWitness&&tableWitness,rootTableHitPage:tableWitness?page:undefined};
+    const nativeCellCaret: NavigationRect | undefined = position.kind === "cell" &&
+      !position.textbox && !repeatedHeader && !nestedRepeatedHeader && r.innerControlIdx === undefined &&
+      r.cursorRect?.pageIndex === page && r.charOffset === position.offset &&
+      r.sectionIndex === position.sec && r.parentParaIndex === position.para &&
+      Array.isArray(r.cellPath) && r.cellPath.length && samePosition(
+        this.fromPath(r.sectionIndex, r.parentParaIndex, r.cellPath, r.charOffset), position,
+      ) ? r.cursorRect : undefined;
+    // A shared scalar can be both the end of a wrapped line and the start
+    // of the next one. Keep the clicked row when an owned run proves the
+    // physical edge. Interior clicks and repeated headers use their existing
+    // paths without scanning the page's text runs here.
+    if (!rect && position.kind === "cell" && nativeCellCaret && cellCaret?.pageIndex === page &&
+        (nativeCellCaret.y >= cellCaret.y + cellCaret.height ||
+          cellCaret.y >= nativeCellCaret.y + nativeCellCaret.height)) {
+      rect = this.cellRunEdgeRect(position, page, nativeCellCaret, true);
+    }
+    return {position,rect,line,repeatedHeader,nestedRepeatedHeader,tableWitness:needTableWitness&&tableWitness,
+      rootTableHitPage:tableWitness?page:undefined,nativeCellCaret,cellCaret};
   }
   private hitPosition(page: number, x: number, r: any): Position {
     // Resolve no-text-run cell object hits through their exact owned control.

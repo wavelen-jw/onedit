@@ -221,6 +221,9 @@ export function matches(
     const current = displayed(kind, raw)[key];
     return typeof current === "string" && typeof value === "string" ? current.toLowerCase() === value.toLowerCase() : current === value;
   }
+  // Activating an inactive strike resets its ink before explicit overrides.
+  if (kind === "char" && key === "strikeColor" && props.strikethrough === true && raw.strikethrough === false)
+    return String(value).toLowerCase() === "#000000";
   const metric =
     /^(ratios|spacings|relativeSizes|charOffsets)Language([0-6])$/.exec(key);
   if (kind === "char" && metric)

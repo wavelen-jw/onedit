@@ -1,3 +1,4 @@
+import { relativeCharacterMenuItems } from "./character-increments.js";
 import { sequenceHint } from "./editor-key-sequence.js";
 import { hancomColorKeys } from "./hancom-key-links.js";
 import type { ShortcutResultRow } from "./shortcut-reference-data.js";
@@ -10,6 +11,7 @@ type CurrentShortcut = {
   context: string;
   note?: string;
   macKeys?: string;
+  windowsOnly?: boolean;
   state?: "브라우저 제한" | "사용 중지";
   references?: string[];
 };
@@ -37,6 +39,8 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"save-as", name:"다른 이름으로 저장", group:"파일", keys:"Ctrl+Shift+S / Alt+V", macKeys:"Command+Shift+S / Option+V", context:"편집 화면", note:"셀 블록에서는 Alt+V로 엽니다.", references:["HK038"]},
   {id:"print", name:"인쇄", group:"파일", keys:"Ctrl+P / Alt+P", macKeys:"Command+P / Option+P", context:"편집 화면", note:"브라우저 인쇄 창", references:["HK040","HK275","W033"]},
   {id:"document-info", name:"문서 정보", group:"파일", keys:[sequence("Ctrl+Q","I"),sequence("Ctrl+Q","D")].join(" / "), context:"편집 화면", references:["HK039"]},
+  {id:"screen-start", name:"화면 첫 줄로", group:"편집", keys:"Ctrl+Home", context:"Windows · "+text, windowsOnly:true, references:["HK019","W017"]},
+  {id:"screen-end", name:"화면 끝줄로", group:"편집", keys:"Ctrl+End", context:"Windows · "+text, windowsOnly:true, references:["HK020","W018"]},
   {id:"undo", name:"되돌리기", group:"편집", keys:"Ctrl+Z", macKeys:"Command+Z", context:"편집 화면", references:["HK054","W034"]},
   {id:"redo", name:"다시 실행", group:"편집", keys:"Ctrl+Y / Ctrl+Shift+Z", macKeys:"Command+Y / Command+Shift+Z", context:"편집 화면", references:["HK055","W035"]},
   {id:"copy", name:"복사", group:"편집", keys:"Ctrl+C", macKeys:"Command+C", context:"텍스트·셀 블록·개체 선택", references:["HK057","HK126","HK252","HK305","W037","W081","W148"]},
@@ -70,6 +74,12 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"bold", name:"진하게", group:"서식", keys:"Ctrl+B / Alt+Shift+B", macKeys:"Command+B / Option+Shift+B", context:text},
   {id:"italic", name:"기울임", group:"서식", keys:"Ctrl+I / Alt+Shift+I", macKeys:"Command+I", context:text},
   {id:"underline", name:"밑줄", group:"서식", keys:"Ctrl+U / Alt+Shift+U", macKeys:"Command+U", context:text},
+  ...relativeCharacterMenuItems.map(({id, label, shortcut, command}) => {
+    const {metric, direction} = command.change;
+    const alternate = metric === "fontSize" ? (direction > 0 ? "Ctrl+]" : "Ctrl+[") : undefined;
+    return {id, name:label, group:"서식", context:text,
+      keys:alternate ? shortcut + " / " + alternate : shortcut};
+  }),
   {id:"number-pattern", name:"문단 번호 모양", group:"서식", keys:[sequence("Alt+K","N"),sequence("Ctrl+;","N"),sequence("Ctrl+K","N")].join(" / "), context:text, state:"브라우저 제한", note:browserSearch, references:["HK163","HK279","W092"]},
   {id:"outline-pattern", name:"개요 번호 모양", group:"서식", keys:sequence("Alt+K","O")+" / "+sequence("Ctrl+K","O"), context:text, state:"브라우저 제한", note:browserSearch, references:["HK170"]},
   {id:"indent", name:"빠른 내어쓰기", group:"서식", keys:"Shift+Tab / Ctrl+Shift+`", macKeys:"Shift+Tab / Command+Shift+`", context:text, note:"커서 위치를 기준으로 다음 줄을 맞춥니다.", references:["HK269","W164"]},
@@ -79,7 +89,7 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"hide-page", name:"현재 쪽 감추기", group:"쪽", keys:sequence("Alt+N","S")+" / "+sequence("Ctrl+N","S"), context:bodyCaret, state:"브라우저 제한", note:browserNewWindow, references:["HK218","W140"]},
   {id:"page-break", name:"쪽 나누기", group:"쪽", keys:"Ctrl+Enter / Ctrl+J", context:bodyCaret, note:"셀에서는 Ctrl+Enter가 줄 추가", references:["W141"]},
   {id:"column-break", name:"단 나누기", group:"쪽", keys:"Ctrl+Shift+Enter", context:bodyCaret, references:["W142"]},
-  {id:"table-create", name:"표 만들기", group:"표", keys:tableCreation, context:"본문 또는 셀 커서", state:"브라우저 제한", note:tableCreationNote, references:["HK247","HK270","HK301","W144"]},
+  {id:"table-create", name:"표 만들기", group:"표", keys:tableCreation, context:"본문·셀 커서 또는 셀 블록", state:"브라우저 제한", note:tableCreationNote, references:["HK247","HK270","HK301","W144"]},
   {id:"select-cell", name:"현재 셀 선택", group:"표", keys:"F5", context:cellCaret, note:"한 셀을 선택한 뒤 방향키로 선택을 옮깁니다.", references:["HK261","W145","W155"]},
   {id:"first-cell", name:"표 전체에서 셀 선택으로 전환", group:"표", keys:"F5", context:tableObject, note:"표 안에서 현재 포커스가 있는 셀을 선택합니다.", references:["HK248"]},
   {id:"extend-cells", name:"셀 블록 확장", group:"표", keys:"F5 두 번 + 방향키 / Shift+F5", context:cellCaret, state:"브라우저 제한", note:"Shift+F5가 브라우저 새로고침에 쓰이면 F5를 두 번 누른 뒤 방향키를 사용하세요.", references:["HK262","W156"]},
@@ -88,6 +98,7 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"select-columns", name:"칸 전체 선택", group:"표", keys:"F7", context:cellBlock, references:["HK290","W166"]},
   {id:"select-rows", name:"줄 전체 선택", group:"표", keys:"F8", context:cellBlock, references:["HK291","W167"]},
   {id:"next-cell", name:"다음 셀로 이동", group:"표", keys:"Tab", context:cellCaret, note:"Shift+Tab은 빠른 내어쓰기입니다.", references:["HK266","HK296","W161","W171"]},
+  {id:"previous-selected-cell", name:"이전 셀 선택", group:"표", keys:"Shift+Tab", context:"셀 블록", note:"셀 하나를 선택한 상태에서는 이전 셀로 이동합니다. 블록 확장 중에는 시작 셀을 유지하고 끝 셀을 옮깁니다.", references:["HK297","W172"]},
   {id:"cell-neighbour", name:"방향에 따라 다른 셀로 이동", group:"표", keys:"Alt+방향키", context:cellCaret, references:["HK263"]},
   {id:"leave-table", name:"표 빠져나가기", group:"표", keys:"Shift+Esc", context:"일반 표의 셀", references:["HK300","W173"]},
   {id:"track-size", name:"줄 높이·칸 너비 조절", group:"표", keys:"Ctrl+방향키", macKeys:"Ctrl+방향키 / Ctrl+Option+방향키", context:cellBlock, note:"글자와 병합 경계를 보존할 수 있는 범위에서 조절합니다.", references:["HK293","W169"]},
@@ -95,8 +106,8 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"cell-resize", name:"선택한 셀의 경계 조절", group:"표", keys:"Shift+방향키", context:cellBlock, note:"현재 셀 경계를 조절할 수 있는 선택에서 실행합니다.", references:["HK292","W168"]},
   {id:"row-add", name:"줄 추가", group:"표", keys:"Ctrl+Enter", context:"셀 안", references:["HK264","HK298","W157","W174"]},
   {id:"row-delete", name:"선택한 줄 삭제", group:"표", keys:"Ctrl+Backspace", context:cellBlock, references:["HK265","HK299","W158","W175"]},
-  {id:"track-add", name:"줄·칸 추가 창", group:"표", keys:"Alt+Insert", macKeys:"Option+Insert / Ctrl+I(칸 추가)", context:"셀 커서 또는 셀 블록", references:["HK280","HK302","W159","W176"]},
-  {id:"track-delete", name:"줄·칸 삭제 창", group:"표", keys:"Alt+Delete", macKeys:"Option+Delete / Ctrl+D(칸 삭제)", context:"셀 커서 또는 셀 블록", references:["HK281","HK303","W160","W177"]},
+  {id:"track-add", name:"줄·칸 추가 창", group:"표", keys:"Alt+Insert", macKeys:"Option+Insert / Ctrl+I(칸 추가)", context:"셀 커서 또는 셀 하나 선택", references:["HK280","HK302","W159","W176"]},
+  {id:"track-delete", name:"줄·칸 삭제 창", group:"표", keys:"Alt+Delete", macKeys:"Option+Delete / Ctrl+D(칸 삭제)", context:"셀 커서 또는 셀 하나 선택", references:["HK281","HK303","W160","W177"]},
   {id:"table-properties", name:"표/셀 속성", group:"표", keys:"P", context:"F5 셀 블록 또는 표 전체", references:["HK250","HK310","W146"]},
   {id:"cell-border", name:"각 셀 테두리", group:"표", keys:"L", context:cellBlock, references:["HK311"]},
   {id:"cell-fill", name:"각 셀 배경", group:"표", keys:"C", context:cellBlock, references:["HK312"]},
@@ -129,13 +140,19 @@ export const shortcutByReference = new Map(
   editorShortcutList.flatMap(item => item.references?.map(id => [id, item] as const) ?? []),
 );
 
+const previousCellFromCaret = "글자 커서가 셀 안에 있을 때 Alt+방향키로 인접 셀로 이동합니다.";
+export const previousCellAlternatives = new Map([
+  ["HK267", previousCellFromCaret], ["W162", previousCellFromCaret],
+]);
+
 export function withCurrentShortcut(row: ShortcutResultRow): ShortcutResultRow {
   const item = shortcutByReference.get(row.id);
   if (!item) {
-    if (["HK267","HK297","W162","W172"].includes(row.id)) return {
-      ...row, reason:"Shift+Tab은 빠른 내어쓰기입니다.",
+    const proposal = previousCellAlternatives.get(row.id);
+    if (proposal) return {
+      ...row, reason:"셀의 글자 커서에서 Shift+Tab은 빠른 내어쓰기를 적용합니다.",
       edit:"이전 셀 이동 단축키 없음", ...(row.macNative ? {macEdit:"이전 셀 이동 단축키 없음"} : {}),
-      proposal:"셀 사이를 옮길 때 Alt+방향키를 사용할 수 있습니다.",
+      proposal,
     };
     return row;
   }
@@ -145,7 +162,7 @@ export function withCurrentShortcut(row: ShortcutResultRow): ShortcutResultRow {
     ...row,
     edit,
     status,
-    ...(row.macNative ? {macEdit: item.state === "사용 중지" ? "사용 중지" : item.macKeys ?? edit,
+    ...(row.macNative && !item.windowsOnly ? {macEdit: item.state === "사용 중지" ? "사용 중지" : item.macKeys ?? edit,
       macStatus: item.state ?? (row.macStatus === "미검증" ? row.macStatus : status)} : {}),
     reason: [item.context, item.note].filter(Boolean).join(" · "),
     proposal: item.note ?? "표시된 조합을 해당 편집 문맥에서 사용하세요.",

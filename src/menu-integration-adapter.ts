@@ -110,7 +110,7 @@ import {
 } from "./formatting.js";
 import type { ParagraphAdjustment } from "./paragraph-adjustments.js";
 import { mountFields } from "./integration/a-format-dialog.js";
-import { focusParagraphBeforeShortcut, mountHancomParagraphDialog, resetHancomParagraphDialog } from "./hancom-paragraph-dialog.js";
+import { focusParagraphMetricShortcut, mountHancomParagraphDialog, resetHancomParagraphDialog } from "./hancom-paragraph-dialog.js";
 import { appendDialogShortcutHelp } from "./dialog-shortcut-help.js";
 import { mountHancomCellDialog, resetHancomCellDialog, type TablePaginationDisplay } from "./hancom-cell-dialog.js";
 import { mountSearch, openEditorSearch } from "./integration/a-search.js";
@@ -275,7 +275,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const formatKeyDown = (event: KeyboardEvent) => {
     wrapDialogTab(event, format);
     if (format.dataset.formatKind !== "paragraph-basic") return;
-    focusParagraphBeforeShortcut(event, format, form.querySelector<HTMLInputElement>('input[name="spacingBefore"]'));
+    focusParagraphMetricShortcut(event, format);
   };
   format.addEventListener("keydown", formatKeyDown);
   let composing = false;
@@ -395,7 +395,10 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       syncEdit.invoke("delete", editor.capture());
       return;
     }
-    if(action==='table-add'||action==='table-delete'||action==='cell-split'){tableKeyDraft.show(action);return;}
+    if (action === 'table-add' || action === 'table-delete' || action === 'cell-split') {
+      tableKeyDraft.show(action);
+      return;
+    }
     if (action === 'object-background') {
       const row = shapes.readSelected();
       if (editor.selection.kind !== 'object' || row?.name !== '글상자') throw Error('글상자를 선택하세요.');
@@ -1144,7 +1147,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     mountMenuLifetime(doc).documentChanged(editor.adapter.documentId);
     if(!activeWorkset(doc))syncPrint();
     if(!activeWorkset(doc)){commandSearch?.sync();slashMenu?.sync();}
-    selectionTools?.sync();if(!activeWorkset(doc))emptyHint?.sync();documentNavigation?.sync();lineGutter?.sync();
+    selectionTools?.sync();emptyHint?.sync();documentNavigation?.sync();lineGutter?.sync();
     if(!activeWorkset(doc))shapes.sync();
     if(!activeWorkset(doc))tableInsert?.sync();
     outlineNavigation?.sync();

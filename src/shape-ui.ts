@@ -144,7 +144,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       resetHancomObjectDialog(form); editor.adapter.assertEditable(editor.selection.focus); capture = editor.capture(); title.textContent = row.name + ' 크기';
       width.min = row.name === '글상자' ? '10.21' : '2'; height.min = '2';
       width.value = String(row.props.width / 100); height.value = String(row.props.height / 100);
-      factor = row.props.width / row.props.height; ratio.checked = true; width.disabled = height.disabled = ratio.disabled = !!row.reason; message.dataset.error='false'; message.textContent = '';
+      factor = row.props.width / row.props.height; ratio.checked = false; width.disabled = height.disabled = ratio.disabled = !!row.reason; message.dataset.error='false'; message.textContent = '';
       const textbox = row.name === '글상자';
       const layout = mountHancomObjectDialog(form, textbox ? 'textbox' : 'rectangle', row.props,
         {title, width, height, ratio, message, note, ok, cancel, editLine: textbox, editTextbox: textbox});

@@ -5,7 +5,7 @@ import {coreRuntimeSupportsNestedTableCreation} from './core-runtime.js';
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
-import { bodyTableSelection, planBodySelectionToTable, planTableInsertionBeforeObject, supportsTableConversionOptions } from "./table-insert-target.js";
+import { cellBlockTableInsertion, bodyTableSelection, planBodySelectionToTable, planTableInsertionBeforeObject, supportsTableConversionOptions } from "./table-insert-target.js";
 
 type EntryMode = "create" | "convert";
 
@@ -37,7 +37,8 @@ export function assertTableInsertTarget(editor: Interaction, target: ReturnType<
     planTableInsertionBeforeObject(editor.adapter,s);
     return target;
   }
-  if(!["body","cell"].includes(s.focus.kind)||!["caret","text"].includes(s.kind))throw Error("본문이나 셀 안의 글자 위치에 커서를 두세요.");
+  const block = cellBlockTableInsertion(s);
+  if(!block && (!["body","cell"].includes(s.focus.kind)||!["caret","text"].includes(s.kind)))throw Error("본문이나 셀 안의 글자 위치에 커서를 두세요.");
   if(s.focus.kind==='cell'&&!coreRuntimeSupportsNestedTableCreation(editor.adapter.doc))throw Error("이 위치에는 표를 넣을 수 없습니다.");
   editor.adapter.validate(s.focus);for(const t of editor.targets(s))editor.adapter.assertEditable(t.p);editor.adapter.assertEditable(s.focus);
   return target;
@@ -176,8 +177,8 @@ export function mountTableInsert(doc: Document, editor: Interaction, actions: {
     if(mode==="create"){
       button.textContent="표 만들기…";
       const key=doc.createElement("kbd");
-      key.textContent=sequenceHint("Ctrl+N", "T");
-      key.title="브라우저가 Ctrl+N을 새 창에 사용하면 Alt+N+T 또는 메뉴를 사용하세요.";
+      key.textContent="Alt+N+T";
+      key.title=`Alt+N+T / ${sequenceHint("Ctrl+N", "T")}. 브라우저에서 Ctrl+N은 새 창을 열 수 있습니다.`;
       button.append(key);
       button.dataset.tableInsertEntry="true";
     }else{

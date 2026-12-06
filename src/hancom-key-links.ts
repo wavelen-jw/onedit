@@ -39,8 +39,8 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   }
   if(!e.ctrlKey&&!e.altKey&&e.shiftKey&&s.kind==='cells'&&/^arrow(left|right|up|down)$/.test(key))return {kind:'existing-ui',action:('local-'+key.slice(5)) as 'local-left'|'local-right'|'local-up'|'local-down'};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&key==='f10'&&text)return {kind:'existing-ui',action:'character-map'};
-  if(e.ctrlKey&&!e.altKey&&e.shiftKey&&text&&(e.code==='Minus'||!e.code&&['-','_'].includes(key)))return {kind:'command',command:{type:'insert',text:'\u00ad'}};
-  if(e.ctrlKey&&e.altKey&&!e.shiftKey&&key===' '&&text)return {kind:'command',command:{type:'insert',text:'\u00a0'}};
+  if(e.ctrlKey&&!e.altKey&&e.shiftKey&&text&&(e.code==='Minus'||!e.code&&['-','_'].includes(key)))return {kind:'command',command:{type:'insert',insertAtFocus:true,text:'\u00ad'}};
+  if(e.ctrlKey&&e.altKey&&!e.shiftKey&&key===' '&&text)return {kind:'command',command:{type:'insert',insertAtFocus:true,text:'\u00a0'}};
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&s.kind==='table'&&['t','l','c'].includes(letter))return {kind:'existing-ui',action:letter==='t'?'table-transpose':letter==='l'?'table-object-line':'table-object-background'};
 
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&letter==='g'&&s.kind==='objects')return {kind:'command',command:{type:'object-group'}};
@@ -53,6 +53,10 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(!e.ctrlKey&&e.altKey&&e.shiftKey&&(letter==='f'||letter==='g')&&s.kind==='text')return {kind:'existing-ui',action:letter==='f'?'font-next':'font-previous'};
   if(e.altKey&&e.shiftKey&&!e.ctrlKey&&['arrowleft','arrowright'].includes(key)&&text)
     return {kind:'view',operation:'word-across',key:e.key,extend:false};
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'backspace' &&
+      (s.kind === 'cells' || s.kind === 'caret' && s.focus.kind === 'cell' && !s.focus.textbox &&
+       s.focus.cellPara === 0 && s.focus.offset === 0 && s.afterCellTable === undefined))
+    return {kind:'command',command:{type:'table-edit',operation:'row-delete',fromTableKey:true}};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&text&&(key==='delete'||key==='backspace'))return {kind:'command',command:{type:'delete-word',backward:key==='backspace'}};
   if(e.altKey&&!e.shiftKey&&!e.ctrlKey&&letter==='y'&&text)
     return {kind:'command',command:{type:'delete-line-end'}};
@@ -83,9 +87,8 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
     return {kind:'command',command:{type:'line-spacing-step',direction:letter==='z'?1:-1}};
   // Ctrl+Shift+W/Q browser/window ownership is not overridden; Z/A are the native non-conflicting aliases.
   if(!e.ctrlKey&&e.altKey&&e.shiftKey&&letter==='c')return {kind:'command',command:characterStyleCommand("char-normal")};
-  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&(key==='arrowleft' ||key==='arrowright')&&
-      (s.kind==='caret'||s.kind==='text'))
-    return {kind:'view',operation:'word',key:e.key,extend:false};
+  if(e.ctrlKey&&!e.altKey&&text&&(key==='arrowleft'||key==='arrowright'))
+    return {kind:'view',operation:'word',key:e.key,extend:e.shiftKey};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&(key==='arrowup'||key==='arrowdown')&&
       (s.kind==='caret'||s.kind==='text'))
     return {kind:'view',operation:'paragraph',key:e.key,extend:false};
@@ -104,7 +107,6 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&letter==='p')return {kind:'print'};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey){
     if(e.key==='Enter'&&s.focus.kind==='cell')return {kind:'command',command:{type:'table-edit',operation:'row-add',fromTableKey:true}};
-    if(e.key==='Backspace'&&s.kind==='cells')return {kind:'command',command:{type:'table-edit',operation:'row-delete',fromTableKey:true}};
     if(letter==='e'&&s.focus.kind==='body'&&(s.kind==='caret'||s.kind==='text'))return {kind:'command',command:{type:'delete',backward:false}};
     if(letter==='i')return {kind:'command',command:characterStyleCommand("italic")};
     if(letter==='u')return {kind:'command',command:characterStyleCommand("underline")};

@@ -32,6 +32,21 @@ export function wrapDialogTab(event: KeyboardEvent, dialog: HTMLDialogElement) {
 export function bindModalNavigation(form: HTMLFormElement, dialog: HTMLDialogElement) {
   form.addEventListener('keydown', event => {
     event.stopPropagation();
+    if (dialog.open && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
+        !composing.has(dialog) && /^Key[A-Z]$/.test(event.code)) {
+      const shortcut = 'Alt+' + event.code.slice(3);
+      const control = form.querySelector<HTMLButtonElement | HTMLInputElement>(`:is(button,input)[aria-keyshortcuts="${shortcut}"]:enabled`);
+      if (control && control.getClientRects().length && !control.closest('[hidden], [inert]')) {
+        event.preventDefault();
+        if (!event.repeat) {
+          control.focus();
+          if (control instanceof HTMLInputElement && control.type === 'number') control.select();
+          else control.click();
+        }
+        return;
+      }
+    }
     wrapDialogTab(event, dialog);
   });
 }

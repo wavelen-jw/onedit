@@ -7,7 +7,7 @@ import { cellLayoutInput, cellLayoutKeys, cellLayoutHold } from "../cell-layout.
 import { formatValueState, formatValueHint, markFormatValue } from "../format-value-state.js";
 import { formatTab, mountFormatTabs } from "../workspace-ui.js";
 import { dialogGroup, scriptValue, scriptDelta, assertLanguageDraft, mountDialogLayout } from "../format-dialog-layout.js";
-import { mountParagraphAdjustments, paragraphAdjustmentGroup } from "../paragraph-adjustments.js";
+import { mountParagraphAdjustments, paragraphAdjustmentGroup, horizontalParagraphBoundsPt } from "../paragraph-adjustments.js";
 import { linePositions, connectUnderlineDraft } from "../line-position.js";
 import { mountFontField, refreshFontFields } from "./a-font-availability.js";
 import { mountHancomCharacterDialog, resetHancomCharacterDialog } from "../hancom-character-dialog.js";
@@ -248,8 +248,8 @@ export function fields(kind: FormatKind): FormatField[] {
           "문단 뒤 (pt)",
         ][n],
         type: "number" as const,
-        min: name === "indent" ? -200 : 0,
-        max: 1000,
+        min: name === "spacingBefore" || name === "spacingAfter" ? 0 : horizontalParagraphBoundsPt.min,
+        max: horizontalParagraphBoundsPt.max,
         step: 0.5,
       })),
       {
@@ -483,6 +483,16 @@ export function mountFields(
     }
   }
   connectUnderlineDraft(controls);
+  const strike = controls.get("strikethrough");
+  const strikeColor = controls.get("strikeColor");
+  let strikeColorChosen = false;
+  if (strike && strikeColor) {
+    strikeColor.addEventListener("change", () => { strikeColorChosen = true; });
+    strike.addEventListener("change", () => {
+      if (strikeColorChosen || initial.get("strikethrough") === "true") return;
+      strikeColor.value = strike.value === "true" ? "#000000" : initial.get("strikeColor") ?? "";
+    });
+  }
   controls
     .get("fontSize")
     ?.addEventListener("input", () => refreshFontFields(container));
@@ -543,7 +553,10 @@ export function mountFields(
     const props: Props = {};
     for (const f of definitions) {
       const v = controls.get(f.name)!.value;
-      if (!v || v === initial.get(f.name)) continue;
+      // Let Core apply default ink only to newly activated runs in a mixed selection.
+      if (f.name === "strikeColor" && !strikeColorChosen && strike?.value === "true") continue;
+      const explicitStrikeColor = f.name === "strikeColor" && strikeColorChosen && strike?.value === "true";
+      if (!v || (v === initial.get(f.name) && !explicitStrikeColor)) continue;
       if (controls.get(f.name)!.disabled)
         throw Error(`${f.label}: NOT_SUPPORTED · 본문 화면 배치 미지원`);
       if (

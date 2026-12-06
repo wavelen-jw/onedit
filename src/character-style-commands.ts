@@ -26,6 +26,7 @@ export function characterStyleCommand(style: CharacterStyle): Command {
         type: "char",
         props: {
           bold: false, italic: false, underline: false, underlineType: "None",
+          textColor: "#000000", shadeColor: "none", underlineShape: 0, underlineColor: "#000000",
           strikethrough: false, superscript: false, subscript: false,
           outlineType: 0, shadowType: 0, emboss: false, engrave: false,
         },

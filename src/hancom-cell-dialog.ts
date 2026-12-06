@@ -1,3 +1,4 @@
+import { tablePaginationOptions } from './table-pagination-options.js';
 import { sides } from './formatting.js';
 import type { Props } from './model.js';
 import { mountCellBorderPreview, type CellBorderPreview } from './cell-border-preview.js';
@@ -96,8 +97,8 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     const boundary = document.createElement("label");
     pageBreak.dataset.tablePagination = "mode";
     pageBreak.setAttribute("aria-label", "쪽 경계에서");
-    for (const [value, text] of ["나누지 않음", "셀 단위로 나눔", "행 단위로 나눔"].entries())
-      pageBreak.add(new Option(text, String(value)));
+    for (const [value, text] of tablePaginationOptions)
+      pageBreak.add(new Option(text, value));
     pageBreak.value = String(pagination.pageBreak);
     boundary.append(document.createTextNode("쪽 경계에서"), pageBreak);
     const detail = document.createElement("p");

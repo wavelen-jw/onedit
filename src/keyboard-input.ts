@@ -26,7 +26,7 @@ type KeyboardInputContext = {
   input: HTMLTextAreaElement; pages: HTMLElement; viewport: HTMLElement; dialog: HTMLDialogElement;
   document: Document; window: Window; editor: Interaction; adapter: RhwpAdapter; files: FileLifecycle;
   readonly composing: boolean; readonly clipboardBusy: boolean;
-  confirmInlinePictureDelete: (backward: boolean, repeat?: boolean) => boolean;
+  confirmAdjacentObjectDelete: (backward: boolean, repeat?: boolean) => boolean;
   confirmLineEndDelete: (repeat: boolean) => boolean;
   readonly f5ReadEpoch?: () => F5Epoch | undefined;
   readonly menuSettings: ReturnType<typeof mountMenuSettings> | undefined;
@@ -319,7 +319,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
       if (target === input && route.kind === "command" && route.command.type === "delete" &&
           (keys.key === "Delete" || keys.key === "Backspace") &&
           !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (!e.cancelable || context.confirmInlinePictureDelete(route.command.backward, e.repeat)) return;
+        if (!e.cancelable || context.confirmAdjacentObjectDelete(route.command.backward, e.repeat)) return;
       }
       if (target === input && route.kind === "command" && route.command.type === "delete-line-end" &&
           context.confirmLineEndDelete(e.repeat)) return;
@@ -430,7 +430,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
               break;
             case "word-across":
             case "word":
-              editor.moveWord(route.key === "ArrowRight" ? 1 : -1,route.operation==='word-across');
+              editor.moveWord(route.key === "ArrowRight" ? 1 : -1,route.operation==='word-across',route.extend);
               break;
             case "document":
               if (nativeWindows && editor.selection.focus.kind === "cell" &&

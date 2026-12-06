@@ -107,7 +107,7 @@ export const formatMenuItems: Item[] = [
   ),
   {id:'char-normal',label:'보통 모양',group:'글자 속성',kind:'char',shortcut:'Alt+Shift+C',command:characterStyleCommand("char-normal")},
   ...([-1,1]as const).map((direction):Item=>({id:`number-level-${direction}`,label:direction<0?'번호·개요 한 수준 증가':'번호·개요 한 수준 감소',group:'문단 번호·글머리표',kind:'paragraph',shortcut:direction<0?'Ctrl+Num −':'Ctrl+Num +',command:{type:'list-level',direction}})),
-  ...([1,-1]as const).map((direction):Item=>({id:`line-spacing-${direction}`,label:direction>0?'줄 간격 늘리기 (+10%)':'줄 간격 줄이기 (−10%)',group:'문단 여백·들여쓰기 증감',kind:'paragraph',shortcut:direction>0?'Alt+Shift+Z':'Alt+Shift+A',command:{type:'line-spacing-step',direction}})),
+  ...([1,-1]as const).map((direction):Item=>({id:`line-spacing-${direction}`,label:direction>0?'줄 간격 늘리기':'줄 간격 줄이기',group:'문단 여백·들여쓰기 증감',kind:'paragraph',shortcut:direction>0?'Alt+Shift+Z':'Alt+Shift+A',command:{type:'line-spacing-step',direction}})),
   {id:"script-cycle",label:"첨자 순환 (위·아래·해제)",group:"글자 속성",kind:"char",command:{type:"script-cycle"},shortcut:"Ctrl+Alt+A"},
   ...paragraphAlignments.map(
     (alignment, n): Item => ({

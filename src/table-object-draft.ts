@@ -1,3 +1,4 @@
+import { tablePaginationOptions } from './table-pagination-options.js';
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { bindModalNavigation, bindEditorDialogFormSubmit, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type {Interaction} from './interaction.js';
@@ -37,7 +38,7 @@ export function mountTableObjectDraft(doc:Document,editor:Interaction,actions:{b
   }
   else if (next === 'pagination') {
     note.textContent = '여러 쪽에 걸쳐 표시하려면 글자처럼 취급을 끄고 쪽 나누기를 선택하세요.';
-    const addSelect = (key: string, caption: string, choices: string[][], value: string) => {
+    const addSelect = (key: string, caption: string, choices: readonly (readonly [string, string])[], value: string) => {
       const label = doc.createElement('label'), select = doc.createElement('select');
       select.name = key;
       for (const [choice, text] of choices) select.add(new Option(text, choice));
@@ -48,7 +49,7 @@ export function mountTableObjectDraft(doc:Document,editor:Interaction,actions:{b
       return select;
     };
     const placement = addSelect('treatAsChar', '글자처럼 취급', [['true', '켜짐'], ['false', '꺼짐']], String(raw.treatAsChar));
-    const breaks = addSelect('pageBreak', '쪽 경계에서', [['0', '나누지 않음'], ['1', '셀 단위로 나눔'], ['2', '행 단위로 나눔']], String(raw.pageBreak));
+    const breaks = addSelect('pageBreak', '쪽 경계에서', tablePaginationOptions, String(raw.pageBreak));
     const sync = () => { breaks.disabled = placement.value === 'true'; };
     placement.onchange = sync;
     sync();

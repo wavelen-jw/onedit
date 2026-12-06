@@ -97,7 +97,12 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
       if (start < 0) return Math.floor(start);
       return Math.ceil(Math.max(0, start + size - limit));
     };
-    const dx = scrollDelta(frame.left - bounds.left - viewport.clientLeft, frame.width, viewport.clientWidth);
+    // Fitting replaces the previous horizontal anchor. When the row fits,
+    // show the whole row centered, including when other rows overflow.
+    const row = pages.getBoundingClientRect();
+    const dx = row.width <= viewport.clientWidth && frame.width <= viewport.clientWidth
+      ? row.left - bounds.left - viewport.clientLeft + (row.width - viewport.clientWidth) / 2
+      : scrollDelta(frame.left - bounds.left - viewport.clientLeft, frame.width, viewport.clientWidth);
     if (dx) viewport.scrollLeft += dx;
     if (mode === "page") {
       const dy = scrollDelta(frame.top - bounds.top - viewport.clientTop, frame.height, viewport.clientHeight);

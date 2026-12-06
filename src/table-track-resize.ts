@@ -583,6 +583,10 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
         {intent:'selectionRange',rangeEnd:bound,delta};
   }
   if(!intent)throw refusal('invalidIntent');
+  // A Windows Ctrl+arrow steps each selected track by the same physical unit.
+  // Menu deltas already express the total over the selection.
+  if(intent.intent==='stepSelectionRows' && c.splitRangeKey && Math.abs(intent.delta)===300)
+    intent={...intent,delta:Math.sign(intent.delta)*hancomTrackStepHU};
   const request={section:target.sectionIndex,root:target.parentParaIndex,path:target.path,
     targetId:target.targetId,page,axis,...intent} satisfies Request;
   // Use the ordinary Adapter dispatch to retire update/view projections.
@@ -590,15 +594,19 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:{width:numb
   const reply=execute({mode:'plan',...request});
   if(reply.status==='refused'){
     if(owner.ancestors?.length&&['unavailableFrame','splitOrMovedFrame','incompleteFrame','unprovenFragmentAncestor'].includes(reply.reason)){
+      // A single keyboard row step uses the native millimetre increment,
+      // whether the child spans several sheets or is drawn whole on one sheet.
+      const rowStep = (value:number) => axis === 'row' && c.splitRangeKey && Math.abs(value) === 300
+        ? Math.sign(value) * hancomTrackStepHU : value;
       if(request.intent==='selectedTracks'&&request.tracks.length===1){
         const [{track,delta}]=request.tracks;
-        const child=prepareNestedTrackResize(a,owner,page,{axis,index:track,delta});
+        const child=prepareNestedTrackResize(a,owner,page,{axis,index:track,delta:rowStep(delta)});
         if(child)return child;
       }else if((request.intent==='stepSelectionRows'||request.intent==='resizeSelectionRows')&&
           !request.rangeEnd&&s.kind==='cells'&&s.anchor.cell===owner.cell){
         const box=a.cells(owner).find(cell=>cell.pageIndex===page&&cell.cellIdx===owner.cell);
         if(box?.rowSpan===1){
-          const child=prepareNestedTrackResize(a,owner,page,{axis:'row',index:box.row,delta:request.delta});
+          const child=prepareNestedTrackResize(a,owner,page,{axis:'row',index:box.row,delta:rowStep(request.delta)});
           if(child)return child;
         }
       }else if(request.intent==='selectionRange'&&axis==='column'&&selectedColumnKey&&

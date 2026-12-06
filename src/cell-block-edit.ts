@@ -53,6 +53,7 @@ export function prepareCellZoneEdit(a: RhwpAdapter, focus: CellPosition, grid: C
             v < 0 || v > (field === "type" ? 3 : 15)) throw Error("선 모양·굵기·색을 확인하세요.");
         return v;
       }
+      if (!previous && field === "type") return 0;
       const value = inherited[0][field];
       if (inherited.some(line => line[field] !== value))
         throw Error("같은 블록 변에 서로 다른 선 모양이 있습니다. 적용할 선 모양과 굵기·색을 지정하세요.");

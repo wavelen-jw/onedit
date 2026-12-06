@@ -4,14 +4,20 @@ import { formatDisclosure } from './format-dialog-layout.js';
 // UI1-PARA-INITIAL/EXTENDED/TABS/BORDER. Presentation of existing drafts only.
 const lifetimes=new WeakMap<HTMLElement,AbortController>();
 export function resetHancomParagraphDialog(root:HTMLElement){lifetimes.get(root)?.abort();lifetimes.delete(root);root.closest("dialog")?.querySelector(".paragraph-close")?.remove();}
-/** UI navigation only; both paragraph drafts use the same existing field. */
-export function focusParagraphBeforeShortcut(
-  e: KeyboardEvent, dialog: HTMLDialogElement, field?: HTMLInputElement | null, reveal?: () => void,
+const paragraphMetricFields = new Map([
+  ["f", "marginLeft"], ["o", "marginRight"], ["k", "lineSpacing"],
+  ["u", "spacingBefore"], ["v", "spacingAfter"], ["j", "firstLineAmount"],
+]);
+export function focusParagraphMetricShortcut(
+  e: KeyboardEvent, dialog: HTMLDialogElement, reveal?: () => void,
 ): boolean {
   if (!dialog.open || e.defaultPrevented || !e.cancelable || e.repeat || e.isComposing || e.keyCode === 229 ||
-      !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.getModifierState("AltGraph") ||
-      (e.key.toLowerCase() !== "u" && e.code !== "KeyU") ||
-      !field || field.name !== "spacingBefore" || !dialog.contains(field) || field.disabled || field.readOnly) return false;
+      !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.getModifierState("AltGraph")) return false;
+  const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key;
+  const name = paragraphMetricFields.get(key.toLowerCase());
+  if (!name) return false;
+  const field = dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+  if (!field || field.disabled || field.readOnly) return false;
   reveal?.();
   if (!field.getClientRects().length) return false;
   e.preventDefault(); e.stopPropagation();
@@ -38,8 +44,8 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
   const alignment=group(0,"정렬 방식");move(["alignment"],alignment,0);
   const alignControl=fields.get("alignment") as HTMLSelectElement;rows.get("alignment")!.dataset.paragraphBacking="true";
   const alignButtons:HTMLButtonElement[]=[];
-  for(const [value,text]of [["justify","양쪽 정렬"],["left","왼쪽 정렬"],["center","가운데 정렬"],["right","오른쪽 정렬"],["distribute","배분 정렬"],["split","나눔 정렬"]]){
-    const b=document.createElement("button");b.type="button";b.dataset.paragraphAlign=value;b.setAttribute("aria-label",text);b.title=text;
+  for(const [value,text,shortcut] of [["justify","양쪽 정렬","M"],["left","왼쪽 정렬","L"],["center","가운데 정렬","C"],["right","오른쪽 정렬","R"],["distribute","배분 정렬","T"],["split","나눔 정렬","P"]]){
+    const b=document.createElement("button");b.type="button";b.dataset.paragraphAlign=value;b.setAttribute("aria-label",text);b.setAttribute("aria-keyshortcuts","Alt+"+shortcut);b.title=text+" (Alt+"+shortcut+")";
     const icon=document.createElement("span");icon.className=`paragraph-align-icon align-${value}`;icon.setAttribute("aria-hidden","true");for(let n=0;n<6;n++)icon.append(document.createElement("i"));b.append(icon);
     b.onclick=()=>{alignControl.value=value;alignControl.dispatchEvent(new Event("change",{bubbles:true}));};alignment.append(b);alignButtons.push(b);
   }
@@ -50,8 +56,9 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
   // Commit proxy input to the existing draft before panel-level input sync.
   // Waiting for change lets sync restore the old draft during input bubbling.
   const firstRadios:HTMLInputElement[]=[];
-  for(const [value,text]of [["normal","보통"],["indent","들여쓰기"],["hanging","내어쓰기"]]){
+  for(const [value,text,shortcut] of [["normal","보통","Alt+N"],["indent","들여쓰기","Alt+A"],["hanging","내어쓰기","Alt+B"]]){
     const label=document.createElement("label"),input=document.createElement("input");input.type="radio";input.name="paragraphFirstLine";input.value=value;
+    input.setAttribute("aria-keyshortcuts", shortcut);
     input.oninput=()=>{mode.value=value;mode.dispatchEvent(new Event("change",{bubbles:true}));};label.append(input,document.createTextNode(text));first.append(label);firstRadios.push(input);
   }
   const amountLabel=document.createElement("label");amountLabel.className="paragraph-first-amount";amountLabel.append(document.createTextNode("길이 (pt)"),amount);first.append(amountLabel);
@@ -129,7 +136,6 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
   const gaps=group(3,"간격");move(["borderGap0","borderGap2","borderGap1","borderGap3","borderIgnoreMargin"],gaps,3);
   toggle("borderIgnoreMargin",gaps);
   for(let i=0;i<4;i++)caption(`borderGap${i}`,["왼쪽 (pt)","오른쪽 (pt)","위쪽 (pt)","아래쪽 (pt)"][i]);
-  const spacingBefore=fields.get("spacingBefore") as HTMLInputElement;
   const flow = panels[1].hasChildNodes() ? formatDisclosure("문단 보호·자동 간격", panels[1]) : undefined;
   const tabSettings = formatDisclosure("탭 설정", panels[2]);
   for (const section of [listDisclosure, tabSettings, extraDetails, flow]) {
@@ -179,14 +185,25 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
       return;
     }
     if(e.altKey&&key==="d"){e.preventDefault();dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();return;}
-    if(focusParagraphBeforeShortcut(e,dialog,spacingBefore,()=>tabs[0].click()))return;
+    if(focusParagraphMetricShortcut(e,dialog,()=>tabs[0].click()))return;
+    if (e.altKey) {
+      const code = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : key.toUpperCase();
+      const radio = firstRadios.find(r => r.getAttribute("aria-keyshortcuts") === "Alt+" + code);
+      if (radio && !radio.disabled) {
+        tabs[0].click();
+        if (radio.getClientRects().length) {
+          e.preventDefault(); e.stopPropagation();
+          radio.click(); radio.focus({preventScroll:true}); return;
+        }
+      }
+    }
     // Plain letters only in the dialog chrome, never in a local text field.
     if(!e.altKey&&(e.target as Element)?.closest("input,textarea,select,[contenteditable]"))return;
-    const direction:Record<string,string>={c:"center",l:"left",r:"right"};
-    const value=direction[key];
-    if(!value||alignControl.disabled||!Array.from(alignControl.options).some(o=>o.value===value&&!o.disabled))return;
-    const button=alignButtons.find(b=>b.dataset.paragraphAlign===value&&!b.disabled);
-    if(!button)return;
+    if (!e.altKey && !["c","l","r"].includes(key)) return;
+    const letter = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : key.toUpperCase();
+    const button = alignButtons.find(b => b.getAttribute("aria-keyshortcuts") === "Alt+" + letter && !b.disabled);
+    if (!button || alignControl.disabled ||
+        !Array.from(alignControl.options).some(o => o.value === button.dataset.paragraphAlign && !o.disabled)) return;
     e.preventDefault();e.stopPropagation();tabs[0].click();button.click();button.focus({preventScroll:true});
   };
   dialog.addEventListener("keydown",localKey,{signal:lifetime.signal});sync();

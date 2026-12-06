@@ -448,7 +448,8 @@ export function mountWorkspaceUI(
   pagebar.setAttribute("role", "group");
   pagebar.setAttribute("aria-label", "쪽과 배율");
   footer.append(pagebar);
-  mountStatusNavigation(doc, restoreFocus, busy);
+  mountStatusNavigation(doc, restoreFocus, busy, () =>
+    doc.dispatchEvent(new CustomEvent("rhwp:shortcut-ui", {detail:"page-goto"})));
   // Context toolboxes rehost original mutation buttons; launchers open the
   // existing captured-target menus rather than bypassing their admission.
   const contextTitle = doc.createElement("output");

@@ -3,7 +3,7 @@ import { editorChanged } from "./editor-state-adapter.js";
 import { closeEditorDialog, showUtilityDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import type { FileLifecycle } from "./file-lifecycle.js";
 import {
-  listWorkingCopies, maxWorkingCopySize, readWorkingCopy, removeWorkingCopy, writeWorkingCopy,
+  listWorkingCopies, maxWorkingCopySize, readWorkingCopy, removeWorkingCopies, removeWorkingCopy, writeWorkingCopy,
   type WorkingCopy,
 } from "./working-copy-storage.js";
 
@@ -25,6 +25,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   const dialog = doc.getElementById("working-copy-dialog") as HTMLDialogElement;
   const list = doc.getElementById("working-copy-list")!;
   const feedback = doc.getElementById("working-copy-feedback")!;
+  const deleteAll = doc.getElementById("working-copy-delete-all") as HTMLButtonElement;
   const close = doc.getElementById("working-copy-close") as HTMLButtonElement;
   const { adapter } = files;
   const shortDelay = 1500;
@@ -36,6 +37,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   let exporting: Promise<boolean> | undefined;
   let busy = false;
   let listGeneration = 0;
+  let listed: WorkingCopy[] = [];
   const setNotice = (message: string) => { if (notice.textContent !== message) notice.textContent = message; };
   const blocked = () => files.busy || adapter.transientEdit || editingBusy();
 
@@ -170,6 +172,8 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   }
 
   function renderList(entries: WorkingCopy[]) {
+    listed = entries;
+    deleteAll.disabled = busy || entries.length === 0;
     const rows = entries.map(copy => {
       const row = doc.createElement("li");
       const label = doc.createElement("div");
@@ -186,7 +190,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
       restore.setAttribute("aria-label", `${copy.name} 복구`);
       discard.setAttribute("aria-label", `${copy.name} 삭제`);
       restore.onclick = () => void restoreCopy(copy);
-      discard.onclick = () => void discardCopy(copy);
+      discard.onclick = () => void discardCopies([copy], `‘${copy.name}’의 복구본을 삭제하시겠습니까?`);
       row.append(label, restore, discard);
       return row;
     });
@@ -226,17 +230,22 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     }
   }
 
-  async function discardCopy(copy: WorkingCopy) {
-    if (busy || !view!.confirm(`‘${copy.name}’의 복구본을 삭제하시겠습니까?`)) return;
+  async function discardCopies(selection: readonly WorkingCopy[], confirmation: string) {
+    if (busy || !selection.length || !view!.confirm(confirmation)) return;
     busy = true;
+    deleteAll.disabled = true;
     try {
-      feedback.textContent = await removeWorkingCopy(copy) ? "" : "복구본이 다른 창에서 변경되었습니다.";
+      const removed = await removeWorkingCopies(selection);
+      feedback.textContent = removed === selection.length
+        ? `복구본 ${removed}개를 삭제했습니다.`
+        : `복구본 ${removed}개를 삭제했습니다. 다른 창에서 변경된 복구본은 목록을 확인하세요.`;
       await refresh();
-      close.focus();
+      if (dialog.open) close.focus();
     } catch {
       feedback.textContent = "복구본을 삭제하지 못했습니다.";
     } finally {
       busy = false;
+      deleteAll.disabled = listed.length === 0;
     }
   }
 
@@ -275,9 +284,12 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   button.onclick = () => {
     if (blocked() || doc.querySelector("dialog[open]")) return;
     feedback.textContent = "";
+    listed = [];
+    deleteAll.disabled = true;
     showUtilityDialog(dialog, button);
     void refresh();
   };
+  deleteAll.onclick = () => void discardCopies(listed, `목록의 복구본 ${listed.length}개를 모두 삭제하시겠습니까?`);
   close.onclick = () => closeEditorDialog(dialog, false);
   dialog.addEventListener("keydown", event => wrapDialogTab(event, dialog));
   dialog.addEventListener("close", () => void refresh());

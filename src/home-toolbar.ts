@@ -37,14 +37,14 @@ export function mountHomeToolbar(doc: Document) {
     sizeLabel = form.querySelector('[name="quickSize"]')?.closest("label"),
     language = form.querySelector('[name="quickLanguage"]')?.closest("label"),
     apply = form.querySelector('button[type="submit"]'), color = form.querySelector(".text-color-split");
-  // Font/size, B/I/U/strike, color; Edit's draft Apply and language scope remain.
+  // Font/size, character effects and color share the same draft controls.
   for (const node of [fontLabel, sizeLabel, apply, icons, color, language]) if (node) form.append(node);
   for (const {node} of locations.filter(row => row.parent === form))
     if (![fontLabel, sizeLabel, apply, color, language].includes(node as Element)) form.append(node);
   icons.setAttribute("aria-label", "글자 효과");
   const align = doc.createElement("span"); align.className = "quick-format-icons";
   align.setAttribute("role", "group"); align.setAttribute("aria-label", "문단 정렬");
-  for (const value of ["left", "center", "right", "justify"]) {
+  for (const value of ["justify", "left", "center", "right"]) {
     const button = icons.querySelector(`[data-align="${value}"]`); if (button) align.append(button);
   }
   paragraph.append(align);

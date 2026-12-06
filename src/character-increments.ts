@@ -38,11 +38,17 @@ export function relativeCharacterPatch(raw: Props, change: RelativeCharacterChan
     throw Error("원래 글자 크기·언어별 간격을 조회할 수 없습니다.");
   const next = values.map(value => {
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max ||
-        value + direction * step < min || value + direction * step > max)
+        ((metric === "fontSize" && value + direction * step < min) ||
+         (metric !== "spacings" && value + direction * step > max)))
       throw Error(metric === "fontSize" ? "글자 크기 범위는 1~200pt입니다. 선택 전체의 증감을 취소했습니다."
         : metric === "ratios" ? "장평 범위는 1~200%입니다. 선택 전체의 증감을 취소했습니다."
         : "자간 범위는 −100~100%입니다. 선택 전체의 증감을 취소했습니다.");
-    return value + direction * step;
+    const adjusted = value + direction * step;
+    // Narrowing stops at 50%; widening an imported narrower ratio still adds 1.
+    if (metric === "ratios" && direction < 0) return Math.max(50, adjusted);
+    // Hancom's spacing shortcuts clamp each language independently, including
+    // when an imported document stores a wider spacing than the shortcut range.
+    return metric === "spacings" ? Math.max(-50, Math.min(50, adjusted)) : adjusted;
   });
   return { [metric]: metric === "fontSize" ? next[0] : next };
 }

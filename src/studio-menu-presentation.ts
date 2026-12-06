@@ -28,6 +28,7 @@ const selectors:Record<string,string>={
  'format:bold':'[data-format-action="bold"]','format:italic':'[data-format-action="italic"]','format:underline':'[data-format-action="underline"]',
  'format:char-shape':'[data-format-action="character"]','format:para-shape':'[data-format-action="paragraph"]',
  'format:para-num-shape':'[data-format-action="paragraph-lists"]','format:bullet-shape':'[data-format-action="paragraph-lists"]',
+ 'format:number-restart':'[data-format-action="numbers-manage"]',
  'format:level-increase':'[data-format-action="number-level--1"]','format:level-decrease':'[data-format-action="number-level-1"]',
  'format:font-size-increase':'[data-format-action="relative-fontSize-1"]','format:font-size-decrease':'[data-format-action="relative-fontSize--1"]',
  'format:align-left':'[data-format-action="left"]','format:align-center':'[data-format-action="center"]','format:align-right':'[data-format-action="right"]','format:align-justify':'[data-format-action="justify"]','format:align-distribute':'[data-format-action="distribute"]',

@@ -2,11 +2,37 @@ import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import type { RhwpAdapter } from './adapter.js';
 import type { Selection } from './model.js';
 
+type BodyControl = {list:number;para:number;controlIndex:number;ctrlId:string;props?:{TreatAsChar?:number}};
+type BodyOwner = {sec:number;para:number};
+
+function bodyDrawingAnchor(a:RhwpAdapter, owner:BodyOwner, control:BodyControl, controls:readonly BodyControl[]) {
+  const {sec,para}=owner;
+  const length=a.doc.getLogicalLength(sec,para);
+  if(a.doc.getParagraphLength(sec,para)===0){
+    // In an object-only paragraph the storage positions count floating
+    // controls too. The caret positions count only controls in the text flow.
+    const inline=controls.filter(c=>c.list===0&&c.para===control.para&&(
+      c.props?.TreatAsChar===1||c.ctrlId==='fn'||c.ctrlId==='en'
+    ));
+    // Compare with the Core's logical length before using the counted slots.
+    // An object type without a readable placement flag stays on the old path.
+    if(inline.length===length)
+      return inline.filter(c=>c.controlIndex<control.controlIndex).length;
+  }
+  const raw=a.call<number[]>('getControlTextPositions',sec,para)[control.controlIndex];
+  if(!Number.isSafeInteger(raw)||raw<0)throw Error('개체의 본문 문자 위치를 확인할 수 없습니다.');
+  const anchor=a.doc.textToLogicalOffset(sec,para,raw);
+  if(!Number.isSafeInteger(anchor)||anchor<0||anchor>length)
+    throw Error('개체의 정확한 문자 경계를 확인할 수 없습니다.');
+  return anchor;
+}
+
 // Exact live body owner/index only. These getters do not all expose persistent
 // object IDs. Core owns the closed fragment graph, ID remap and resource checks.
 export function bodyClipboardObjects(a: RhwpAdapter) {
   const positions = bodyParagraphOwners(a);
-  return a.call<any[]>('getControls').filter(c => c.list === 0 && c.ctrlId === 'gso').flatMap(c => {
+  const controls=a.call<any[]>('getControls');
+  return controls.filter(c => c.list === 0 && c.ctrlId === 'gso').flatMap(c => {
     const p = positions[c.para];
     if (!p) return [];
     let kind: 'picture' | 'textbox' | 'shape', props: Record<string, any>;
@@ -21,10 +47,7 @@ export function bodyClipboardObjects(a: RhwpAdapter) {
         kind = Object.hasOwn(props, 'roundRate') && Object.hasOwn(props, 'tbVerticalAlign') ? 'textbox' : 'shape';
       } catch { return []; }
     }
-    const textAnchor = a.call<number[]>('getControlTextPositions', p.sec, p.para)[c.controlIndex];
-    if (!Number.isSafeInteger(textAnchor) || textAnchor < 0)
-      throw Error('개체의 본문 문자 위치를 확인할 수 없습니다.');
-    const anchor = a.doc.textToLogicalOffset(p.sec, p.para, textAnchor);
+    const anchor = bodyDrawingAnchor(a,p,c,controls);
     return [{ ...p, control: c.controlIndex, anchor, kind, props, locked: !!c.props?.Lock }];
   });
 }
@@ -156,14 +179,15 @@ export function fragmentClipboardObjects(a: RhwpAdapter) {
     const path=parent.kind==='cell'?JSON.parse(a.path(parent)):[];
     return a.fromPath(parent.sec,parent.para,[...path,{controlIndex:e.controlIndex,cellIndex:e.cellIndex,cellParaIndex:para}],0);
   };
-  return a.call<any[]>('getControls').filter(c=>c.ctrlId==='gso').flatMap(c=>{
+  const controls=a.call<any[]>('getControls');
+  return controls.filter(c=>c.ctrlId==='gso').flatMap(c=>{
     const focus=locate(c.list,c.para);if(!focus)return[];
     const path=focus.kind==='cell'?a.path(focus):'[]';
     let props:Record<string,any>,kind:string;
     try{props=focus.kind==='cell'?a.call('getCellPicturePropertiesByPath',focus.sec,focus.para,path,c.controlIndex):a.call('getPictureProperties',focus.sec,focus.para,c.controlIndex);kind='그림';}
     catch{try{props=focus.kind==='cell'?a.call('getCellShapePropertiesByPath',focus.sec,focus.para,path,c.controlIndex):a.call('getShapeProperties',focus.sec,focus.para,c.controlIndex);kind=c.userDesc||'개체';}catch{return[];}}
-    const textAnchor=focus.kind==='cell'?a.call<any>('getCharIndexAtStreamPos',c.list,c.para,c.pos).charIndex:a.call<number[]>('getControlTextPositions',focus.sec,focus.para)[c.controlIndex];
-    const anchor=focus.kind==='cell'?textAnchor:a.doc.textToLogicalOffset(focus.sec,focus.para,textAnchor);
+    const anchor=focus.kind==='cell'?a.call<{charIndex:number}>('getCharIndexAtStreamPos',c.list,c.para,c.pos).charIndex
+      :bodyDrawingAnchor(a,focus,c,controls);
     if(!Number.isSafeInteger(anchor)||anchor<0||anchor>a.length(focus))throw Error('개체의 정확한 문자 경계를 확인할 수 없습니다.');
     const at={...focus,offset:anchor};a.validate(at);
     return [{focus:at,path,sec:focus.sec,para:focus.para,control:c.controlIndex,anchor,kind,props,locked:!!c.props?.Lock}];

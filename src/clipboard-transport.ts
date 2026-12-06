@@ -4,6 +4,7 @@ import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 import type { ClipboardData } from "./clipboard.js";
 import { renderedResponseHtml, type ResponseTableSpacing } from "./clipboard-rendered-response.js";
 import { CLIPBOARD_MIME, envelopeFromHTML, hasClipboardMarker, MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
+import { compactExternalHTML, externalCopyCompressionEnabled } from "./external-copy-images.js";
 export const MARKDOWN_FLAVORS = ["text/markdown", "web text/markdown"] as const;
 export type ClipboardRead = ClipboardData & { plainAlternative?: string; markdown?: string; mixedPicture?: HancomMixedPicture; responseSpacing?: ResponseTableSpacing[] };
 export type NativePastePayload = {files: File[]; advertisedFiles?: boolean; trusted?: boolean; hancomQaPrepared?: boolean; html: string; text: string; structured?: string; markdown?: string};
@@ -33,6 +34,7 @@ async function permission(name: "clipboard-read" | "clipboard-write") {
   }
   if (status?.state === "denied")
     throw Error(`클립보드 권한이 거절되었습니다: ${name}`);
+  return status?.state;
 }
 async function bounded<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -71,6 +73,20 @@ export async function writeClipboard(
 ): Promise<string> {
   const standard = !data.structured || operation === "copy" && htmlCarriesFragment(data);
   const format = data.html ? "HTML 클립보드 (RHWP fragment 포함)" : "텍스트 클립보드 (서식 제외)";
+  if (operation === "copy" && data.structured && standard && externalCopyCompressionEnabled() &&
+      typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    assertClipboardContext("clipboard-write");
+    const compact = compactExternalHTML(data.html);
+    if (compact) {
+      // Reserve a single clipboard write during the gesture. Only its external
+      // HTML image representation changes; the embedded fragment stays intact.
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([data.text], {type:"text/plain"}),
+        "text/html": compact.then(html => new Blob([html], {type:"text/html"})),
+      })]);
+      return format;
+    }
+  }
   if (operation === "copy" && nativeCopy && standard) {
     assertClipboardContext("clipboard-write");
     nativeCopy.setData("text/plain", data.text);
@@ -141,6 +157,33 @@ async function choosePasteFormat(
   return { text: text || markdown || "", html: content, markdown, ...(responseSpacing.length ? { responseSpacing } : {}) };
 }
 
+async function readItemText(item: ClipboardItem, type: string) {
+  if (!item.types.includes(type)) return "";
+  const blob = await bounded(item.getType(type));
+  if (blob.size > MAX_CLIPBOARD_BYTES * 2)
+    throw Error("클립보드 크기 제한을 초과했습니다.");
+  return blob.text();
+}
+
+// Chrome can hide web custom formats from the paste event. Only supplement a
+// trusted event with an already permitted clipboard item that matches it.
+async function matchingMarkdown(data: NativePastePayload) {
+  if (!data.trusted || !data.text || hasHancomClipboardMetadata(data.html) || !navigator.clipboard?.read) return;
+  try {
+    if (await permission("clipboard-read") !== "granted") return;
+    const items = await bounded(navigator.clipboard.read());
+    if (items.length !== 1) return;
+    const [item] = items;
+    const flavor = MARKDOWN_FLAVORS.find(type => item.types.includes(type));
+    if (!flavor || item.types.includes(CLIPBOARD_MIME)) return;
+    if (await readItemText(item, "text/plain") !== data.text ||
+        await readItemText(item, "text/html") !== data.html) return;
+    return await readItemText(item, flavor);
+  } catch {
+    // The original paste event is usable even if the supplementary read fails.
+  }
+}
+
 // The browser paste event owns these synchronously captured strings and files.
 export async function readNativePaste(data: NativePastePayload): Promise<ClipboardRead> {
   for (const value of [data.html, data.text, data.structured ?? "", data.markdown ?? ""])
@@ -148,7 +191,7 @@ export async function readNativePaste(data: NativePastePayload): Promise<Clipboa
       throw Error("클립보드 크기 제한을 초과했습니다.");
   if (data.structured) return { text: data.text, html: data.html, structured: data.structured };
   return choosePasteFormat(
-    data.html, data.text, () => data.files, () => data.markdown,
+    data.html, data.text, () => data.files, () => data.markdown || matchingMarkdown(data),
     data.advertisedFiles ? "브라우저에서 클립보드 파일 데이터를 읽을 수 없습니다." : undefined,
   );
 }
@@ -159,13 +202,7 @@ export async function readClipboard(plainOnly = false): Promise<ClipboardRead> {
   const items = await bounded(navigator.clipboard.read());
   if (items.length !== 1) throw Error("클립보드 항목은 하나만 지원합니다.");
   const item = items[0];
-  const read = async (type: string) => {
-    if (!item.types.includes(type)) return "";
-    const blob = await bounded(item.getType(type));
-    if (blob.size > MAX_CLIPBOARD_BYTES * 2)
-      throw Error("클립보드 크기 제한을 초과했습니다.");
-    return blob.text();
-  };
+  const read = (type: string) => readItemText(item, type);
   if (plainOnly) {
     const text = await read("text/plain") || await read("text/markdown") || await read("web text/markdown");
     if (!text) throw Error("클립보드에 붙일 일반 텍스트가 없습니다.");

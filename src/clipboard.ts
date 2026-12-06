@@ -8,7 +8,7 @@ import {tableFragmentHTML} from './clipboard-table-html.js';
 import {PasteFormatUnavailable} from './paste-format-fallback.js';
 
 import {
-  clipboardEnvelope, clipboardHTMLAttribute, wrapClipboardHTML,
+  clipboardEnvelope, replaceClipboardHTMLWire, wrapClipboardHTML,
   decodeEnvelope, envelopeFromHTML, hasClipboardMarker, singleCellBlockContent,
   type ClipboardFragmentMetadata, type ClipboardParagraphMode,
 } from "./clipboard-envelope.js";
@@ -17,6 +17,14 @@ export {
 } from "./clipboard-envelope.js";
 
 export type ClipboardData = { text: string; html: string; structured?: string; image?: import("./clipboard-image.js").ClipboardPicture };
+
+export function nestedTablePastePosition(selection: Selection): Extract<Position, { kind: "cell" }> | undefined {
+  const { focus } = selection;
+  if (focus.kind !== "cell") return;
+  if (selection.kind === "caret") return focus;
+  if (selection.kind === "cells" && selection.phase !== 3 && sameContainer(selection.anchor, focus))
+    return { ...focus, cellPara: 0, offset: 0 };
+}
 
 function packageFragment(bytes: Uint8Array, text: string, html: string, metadata?: ClipboardFragmentMetadata): ClipboardData {
   const structured = JSON.stringify(clipboardEnvelope(bytes, metadata));
@@ -39,6 +47,28 @@ function withHancomFragment<T>(a: RhwpAdapter, wire: string,
   } finally {
     fragment.free();
   }
+}
+
+// A cell block pasted as a child table gets a new outer frame. Whole table
+// objects keep their own frame, as do any tables already inside the cells.
+function pasteAsNewCellTable<T>(a: RhwpAdapter, fragment: ReturnType<typeof fragmentForDocument>,
+  paste: (value: typeof fragment) => T): T {
+  const source = siblingDocument(a.doc, fragment.toFragmentBytes());
+  try {
+    const controls: {list: number; ctrlId: string; para: number; controlIndex: number}[] =
+      JSON.parse(source.getControls());
+    const tables = controls.filter(c => c.list === 0 && c.ctrlId === "tbl");
+    if (tables.length !== 1) throw Error("붙여넣을 셀 블록의 표를 확인할 수 없습니다.");
+    const {para, controlIndex} = tables[0];
+    const margin = 141; // Half a millimetre in the desktop cell-paste command.
+    const props = JSON.parse(source.getTableProperties(0, para, controlIndex));
+    const sides = ["outerLeft", "outerRight", "outerTop", "outerBottom"];
+    if (sides.every(side => props[side] === margin)) return paste(fragment);
+    source.setTableProperties(0, para, controlIndex,
+      JSON.stringify(Object.fromEntries(sides.map(side => [side, margin]))));
+    const updated = fragmentForDocument(a.doc, source.exportHwpx());
+    try { return paste(updated); } finally { updated.free(); }
+  } finally { source.free(); }
 }
 
 // An inline control can change the run that the surviving text inherits.
@@ -69,20 +99,29 @@ function fragmentExternalHTML(a:RhwpAdapter,bytes:Uint8Array){
     if(source.getSectionCount()!==1)throw Error('외부 HTML로 내보낼 fragment 구역을 확인할 수 없습니다.');
     const view=new RhwpAdapter(source),controls=view.call<any[]>('getControls').filter(c=>c.list===0&&['tbl','gso','eqed'].includes(c.ctrlId));
     const tables=tableFragmentHTML(view);
-    if(tables!==undefined){const text=JSON.parse(source.getTextFileUnicode());if(typeof text!=='string')throw Error('fragment 텍스트 반환 형식이 다릅니다.');return{text,html:tables,tableOnly:true};}
+    if(tables!==undefined){const text=JSON.parse(source.getTextFileUnicode());if(typeof text!=='string')throw Error('fragment 텍스트 반환 형식이 다릅니다.');return{text,html:tables,tableOnly:true,hasPictureParagraph:false};}
     let html='';
+    let hasPictureParagraph=false;
     for(let para=0;para<source.getParagraphCount(0);para++){
       const p={kind:'body' as const,sec:0,para,offset:0},content=view.text(p),positions=view.call<number[]>('getControlTextPositions',0,para);let start=0;
-      for(const control of controls.filter(c=>c.para===para)){
+      const paragraphControls=controls.filter(c=>c.para===para);
+      for(const control of paragraphControls){
         const offset=positions[control.controlIndex];
         if(!Number.isSafeInteger(offset)||offset<start||offset>Array.from(content).length)throw Error('fragment 개체의 실제 문자 경계를 확인할 수 없습니다.');
         if(offset>start)html+=source.exportSelectionHtml(0,para,start,para,offset).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');
-        html+=source.exportControlHtml(0,para,'[]',control.controlIndex).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');start=offset;
+        const object=source.exportControlHtml(0,para,'[]',control.controlIndex).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');
+        // Emit a block for a picture with its own body paragraph. Otherwise
+        // an HTML consumer can join the bare inline image to preceding text.
+        if(!content && paragraphControls.length===1 && /^\s*<img\b[^>]*>\s*$/i.test(object)){
+          html+=`<p style="margin:0;">${object}</p>`;
+          hasPictureParagraph=true;
+        }else html+=object;
+        start=offset;
       }
       if(start<Array.from(content).length)html+=source.exportSelectionHtml(0,para,start,para,Array.from(content).length).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');
     }
     const text=JSON.parse(source.getTextFileUnicode());if(typeof text!=='string')throw Error('fragment 텍스트 반환 형식이 다릅니다.');
-    return{text,html,tableOnly:false};
+    return{text,html,tableOnly:false,hasPictureParagraph};
   }finally{source.free();}
 }
 
@@ -118,10 +157,13 @@ export class StructuredClipboard {
       const bytes = clip.toFragmentBytes();
       assertFragmentScope(a, clip);
       const text=`[${row.kind}]`;
-      return packageFragment(bytes, text, text);
+      const html = row.kind === '그림'
+        ? fragmentExternalHTML(a, bytes).html
+        : text;
+      return packageFragment(bytes, text, html);
     }finally{clip.free();}
   }
-  capture(a: RhwpAdapter, from: Position, to: Position, tableGrid = false): ClipboardData {
+  capture(a: RhwpAdapter, from: Position, to: Position, grid?: "table" | "cells"): ClipboardData {
     const fragment = a.doc.captureBodyClipboard(
       from.sec,
       from.para,
@@ -132,6 +174,7 @@ export class StructuredClipboard {
     try {
       const payload = fragment.toFragmentBytes();
       const inlineText = from.para === to.para && !a.hasBodyLayoutObject(from);
+      const completeParagraph = inlineText && from.offset === 0 && to.offset === a.length(to);
       const data = a.call(
         "copyBodyBlock",
         from.sec,
@@ -141,10 +184,14 @@ export class StructuredClipboard {
         to.offset,
       );
       let body = String(data.html).replace(/<\/?(?:html|body)[^>]*>/gi, "");
-      const external=/<table\b/i.test(body)?fragmentExternalHTML(a,payload):undefined;
-      if(external?.tableOnly)body=external.html;
-      return packageFragment(payload, external ? external.text : data.text, body,
-        tableGrid ? {tableGrid:true} : inlineText ? { paragraphMode: "retain-target-for-inline-text" } : undefined);
+      const hasTable=/<table\b/i.test(body);
+      const external=hasTable || /<img\b/i.test(body)?fragmentExternalHTML(a,payload):undefined;
+      if(external?.tableOnly || external?.hasPictureParagraph)body=external.html;
+      const metadata: ClipboardFragmentMetadata | undefined = grid === "cells"
+        ? {scope:"nested", tableGrid:true, cellGrid:true}
+        : grid === "table" ? {tableGrid:true}
+        : inlineText ? {paragraphMode:"retain-target-for-inline-text", ...(completeParagraph ? {completeParagraph:true as const} : {})} : undefined;
+      return packageFragment(payload, hasTable && external ? external.text : data.text, body, metadata);
     } finally {
       fragment.free();
     }
@@ -174,8 +221,15 @@ export class StructuredClipboard {
     const from = { ...block.focus, cell: cell.cellIdx, cellPara: 0, offset: 0 };
     const to = { ...from, cellPara: a.count(from) - 1 };
     to.offset = a.length(to);
-    a.assertTextOnly(from, to.cellPara);
     const table = this.captureNested(a, block, [cell]);
+    try {
+      a.assertTextOnly(from, to.cellPara);
+    } catch (error) {
+      if (!(error instanceof UnsupportedTableOperation) || error.code !== "nested-parent-text") throw error;
+      // The checked table fragment already owns the nested object. Only the
+      // optional text splice needs an object-free paragraph list.
+      return table;
+    }
     const content = this.captureNested(a, { kind: "text", anchor: from, focus: to });
     const envelope = JSON.parse(table.structured!);
     // The existing table-fragment path owns geometry. The separate paragraph
@@ -183,8 +237,7 @@ export class StructuredClipboard {
     envelope.cellBlockContent = JSON.parse(content.structured!).payload;
     const structured = JSON.stringify(envelope);
     decodeEnvelope(structured);
-    const html = table.html.replace(clipboardHTMLAttribute(table.structured!), clipboardHTMLAttribute(structured));
-    if (html === table.html) throw Error("셀 클립보드 wrapper 갱신 실패");
+    const html = replaceClipboardHTMLWire(table.html, table.structured!, structured);
     return Object.freeze({ text, structured, html });
   }
   captureNested(
@@ -204,7 +257,7 @@ export class StructuredClipboard {
     let p = s.focus,
       request: Record<string, unknown>;
     const whole=wholeInlineCellBlock(a,s,cells);
-    if(whole&&tableCaptureRefusal(a,p,cells.length===1?'cells':'table'))return this.capture(a,{kind:'body',sec:p.sec,para:p.para,offset:whole.offset},{kind:'body',sec:p.sec,para:p.para,offset:whole.offset+1},true);
+    if(whole&&tableCaptureRefusal(a,p,cells.length===1?'cells':'table'))return this.capture(a,{kind:'body',sec:p.sec,para:p.para,offset:whole.offset},{kind:'body',sec:p.sec,para:p.para,offset:whole.offset+1},"cells");
     if (s.kind === "text") {
       const [from, to] = ordered(s.anchor, s.focus);
       if (from.kind !== "cell" || to.kind !== "cell")
@@ -257,7 +310,8 @@ export class StructuredClipboard {
       const bytes = fragment.toFragmentBytes();
       const external = fragmentExternalHTML(a, bytes);
       const metadata: ClipboardFragmentMetadata | undefined = !textFragment
-        ? { scope:"nested", ...((s.kind === "cells" || s.kind === "table") ? {tableGrid:true as const} : {}) }
+        ? s.kind === "cells" ? {scope:"nested", tableGrid:true, cellGrid:true}
+          : s.kind === "table" ? {scope:"nested", tableGrid:true} : {scope:"nested"}
         : textFragment.paragraphMode ? { paragraphMode: textFragment.paragraphMode } : undefined;
       return packageFragment(bytes, textFragment?.text ?? external.text, external.html, metadata);
     } finally {
@@ -288,7 +342,9 @@ export class StructuredClipboard {
     const envelope = wire ?? envelopeFromHTML(html);
     if (!envelope || !this.isNested(html, envelope))
       throw Error("중첩 fragment envelope가 필요합니다.");
-    const inlineBody = p.kind === "body" && JSON.parse(envelope).cellBlockContent !== undefined;
+    const metadata = JSON.parse(envelope);
+    const cellBlock = p.kind === "body" && metadata.cellGrid === true;
+    const inlineBody = p.kind === "body" && (cellBlock || metadata.cellBlockContent !== undefined);
     const length = a.length(p);
     if (!inlineBody && p.offset !== 0 && p.offset !== length)
       throw new PasteFormatUnavailable("문단 시작/끝 경계에서만 이 형식의 붙여넣기를 지원합니다.");
@@ -301,7 +357,7 @@ export class StructuredClipboard {
       const r = JSON.parse(
         a.doc.pasteCapturedNested(
           fragment,
-          JSON.stringify(inlineBody ? { target: boundary, inlineBodyOffset: p.offset } : boundary),
+          JSON.stringify(inlineBody ? {target:boundary, inlineBodyOffset:p.offset, ...(cellBlock ? {cellBlock} : {})} : boundary),
         ),
       );
       // This exact Core capability code is a bounded admission refusal, not a
@@ -439,17 +495,24 @@ export class StructuredClipboard {
       return end;
     } finally { fragment.free(); }
   }
-  pasteGrid(a: RhwpAdapter, p: Extract<Position, {kind: "cell"}>, cells: number[], boundary: [number,number,number,number] | null, wire: string): Position {
+  pasteGrid(a: RhwpAdapter, p: Extract<Position, {kind: "cell"}>, cells: number[],
+    boundary: [number, number, number, number] | null, wire: string,
+    mode?: Exclude<import("./cell-paste-dialog.js").CellPasteMode, "nested">): Position {
     return withHancomFragment(a, wire, fragment => {
       const focus = {...p, cellPara: 0, offset: 0};
       const target = a.clipboardTarget(focus);
       let result;
       try {
+        const options = mode ? { boundary, mode, clipToTarget: mode === "overwrite" || mode === "content" } : boundary;
         result = a.call("pasteCapturedCellGrid", fragment, JSON.stringify({...target, after: false}),
-          JSON.stringify(cells), JSON.stringify(boundary));
+          JSON.stringify(cells), JSON.stringify(options));
       } catch (error) {
         if (String(error).includes("clipboard-grid-exceeds-target"))
           throw Error("붙여넣을 표의 줄·칸이 부족합니다. 더 앞쪽 셀을 선택하거나 표를 늘려 주세요.");
+        if (String(error).includes("clipboard-grid-insert-crosses-merge"))
+          throw Error("선택한 방향에서 병합 셀을 가로지릅니다. 병합 셀의 바깥쪽을 선택하세요.");
+        if (String(error).includes("clipboard-grid-content-cuts-cell"))
+          throw Error("붙여넣기 범위에 병합 셀의 일부만 들어갑니다. 병합 셀 전체가 들어가도록 범위를 선택하세요.");
         if (String(error).includes("clipboard-grid-selection-shape-mismatch"))
           throw Error("복사한 표와 같은 줄·칸 범위를 선택하거나 시작 셀 한 곳에 커서를 놓으세요.");
         throw error;
@@ -464,14 +527,16 @@ export class StructuredClipboard {
       return next;
     });
   }
-  pasteHancomRange(a: RhwpAdapter, from: Position, to: Position, wire: string): Position {
+  pasteHancomRange(a: RhwpAdapter, from: Position, to: Position, wire: string, nestedCellBlock = false): Position {
     return withHancomFragment(a, wire, fragment => {
       let next: Position;
       if (from.kind === "cell" && to.kind === "cell") {
         const target = a.clipboardTarget(from);
         const restoreSuffix = preserveSuffixRuns(a, to);
-        const result = a.call("pasteCapturedCellRange", fragment, JSON.stringify({...target, after: false}),
-          from.offset, to.cellPara, to.offset);
+        const paste = (value: typeof fragment) => a.call("pasteCapturedCellRange", value,
+          JSON.stringify({...target, after: false}), from.offset, to.cellPara, to.offset);
+        const result = nestedCellBlock && JSON.parse(wire).cellGrid === true
+          ? pasteAsNewCellTable(a, fragment, paste) : paste(fragment);
         next = {...from, cellPara: result.cellParaIdx, offset: result.charOffset};
         restoreSuffix?.(next);
       } else if (from.kind === "body" && to.kind === "body") {
@@ -495,8 +560,9 @@ export class StructuredClipboard {
         "외부 HTML 표 가져오기는 아직 지원하지 않습니다. 텍스트 전용으로 복사한 내용을 붙여넣으세요.",
       );
     const payload = decodeEnvelope(envelope, nativeHancomRange);
-    const paragraphMode = JSON.parse(envelope).paragraphMode;
-    const retainParagraph = paragraphMode === "retain-target-for-inline-text" ||
+    const {paragraphMode, completeParagraph} = JSON.parse(envelope);
+    const useSourceParagraph = completeParagraph && a.length(p) === 0 && !a.hasBodyLayoutObject(p);
+    const retainParagraph = paragraphMode === "retain-target-for-inline-text" && !useSourceParagraph ||
       paragraphMode === "retain-target-at-body-end" && p.offset === a.length(p);
     const shapeId = retainParagraph ? a.paraProps(p).paraShapeId : undefined;
     if (retainParagraph && (!Number.isSafeInteger(shapeId) || Number(shapeId) < 0 ||

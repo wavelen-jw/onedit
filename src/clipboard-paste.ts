@@ -13,22 +13,49 @@ import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 import { prepareHancomMixedHwpx } from "./hancom-mixed-hwpx.js";
 import { prepareHancomPictureDocument } from "./hancom-picture-document.js";
+import { hasHancomClipboardMetadata } from "./external-text-format.js";
+
+function carriesNativePaste(data: ClipboardRead) {
+  return data.structured || data.image || data.mixedPicture || hasClipboardMarker(data.html);
+}
 
 export function clipboardMarkdownPlan(data: ClipboardRead, plain: boolean) {
-  if (plain || data.structured || data.image || data.mixedPicture || hasClipboardMarker(data.html)) return;
-  if (data.markdown || !data.html || htmlCarriesRawMarkdown(data.html, data.text))
-    return clipboardMarkdown(data.text, data.markdown);
+  if (plain || carriesNativePaste(data)) return;
+  if (data.markdown || !data.html) return clipboardMarkdown(data.text, data.markdown);
+  if (data.html.length > 2_000_000 || data.text.length > markdownLimits.characters ||
+      hasHancomClipboardMetadata(data.html)) return;
+  const probe = data.text.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
+  if (probe && !hasMarkdownSyntax(probe)) return;
+  const source = literalMarkdownHtml(data.html, data.text);
+  if (source !== undefined) return clipboardMarkdown(source);
   // A response copy can offer literal Markdown as plain text and its
   // formatted equivalent as HTML. Compare structure before choosing Markdown.
-  if (data.text.length <= markdownLimits.characters && data.html.length <= 2_000_000 &&
-      hasMarkdownSyntax(data.text)) {
+  if (probe) {
     try {
       const rendered = canonicalMarkdownHtml(data.html);
-      if (rendered && rendered === canonicalMarkdownHtml(marked.parse(data.text, { async: false, gfm: true })))
+      if (rendered && rendered === canonicalMarkdownHtml(marked.parse(probe, { async: false, gfm: true })))
         return clipboardMarkdown(data.text);
     } catch {
       // Keep the normal rich HTML validation for unsupported input.
     }
+  }
+}
+
+// A selected code line may carry an app's browser styling even when the HTML
+// importer refuses it. Only recover a matching literal Markdown line.
+export function clipboardMarkdownFallback(data: ClipboardRead) {
+  if (!data.html || !data.text || carriesNativePaste(data) ||
+      data.html.length > 2_000_000 || data.text.length > markdownLimits.characters ||
+      /[\r\n]/u.test(data.text.trimEnd()) || !hasMarkdownSyntax(data.text.replace(/^\uFEFF/u, "")) ||
+      hasHancomClipboardMetadata(data.html) || !literalMarkdownHtml(data.html, data.text, true)) return;
+  try {
+    const plan = clipboardMarkdown(data.text);
+    const first = plan?.blocks[0];
+    if (plan?.blocks.length === 1 && first?.kind === "paragraph" && (
+        first.role === "heading" || first.role === "body" &&
+        first.runs.some(run => run.bold || run.italic || run.strikethrough || run.code))) return plan;
+  } catch (e) {
+    if (!(e instanceof PasteFormatUnavailable)) throw e;
   }
 }
 
@@ -90,40 +117,78 @@ function canonicalMarkdownHtml(html: string): string | undefined {
   return tokens.join("");
 }
 
-// Rich HTML takes precedence unless it is only a wrapper around the same
-// literal source. Inert parsing does not fetch an image or run clipboard HTML.
-function htmlCarriesRawMarkdown(html: string, text: string): boolean {
+// Literal Markdown can be copied with typographic styling, e.g. from a
+// highlighted source view. Only accept wrappers that preserve its text.
+function literalMarkdownHtml(html: string, text: string, fallback = false): string | undefined {
   const starts = [...html.matchAll(/<!--StartFragment-->/gi)];
   const ends = [...html.matchAll(/<!--EndFragment-->/gi)];
   if (starts.length || ends.length) {
-    if (starts.length !== 1 || ends.length !== 1 || starts[0].index >= ends[0].index) return false;
+    if (starts.length !== 1 || ends.length !== 1 || starts[0].index >= ends[0].index) return;
     html = html.slice(starts[0].index + starts[0][0].length, ends[0].index);
   }
   const inert = document.createElement("template");
   inert.innerHTML = html;
-  const wrappers = new Set(["DIV", "P", "SPAN", "PRE", "CODE", "BR"]);
   const root = inert.content;
-  for (const element of root.querySelectorAll("*")) {
+  const elements = root.querySelectorAll<HTMLElement>("*");
+  if (elements.length > 40_000) return;
+  const markdownLanguage = /^(?:markdown|gfm|md)$/i;
+  const codeLanguage = (element: HTMLElement) =>
+    element.getAttribute("data-language") || element.getAttribute("data-lang") ||
+    (/^(PRE|CODE)$/.test(element.tagName)
+      ? [...element.classList].find(name => /^(?:language|lang)-/i.test(name))?.replace(/^(?:language|lang)-/i, "")
+      : undefined);
+  const styledSource = fallback || [...elements].some(element => markdownLanguage.test(codeLanguage(element) ?? ""));
+  for (const element of elements) {
     if (element.tagName === "META" && element.attributes.length === 1 &&
         element.getAttribute("charset")?.toLowerCase() === "utf-8") {
       element.remove();
       continue;
     }
-    if (!wrappers.has(element.tagName)) return false;
-    if (element.attributes.length && !(element.attributes.length === 1 &&
-        /^white-space:\s*(?:pre|pre-wrap|break-spaces)\s*;?\s*$/i.test(element.getAttribute("style") ?? "")))
-      return false;
-    if (element.tagName === "BR") element.replaceWith("\n");
+    const language = codeLanguage(element);
+    if (language && !markdownLanguage.test(language)) return;
+    if (!(styledSource ? /^(DIV|P|SPAN|PRE|CODE|BR|SECTION|SAMP)$/ : /^(DIV|P|SPAN|PRE|CODE|BR)$/).test(element.tagName) ||
+        Array.from(element.attributes).some(attr => !/^(class|style|data-start|data-end)$/.test(attr.name) &&
+          !(attr.name === "dir" && /^(?:ltr|auto)$/.test(attr.value)) &&
+          !(attr.name === "data-d-component" && attr.value === "text" && element.tagName === "P") &&
+          !(attr.name === "data-d-inline" && attr.value === "" && element.tagName === "SPAN") &&
+          !(attr.name === "data-highlighted" && attr.value === "yes" && element.tagName === "CODE") &&
+          !(styledSource && /^(?:id|data-[\w-]+|spellcheck|tabindex)$/.test(attr.name)))) return;
+    const style = element.style;
+    if (styledSource && (style.display === "none" || /^(?:hidden|collapse)$/.test(style.visibility) ||
+        style.getPropertyValue("content-visibility") === "hidden" ||
+        style.opacity !== "" && Number(style.opacity) === 0 ||
+        style.textTransform && style.textTransform !== "none" ||
+        style.cssFloat && style.cssFloat !== "none")) return;
+    // Chromium adds these defaults to the span around a single selected line.
+    // The explicit defaults preserve the line's content and inline boundary.
+    if (!styledSource && Array.from(style).some(property =>
+      !/^(?:font(?:-[a-z-]+)?|color|background-color|line-height|letter-spacing|word-spacing|orphans|widows|tab-size|white-space(?:-collapse)?|text-wrap(?:-mode|-style)?|text-align|text-indent|text-decoration(?:-[a-z-]+)?|word-break|overflow-wrap|-webkit-text-stroke-(?:color|width))$/.test(property) &&
+      !(property === "text-transform" && style.textTransform === "none") &&
+      !(property === "display" && element.tagName === "SPAN" && style.display === "inline") &&
+      !(property === "vertical-align" && style.verticalAlign === "baseline") &&
+      !(/^margin(?:-top|-right|-bottom|-left)?$/.test(property) && /^0(?:px|em|rem|%)?$/.test(style.getPropertyValue(property))) &&
+      !(property === "float" && style.cssFloat === "none"))) return;
+    if (element.tagName === "BR") {
+      const parent = element.parentElement;
+      // Chrome uses a sole BR as the placeholder of an empty clipboard line.
+      if (parent?.matches("div,p") && parent.childNodes.length === 1) element.remove();
+      else element.replaceWith("\n");
+    }
   }
   // The clipboard's block wrapper can append terminal line breaks to plain
   // text. Keep indentation and all lines within the actual Markdown source.
   const normalize = (value: string) => value.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n").replace(/\n+$/u, "");
-  const expected = normalize(text);
-  if (normalize(root.textContent ?? "") === expected) return true;
-  // Browsers serialize lines as sibling blocks. Only take the Markdown
-  // path if their reconstructed boundaries also match the plain flavor.
+  // Chrome's HTML can preserve nonbreaking spaces that its plain flavor
+  // represents as ordinary spaces. Compare without changing the pasted text.
+  const comparable = (value: string) => normalize(value).replace(/\u00a0/g, " ");
+  const expected = comparable(text);
+  if (text && comparable(root.textContent ?? "") === expected) return text;
+  // Browsers can serialize lines as sibling blocks. Keep those boundaries
+  // when extracting HTML-only source or matching against the plain flavor.
   for (const block of root.querySelectorAll("div, p, pre")) block.append("\n");
-  return normalize(root.textContent ?? "") === expected;
+  const rebuilt = normalize(root.textContent ?? "");
+  if (text) return comparable(rebuilt) === expected ? text : undefined;
+  if (rebuilt.length <= markdownLimits.characters && hasMarkdownSyntax(rebuilt)) return rebuilt;
 }
 
 export async function prepareClipboardPaste(
@@ -169,9 +234,7 @@ export async function prepareClipboardPaste(
     refused = error;
   }
   const plan = async (data: ClipboardRead, markdown: ReturnType<typeof clipboardMarkdownPlan>) => {
-    if (dest.kind === "cells" && editor.cells(dest).length > 1 && !fragment &&
-        !editor.clipboard.tableGridWire(data.html, data.structured))
-      throw Error("여러 셀에는 복사한 표나 셀 블록을 붙여넣으세요.");
+
     const whole = !pictureDocument && !qaBytes && !plain && !data.structured && !data.mixedPicture && !markdown && blankTarget
       ? await prepareHancomLinkedHwpx(data.html, data.text, () => siblingDocument(document)).catch(() => {
           throw new PasteFormatUnavailable("한/글 링크 포함 붙여넣기를 확인하지 못했습니다.");
@@ -181,7 +244,8 @@ export async function prepareClipboardPaste(
       (dest.kind === "caret" || dest.kind === "text" && sameContainer(dest.anchor, dest.focus));
     // Menu paste reads the system clipboard through readClipboard above.
     // For event paste only a trusted browser event has equivalent provenance.
-    const cellTarget = dest.kind === "caret" && dest.focus.kind === "cell" && !data.mixedPicture;
+    const cellTarget = dest.focus.kind === "cell" &&
+      (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table") && !data.mixedPicture;
     const mixed = !pictureDocument && !qaBytes && !plain && !data.structured && (bodyTarget || cellTarget) && (!native || native.trusted)
       ? prepareHancomMixedHwpx(data, () => siblingDocument(document), cellTarget)
       : undefined;
@@ -189,6 +253,9 @@ export async function prepareClipboardPaste(
     // document. Section settings belong to the receiving document.
     const adoptMixed = blankTarget && !!data.mixedPicture;
     const mixedRange = mixed && !adoptMixed ? encodeHancomNativeRange(adapter, mixed) : undefined;
+    if (dest.kind === "cells" && editor.cells(dest).length > 1 && !fragment && !mixedRange &&
+        !editor.clipboard.tableGridWire(data.html, data.structured))
+      throw Error("여러 셀에는 복사한 표나 셀 블록을 붙여넣으세요.");
     const bytes = qaBytes ?? pictureDocument?.bytes ?? whole?.bytes ?? (adoptMixed ? mixed : undefined);
     const prepared = bytes && await inspectPreparedHancomPaste(bytes,
       linked?.expected ?? whole?.expected, !!qaBytes, pictureDocument?.sections);

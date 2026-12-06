@@ -39,6 +39,9 @@ export type Selection =
       // A floating table takes no logical body slot. Preserve which side of
       // its stream position owns the next text insertion.
       afterBodyTable?: number;
+      // Cell scalars do not count inline table slots. Resolve the second
+      // boundary by its control index in the caret's exact cell paragraph.
+      afterCellTable?: number;
     }
   | {
       kind: "text";
@@ -178,6 +181,7 @@ export type Command =
   | { type: "style"; id: number; resetDirect?: boolean }
   | {
       type: "insert";
+      insertAtFocus?: boolean;
       nativeTypingAppend?: boolean;
       typedReplacement?: boolean;
       text: string;
@@ -185,6 +189,7 @@ export type Command =
   | {
       type: "delete";
       backward: boolean;
+      confirmedCellTable?: number;
     }
   | {
       type: "break";
@@ -270,6 +275,7 @@ export type Command =
       structured?: string;
       nativeHancomRange?: boolean;
       hancomMixedBody?: boolean;
+      cellPasteMode?: import("./cell-paste-dialog.js").CellPasteMode;
       responseSpacing?: import("./clipboard-rendered-response.js").ResponseTableSpacing[];
       markdown?: MarkdownPlan;
       mixedPicture?: import("./clipboard-image.js").HancomMixedPicture;

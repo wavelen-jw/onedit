@@ -50,7 +50,7 @@ export function clipboardSupport(
     if (!coreNested)
       reason = "이 버전에서는 셀 문단의 서식까지 복사할 수 없습니다.";
     else try {
-      if (editor.cells(s).length === 1) for (const target of editor.targets(s))
+      if (action === "paste" && editor.cells(s).length === 1) for (const target of editor.targets(s))
         editor.adapter.assertTextOnly(target.p);
     } catch (e) { if(!(e instanceof UnsupportedTableOperation))throw e;reason=e.message;expectedUnsupported=true; }
   }

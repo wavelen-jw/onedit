@@ -11,6 +11,14 @@ export const linePositionItems = linePositions.map(([value, label]) => ({
   command: {type: "char", props: {underlineType: value}} as Extract<Command, {type: "char"}>,
 }));
 
+// The basic underline command starts a solid black underline. Turning it off
+// only hides the line. Explicit line formatting is handled by the dialog.
+export function toggleUnderline(enabled: boolean): Props {
+  return enabled
+    ? { underline: false }
+    : { underline: true, underlineShape: 0, underlineColor: "#000000" };
+}
+
 // Keep the legacy Boolean toggle and the explicit position coherent. Core parses
 // underlineType after underline; stale pending types must not undo a later toggle.
 export function normalizeUnderlineChange(props: Props): Props {

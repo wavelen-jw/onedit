@@ -19,11 +19,13 @@ export function viewNumber(text: string, min: number, max: number, label: "쪽 �
 }
 
 /** Projection of the existing View controller. No document/Selection writes. */
-export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=>boolean){
+export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=>boolean,openSelectionPage?:()=>void){
   const bar=doc.getElementById('page-navigation')!,state=doc.getElementById('view-status')!,pages=doc.getElementById('pages')!;
   const sourcePage=doc.querySelector<HTMLInputElement>('[aria-label="이동할 쪽 번호"]'),sourceZoom=doc.querySelector<HTMLInputElement>('[aria-label="문서 배율 (%)"]');
   const source=(action:string)=>doc.querySelector<HTMLButtonElement>(`[data-view-action="${action}"]`);
   const token=()=>pages.dataset.documentId??doc.documentElement.dataset.rhwpViewState??'';
+  const selectionPage = () => openSelectionPage ? state.dataset.viewSelectionPage : undefined;
+  const currentPage = () => selectionPage() ?? state.dataset.viewPage;
   const reason=()=>!sourcePage||!sourceZoom||!source('go')||!source('zoom-go')||!token()||!Number(state.dataset.viewPages)?'보기 상태를 확인할 수 없습니다.':busy()||!!doc.querySelector('dialog[open]')||state.dataset.viewBusy==='true'||sourcePage.disabled||sourceZoom.disabled?'입력·저장·대화상자를 마친 뒤 사용하세요.':'';
   const button=(id:string,name:string,text:string)=>{const b=doc.createElement('button');b.id=id;b.type='button';b.title=name;b.setAttribute('aria-label',name);b.textContent=text;return b;};
   const pageButton=button('status-page','쪽 번호 입력·이동',''),zoomButton=button('status-zoom','확대율 입력','');
@@ -44,20 +46,25 @@ export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=
   const sync=()=>{
     const line=doc.getElementById('workspace-status-line');if(line&&!line.contains(pageButton))line.prepend(pageButton);
     if(draft&&(captured!==token()||reason()))close();
-    const page=Number(state.dataset.viewPage)||0,count=Number(state.dataset.viewPages)||0,zoom=Number(state.dataset.viewZoom)||100,why=reason();
+    const page=Number(currentPage())||0,count=Number(state.dataset.viewPages)||0,zoom=Number(state.dataset.viewZoom)||100,why=reason();
     pageButton.textContent=`${page}/${count}쪽`;pageButton.setAttribute('aria-label',`${page}/${count}쪽 · 쪽 번호 입력·이동`);zoomButton.textContent=`${zoom}%`;slider.value=String(zoom);slider.setAttribute('aria-valuetext',`${zoom}%`);
     for(const b of [pageButton,zoomButton,slider,minus,plus,fitPage,fitWidth])b.disabled=!!why;
     minus.disabled ||= !!source('out')?.disabled;plus.disabled ||= !!source('in')?.disabled;
     for(const [b,action]of [[fitPage,'page'],[fitWidth,'width']]as const){b.disabled ||= !source(action)||!!source(action)?.disabled;b.setAttribute('aria-pressed',String(state.dataset.viewMode===action));}
   };
   const open=(kind:'page'|'zoom', command?: (page: number) => void)=>{sync();if(reason())return false;draft=kind;applyEditorPage=command;captured=token();guard.open();form.hidden=false;note.textContent='';
-    input.min=kind==='page'?'1':'25';input.max=kind==='page'?state.dataset.viewPages!:'300';input.value=(kind==='page'?state.dataset.viewPage:state.dataset.viewZoom)??'';
+    input.min=kind==='page'?'1':'25';input.max=kind==='page'?state.dataset.viewPages!:'300';input.value=(kind==='page'?currentPage():state.dataset.viewZoom)??'';
     input.setAttribute('aria-label',kind==='page'?'상태표시줄 쪽 번호':'상태표시줄 확대율 (%)');label.firstChild?.nodeType===Node.TEXT_NODE&&label.firstChild.remove();label.prepend(kind==='page'?'쪽 번호 ':'확대율 (%) ');apply.textContent=kind==='page'?'이동':'적용';
     (kind==='page'?pageButton:zoomButton).setAttribute('aria-expanded','true');input.focus();input.select();return true;
   };
   const openEditorPage = (apply: (page: number) => void) => open('page', apply);
   editorPageOpeners.set(doc, openEditorPage);
-  pageButton.onclick=()=>draft==='page'?close(true):open('page');zoomButton.onclick=()=>draft==='zoom'?close(true):open('zoom');
+  pageButton.onclick=()=>{
+    if(draft==='page')close(true);
+    else if(openSelectionPage&&selectionPage())openSelectionPage();
+    else open('page');
+  };
+  zoomButton.onclick=()=>draft==='zoom'?close(true):open('zoom');
   form.onsubmit=e=>{e.preventDefault();try{if(!draft||!guard.ready()||captured!==token()||reason())throw Error('문서·입력 상태가 바뀌었습니다. 닫고 다시 선택하세요.');
     const kind=draft,n=viewNumber(input.value,Number(input.min),Number(input.max),kind==='page'?'쪽 번호':'확대율');
     if (kind === 'page') applyEditorPage?.(n);
@@ -76,7 +83,7 @@ export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=
   });
   const outside=(e:PointerEvent)=>{if(draft&&e.target instanceof Node&&!form.contains(e.target)&&!pageButton.contains(e.target)&&!zoomButton.contains(e.target))close();};doc.addEventListener('pointerdown',outside);
   const observer=new MutationObserver(sync);
-  observer.observe(state,{childList:true,attributes:true,attributeFilter:['data-view-page','data-view-pages','data-view-zoom','data-view-mode','data-view-busy']});
+  observer.observe(state,{childList:true,attributes:true,attributeFilter:['data-view-page','data-view-selection-page','data-view-pages','data-view-zoom','data-view-mode','data-view-busy']});
   observer.observe(pages,{childList:true,attributes:true,attributeFilter:['data-document-id']});
   if(!activeWorkset(doc)){
     observer.observe(doc.body,{subtree:true,attributes:true,attributeFilter:['open']});

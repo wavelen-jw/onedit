@@ -29,3 +29,19 @@ export function onControlOutline(page: HTMLElement, box: {x:number;y:number;w:nu
   return ((cx === left || cx === right) && cy >= top && cy <= bottom) ||
     ((cy === top || cy === bottom) && cx >= left && cx <= right);
 }
+type DrawingFrame = {
+  type: string; plane: number; stableIndex?: number[]; secIdx: number; paraIdx: number; controlIdx: number;
+  cellPath?: unknown[]; path?: unknown[]; headerFooter?: unknown; noteRef?: unknown; missing?: boolean;
+};
+
+function rootDrawing(frame: DrawingFrame) {
+  return (frame.type === "shape" || frame.type === "image") && Number.isSafeInteger(frame.plane) &&
+    frame.stableIndex?.length === 3 && frame.stableIndex[0] === frame.secIdx &&
+    frame.stableIndex[1] === frame.paraIdx && frame.stableIndex[2] === frame.controlIdx &&
+    !frame.cellPath?.length && !frame.path?.length && !frame.headerFooter && !frame.noteRef && !frame.missing;
+}
+
+// Distinct paint planes resolve overlap without guessing among tied or nested owners.
+export function paintedAboveDrawing(candidate: DrawingFrame, other: DrawingFrame) {
+  return rootDrawing(candidate) && rootDrawing(other) && candidate.plane > other.plane;
+}

@@ -52,7 +52,7 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
   const preset=(id:string,icon:string,name:string,aliases:string,description:string,category="기본블록")=>({id,icon,name,aliases,description,category});
   const rows=[
     preset("text","T","텍스트","텍스트 text normal","일반 본문 서식을 적용합니다."),
-    preset("literal-5","H1","제목","제목 heading title","가운데 정렬한 제목 서식을 적용합니다."),
+    preset("literal-5","H1","제목","제목 heading title","가운데 정렬한 굵은 제목 서식을 적용합니다."),
     preset("literal-0","□","소제목","ㅁ 소제목 미음 square","□ 기호가 있는 소제목을 넣습니다."),
     preset("literal-1","○","본문1","○ ㅇ 본문1 이응 body","○ 기호가 있는 본문을 넣습니다."),
     preset("literal-2","-","본문2","- 본문2 hyphen dash","- 기호가 있는 본문을 넣습니다."),
@@ -88,6 +88,34 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
   const reason=(id:string)=>target&&editor.adapter.text(target.selection.focus)!==""&&!id.startsWith("literal-")&&id!=="text"?"기존 기본블록에는 서식만 다시 적용할 수 있습니다.":(id==="table"||id==="inline-box")&&target?.selection.focus.kind!=="body"?"새 표는 본문에서 만들 수 있습니다.":"";
   const options=()=>[...list.querySelectorAll<HTMLElement>('[role="option"]')];
   const mark=()=>{options().forEach((b,i)=>b.setAttribute("aria-selected",String(i===active)));const selected=options()[active];if(selected)input.setAttribute("aria-activedescendant",selected.id);else input.removeAttribute("aria-activedescendant");const row=choices[active];preview.textContent=row?(reason(row.id)||row.description):"";preview.hidden=!row;};
+  const navigate = (event: KeyboardEvent) => {
+    const key = event.key;
+    if (event.ctrlKey || event.altKey || event.metaKey ||
+        !["ArrowDown", "ArrowUp", "PageDown", "PageUp"].includes(key)) return false;
+    event.preventDefault();
+    const items = options();
+    if (!items.length) return true;
+    const direction = key === "ArrowDown" || key === "PageDown" ? 1 : -1;
+    if (key === "PageDown" || key === "PageUp") {
+      const first = active + direction;
+      const origin = items[active].getBoundingClientRect().top;
+      const pageHeight = dialog.clientHeight;
+      for (let i = first; i >= 0 && i < items.length; i += direction) {
+        if (i !== first && Math.abs(items[i].getBoundingClientRect().top - origin) > pageHeight) break;
+        active = i;
+      }
+    } else {
+      active = (active + direction + items.length) % items.length;
+    }
+    mark();
+    // Scroll only the popup. scrollIntoView can also move outer scroll containers.
+    const item = items[active].getBoundingClientRect();
+    const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+    const bottom = top + dialog.clientHeight;
+    if (item.top < top) dialog.scrollTop += item.top - top;
+    else if (item.bottom > bottom) dialog.scrollTop += item.bottom - bottom;
+    return true;
+  };
   const render=()=>{const normalized=query.value.trim().normalize("NFKC").toLowerCase(),exact=normalized?rows.filter(r=>r.aliases.split(/\s+/).some(word=>word.normalize("NFKC").toLowerCase()===normalized)):[];choices=exact.length?exact:rows.filter(r=>matchesSlash(r.aliases,query.value));active=Math.min(active,Math.max(0,choices.length-1));list.replaceChildren();
     const groups=new Map<string,HTMLElement>();
     for(const[r,i]of choices.map((r,i)=>[r,i] as const)){let group=groups.get(r.category);if(!group){group=doc.createElement("div");group.setAttribute("role","group");group.setAttribute("aria-label",r.category);const heading=doc.createElement("div");heading.className="slash-category";heading.textContent=r.category;heading.setAttribute("aria-hidden","true");group.append(heading);groups.set(r.category,group);list.append(group);}const b=doc.createElement("button"),icon=doc.createElement("span"),name=doc.createElement("span");b.type="button";b.id=`slash-result-${i}`;b.dataset.slashCommand=r.id;b.setAttribute("role","option");b.setAttribute("aria-disabled",String(!!reason(r.id)));b.tabIndex=-1;icon.className="slash-icon";icon.textContent=r.icon;icon.setAttribute("aria-hidden","true");name.textContent=r.name;b.append(icon,name);const key=hotkeys[r.id];if(key){const hint=doc.createElement('kbd');hint.className='slash-key';hint.textContent=key;b.append(hint);}b.title=r.description;b.setAttribute("aria-description",r.description);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{active=i;run();};group.append(b);}
@@ -134,7 +162,7 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
       if(e.key==='Escape'){e.preventDefault();if(draft.canCancel())close();}
       else if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)void run();}
       else if(!query.value&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&Object.values(hotkeys).includes(e.key)){e.preventDefault();active=choices.findIndex(r=>hotkeys[r.id]===e.key);if(active>=0)void run();}
-      else if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();active=(active+(e.key==='ArrowDown'?1:-1)+choices.length)%Math.max(1,choices.length);mark();options()[active]?.scrollIntoView({block:'nearest'});}
+      else if(navigate(e))return;
       else if(e.key==='Tab')close(false);
     },
   });
@@ -143,7 +171,7 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
   guard.bindCancel(closeButton, () => close(true,true), draft.canCancel);
   closeButton.onpointerdown=e=>e.preventDefault();
   form.addEventListener("keydown",e=>{e.stopPropagation();if(e.defaultPrevented||draft.composing()||e.isComposing||e.keyCode===229)return;
-    if(e.key==="Escape"){e.preventDefault();if(draft.canCancel())close();}else if(e.key==="Enter"){e.preventDefault();if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)run();}
+    if(e.key==="Escape"){e.preventDefault();if(draft.canCancel())close();}else if(e.key==="Enter"){e.preventDefault();if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)run();}else navigate(e);
   },{signal});
   doc.addEventListener("pointerdown",e=>{if(dialog.open&&!dialog.contains(e.target as Node)){if(draft.composing()){e.preventDefault();e.stopImmediatePropagation();return;}close(false);}},{capture:true,signal});
   doc.addEventListener("scroll",schedule,{capture:true,passive:true,signal});doc.defaultView?.addEventListener("resize",schedule,{signal});const size=new ResizeObserver(schedule);size.observe(viewport);

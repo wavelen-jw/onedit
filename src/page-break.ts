@@ -1,7 +1,7 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { RhwpAdapter } from "./adapter.js";
 import { coreRuntimeHasCapability } from "./core-runtime.js";
-import type { Selection } from "./model.js";
+import { ordered, type Selection } from "./model.js";
 
 export const pageBreakLabels = {
   page: "쪽 나누기",
@@ -33,13 +33,46 @@ function target(a: RhwpAdapter, s: Selection) {
   return {p, rootPara, controls};
 }
 export function pageBreakReason(a: RhwpAdapter, s: Selection) {
-  try { target(a, s); return ""; } catch (error) { return editorFeedbackText(error); }
+  try { bodyBreakTarget(a, s); return ""; } catch (error) { return editorFeedbackText(error); }
+}
+export function bodyBreakTarget(a: RhwpAdapter, s: Selection) {
+  if (s.kind !== "text") return { ...target(a, s), end: undefined };
+  const [start, end] = ordered(s.anchor, s.focus);
+  if (start.kind !== "body" || end.kind !== "body" || start.sec !== end.sec)
+    throw Error("쪽 나누기는 같은 구역의 본문을 선택하세요.");
+  a.validate(end);
+  const t = target(a, {kind: "caret", focus: start});
+  for (let para = start.para; para <= end.para; para++)
+    a.assertEditable({...start, para, offset: para === start.para ? start.offset : 0});
+  if (paragraphControls(a, t.rootPara, end.para - start.para + 1).some(c =>
+    c.props?.Lock || !documentDefinitions.has(c.ctrlId) || c.para !== t.rootPara))
+    throw Error("개체나 구역 정의가 있는 본문 선택은 쪽 나누기로 교체할 수 없습니다.");
+  return {...t, end};
 }
 export function preparePageBreak(a: RhwpAdapter, s: Selection): () => Selection {
-  const {p, rootPara, controls} = target(a, s);
+  const t = bodyBreakTarget(a, s);
+  const {p, end} = t;
+  if (!end) return prepareCaretBreak(a, t);
+  return () => {
+    a.remove(p, end);
+    return prepareCaretBreak(a, target(a, {kind: "caret", focus: p}))();
+  };
+}
+function prepareCaretBreak(a: RhwpAdapter, {p, rootPara, controls}: ReturnType<typeof target>): () => Selection {
   const before = [...a.text(p)], count = a.doc.getParagraphCount(p.sec), offset = a.textOffset(p);
   const identities = (rows: RootControl[]) => rows.map(c => [c.ctrlId, c.userDesc, c.props]);
   return () => {
+    // Keep an existing paragraph and its anchors together. Splitting is still
+    // needed at the document start or when inserting a second explicit break.
+    if (p.offset === 0 && p.para > 0 && typeof a.doc.markExplicitPageBreak === "function" &&
+        !a.doc.hasExplicitPageBreak(p.sec, p.para) && !a.doc.hasExplicitColumnBreak(p.sec, p.para)) {
+      const result = a.call("markExplicitPageBreak", p.sec, p.para);
+      if (!result.changed || !a.doc.hasExplicitPageBreak(p.sec, p.para) ||
+          a.doc.getParagraphCount(p.sec) !== count || a.text(p) !== before.join("") ||
+          JSON.stringify(identities(paragraphControls(a, rootPara))) !== JSON.stringify(identities(controls)))
+        throw Error("쪽 나누기 후 본문과 개체의 소유 문단을 확인할 수 없습니다.");
+      return {kind: "caret", focus: p};
+    }
     // Same logical offset contract as the original splitParagraph path.
     const r = a.call("insertPageBreak", p.sec, p.para, p.offset);
     const next = { ...p, para: p.para + 1, offset: 0 };

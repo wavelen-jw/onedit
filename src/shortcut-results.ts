@@ -1,7 +1,7 @@
 import { closeEditorDialog, showUtilityDialog } from "./editor-popup-focus.js";
 import { browserReplacementPolicy, wordWebShortcutsURL, wordWebTableURL } from "./browser-shortcut-scope.js";
 import { shortcutResultReason } from "./shortcut-result-reasons.js";
-import { editorShortcutList, shortcutByReference, withCurrentShortcut } from "./editor-shortcut-list.js";
+import { editorShortcutList, previousCellAlternatives, shortcutByReference, withCurrentShortcut } from "./editor-shortcut-list.js";
 import type { MenuPreference } from './menu-settings.js';
 import type { ShortcutResultRow } from './shortcut-reference-data.js';
 
@@ -130,7 +130,7 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
       const more=element('td');const toggle=element('button','상세');toggle.type='button';toggle.setAttribute('aria-label',`${r.id} ${r.function} 상세`);toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','shortcut-detail-'+r.id);more.append(toggle);
       const detail=element('tr');detail.id='shortcut-detail-'+r.id;detail.className='shortcut-result-detail';detail.hidden=true;
       const cell=element('td');cell.colSpan=8;const dl=element('dl');
-      for(const[label,value]of(r.status==='미구현'?[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra]]:[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra],['사유 · 가능한 조작',r.reason],['대체안',r.proposal]])){dl.append(element('dt',label),element('dd',value));}cell.append(dl);detail.append(cell);
+      for(const[label,value]of(r.status==='미구현'&&!previousCellAlternatives.has(r.id)?[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra]]:[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra],['사유 · 가능한 조작',r.reason],['대체안',r.proposal]])){dl.append(element('dt',label),element('dd',value));}cell.append(dl);detail.append(cell);
       toggle.onclick=()=>{detail.hidden=!detail.hidden;toggle.setAttribute('aria-expanded',String(!detail.hidden));toggle.textContent=detail.hidden?'상세':'접기';};
       tr.append(name,native,edit,macNative,macEdit,state,reason,more);fragment.append(tr,detail);
     }

@@ -103,6 +103,11 @@ export function cellBlockState(editor: Interaction, s: Selection, prepared?: Pre
   const result:FormatState={},mixedFields:string[]=[],unavailableFields:string[]=[];
   for(const key of ['background',...['Left','Right','Top','Bottom'].flatMap(side=>['type','width','color'].map(k=>`border${side}.${k}`))]) {
     const relevant=samples.filter(v=>key==='background'||Object.hasOwn(masks.get(v.id)??{},key.replace(/\.(type|width|color)$/,'.type')));
+    // Cell borders are underneath a new range. They do not give that range a line style.
+    if (key.endsWith('.type')) {
+      result[key] = 0;
+      continue;
+    }
     const summary=mixed(relevant.map(v=>({[key]:v.state[key]})) as Props[]);
     result[key]=summary[key];
     mixedFields.push(...(summary.__mixedFields as string[]??[]));

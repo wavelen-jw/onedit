@@ -124,7 +124,7 @@ export function editMenuState(editor: Interaction, busy = false, onlyHistory = f
       if (!reason && id === "delete" && s.kind === "table" &&
           !editor.adapter.inline(s.focus).some(table => table.controlIndex === s.focus.control))
         reason = "글자처럼 취급하는 표에서 표 개체 지우기를 사용할 수 있습니다.";
-      if (!reason && !cross && ["cut", "delete", "clear"].includes(id)) {
+      if (!reason && !cross && ["delete", "clear"].includes(id)) {
         try {
           if (id === "delete" && selectsCellParagraphTable(s)) {
             checkCellParagraphTableEdit(editor.adapter, s, checkEditable);

@@ -146,6 +146,9 @@ main {
   touch-action: pan-x pan-y pinch-zoom;
   cursor: text;
 }
+#viewport:is([data-view-mode="width"], [data-view-mode="page"]) #pages {
+  justify-content: safe center;
+}
 .page svg {
   display: block;
   pointer-events: none;

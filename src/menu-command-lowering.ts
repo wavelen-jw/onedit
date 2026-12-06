@@ -1,3 +1,4 @@
+import { toggleUnderline } from "./line-position.js";
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
 import type { CatalogCommand } from "./integration/a-format-menu.js";
@@ -20,15 +21,7 @@ export function lowerMenuCommand(
   if (command.type === "underline")
     return {
       type: "char",
-      props: { underline: editor.formatState("char").underline !== true },
-    };
-  if (command.type === "script")
-    return {
-      type: "char",
-      props: {
-        superscript: command.mode === "superscript",
-        subscript: command.mode === "subscript",
-      },
+      props: toggleUnderline(editor.formatState("char").underline === true),
     };
   return command;
 }

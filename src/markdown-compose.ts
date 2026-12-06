@@ -1,7 +1,7 @@
 import {reportBlockFormat} from './report-block-presets.js';
 import {initializeBlankDocument} from './blank-document-defaults.js';
 import {analyzeMarkdown,type MarkdownRequest,type MarkdownRun} from './markdown-import.js';
-import {executeReportBlockSteps,formatEmptyCommandParagraph} from './slash-commands.js';
+import {alignReportPrefix,executeReportBlockSteps,formatEmptyCommandParagraph} from './slash-commands.js';
 import {RhwpAdapter} from './adapter.js';
 import type {Interaction} from './interaction.js';
 import {headerFooterCatalog} from './header-footer.js';
@@ -11,6 +11,9 @@ import {fitShortLastLine} from './markdown-line-fit.js';
 import {fitMarkdownTable} from './markdown-table-fit.js';
 import {assertValidatedMergedGrids,constructFreshMergedGrid,type MergedGridBlock,type NativeDocumentPlan} from './ai-merged-grid.js';
 import {copy,type Position,type Props,type Run,type Selection} from './model.js';
+
+const gfmTableFont = '맑은 고딕';
+const gfmHeaderBackground = '#DDEBF7';
 
 /** @internal Safety of the generated Edit document, not source visual fidelity.
  * Native page/line and render frames are the authority; never fix dimensions
@@ -63,14 +66,15 @@ function within(r:Rect,b:Rect){
 }
 function withinTextLine(run:Rect, frame:Rect, line:LayoutNode|undefined, units:number):boolean {
   if (within(run, frame)) return true;
-  if (line?.type !== 'TextLine' || !within(line.bbox, frame) ||
-      run.x < frame.x || run.y < frame.y || run.y + run.h > frame.y + frame.h) return false;
-  const right = frame.x + frame.w, lineRight = line.bbox.x + line.bbox.w;
-  if (lineRight !== right) return false;
+  if (line?.type !== 'TextLine') return false;
+  const bounds = line.bbox, bottom = frame.y + frame.h;
+  if ([run, bounds].some(box => box.x < frame.x || box.y < frame.y || box.y + box.h > bottom)) return false;
+  const right = frame.x + frame.w, lineRight = bounds.x + bounds.w;
   // A justified line sums distributed glyph advances before computing the
-  // final run width. Its owner already ends exactly at the frame. Allow only
-  // IEEE-754 accumulation error (one rounding per UTF-16 unit plus the two
-  // edge sums), with no pixel or HU allowance for an oversized line.
+  // final run width. Both the line and run end at the frame, but an indented
+  // line can arrive there through different floating-point edge sums.
+  const edgeRoundoff = 4 * Number.EPSILON * Math.max(Math.abs(lineRight), Math.abs(right));
+  if (Math.abs(lineRight - right) > edgeRoundoff) return false;
   const edge = run.x + run.w;
   const roundoff = (units + 2) * Number.EPSILON * Math.max(Math.abs(edge), Math.abs(right));
   return edge - right <= roundoff;
@@ -136,12 +140,12 @@ function inspectMarkdownLayout(a:RhwpAdapter,existing:boolean):string{
 }
 
 /** Clipboard text keeps the receiving font unless the Markdown selects code. */
-export function markdownInlineFormat(run:MarkdownRun):Props {
+export function markdownInlineFormat(run:MarkdownRun, codeFont = 'monospace'):Props {
   return {
     ...(run.bold ? {bold:true} : {}),
     ...(run.italic ? {italic:true} : {}),
     ...(run.strikethrough ? {strikethrough:true} : {}),
-    ...(run.code ? {fontFamily:'monospace'} : {}),
+    ...(run.code ? {fontFamily:codeFont} : {}),
   };
 }
 
@@ -205,8 +209,10 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
     editor.selection={kind:'text',anchor:copy(p),focus:copy(end)};
     execute({type:'char',props});editor.point(end);
   };
-  const populate=(p:Position,runs:MarkdownRun[],base:Props)=>{
+  const populate=(p:Position,runs:MarkdownRun[],base:Props,options:{codeFont?:string;hangingPrefix?:string}={})=>{
+    const {codeFont,hangingPrefix=''}=options;
     editor.point(p);editor.typing={};formatEmptyCommandParagraph(editor,base);
+    if(hangingPrefix)execute({type:'insert',text:hangingPrefix});
     const text=runs.map(r=>r.text).join('');
     // Hard inline Markdown breaks are the ordinary soft-break command, while
     // block transitions below use Enter. Keep Unicode scalar offsets intact.
@@ -214,18 +220,20 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       if(n)execute({type:'break',soft:true});if(part)execute({type:'insert',text:part});
     }
     const end=copy(editor.selection.focus);
-    if(text)character(p,end,base);
-    let offset=0;
+    if(hangingPrefix||text)character(p,end,base);
+    let offset=[...hangingPrefix].length;
     for(const run of runs){const length=[...run.text].length;
       if(length){const from={...p,offset:a.logical(p,offset)},to={...p,offset:a.logical(p,offset+length)};
-        character(from,to,{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run)});}
+        character(from,to,{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run,codeFont)});}
       offset+=length;
     }
-    if(a.text(p)!==text)throw Error('마크다운 명령 입력의 공백·줄바꿈·내용이 일치하지 않습니다.');
-    editor.point(end);return text;
+    if(a.text(p)!==hangingPrefix+text)throw Error('마크다운 명령 입력의 공백·줄바꿈·내용이 일치하지 않습니다.');
+    editor.point(end);
+    if(hangingPrefix)alignReportPrefix(editor,hangingPrefix);
+    return hangingPrefix+text;
   };
   const noBreaks=(runs:MarkdownRun[])=>runs.every(run=>!/[\n\r\t]/u.test(run.text));
-  const populateFlat=(p:Position,runs:MarkdownRun[],base:Props)=>{
+  const populateFlat=(p:Position,runs:MarkdownRun[],base:Props,codeFont?:string)=>{
     if(a.text(p)!=='')throw Error('새 문단 위치가 비어 있지 않습니다.');
     const text=runs.map(run=>run.text).join('');
     a.format(p,0,base);
@@ -235,7 +243,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
     for(const run of runs){
       const length=[...run.text].length;
       if(length&&(run.bold||run.italic||run.strikethrough||run.code))
-        a.format({...p,offset:at},at+length,{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run)});
+        a.format({...p,offset:at},at+length,{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run,codeFont)});
       at+=length;
     }
     if(end.offset!==at||a.text(p)!==text)throw Error('생성 문단의 원문과 길이가 다릅니다.');
@@ -262,7 +270,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       // path-format APIs own the requested quote formatting (not a fake cell).
       editor.history.transact('quote-format',editor.selection,()=>{
         a.call('applyCharFormatInCellByPath',0,host,path,0,[...text].length,JSON.stringify({fontIds:fonts,fontSize:1200,bold:false,italic:false,underline:false,strikethrough:false,textColor:'#000000'}));
-        a.call('applyParaFormatInCellByPath',0,host,path,JSON.stringify({alignment:'left',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0}));
+        a.call('applyParaFormatInCellByPath',0,host,path,JSON.stringify({alignment:'justify',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0}));
         let at=0;for(const run of runs){const length=[...run.text].length;if(length)a.call('applyCharFormatInCellByPath',0,host,path,at,at+length,JSON.stringify({bold:!!run.bold,italic:!!run.italic,strikethrough:!!run.strikethrough}));at+=length;}return editor.selection;
       });
       if(n<paragraphs.length-1){editor.selection=selection;execute({type:'textbox-edit',change:{expected:text,text,caret:[...text].length,splitAt:[...text].length}});selection=copy(editor.selection)as typeof selection;}
@@ -317,7 +325,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       if(detached)precedingScanStart=from;
       let body=flatBody(index);
       if(body){
-        const preset=reportBlockFormat('text');
+        const preset=reportBlockFormat('text',undefined,'justify');
         const character=fitShortLines?{...preset.character,spacings:Array(7).fill(0)}:preset.character;
         let at:Position=p;
         const positions:Position[]=[];
@@ -357,11 +365,11 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       if(block.kind==='paragraph'&&plan.mode==='report'&&block.role==='quote'){
         const paragraphs:MarkdownRun[][]=[],group=block.quoteGroup;
         do{const q=plan.blocks[index];if(q.kind!=='paragraph')throw Error('인용 블록이 일치하지 않습니다.');const rows:MarkdownRun[][]=[[]];for(const run of q.runs){run.text.split('\n').forEach((text,n)=>{if(n)rows.push([]);if(text)rows.at(-1)!.push({...run,text});});}paragraphs.push(...rows);const next=plan.blocks[index+1];if(!next||next.kind!=='paragraph'||next.role!=='quote'||next.quoteGroup!==group)break;index++;}while(true);
-        executeReportBlockSteps(editor,'text');locations.push({kind:'paragraph',paragraph:p.para,text:quote(p.para,paragraphs)});
+        executeReportBlockSteps(editor,'text',undefined,'justify');locations.push({kind:'paragraph',paragraph:p.para,text:quote(p.para,paragraphs)});
       }else if(block.kind==='paragraph'){
         const role=plan.mode==='report'?block.reportRole:undefined;
         if(role){
-          executeReportBlockSteps(editor,role,block.prefix);
+          executeReportBlockSteps(editor,role,block.prefix,'justify');
           // Slash owns paragraph and empty-run/prefix formatting. Fill the rest
           // with the same insertion command, then style only the parsed spans.
           const base={...editor.typing},prefix=a.text(p);editor.point({...p,offset:a.length(p)});
@@ -369,14 +377,17 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
           for(const[n,part]of text.split('\n').entries()){if(n)execute({type:'break',soft:true});if(part)execute({type:'insert',text:part});}
           const end=copy(editor.selection.focus);let at=[...prefix].length;
           for(const run of block.runs){const size=[...run.text].length;if(size)character({...p,offset:a.logical(p,at)},{...p,offset:a.logical(p,at+size)},{bold:!!base.bold,italic:false,strikethrough:false,...markdownInlineFormat(run)});at+=size;}
-          if(a.text(p)!==prefix+text)throw Error('기본블록 입력 내용이 일치하지 않습니다.');editor.point(end);locations.push({kind:'paragraph',paragraph:p.para,text:prefix+text});
+          if(a.text(p)!==prefix+text)throw Error('기본블록 입력 내용이 일치하지 않습니다.');
+          editor.point(end);
+          if(prefix)alignReportPrefix(editor,prefix);
+          locations.push({kind:'paragraph',paragraph:p.para,text:prefix+text});
         }else{
           const level = block.level ?? 1;
           const heading = block.role === 'heading';
           const fontSize = heading ? 2000-Math.min(5,level-1)*150 : 1000;
-          const text=populate(p,[...(block.prefix?[{text:block.prefix}]:[]),...block.runs],{fontFamily:'함초롬바탕',fontSize,bold:heading,underline:false,italic:false,strikethrough:false,textColor:'#000000'});
           const marginLeft = block.role === 'list' || block.role === 'quote' ? 600 * level : 0;
-          execute({type:'paragraph',props:{alignment:'left',marginLeft,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent'}});
+          execute({type:'paragraph',props:{alignment:block.role==='code'?'left':'justify',marginLeft,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent'}});
+          const text=populate(p,block.runs,{fontFamily:'함초롬바탕',fontSize,bold:heading,underline:false,italic:false,strikethrough:false,textColor:'#000000'},{hangingPrefix:block.prefix});
           locations.push({kind:'paragraph',paragraph:p.para,text});
         }
       }else if(block.kind==='merged-grid'){
@@ -408,11 +419,16 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
               const texts:string[]=[];
               for(let c=0;c<block.align.length;c++){
                 const cell:Position={...table,cell:r*block.align.length+c,cellPara:0,offset:0};
-                const base={fontFamily:plan.mode==='report'?'맑은 고딕':'함초롬바탕',fontSize:plan.mode==='report'?1200:1000,bold:r===0,italic:false,underline:false,strikethrough:false,textColor:'#000000'};
-                const props:Props={alignment:r===0?'center':block.align[c]??'left',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0};
+                const header = r === 0;
+                const base = {
+                  fontFamily:gfmTableFont, fontSize:plan.mode==='report'?1200:1000,
+                  bold:header || c === 0, italic:false, underline:false, strikethrough:false, textColor:'#000000',
+                };
+                const props:Props={alignment:header?'center':block.align[c]??'left',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0};
                 const runs=block.rows[r][c];
-                if(simple){texts.push(populateFlat(cell,runs,base).text);a.paragraph(cell,props);}
-                else{texts.push(populate(cell,runs,base));execute({type:'paragraph',props});}
+                if(simple){texts.push(populateFlat(cell,runs,base,gfmTableFont).text);a.paragraph(cell,props);}
+                else{texts.push(populate(cell,runs,base,{codeFont:gfmTableFont}));execute({type:'paragraph',props});}
+                if (header) a.cellFormat(cell, {background:gfmHeaderBackground}, true);
               }
               rows.push(texts);r++;
             }while(simple&&r<stop&&simpleRow(r));

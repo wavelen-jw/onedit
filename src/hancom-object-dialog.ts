@@ -73,7 +73,7 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
   const layoutFields: {key:string; control:HTMLInputElement|HTMLSelectElement; tab:number;
     initial:string|boolean; read:()=>string|number|boolean}[]=[];
   const textboxField = (parent:HTMLElement, label:string, key:string, tab:number,
-    type:'number'|'checkbox'|readonly (readonly [string,string])[], limit=32767) => {
+    type:'number'|'checkbox'|readonly (readonly [string,string])[], limit=32767,min=0) => {
     const value=props[key];
     if (value === undefined || value === null) return;
     const row=document.createElement('label');
@@ -90,11 +90,11 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
     } else if (control instanceof HTMLInputElement && type==='checkbox') {
       control.type='checkbox';control.checked=value===true;initial=control.checked;read=()=>control.checked;
     } else if (control instanceof HTMLInputElement) {
-      control.type='number';control.min='0';control.max=String(limit*25.4/7200);control.step='any';
+      control.type='number';control.min=String(min*25.4/7200);control.max=String(limit*25.4/7200);control.step='any';
       control.value=unitMM(value) ?? '';initial=control.value;
       read=()=>{
         const result=Math.round(Number(control.value)*7200/25.4);
-        if (control.value.trim()==='' || !Number.isSafeInteger(result) || result < 0 || result > limit) {
+        if (control.value.trim()==='' || !Number.isSafeInteger(result) || result < min || result > limit) {
           reveal(tab);control.focus();throw Error(label+' 값을 확인하세요.');
         }
         return result;
@@ -146,23 +146,32 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
     field(position,"글자처럼 취급",props.treatAsChar,"treatAsChar","checkbox");
     field(position,"본문과의 배치",({Square:"어울림",TopAndBottom:"자리 차지",BehindText:"글 뒤로",InFrontOfText:"글 앞으로"}as Record<string,string>)[props.textWrap]??props.textWrap,"textWrap");
   }
+  const positionFields=(limit=72000,min=0)=>{
+    textboxField(position,'가로 위치 기준','horzRelTo',0,[['Paper','종이'],['Page','쪽'],['Column','단'],['Para','문단']]);
+    textboxField(position,'가로 정렬','horzAlign',0,[['Left','왼쪽'],['Center','가운데'],['Right','오른쪽']]);
+    textboxField(position,'가로 위치 값','horzOffset',0,'number',limit,min);
+    textboxField(position,'세로 위치 기준','vertRelTo',0,[['Paper','종이'],['Page','쪽'],['Para','문단']]);
+    textboxField(position,'세로 정렬','vertAlign',0,[['Top','위'],['Center','가운데'],['Bottom','아래']]);
+    textboxField(position,'세로 위치 값','vertOffset',0,'number',limit,min);
+  };
   if(f.editTextbox) {
     const inline=textboxField(position,'글자처럼 취급','treatAsChar',0,'checkbox');
     const wrap = textboxField(position,'본문과의 배치','textWrap',0,[...bodyTextWrapOptions,['Tight','밀착'],['Through','관통']]);
     const picker = wrap instanceof HTMLSelectElement ? bodyWrapPicker(wrap, signal) : undefined;
     if (picker) position.append(picker.group);
-    textboxField(position,'가로 위치 기준','horzRelTo',0,[['Paper','종이'],['Page','쪽'],['Column','단'],['Para','문단']]);
-    textboxField(position,'가로 정렬','horzAlign',0,[['Left','왼쪽'],['Center','가운데'],['Right','오른쪽']]);
-    textboxField(position,'가로 위치 값','horzOffset',0,'number',72000);
-    textboxField(position,'세로 위치 기준','vertRelTo',0,[['Paper','종이'],['Page','쪽'],['Para','문단']]);
-    textboxField(position,'세로 정렬','vertAlign',0,[['Top','위'],['Center','가운데'],['Bottom','아래']]);
-    textboxField(position,'세로 위치 값','vertOffset',0,'number',72000);
+    positionFields();
     textboxField(position,'쪽 영역 안으로 제한','restrictInPage',0,'checkbox');
     if (inline instanceof HTMLInputElement) {
       inline.dataset.objectInline="true";
       const sync=()=>{for(const item of layoutFields)if(item.tab===0&&item.control!==inline)item.control.disabled=inline.checked;picker?.sync();};
       inline.addEventListener('change',sync,{signal});sync();
     }
+  } else if(kind==='picture' && f.placement && !f.readOnlyReason) {
+    positionFields(2147483647,-2147483648);
+    const placement=f.placement;
+    const sync=()=>{for(const item of layoutFields)if(item.tab===0)item.control.disabled=placement.disabled||placement.value==='inline';};
+    placement.addEventListener('change',sync,{signal});sync();
+    field(position,"쪽 영역 안으로 제한",props.restrictInPage,"restrictInPage","checkbox");
   } else {
     for(const [label,rel,align,offset]of [["가로","horzRelTo","horzAlign","horzOffset"],["세로","vertRelTo","vertAlign","vertOffset"]]){
       const row=document.createElement("div");row.className="object-coordinate";position.append(row);field(row,label,({Paper:"종이",Page:"쪽",Para:"문단",Column:"단"}as Record<string,string>)[props[rel]]??props[rel],rel);field(row,"의",({Left:"왼쪽",Right:"오른쪽",Top:"위",Bottom:"아래",Center:"가운데",Inside:"안쪽",Outside:"바깥쪽"}as Record<string,string>)[props[align]]??props[align],align);numeric(row,"기준",offset);
@@ -173,7 +182,7 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
   const transform=document.createElement("div");transform.className="object-transform";panels[kind === "picture" ? 3 : 0].append(transform);numeric(group(transform,"개체 회전"),"회전각","rotationAngle","°");const skew=group(transform,"기울이기");field(skew,"가로",undefined,"skewX","text","°");field(skew,"세로",undefined,"skewY","text","°");
   const other=group(kind === "picture" ? panels[3] : panels[0], "개체 설명");field(other,"번호 종류",undefined,"numbering");if(kind==='picture'&&f.description)other.append(f.description.closest('label')!);else field(other,"개체 설명문",props.description,"description");field(other,"개체 보호하기",undefined,"objectProtect","checkbox");
   const margins=(parent:HTMLElement,title:string,prefix:string)=>{const g=group(parent,title,"object-margins");for(const [side,label]of [["Left","왼쪽"],["Top","위쪽"],["Right","오른쪽"],["Bottom","아래쪽"]]){
-    if (f.editTextbox) textboxField(g,title+' '+label,prefix+side,prefix==='tbMargin'?4:1,'number');
+    if (f.editTextbox || (kind==='picture' && prefix==='outerMargin' && !f.readOnlyReason)) textboxField(g,title+' '+label,prefix+side,prefix==='tbMargin'?4:1,'number');
     else numeric(g,label,prefix+side);
   }return g;};
   margins(panels[1],"바깥 여백","outerMargin");const caption=group(panels[1],"캡션","object-caption");

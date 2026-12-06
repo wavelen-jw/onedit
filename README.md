@@ -13,9 +13,9 @@
 
 - **작업 복구** — 브라우저에 보관한 미저장 작업을 다시 열 수 있습니다.
 
-## v1.3.2
+## v1.3.3
 
-중첩표·분할표의 셀 크기 조절과 잘린 인라인 표 복구를 개선했습니다. 글상자 편집, 표 안 복사·붙여넣기, 개체 배치와 단축키도 함께 개선했습니다.
+셀 붙여넣기 방식 선택, 중첩 표 편집, 문단 나눔과 번호 목록 동작을 개선했습니다.
 
 ## 로컬 실행
 
@@ -33,10 +33,10 @@ node start-ai-editor.mjs 4173
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.3.2/onedit-ai-host-sdk-1.3.2.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.3.3/onedit-ai-host-sdk-1.3.3.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-1.3.2.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-1.3.3.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

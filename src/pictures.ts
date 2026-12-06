@@ -19,7 +19,11 @@ export function pictureInitialSize(
     throw Error('현재 그림 크기 범위에서 원본 비율을 유지할 수 없습니다.');
   return {width, height};
 }
-export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'resize-frame';box:PictureLayoutBox;width:number;height:number;dx:number;dy:number} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string};
+const picturePositionChoices = {
+  horzRelTo:['Paper','Page','Column','Para'], vertRelTo:['Paper','Page','Para'],
+  horzAlign:['Left','Center','Right'], vertAlign:['Top','Center','Bottom'],
+} as const;
+export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'resize-frame';box:PictureLayoutBox;width:number;height:number;dx:number;dy:number} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string;outerMarginLeft?:number;outerMarginRight?:number;outerMarginTop?:number;outerMarginBottom?:number;horzRelTo?:string;vertRelTo?:string;horzAlign?:string;vertAlign?:string;horzOffset?:number;vertOffset?:number};
 export function imageDimensions(b:Uint8Array): {width:number;height:number;extension:'png'|'jpg'} {
   if(b.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)) {const v=new DataView(b.buffer,b.byteOffset,b.byteLength);return {width:v.getUint32(16),height:v.getUint32(20),extension:'png'};}
   if(b[0]===255&&b[1]===216){let i=2;while(i+4<b.length){if(b[i++]!==255)break;while(b[i]===255)i++;const marker=b[i++];if(marker===217||marker===218)break;const n=(b[i]<<8)|b[i+1];if(n<2||i+n>b.length)break;
@@ -217,7 +221,16 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
   for(const [key,value]of Object.entries(change)){
     if(key==='action')continue;
     if(r.cellPath&&!['width','height'].includes(key))throw Error('일반셀 그림의 배치·교체 변경은 이 창에서 지원하지 않습니다. 원본을 유지합니다.');
-    if(!['width','height','treatAsChar','textWrap','description'].includes(key))throw Error('지원하지 않는 그림 속성입니다.');
+    const isMargin = ['outerMarginLeft','outerMarginRight','outerMarginTop','outerMarginBottom'].includes(key);
+    if(isMargin && (typeof value!=='number' || !Number.isInteger(value) || value<0 || value>32767))throw Error('그림 바깥 여백 값을 확인하세요.');
+    const coordinate = key==='horzOffset' || key==='vertOffset';
+    const choice = Object.hasOwn(picturePositionChoices,key);
+    if(coordinate || choice){
+      if(change.treatAsChar ?? p.treatAsChar)throw Error('떠 있는 그림에서 위치를 변경하세요.');
+      if(coordinate && (typeof value!=='number'||!Number.isInteger(value)||value < -2147483648||value > 2147483647))throw Error('그림 위치 값을 확인하세요.');
+      if(choice && !(picturePositionChoices[key as keyof typeof picturePositionChoices] as readonly unknown[]).includes(value))throw Error('그림 위치 기준을 확인하세요.');
+    }
+    if(!isMargin && !coordinate && !choice && !['width','height','treatAsChar','textWrap','description'].includes(key))throw Error('지원하지 않는 그림 속성입니다.');
     if(key==='width'||key==='height'){dimension(value as number);if(p.sizeProtect||p.rotationAngle)throw Error('크기 보호·회전 그림의 크기 변경은 미지원입니다.');}
     if(key==='treatAsChar'&&typeof value!=='boolean')throw Error('잘못된 그림 배치입니다.');
     if(key==='textWrap'&&!isBodyTextWrap(value))throw Error('지원하지 않는 본문 배치입니다.');

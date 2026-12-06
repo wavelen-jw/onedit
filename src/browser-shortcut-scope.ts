@@ -20,16 +20,11 @@ export function browserShortcutScope(key: HTMLElement, kind: "new-window" | "sea
   key.title = kind === "new-window"
     ? "일반 Chrome 탭에서는 Ctrl+N이 새 창 예약키입니다. 표시된 편집기 단축키나 메뉴를 사용하세요."
     : "Ctrl+K는 브라우저 검색과 충돌할 수 있습니다. Alt+K 단축키나 메뉴를 사용하세요.";
-  const note = key.ownerDocument.createElement("small");
-  note.className = "browser-shortcut-note";
-  note.textContent = alternative || altInsert || altList ? sequenceHint(sequence.split(",")[0], letter) : sequence;
+  const nativeHint = alternative || altInsert || altList ? sequenceHint(sequence.split(",")[0], letter) : sequence;
+  key.title += ` · ${nativeHint}`;
   if (alternative) {
-    // One key column: a second sibling kbd squeezes the reference into a
-    // vertical column in the existing narrow dropdown layout.
     key.textContent = sequenceHint(dialogShortcutPrefix, letter);
     key.dataset.dialogShortcut = letter;
-    key.title += ` 기존 편의키(Word 기준 새 대체키 아님). ${dialogShortcutHelp}`;
   } else if (altInsert || altList) key.textContent = sequenceHint(altInsert ? "Alt+N" : "Alt+K", letter);
   else key.replaceChildren();
-  key.append(note);
 }

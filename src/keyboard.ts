@@ -153,8 +153,10 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
     if (e.key === "F3") return view("block");
     if (e.key === "Escape") return view("escape");
   }
-  // User 2026-10-20 23:32: the same quick-indent action in body and cells.
-  // Previous-cell traversal stays available through its menu, not Shift+Tab.
+  // F5 cell selections navigate in either direction. Text cursors
+  // retain the shared quick-indent command in the body and inside a cell.
+  if (plain && e.key === "Tab" && s.kind === "cells" && s.phase !== 3 && !s.focus.textbox)
+    return view("tab");
   if (plain && e.shiftKey && e.key === 'Tab') return command({ type: 'paragraph-current-position' });
   if (plain && e.key === "Tab" && s.focus.kind === "cell" && !s.focus.textbox) return view("tab");
   if (plain && !e.shiftKey && e.key === "Tab" && (s.focus.kind === "body" || s.focus.textbox) && ["caret", "text"].includes(s.kind))

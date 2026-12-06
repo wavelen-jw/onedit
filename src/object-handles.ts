@@ -1,6 +1,6 @@
 import {bodyVisualLines,type BodyVisualLine} from "./body-visual-lines.js";
 import type {Interaction} from './interaction.js';
-import {cellPath,copy,nested,samePosition,type Position,type Selection} from './model.js';
+import {cellPath,copy,nested,samePosition,type CellPathEntry,type Position,type Selection} from './model.js';
 import {fragmentClipboardObjects,selectedCutObject} from './object-clipboard.js';
 import {captureParentTableCut} from './parent-table-cut.js';
 import {isCurrentPointerTarget,sameFormatTarget} from './integration/a-format-input-guard.js';
@@ -9,6 +9,7 @@ import {RhwpAdapter} from './adapter.js';
 import {siblingDocument} from './core-runtime.js';
 import type {ClipboardData} from './clipboard.js';
 import {registerPageChrome} from './page-layers.js';
+import {bodyPageBounds} from './body-corner-guides.js';
 
 type Box={page:number;x:number;y:number;w:number;h:number};
 type Item={id:string;name:'표'|'중첩 표'|'그림'|'글상자';selection:Selection;inline:boolean;boxes:Box[]};
@@ -89,7 +90,6 @@ export function activeHandleObjects(editor:Interaction):Item[]{
 
 function sourceReason(editor:Interaction,item:Item){
   const p=item.selection.focus;
-  if(item.selection.kind==='table'&&p.kind==='cell'&&nested(p))return '중첩 표는 손잡이로 선택할 수 있습니다. 끌어서 이동할 수는 없습니다.';
   if(item.selection.kind==='object'&&p.kind==='cell'&&!item.inline)return '셀 안의 떠 있는 그림은 전체 선택만 지원합니다. 기존 셀 배치 위치 이동 계약이 필요합니다.';
   try{
     editor.adapter.assertEditable(p);
@@ -101,6 +101,7 @@ function sourceReason(editor:Interaction,item:Item){
 type FloatingDrop={
   page:number;target:Extract<Position,{kind:'body'}>;
   x:number;y:number;width:number;height:number;
+  fragmentTop?:number;
 };
 const fitEdge=(requested:number,pageExtent:number,objectExtent:number)=>
   Math.max(0,Math.min(requested,pageExtent-objectExtent));
@@ -164,6 +165,68 @@ function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:C
   }catch(error){editor.selection=original;editor.typing=typing;editor.block=block;editor.preferredX=x;throw error;}
 }
 
+type NestedDrop = {
+  position: Extract<Position, {kind:'cell'}>;
+  dx: number;
+  dy: number;
+};
+
+function nestedDrop(editor:Interaction,item:Item,page:number,x:number,y:number,dx:number,dy:number):NestedDrop{
+  const a=editor.adapter;
+  const position=a.hit(page,x,y);
+  if(position.kind!=='cell'||position.textbox)throw Error('중첩 표를 놓을 셀 안을 지정하세요.');
+  if(!a.cells(position).some(c=>c.pageIndex===page&&c.cellIdx===position.cell&&
+    x>=c.x&&x<=c.x+c.w&&y>=c.y&&y<=c.y+c.h))throw Error('중첩 표를 놓을 셀 안을 지정하세요.');
+  const source=item.selection.focus;
+  if(source.kind!=='cell')throw Error('옮길 중첩 표를 확인할 수 없습니다.');
+  const ancestors=cellPath(source).slice(0,-1), hitPath=cellPath(position);
+  const withinSource=position.sec===source.sec&&position.para===source.para&&
+    hitPath.length>ancestors.length&&ancestors.every((step,i)=>
+      step.controlIndex===hitPath[i].controlIndex&&step.cellIndex===hitPath[i].cellIndex&&
+      step.cellParaIndex===hitPath[i].cellParaIndex)&&
+    hitPath[ancestors.length].controlIndex===source.control;
+  a.assertEditable(position);
+  if(withinSource){
+    // The hit belongs to the table being dragged. Use its parent and its
+    // current anchor so a floating table can be nudged within the same cell.
+    const owner=ancestors.at(-1)!;
+    const host={kind:'cell' as const,sec:source.sec,para:source.para,
+      control:owner.controlIndex,cell:owner.cellIndex,cellPara:owner.cellParaIndex,
+      ancestors:ancestors.slice(0,-1),offset:0};
+    const anchor=a.call<number[]>('getControlTextPositions',host.sec,host.para,JSON.stringify(ancestors))[source.control];
+    if(anchor===undefined)throw Error('원래 표의 셀 안 위치를 확인할 수 없습니다.');
+    return {position:{...host,offset:a.logical(host,Math.min(anchor,a.textOffset(host,a.length(host))))},dx,dy};
+  }
+  return {position,dx,dy};
+}
+
+function moveNested(editor:Interaction,item:Item,drop:NestedDrop){
+  const a=editor.adapter,source=item.selection.focus,target=drop.position;
+  if(source.kind!=='cell')throw Error('옮길 중첩 표를 확인할 수 없습니다.');
+  a.assertEditable(source);
+  a.assertEditable(target);
+  const original=copy(editor.selection);
+  editor.history.endTypingRun();
+  let moved=false;
+  editor.selection=editor.history.transact('move-nested-table', original,()=>{
+    const pxPerUnit=a.presentationDpi()/7200;
+    const result=a.call<{moved:false}|{moved:true;controlIndex:number;path:CellPathEntry[]}>('moveNestedTable',
+      source.sec,source.para,JSON.stringify(cellPath(source)),
+      target.sec,target.para,JSON.stringify(cellPath(target)),a.textOffset(target),
+      Math.round(drop.dx/pxPerUnit),Math.round(drop.dy/pxPerUnit));
+    moved=result.moved;
+    if(!result.moved)return original;
+    const focus={kind:'cell' as const,sec:target.sec,para:target.para,
+      control:result.controlIndex,cell:0,cellPara:0,offset:0,ancestors:result.path};
+    a.validate(focus);
+    a.exportChecked();
+    return {kind:'table',focus};
+  },()=>!moved,undefined,true);
+  if(!moved)return;
+  editor.block=false;
+  editor.preferredX=undefined;
+}
+
 function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
   const a=editor.adapter,s=item.selection,p=s.focus;
   if(s.kind!=='table'&&s.kind!=='object')throw Error('옮길 표, 그림 또는 글상자를 선택하세요.');
@@ -175,7 +238,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
   const pxPerUnit=a.presentationDpi()/7200;
   const position=(size:{w:number;h:number})=>({
     x:Math.round(fitEdge(drop.x,drop.width,size.w)/pxPerUnit),
-    y:Math.round(fitEdge(drop.y,drop.height,size.h)/pxPerUnit),
+    y:Math.round((drop.fragmentTop??fitEdge(drop.y,drop.height,size.h))/pxPerUnit),
   });
   const initial=position(box);
   if(drop.page===box.page&&Math.abs(initial.x*pxPerUnit-box.x)<=pxPerUnit&&
@@ -183,7 +246,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
   const moveProperties=(owner:{sec:number;para:number},control:number)=>{
     const props=a.call(properties,owner.sec,owner.para,control);
     const size=table?[props.tableWidth,props.tableHeight]:[props.width,props.height];
-    return {size, placement:[props.textWrap,props.treatAsChar,props.restrictInPage,props.allowOverlap]};
+    return {size, placement:[props.textWrap,props.treatAsChar,props.restrictInPage,props.allowOverlap,props.pageBreak]};
   };
   const before=moveProperties(p,index);
   const original=copy(editor.selection);
@@ -194,13 +257,17 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
     const {controlIndex}=a.call<{controlIndex:number}>('placeFloatingBodyObject',
       p.sec,p.para,index,sec,para,x,y);
     const id=JSON.stringify([sec,para,controlIndex]);
-    const paint=()=>{
-      const controls=a.call('getPageControlLayout',drop.page).controls??[];
+    const tableStart={kind:'cell' as const,sec,para,control:controlIndex,cell:0,cellPara:0,offset:0};
+    const paint=():Omit<Box,'page'>=>{
+      // Moving a spanning table repaginates the body. The destination
+      // paragraph keeps its identity even when its physical page changes.
+      const page=drop.fragmentTop===undefined?drop.page:a.rect(tableStart).pageIndex;
+      const controls=a.call('getPageControlLayout',page).controls??[];
       const matches=controls.filter((c:any)=>JSON.stringify(c.stableIndex)===id&&c.type===layoutType);
       if(matches.length!==1)throw Error('놓은 쪽에서 개체를 찾을 수 없어 이동을 취소했습니다.');
-      return matches[0] as Box;
+      return matches[0];
     };
-    const atDrop=(c:Box)=>{
+    const atDrop=(c:Omit<Box,'page'>)=>{
       const target=position(c);
       const reached=(offset:number,painted:number,requested:number)=> {
         const difference=painted-requested*pxPerUnit;
@@ -226,7 +293,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
     if(after.placement.some((value,i)=>value!==before.placement[i]))
       throw Error('개체의 본문 배치 설정이 바뀌어 이동을 취소했습니다.');
     const selection:Selection=table
-      ?{kind:'table',focus:{kind:'cell',sec,para,control:controlIndex,cell:0,cellPara:0,offset:0}}
+      ?{kind:'table',focus:tableStart}
       :{kind:'object',focus:{kind:'body',sec,para,offset:0},control:controlIndex};
     a.validate(selection.focus);
     a.exportChecked();
@@ -243,7 +310,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
   type Surface={index:number;page:HTMLElement|null;ink:Element|null;pending?:string;width?:string;height?:string};
   const mountedPages=new Map<number,Surface>();
   const mountedParts:{page:HTMLElement;node:HTMLElement}[]=[];
-  type Drag={id:number;item:Item;box:Box;target:ReturnType<Interaction['capture']>;start:{x:number;y:number};grab:{x:number;y:number};pointer:{clientX:number;clientY:number};moved:boolean;to?:Destination;floating?:FloatingDrop;sourceError:string;reason:string;button:HTMLButtonElement;scale:number;wire?:ClipboardData;nestedWire?:boolean;fits:Map<string,string>;lines:Map<number,BodyVisualLine[]>};
+  type Drag={id:number;item:Item;box:Box;target:ReturnType<Interaction['capture']>;start:{x:number;y:number};grab:{x:number;y:number};pointer:{clientX:number;clientY:number};moved:boolean;firstFragmentPage?:number;to?:Destination;nestedDrop?:NestedDrop;floating?:FloatingDrop;sourceError:string;reason:string;button:HTMLButtonElement;scale:number;wire?:ClipboardData;nestedWire?:boolean;fits:Map<string,string>;lines:Map<number,BodyVisualLine[]>};
   let drag:Drag|undefined,revealed:string|undefined,scrollFrame=0;
   const outlines=()=>pages.querySelectorAll<HTMLElement>('.object-handle-outline');
   const emphasize=(id?:string)=>{for(const e of outlines())e.classList.toggle('is-active',e.dataset.objectId===id);};
@@ -340,9 +407,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       occupied.push({page:b.page,x,y});
       const button=doc.createElement('button');button.type='button';button.className='object-grip';button.textContent='⋮⋮';button.dataset.objectId=item.id;
       button.dataset.objectKind=item.name;button.dataset.objectPage=String(b.page);
-      const canMove = item.name !== '중첩 표';
-      const moveHint = canMove ? ' · 선택하거나 끌어서 이동' : '';
-      const label = `${item.name} 전체 선택${moveHint}`;
+      const label = `${item.name} 전체 선택 · 선택하거나 끌어서 이동`;
       button.setAttribute('aria-label',label);button.title=`${label}${item.boxes.length>1?' · 여러 쪽에 걸친 같은 표 전체':''}`;
       button.setAttribute('aria-pressed',String(selected(item)));
       Object.assign(button.style,{left:x+'px',top:y+'px'});
@@ -397,15 +462,20 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
     return nearest;
   }
   function preview(e:Drag['pointer'],d:Drag){
-    clearPreview();d.to=undefined;d.floating=undefined;d.reason=d.sourceError;
+    clearPreview();d.to=undefined;d.nestedDrop=undefined;d.floating=undefined;d.reason=d.sourceError;
     const origin=pageElement(d.box.page);
     if(!origin||Math.abs(pageScale(origin)-d.scale)>.002)d.reason='배율이 변경되어 이동을 취소합니다.';
-    const page=dropPage(e,d.item.inline);
+    const page=dropPage(e,d.item.inline||d.item.name==='중첩 표');
     const overlay=doc.createElement('div');overlay.className='object-move-preview';
     if(!d.reason)try{
       if(!page||page.dataset.renderPending!==undefined)throw Error('표시된 문서 쪽 안에 놓으세요.');
       const point=pagePoint(page,e.clientX,e.clientY),index=Number(page.dataset.page);
-      if(d.item.inline){if(!d.lines.has(index))d.lines.set(index,bodyVisualLines(editor,index));
+      if(d.item.name==='중첩 표'){
+        d.nestedDrop=nestedDrop(editor,d.item,index,point.x,point.y,point.x-d.grab.x-d.box.x,point.y-d.grab.y-d.box.y);
+        const caret=editor.adapter.rect(d.nestedDrop.position);
+        Object.assign(overlay.style,{left:caret.x+'px',top:caret.y+'px',width:'2px',height:caret.height+'px'});
+        registerPageChrome(page,overlay);page.append(overlay);
+      }else if(d.item.inline){if(!d.lines.has(index))d.lines.set(index,bodyVisualLines(editor,index));
         d.to=insertion(editor,d.item,index,point.x,point.y,d.lines.get(index)!);const r=d.to.rect;
         // Capture once without changing the live selection. For the existing
         // table-profile importer, ask its actual admission checks on a detached
@@ -431,17 +501,24 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
         const width=parseFloat(page.style.width),height=parseFloat(page.style.height);
         const x=point.x-d.grab.x,y=point.y-d.grab.y;
         const a=editor.adapter,source=d.item.selection.focus;
-        const {sec,para}=index===d.box.page ? source : a.call<{sec:number;para:number}>('getFloatingDropAnchor',index);
+        const ownerPage=d.firstFragmentPage??d.box.page;
+        const {sec,para}=index===ownerPage ? source : a.call<{sec:number;para:number}>('getFloatingDropAnchor',index);
         const target={kind:'body' as const,sec,para,offset:0};
         a.assertEditable(target);
-        d.floating={page:index,target,x,y,width,height};
-        Object.assign(overlay.style,{left:fitEdge(x,width,d.box.w)+'px',top:fitEdge(y,height,d.box.h)+'px',
+        const fittedTop=fitEdge(y,height,d.box.h);
+        let fragmentTop:number|undefined;
+        if(d.firstFragmentPage!==undefined){
+          const bounds=bodyPageBounds(a.call('getPageInfo',index));
+          if(bounds)fragmentTop=Math.max(fittedTop,bounds.top);
+        }
+        d.floating={page:index,target,x,y,width,height,fragmentTop};
+        Object.assign(overlay.style,{left:fitEdge(x,width,d.box.w)+'px',top:(fragmentTop??fittedTop)+'px',
           width:d.box.w+'px',height:d.box.h+'px'});
         registerPageChrome(page,overlay);page.append(overlay);
       }
     }catch(error){d.reason=String(error).replace(/^Error: /,'');}
     d.button.style.cursor=d.reason?'not-allowed':'grabbing';
-    status.hidden=false;status.textContent=d.reason||`${d.item.inline?'본문 삽입 위치':'놓은 쪽의 위치'}로 이동 · 놓아 확정 · Esc 취소`;
+    status.hidden=false;status.textContent=d.reason||`${d.nestedDrop?'셀 안의 삽입 위치':d.item.inline?'본문 삽입 위치':'놓은 쪽의 위치'}로 이동 · 놓아 확정 · Esc 취소`;
   }
   const edgeSpeed=(d:Drag)=>{
     const {left,right,top,bottom}=viewport.getBoundingClientRect(),{clientX:x,clientY:y}=d.pointer;
@@ -493,14 +570,25 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       reveal(near?.id);return;
     }
     if(e.pointerId!==d.id)return;e.preventDefault();e.stopImmediatePropagation();
-    if(Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<6&&!d.moved)return;d.moved=true;
+    if(!d.moved){
+      if(Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<6)return;
+      if(!d.sourceError&&!d.item.inline&&d.item.name==='표'){
+        try{
+          const {boxes}=resolveGrip(d.item);
+          if(boxes.length>1)d.firstFragmentPage=Math.min(...boxes.map(box=>box.page));
+        }
+        catch(error){d.sourceError=String(error).replace(/^Error: /,'');}
+      }
+      d.moved=true;
+    }
     if(!sameFormatTarget(d.target,editor.capture())||actions.busy()){cancel();return;}d.pointer={clientX:e.clientX,clientY:e.clientY};preview(d.pointer,d);scrollAtEdge(d);};
   const up=(e:PointerEvent)=>{const d=drag;if(!d||e.pointerId!==d.id)return;e.preventDefault();e.stopImmediatePropagation();
     stopScroll();
     try{const current=valid(d);if(!d.moved){drag=undefined;choose(current);return;}
       preview(e,d);if(d.reason){drag=undefined;clearPreview();status.hidden=false;status.textContent=d.reason;return;}
       drag=undefined;clearPreview();
-      if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocate(editor,d.item,d.to.position,d.wire);}
+      if(d.nestedDrop)moveNested(editor,d.item,d.nestedDrop);
+      else if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocate(editor,d.item,d.to.position,d.wire);}
       else if(d.floating)moveFloating(editor,d.item,d.floating,d.box);
       signature='';actions.changed();sync();actions.focus();
     }catch(error){drag=undefined;clearPreview();actions.error(error);actions.focus();}

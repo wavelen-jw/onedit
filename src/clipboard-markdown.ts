@@ -10,6 +10,31 @@ const literalNotices = new Set([
   "REPORT_PRESENTATION", "RULE_LITERAL",
 ]);
 
+function hasReportHierarchy(blocks: MarkdownPlan["blocks"]): boolean {
+  const first = blocks[0];
+  if (first?.kind !== "paragraph" || first.role !== "heading") return false;
+
+  let manualSquare = false;
+  for (const block of blocks) {
+    if (block.kind !== "paragraph") {
+      manualSquare = false;
+      continue;
+    }
+    const text = block.runs.map(run => run.text).join("");
+    if (block.role === "heading" && (block.level ?? 1) > 1 &&
+        /^(?:[IVXLCDM]+[.)]|[\u2160-\u217f]+[.)]?|[□■ㅇ○※])\s+/u.test(text)) return true;
+    if (block.role !== "body") {
+      manualSquare = false;
+      continue;
+    }
+    // A manual □ heading followed by a ○ subitem expresses the same report
+    // hierarchy as Markdown headings with these markers.
+    if (manualSquare && /^\s*[ㅇ○◦●]\s+\S/u.test(text)) return true;
+    manualSquare = /^\s*[□ㅁ]\s+\S/u.test(text);
+  }
+  return false;
+}
+
 export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan | undefined {
   const source = (explicit || text).replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
   // Some chat copy buttons include a single outer Markdown code fence.
@@ -19,38 +44,45 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
     : null;
   const innerClosesWrapper = wrapper && Array.from(wrapper[2].matchAll(/^ {0,3}(`{3,}|~{3,})[ \t]*$/gm))
     .some(([, fence]) => fence[0] === wrapper[1][0] && fence.length >= wrapper[1].length);
-  const content = wrapper && !innerClosesWrapper ? wrapper[2] : source;
-  const unwrapped = content !== source;
+  const unwrapped = !!wrapper && !innerClosesWrapper;
+  const content = (wrapper && unwrapped ? wrapper[2] : source).replace(
+    /^((?:[ \t]*\n)* {0,3}#{1,6})([ \t\u00a0]+)(?=\S[^\n]*(?:\n[ \t]*)*$)/u,
+    // A code-view copy can use a nonbreaking space for the heading delimiter.
+    // Only normalize the delimiter of an isolated heading. Keep literal code.
+    (_, marker: string, space: string) => marker + space.replaceAll("\u00a0", " "),
+  );
   if (!explicit && !unwrapped && !hasMarkdownSyntax(probe)) return;
   let plan: MarkdownPlan;
   try {
     plan = analyzeMarkdown({ source: content });
-    // Explicit report headings opt into the File menu's numbered block presets.
-    // Ordinary GFM headings retain their source labels, including unnumbered H2s.
-    if (plan.blocks[0]?.kind === "paragraph" && plan.blocks[0].role === "heading" &&
-        plan.blocks.some(block => block.kind === "paragraph" && block.role === "heading" && (block.level ?? 1) > 1 &&
-          /^(?:[IVXLCDM]+[.)]|[\u2160-\u217f]+[.)]?|[□■ㅇ○※])\s+/u.test(block.runs.map(run => run.text).join(""))))
+    if (hasReportHierarchy(plan.blocks))
       plan = analyzeMarkdown({ source: content, mode: "report" });
   }
   catch (error) {
     throw new PasteFormatUnavailable(error instanceof Error ? error.message : "마크다운 원문을 해석할 수 없습니다.", explicit || text);
   }
-  const refused = plan.diagnostics.find(d => d.severity === "error" ||
-    !(literalNotices.has(d.code) || d.code === "BLOCK_LITERAL" && /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\n*$/.test(d.source)));
-  if (refused) throw new PasteFormatUnavailable(refused.message, explicit || text);
-  // Markdown syntax picked up inside an escaped or plain string is ordinary text.
+  const invalid = plan.diagnostics.find(d => d.severity === "error");
+  if (invalid) throw new PasteFormatUnavailable(invalid.message, explicit || text);
+  // The shared parser decides whether the markers actually express Markdown.
+  // An incidental candidate marker in plain text should not trigger a dialog.
   if (!explicit && !unwrapped && !plan.blocks.some(block => block.kind === "table" ||
       block.role !== "body" || block.runs.some(run => run.bold || run.italic || run.strikethrough || run.code)) &&
       !plan.diagnostics.some(d => d.code === "LINK_LITERAL" || d.code === "IMAGE_LITERAL")) return;
+  const refused = plan.diagnostics.find(d =>
+    !(literalNotices.has(d.code) || d.code === "BLOCK_LITERAL" && /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\n*$/.test(d.source)));
+  if (refused) throw new PasteFormatUnavailable(refused.message, explicit || text);
   return { ...plan, ready: true };
 }
 
 export function hasMarkdownSyntax(text: string) {
-  return /^ {0,3}(?:#{1,6}[ \t]+\S|(?:`{3,}|~{3,})|>[ \t]+\S|[-+*][ \t]+\S)/m.test(text) ||
+  return /^ {0,3}(?:#{1,6}[ \t\u00a0]+\S|(?:`{3,}|~{3,})|>[ \t]*\S|[-+*][ \t]+\S)/m.test(text) ||
     /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*\|/m.test(text) ||
-    /^ {0,3}\S[^\n]*\n {0,3}(?:={3,}|-{3,})[ \t]*$/m.test(text) ||
-    /(?:\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\))/u.test(text) ||
-    /(?:^|[\s(])(?:\*[^*\s\n][^*\n]*\*|_[^_\s\n][^_\n]*_)(?=[\s).,!?]|$)/u.test(text) ||
+    /^ {0,3}\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$/m.test(text) ||
+    ["*", "_", "~", "`"].some(marker => {
+      const first = text.indexOf(marker);
+      return first !== -1 && text.indexOf(marker, first + 1) !== -1;
+    }) ||
+    /\[[^\]\n]+\]\([^)\n]+\)/u.test(text) ||
     (text.match(/^ {0,3}\d+[.)][ \t]+\S/gm)?.length ?? 0) >= 2;
 }
 
@@ -72,24 +104,39 @@ export function pasteClipboardMarkdown(editor: Interaction, selection: Selection
       throw new PasteFormatUnavailable("표나 그림이 없는 본문 문단에 마크다운을 붙이세요.");
   }
   a.assertTextOnly(from, paraIndex(to));
-  if (inline) {
+  const textParagraphs = plan.blocks.flatMap(block => block.kind === "paragraph" && block.role === "body" ? [block.runs] : []);
+  const paragraphs = from.kind === "cell" && textParagraphs.length === plan.blocks.length ? textParagraphs
+    : inline ? [inline] : undefined;
+  if (paragraphs) {
     return editor.history.transact("paste", selection, () => {
       if (!samePosition(from, to)) a.remove(from, to);
-      const text = inline.map(run => run.text).join("");
-      const end = a.insert(from, text);
-      let offset = from.offset;
-      for (const run of inline) {
-        const next = offset + Array.from(run.text).length;
-        if (next > offset && (run.bold || run.italic || run.strikethrough || run.code))
-          a.format({ ...from, offset }, next, markdownInlineFormat(run));
-        offset = next;
+      const emptyParagraph = a.length(from) === 0;
+      let end = from;
+      const starts = [];
+      for (const [index, runs] of paragraphs.entries()) {
+        const start = index ? a.split(end) : end;
+        starts.push(start);
+        const text = runs.map(run => run.text).join("");
+        end = text ? a.insert(start, text) : start;
+      }
+      // Finish splitting before applying any pasted character formats.
+      for (const [index, runs] of paragraphs.entries()) {
+        const start = starts[index];
+        if (emptyParagraph) a.paragraph(start, { alignment: "justify" });
+        let offset = start.offset;
+        for (const run of runs) {
+          const next = offset + Array.from(run.text).length;
+          if (next > offset && (run.bold || run.italic || run.strikethrough || run.code))
+            a.format({ ...start, offset }, next, markdownInlineFormat(run));
+          offset = next;
+        }
       }
       a.validate(end);
       return { kind: "caret", focus: end };
     });
   }
   if (from.kind !== "body")
-    throw new PasteFormatUnavailable("제목·목록·표가 있는 마크다운은 일반 본문에 붙이세요.");
+    throw new PasteFormatUnavailable("제목·목록·인용·코드 블록·마크다운 표는 일반 본문에 붙이세요.");
   const hasTable = plan.blocks.some(block => block.kind === "table");
   if (hasTable && a.call("getColumnDef", from.sec).columnCount > 1)
     throw new PasteFormatUnavailable("마크다운 표는 한 단 본문에 붙이세요.");

@@ -77,6 +77,13 @@ export function mountWorkspaceToolbarLayout(doc:Document) {
       // Forms retain their own label/field layout. Root menu tabs are not rows.
       if(e.closest('form')||!e.closest('#main-menu > details')||e.parentElement===menu)continue;
       e.classList.add('menu-grid-row');
+      for (const key of e.querySelectorAll<HTMLElement>(":scope > kbd")) {
+        const shortcuts = key.textContent?.trim() ?? "";
+        const primary = shortcuts.split(/\s+\/\s+/, 1)[0];
+        if (primary === shortcuts) continue;
+        key.textContent = primary;
+        if (!key.title.includes(shortcuts)) key.title = [shortcuts, key.title].filter(Boolean).join(" · ");
+      }
       for(const child of [...e.childNodes])if(child.nodeType===Node.TEXT_NODE&&child.textContent?.trim()){
         const span=doc.createElement('span');span.className='menu-row-label';child.before(span);span.append(child);
       }

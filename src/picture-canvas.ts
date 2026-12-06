@@ -1,3 +1,4 @@
+import { paintedAboveDrawing } from './object-hit-point.js';
 import type { Interaction } from './interaction.js';
 import { selectedPicture, pictureCanvasPlacement, pictureLayoutBoxes, type PictureLayoutBox } from './pictures.js';
 import { isCurrentPointerTarget } from './integration/a-format-input-guard.js';
@@ -14,8 +15,11 @@ export function pictureCanvasHit(editor:Interaction,page:number,x:number,y:numbe
   const candidates=pictureCanvasBoxes(editor,page).filter(b=>b.click&&contains(b));
   if(candidates.length!==1)return;
   const b=candidates[0];
-  // Do not steal a table/other object's hit where Core boxes overlap. No inferred z-order.
-  const others=(editor.adapter.call('getPageControlLayout',page).controls??[]).filter((c:any)=>!(c.type==='image'&&c.secIdx===b.sec&&c.paraIdx===b.para&&c.controlIdx===b.control));
+  // Preserve existing behavior for tables, tied planes and ambiguous owners.
+  const layout=editor.adapter.call('getPageControlLayout',page).controls??[];
+  const owner=layout.find((c:any)=>c.type==='image'&&c.secIdx===b.sec&&c.paraIdx===b.para&&c.controlIdx===b.control);
+  if(!owner)return;
+  const others=layout.filter((c:any)=>c!==owner&&!paintedAboveDrawing(owner,c));
   if(others.some((c:any)=>[c.x,c.y,c.w,c.h].every(Number.isFinite)&&contains(c)))return;
   return b;
 }

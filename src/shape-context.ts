@@ -4,7 +4,7 @@ import {selectedBodyTextbox,shapeCatalog} from "./shapes.js";
 import {tableContextKey} from "./table-context.js";
 import {bodyContextAppShortcut} from "./body-context.js";
 import { mountDrawingObjectMenu, type ObjectEditActions, type ObjectMenuCommand } from "./object-context-menu.js";
-import {controlPoint,onControlOutline,controlClientPoint,type ControlPointer} from "./object-hit-point.js";
+import {paintedAboveDrawing,controlPoint,onControlOutline,controlClientPoint,type ControlPointer} from "./object-hit-point.js";
 
 // Only exact body textboxes expose this context menu. Plain front-of-text
 // rectangles can also use the existing object selection on a left click.
@@ -37,7 +37,7 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
       const inside=(b:any)=>xy.x>=b.x&&xy.x<=b.x+b.w&&xy.y>=b.y&&xy.y<=b.y+b.h;
       const layout=editor.adapter.call("getPageControlLayout",pageIndex).controls??[];
       const hit=boxes(pageIndex,layout,selectionOnly&&e.isTrusted).filter((b:any)=>inside(b)||onControlOutline(page,b,client.x,client.y));
-      if(!hit.length||layout.some((c:any)=>inside(c)&&!hit.some((b:any)=>c.type==="shape"&&
+      if(!hit.length||layout.some((c:any)=>inside(c)&&!hit.every((b:any)=>paintedAboveDrawing(b,c))&&!hit.some((b:any)=>c.type==="shape"&&
         c.secIdx===b.secIdx&&c.paraIdx===b.paraIdx&&c.controlIdx===b.controlIdx&&!c.cellPath?.length&&!c.path?.length&&!c.headerFooter&&!c.noteRef)))return;
       // Among root shapes in the same front-of-text plane, SVG paints by
       // z-order and then by paragraph/control. Leave mixed-layer hits alone.

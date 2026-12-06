@@ -1,3 +1,5 @@
+import { displayed, toCoreParagraph } from './formatting.js';
+import { lineSpacingBounds, lineSpacingMode } from './line-spacing.js';
 import type { RhwpAdapter } from './adapter.js';
 import { nested, paraIndex, withPara, samePosition, type Position, type Props, type Selection } from './model.js';
 import { wordPosition } from './word-navigation.js';
@@ -76,12 +78,19 @@ export function paragraphStepPlan(a:RhwpAdapter,targets:{p:Position}[],type:'lis
       if (Object.keys(props).length) plan.push({p, props});
       continue;
     }
-    // Native shortcut step is 10 percentage points, never a pt conversion.
-    if(raw.lineSpacingType!=='Percent'||typeof raw.lineSpacing!=='number'||!Number.isFinite(raw.lineSpacing))
-      throw Error('줄 간격 증감은 조회된 글자에 따라(%) 문단에서만 지원합니다. 고정/여백/미조회 값은 유지합니다.');
-    const next=raw.lineSpacing+10*direction;
-    if(next<=0||next>500)throw Error('줄 간격 범위를 벗어나 선택 전체의 변경을 취소했습니다.');
-    plan.push({p,props:{lineSpacing:next}});
+    const mode = lineSpacingMode(raw.lineSpacingType);
+    if (!mode) throw Error('줄 간격 방식을 확인할 수 없습니다.');
+    const [spacingType, , unit] = mode;
+    if (unit === 'pt' && !Number.isSafeInteger(raw.lineSpacingUnits))
+      throw Error('줄 간격의 원본 값을 확인할 수 없습니다.');
+    const current = displayed('paragraph', raw).lineSpacing;
+    if (typeof current !== 'number' || !Number.isFinite(current))
+      throw Error('현재 줄 간격 값을 확인할 수 없습니다.');
+    const next = current + direction * (unit === '%' ? 10 : 1);
+    const maximum = unit === '%' ? 500 : lineSpacingBounds.max;
+    if (next < lineSpacingBounds.min || next > maximum)
+      throw Error('줄 간격 범위를 벗어나 선택 전체의 변경을 취소했습니다.');
+    plan.push({p, props: toCoreParagraph({lineSpacingType: spacingType, lineSpacing: next})});
   }
   return plan;
 }

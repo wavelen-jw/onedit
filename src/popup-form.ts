@@ -1,4 +1,4 @@
-/** Shared layout for a file task. The caller keeps its own form and edit handlers. */
+/** Shared popup layout. The caller keeps its own form and edit handlers. */
 export function popupForm(doc: Document, title: HTMLElement, cancel: HTMLButtonElement, submit: HTMLButtonElement) {
   const header = doc.createElement("header");
   header.className = "popup-heading";

@@ -57,6 +57,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
   };
   dialog.append(form);document.body.append(dialog);
   const guard=formatInputGuard(form);let target:ReturnType<Interaction['capture']>|undefined,mode:'insert'|'edit'='insert',draft:PictureFile|undefined,initial={width:0,height:0,placement:''},initialDescription='',factor=1,reading=false,generation=0;
+  let layout:ReturnType<typeof mountHancomObjectDialog>|undefined;
   const current=()=>{if(!target||!sameFormatTarget(target,editor.capture()))throw Error('문서·선택이 변경되었습니다. 닫고 다시 여세요.');if(actions.busy())throw Error('다른 작업을 마친 후 사용하세요.');return target;};
   const sync=()=>{if(activeWorkset(document)&&!activeMenuDemand(menu))return;list.replaceChildren(new Option('본문 그림 선택',''));try{for(const r of pictureCatalog(editor.adapter))list.add(new Option(`그림 · ${r.sec+1}구역 ${r.para+1}문단 (${(r.props.width/100).toFixed(2)}pt)`,`${r.sec}:${r.para}:${r.control}`));const s=editor.selection;list.value=s.kind==='object'&&s.focus.kind==='body'?`${s.focus.sec}:${s.focus.para}:${s.control}`:'';
     insert.disabled=actions.busy()||s.kind!=='caret'||s.focus.kind!=='body'||editor.adapter.scope!=='edit'||editor.adapter.documentLocked;
@@ -79,7 +80,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     // Keep the default aspect-ratio lock when inserting a new picture.
     ratio.checked = mode === 'insert';
     width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;placement.value=initial.placement;remove.disabled=mode==='insert'||cellPicture;message.dataset.error='false';message.textContent=cellPicture?cellPictureSizeNote:mode==='edit'?'파일을 선택하면 같은 틀의 그림을 교체합니다.':'그림 파일을 선택하세요.';
-    let layout:ReturnType<typeof mountHancomObjectDialog>|undefined;
+    layout=undefined;
     if(mode==='edit'){
       dialog.classList.remove('popup-file-task');file.hidden=remove.hidden=false;ratio.disabled=false;
       form.replaceChildren(title,file,widthRow,heightRow,ratioRow,placementRow,descriptionRow,message,note,ok,remove,cancel);
@@ -109,8 +110,8 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     (actions.execute??((command,target)=>editor.execute(command,target)))({type:'picture',change:changes[0]},captured);guard.consume();closeEditorDialog(dialog);actions.changed();};
   form.onsubmit=e=>{e.preventDefault();try{if(reading||!guard.ready())return;const w=objectPointsToHu(width.value),h=objectPointsToHu(height.value);
     if(mode==='insert'){if(!draft)throw Error('그림 파일을 먼저 선택하세요.');finish([{action:'insert',file:draft,width:w,height:h,placement:placement.value}]);}
-    else if(draft){if(w!==initial.width||h!==initial.height||placement.value!==initial.placement||description.value!==initialDescription)throw Error('그림 교체와 크기·배치·설명문은 각각 적용하세요. 초안은 유지됩니다.');finish([{action:'replace',file:draft}]);}
-    else {const c:Extract<PictureChange,{action:'properties'}>={action:'properties'};if(w!==initial.width)c.width=w;if(h!==initial.height)c.height=h;if(placement.value!==initial.placement){c.treatAsChar=placement.value==='inline';if(!c.treatAsChar)c.textWrap=placement.value;}if(!description.disabled&&description.value!==initialDescription)c.description=description.value;finish([c]);}
+    else if(draft){if(Object.keys(layout?.layout() ?? {}).length || w!==initial.width||h!==initial.height||placement.value!==initial.placement||description.value!==initialDescription)throw Error('그림 교체와 크기·배치·설명문은 각각 적용하세요. 초안은 유지됩니다.');finish([{action:'replace',file:draft}]);}
+    else {const c:Extract<PictureChange,{action:'properties'}>={action:'properties',...layout?.layout()};if(w!==initial.width)c.width=w;if(h!==initial.height)c.height=h;if(placement.value!==initial.placement){c.treatAsChar=placement.value==='inline';if(!c.treatAsChar)c.textWrap=placement.value;}if(!description.disabled&&description.value!==initialDescription)c.description=description.value;finish([c]);}
   }catch(e){message.dataset.error='true';message.textContent=editorFeedbackText(e);}};
   remove.onclick=()=>{try{finish([{action:'delete'}]);}catch(e){message.textContent=editorFeedbackText(e);}};
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));

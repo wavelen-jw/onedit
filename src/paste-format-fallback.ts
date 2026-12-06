@@ -17,9 +17,6 @@ export async function offerPlainPaste(doc: Document, reason?: string, fileOption
     : reason ? `${reason} 텍스트만 붙일까요?` : "원본 형식을 적용하기 어렵습니다. 텍스트만 붙일까요?", "텍스트로 붙이기", fileOption);
 }
 
-export function offerNestedTablePaste(doc: Document) {
-  return offerPasteChoice(doc, "셀 붙이기", "현재 셀의 커서 위치에 복사한 표를 넣습니다.", "셀 안에 표로 넣기");
-}
 
 async function offerPasteChoice(doc: Document, heading: string, description: string, action: string,
   fileOption?: { open: () => void; canPasteText: boolean }): Promise<boolean> {

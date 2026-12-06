@@ -6,7 +6,7 @@
 
 ```sh
 npm init -y
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-1.3.2.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-1.3.3.tgz
 SDK=node_modules/onedit-ai-host-sdk
 node "$SDK/tests/contract.test.mjs"
 node "$SDK/sample/stage-editor.mjs" ./sdk-runtime/runtime ./editor

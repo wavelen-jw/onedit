@@ -101,6 +101,7 @@ export class LiveComposition {
       const bodyPreview = originalBody && this.editor.selection.focus.kind === "body" &&
         this.adapter.localBodyTextEnabled && !this.localRangeInvalidated && this.localEnvironment !== undefined && text && this.text;
       const cellPreview = this.original.kind === "caret" && this.original.focus.kind === "cell" &&
+        this.original.afterCellTable === undefined &&
         !nested(this.original.focus) && this.editor.selection.focus.kind === "cell" &&
         text.length === 1 && this.text.length === 1 && typeof this.doc.amendCellComposition === "function";
       const range = bodyPreview || cellPreview ? this.presentationRange() : undefined;

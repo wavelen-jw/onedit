@@ -64,11 +64,11 @@ export function connectViewIntegration(
     root.append(summary, panel);
     nav.append(root);
   }
-  if (!document.getElementById("view-status")) {
-    const status = document.createElement("span");
-    status.id = "view-status";
-    status.setAttribute("role", "status");
-    root.after(status);
+  const viewStatus = document.getElementById("view-status") ?? document.createElement("span");
+  if (!viewStatus.isConnected) {
+    viewStatus.id = "view-status";
+    viewStatus.setAttribute("role", "status");
+    root.after(viewStatus);
   }
   // Keep the guard live through dialog insertion/removal and open/close. The
   // browser-maintained tag collection avoids rescanning the document SVG tree.
@@ -208,9 +208,16 @@ export function connectViewIntegration(
     const first = firstPageBelow(pages, top);
     const visible = first?.page, visibleRect = first?.rect;
     const selected = location()?.selectionPage ?? null;
+    const adapter = connection.files.adapter;
+    const selectionPage = selected !== null && adapter.scope === "edit" &&
+      !adapter.documentLocked && !adapter.viewerOnlyReason ? String(selected + 1) : undefined;
+    if (viewStatus.dataset.viewSelectionPage !== selectionPage) {
+      if (selectionPage === undefined) delete viewStatus.dataset.viewSelectionPage;
+      else viewStatus.dataset.viewSelectionPage = selectionPage;
+    }
     const state = JSON.stringify({
-      documentId: connection.files.adapter.documentId,
-      pageCount: connection.files.adapter.pageCount,
+      documentId: adapter.documentId,
+      pageCount: adapter.pageCount,
       renderedPages: pages.children.length,
       visiblePage: visible ? Number(visible.dataset.page) : null,
       selectionPage: selected,

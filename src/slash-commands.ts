@@ -2,7 +2,7 @@ import { activeWorkset } from "./active-workset.js";
 import {reportBlockPresets,slashReportRoles,reportBlockFormat} from './report-block-presets.js';
 import type { Interaction } from "./interaction.js";
 import { copy, nested, type Command, type Selection } from "./model.js";
-import {toCoreCharacter,toCoreParagraph} from "./formatting.js";
+import {toCoreParagraph} from "./formatting.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { searchCommands, ensureSearchCatalog, type SearchCommand } from "./command-search-catalog.js";
 
@@ -11,7 +11,7 @@ import { searchCommands, ensureSearchCatalog, type SearchCommand } from "./comma
 const literalBlocks = () => [
   ["□", "미음", "ㅁ 네모 미음 mieum square"], ["○", "이응", "ㅇ 동그라미 이응 ieung circle"],
   ["-", "하이픈", "하이픈 hyphen dash"], ["*", "별표", "별표 asterisk star"], ["※", "당구장", "당구장 reference mark"], ["#", "제목", "제목 heading title"],
-].map(([text,name,aliases],i)=>({row:{id:`literal-${i}`,label:i===5?"제목":text,group:"기본 블록",command:i===5?{type:"char",props:toCoreCharacter({fontFamily:"함초롬돋움",fontSize:20,underline:true})}:{type:"insert",text}} as SearchCommand,
+].map(([text,name,aliases],i)=>({row:{id:`literal-${i}`,label:i===5?"제목":text,group:"기본 블록",command:i===5?{type:"char",props:reportBlockFormat("slashTitle").character}:{type:"insert",text}} as SearchCommand,
   icon:text,name:i===5?"제목":text,description:i===5?"기호 없이 제목 서식":`${name} · 지정 글자·문단 서식`,aliases:`${text} ${name} ${aliases}`,category:"기본 블록"}));
 const category=(row:SearchCommand)=>row.insertion||row.group==="입력"?"개체 삽입":row.id.startsWith("list-")||row.id.endsWith("break")?"기본 텍스트":
   row.group==="표"||row.group==="개체"?"표·개체 작업":row.entrance&&!/글자|문단|서식/.test(row.group)?"문서·보기·도구":"글자·문단 서식";
@@ -94,25 +94,28 @@ export function formatEmptyCommandParagraph(editor:Interaction,character:import(
 }
 /** @internal Synchronous command steps; shared by the normal slash transaction
  * and an isolated Markdown compound transaction. No key/event emulation. */
-export function executeReportBlockSteps(editor:Interaction,role:import('./report-block-presets.js').ReportBlockRole,prefixOverride?:string){
+export function executeReportBlockSteps(editor:Interaction,role:import('./report-block-presets.js').ReportBlockRole,prefixOverride?:string,defaultAlignment?:"justify"){
   assertSlashStart(editor);if(editor.adapter.text(editor.selection.focus)!=='')throw Error('새 기본블록은 빈 문단에서 적용하세요.');
-  const {character,paragraph,prefix}=reportBlockFormat(role,prefixOverride);
+  const {character,paragraph,prefix}=reportBlockFormat(role,prefixOverride,defaultAlignment);
   formatEmptyCommandParagraph(editor,character);
   editor.execute({type:'paragraph',props:paragraph},editor.capture());
-  if(prefix){editor.execute({type:'insert',text:prefix},editor.capture());alignReportPrefix(editor,prefix);}
+  if(prefix){
+    editor.execute({type:'insert',text:prefix},editor.capture());
+    if(!defaultAlignment)alignReportPrefix(editor,prefix);
+  }
 }
 
 /** Current native caret advances, within the caller's synchronous transaction.
  * Quantize to an integral physical HWPUNIT; never export a half-HU margin.
- * HWP hanging indentation advances continuation lines. The left margin stays
- * zero; adding a positive margin as well would move the marker a second time. */
-function alignReportPrefix(editor:Interaction,marker:string){
+ * Apply only the first-line delta, leaving the list's level margin intact.
+ * Markdown calls this after inserting the runs to use the justified prefix. */
+export function alignReportPrefix(editor:Interaction,marker:string){
   const a=editor.adapter,p=editor.selection.focus,start={...p,offset:0};
   if(!a.text(start).startsWith(marker))throw Error('기본블록 접두부가 변경되었습니다.');
   const end={...start,offset:a.logical(start,[...marker].length)},left=a.rect(start),right=a.rect(end);
-  const hu=Math.round((right.x-left.x)*75);
+  const hu=Math.round((right.x-left.x)*7200/a.doc.getDpi());
   if(left.pageIndex!==right.pageIndex||left.y!==right.y||!Number.isSafeInteger(hu)||hu<=0||hu>20000)throw Error('기본블록 기호의 현재 줄 폭을 확인할 수 없습니다.');
-  editor.execute({type:'paragraph',props:toCoreParagraph({marginLeft:0,marginRight:0,indent:-hu/100})},editor.capture());
+  editor.execute({type:'paragraph',props:toCoreParagraph({indent:-hu/100})},editor.capture());
 }
 
 /** Existing character/paragraph Commands in one existing History transaction.

@@ -516,10 +516,18 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
     "$1",
   );
   const allowed = new Set(["p", "pre", "div", "span", "u", "b", "i", "strong", "em", "s", "strike", "br", "img", "table", "tbody", "thead", "tfoot", "tr", "td", "th", "ol", "ul", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "code"]);
+  if (!hancom) {
+    allowed.add("a");
+    allowed.add("del");
+  }
   type Replacement = { at: number; length: number; value: string };
   const replacements: Replacement[] = [];
   const inline = new Set(["span", "u", "b", "i", "strong", "em", "s", "strike", "br"]);
+  if (!hancom) inline.add("del");
   let paragraphFormat: { css: string; depth: number; opening: Replacement; inlineOnly: boolean } | undefined;
+  let inlineSelection = !hancom && !picture;
+  const inlineText: string[] = [];
+  let link: { address: string; text: string[] } | undefined;
   let addedTokens = 0;
   const stack: string[] = []; let at = 0, nodes = 0, imageCount = 0;
   let imageConditionalDepth: number | undefined;
@@ -551,6 +559,19 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
     if (!m) refuse("HTML_TOKEN");
     if (!allowed.has(m[2].toLowerCase())) refuse(`HTML_TAG:${m[2].toLowerCase()}`);
     const [, close, rawTag, raw] = m!, tag = rawTag.toLowerCase();
+    const webStrike = !hancom && (tag === "del" || tag === "s" || tag === "strike");
+    if (inlineSelection) {
+      if (!inline.has(tag) && tag !== "code" && tag !== "a") inlineSelection = false;
+      else {
+        inlineText.push(gap);
+        if (tag === "br") inlineText.push("\n");
+      }
+    }
+    if (link) {
+      if ((!inline.has(tag) && tag !== "code" && !(tag === "a" && close)) || tag === "br")
+        refuse("HTML_LINK_NESTING");
+      link.text.push(gap);
+    }
     if (imageConditionalDepth !== undefined &&
         (tag !== "img" && (!inline.has(tag) || tag === "br") || close && stack.length <= imageConditionalDepth))
       refuse("HTML_IMAGE_CONDITIONAL");
@@ -567,6 +588,15 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
     }
     if (close) {
       if (raw.trim() || stack.pop() !== tag) refuse("HTML_NESTING");
+      if (webStrike)
+        replacements.push({at: token.index!, length: token[0].length, value: "</span>"});
+      if (tag === "a" && link) {
+        const {address, text: label} = link;
+        const suffix = plainText(label.join("")) === address ? "" : " (" +
+          address.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + ")";
+        replacements.push({at:token.index!,length:token[0].length,value:"</span>"+suffix});
+        link = undefined;
+      }
       if (tag === "p" && paragraphFormat?.depth === stack.length) {
         const { css, opening, inlineOnly } = paragraphFormat;
         if (inlineOnly && fragment.slice(opening.at + opening.length, token.index).trim()) {
@@ -580,13 +610,35 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
       }
     }
     else {
-      const a = attributes(raw.replace(/\/\s*$/, ""), ["class", "lang", "style", "align", "valign", "width", "height", "cellpadding", "cellspacing", "border", "colspan", "rowspan", "bgcolor", "start", "value", "data-start", "data-end"]);
+      const allowedAttributes = ["class", "lang", "style", "align", "valign", "width", "height", "cellpadding", "cellspacing", "border", "colspan", "rowspan", "bgcolor", "start", "value", "data-start", "data-end"];
+      if (tag === "a") allowedAttributes.push("href", "title", "target", "rel");
+      if (!hancom && tag === "span") allowedAttributes.push("data-d-inline");
+      if (!hancom && tag === "p") allowedAttributes.push("data-d-component");
+      const a = attributes(raw.replace(/\/\s*$/, ""), allowedAttributes);
       if (!a) refuse(`HTML_ATTRIBUTES:${tag}`);
+      if (a["data-d-inline"] !== undefined && a["data-d-inline"] !== "" ||
+          a["data-d-component"] !== undefined && a["data-d-component"] !== "text") refuse(`HTML_ATTRIBUTES:${tag}`);
       for (const key of ['start','value']) if (a[key] !== undefined &&
           (!/^-?\d{1,6}$/.test(a[key]) || (key==='start'?tag!=='ol':tag!=='li'))) refuse('HTML_LIST_NUMBER');
       if (/url\s*\(|expression\s*\(|@import|javascript\s*:/i.test(a.style ?? "")) refuse("CSS_RESOURCE");
       const hasDimension = a.width !== undefined || a.height !== undefined;
       let openingTag = (hancom || hasDimension) && absoluteTableDimensions(tag, a, hancom, () => refuse("HTML_TABLE_DIMENSION")) || token[0];
+      if (a["data-d-inline"] !== undefined || a["data-d-component"] !== undefined)
+        openingTag = openingTag.replace(/\sdata-d-(?:inline|component)\s*=\s*(["']).*?\1/i, "");
+      if (tag === "a") {
+        // The HTML importer has no link-field contract. Keep a validated
+        // absolute web address in the document as text with the formatted label.
+        const address = a.href && plainText(a.href);
+        if (!address || !/^https?:\/\/[^/?#\s@]+(?:[/?#]|$)/i.test(address) ||
+            /[\s\\<>]/u.test(address)) refuse("HTML_LINK_ADDRESS");
+        try {
+          const url = new URL(address);
+          if (!url.hostname || url.username || url.password) refuse("HTML_LINK_ADDRESS");
+        } catch { refuse("HTML_LINK_ADDRESS"); }
+        link = {address, text:[]};
+        const style = /\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/i.exec(token[0])?.[0] ?? "";
+        openingTag = "<span" + style + ">";
+      }
       const classValues = new Map<string, string>();
       const own = new Map(hancom || rules.length ? inlineDeclarations(a.style ?? "") : []);
       if (rules.length && a) {
@@ -596,6 +648,13 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
       const effective = new Map([...classValues, ...own]);
       const character = hancom && (tag === "p" || inline.has(tag)) ? hancomCharacterStyle(effective) : undefined;
       const injected = new Map([...classValues].filter(([key]) => !own.has(key)));
+      if (webStrike) {
+        // Core imports CSS text decoration on spans. Preserve an explicit
+        // decoration on the source element and supply the tag's default.
+        openingTag = openingTag.replace(/^<\s*(?:del|s|strike)\b/i, "<span");
+        if (!inlineDeclarations(a.style ?? "").some(([key]) => key === "text-decoration" || key === "text-decoration-line"))
+          injected.set("text-decoration", "line-through");
+      }
       if (character && inline.has(tag) && !effective.has("font-family") && character.has("font-family"))
         injected.set("font-family", character.get("font-family")!);
       const inherited = declarationsCSS(injected);
@@ -619,7 +678,17 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
   }
   if (imageConditionalDepth !== undefined) refuse("HTML_IMAGE_CONDITIONAL");
   if (picture && imageCount !== 1) refuse("HTML_IMAGE_SOURCE");
-  if (stack.length || fragment.slice(at).includes("<") || !/<(?:p|pre|div|table|ol|ul|h[1-6]|blockquote)\b/i.test(fragment)) refuse("HTML_ROOT_OR_NESTING");
+  if (stack.length || fragment.slice(at).includes("<")) refuse("HTML_ROOT_OR_NESTING");
+  const hasBlock = /<(?:p|pre|div|table|ol|ul|h[1-6]|blockquote)\b/i.test(fragment);
+  const wrapInline = inlineSelection && !hasBlock;
+  if (wrapInline) {
+    inlineText.push(fragment.slice(at));
+    const rawLines = inlineText.join("").split("\n");
+    const lines = rawLines.map(plainText);
+    const normalize = (value: string) => value.replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+    if (lines.some(line => line === undefined) || !text.trim() ||
+        normalize(lines.join("\n")) !== normalize(text)) refuse("HTML_INLINE_TEXT");
+  } else if (!hasBlock) refuse("HTML_ROOT_OR_NESTING");
   if (addedTokens && nodes + addedTokens > 100_000) refuse("HTML_TOKEN_LIMIT");
   const chunks: string[] = [];
   let cursor = 0;
@@ -628,6 +697,7 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
     cursor = r.at + r.length;
   }
   if (replacements.length) fragment = chunks.join("") + fragment.slice(cursor);
+  if (wrapInline) fragment = "<p>" + fragment + "</p>";
   if ((addedTokens || picture) && fragment.length > MAX_CLIPBOARD_BYTES * 2) refuse("HTML_SIZE");
   const measure = hancom ? undefined : frame;
   return /<(?:ol|ul|li|h[1-6]|blockquote|code)\b/i.test(fragment) || measure && /<table\b/i.test(fragment)

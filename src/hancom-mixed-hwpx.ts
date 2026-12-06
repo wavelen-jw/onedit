@@ -34,7 +34,11 @@ export function prepareHancomMixedHwpx(data: ClipboardRead, createScratch: () =>
     if (imported.map(control => control.ctrlId).join(",") !== (picture ? "secd,cold,tbl,gso" : "secd,cold,tbl") ||
         imported.some(control => control.list !== 0)) return;
     const [table, image] = imported.slice(2);
-    if (table.props.TreatAsChar !== 1) return;
+    // A full body selection carries the floating table's anchor in the
+    // validated Core fragment. A source cell grid or a table with an embedded
+    // picture still needs its existing inline placement contract.
+    const inline = table.props.TreatAsChar === 1;
+    if (!inline && (table.props.TreatAsChar !== 0 || tableOnly || picture)) return;
     if (tableOnly && (picture || scratch.getParagraphCount(0) !== 1 ||
         scratch.getTextRange(0, 0, 0, scratch.getParagraphLength(0, 0)) !== "")) return;
     const visible = new DOMParser().parseFromString(html, "text/html").querySelector("table");

@@ -68,10 +68,11 @@ function axisBoundaries(grid: Grid, axis: Track['axis']) {
 const inside = (x:number,y:number,w:number,h:number, b:{left:number;top:number;right:number;bottom:number}) =>
   x >= b.left - .2 && y >= b.top - .2 && x + w <= b.right + .2 && y + h <= b.bottom + .2;
 
-function visibleText(a: RhwpAdapter) {
+function visibleText(a: RhwpAdapter, usePaper = false) {
   const characters = new Map<string,string>();
   for (let page=0;page<a.pageCount;page++) {
-    const bounds = bodyPageBounds(a.readLayout('getPageInfo',page));
+    const info = a.readLayout('getPageInfo',page);
+    const bounds = usePaper ? {left:0,top:0,right:info.width,bottom:info.height} : bodyPageBounds(info);
     if (!bounds) throw refusal('exceedsFrame');
     for (const run of a.runs(page)) {
       if (!run.text) continue;
@@ -85,12 +86,12 @@ function visibleText(a: RhwpAdapter) {
   return characters;
 }
 
-function containsVisibleText(a: RhwpAdapter, before: ReadonlyMap<string,string>) {
-  const after = visibleText(a);
+function containsVisibleText(a: RhwpAdapter, before: ReadonlyMap<string,string>, usePaper = false) {
+  const after = visibleText(a,usePaper);
   for (const [key,char] of before) if (after.get(key) !== char) throw refusal('splitPostLayoutFlowChanged');
 }
 
-function layout(a: RhwpAdapter, owner: Cell, grid: Grid, text: readonly string[][]) {
+function layout(a: RhwpAdapter, owner: Cell, grid: Grid, text: readonly string[][], existingOverflowPage?: number) {
   const boxes = a.cells(owner);
   const fragments = Array.from({length:grid.cells.length}, () => [] as CellBox[]);
   const onPage = new Map<number, Map<number,CellBox>>();
@@ -108,12 +109,39 @@ function layout(a: RhwpAdapter, owner: Cell, grid: Grid, text: readonly string[]
   }
   if (fragments.some(cell => !cell.length)) throw refusal('unownedRangeFrame');
 
+  let overflowPage: number | undefined;
   const ink = text.map(cell => cell.map(() => new Map<number,string>()));
   const depth = cellPath(owner).length;
   for (const [page, positions] of onPage) {
-    const bounds = bodyPageBounds(a.readLayout('getPageInfo', page));
-    if (!bounds || [...positions.values()].some(b => !inside(b.x,b.y,b.w,b.h,bounds)))
-      throw refusal('exceedsFrame');
+    const paper = a.readLayout('getPageInfo', page);
+    const bounds = bodyPageBounds(paper);
+    if (!bounds) throw refusal('exceedsFrame');
+    // The logical parent's content width is checked before changing a column.
+    // A floating ancestor can occupy the paper margin across pages without
+    // providing a separate painted parent cell fragment on each page.
+    const frame = {...bounds, left:0, right:paper.width};
+    const local = [...positions.values()];
+    if (local.some(b => !inside(b.x,b.y,b.w,b.h,frame))) {
+      // Some oversized objects are drawn in full on one sheet and clipped by
+      // the paper. Only reuse that layout if every cell has its original
+      // owner and an enclosing parent fragment, including below the paper edge.
+      if (onPage.size !== 1 || local.length !== grid.cells.length ||
+          existingOverflowPage !== undefined && existingOverflowPage !== page ||
+          !local.some(b => b.y+b.h > paper.height)) throw refusal('exceedsFrame');
+      const host = owner.ancestors?.at(-1);
+      if (!host) throw refusal('unownedRangeFrame');
+      const parent: Cell = {...owner, ancestors:owner.ancestors!.slice(0,-1),
+        control:host.controlIndex, cell:host.cellIndex, cellPara:host.cellParaIndex, offset:0};
+      const enclosing = a.cells(parent).filter(b => b.cellIdx===host.cellIndex && b.pageIndex===page);
+      const cell = positions.get(owner.cell);
+      if (enclosing.length!==1 || !cell || !inside(cell.x,cell.y,cell.w,cell.h,frame))
+        throw refusal('exceedsFrame');
+      const h=enclosing[0];
+      const parentFrame = {left:Math.max(0,h.x),top:Math.max(bounds.top,h.y),
+        right:Math.min(paper.width,h.x+h.w),bottom:h.y+h.h};
+      if (!local.every(b => inside(b.x,b.y,b.w,b.h,parentFrame))) throw refusal('exceedsFrame');
+      overflowPage=page;
+    }
     for (const run of a.runs(page)) {
       if (!run.text || run.cellPath?.length !== depth || run.secIdx !== owner.sec || run.parentParaIdx !== owner.para) continue;
       const position = a.position(run, run.charStart);
@@ -138,7 +166,7 @@ function layout(a: RhwpAdapter, owner: Cell, grid: Grid, text: readonly string[]
     const chars = Array.from(paragraph);
     return ink[c][p].size !== chars.length || chars.some((char,i) => ink[c][p].get(i) !== char);
   }))) throw refusal('splitPostLayoutFlowChanged');
-  return {fragments, partition:fragments.map(cell=>cell.map(box=>box.pageIndex).sort((a,b)=>a-b)), pages:a.pageCount};
+  return {fragments, overflowPage, partition:fragments.map(cell=>cell.map(box=>box.pageIndex).sort((a,b)=>a-b)), pages:a.pageCount};
 }
 
 export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: number, track: Track) {
@@ -195,11 +223,16 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   const doc = a.doc, revision = a.revision;
   return {unchanged:false, apply() {
     if (a.doc !== doc || a.revision !== revision || a.transientEdit) throw refusal('stalePlan');
-    const body = visibleText(a);
+    const clipped = before.overflowPage !== undefined;
+    const body = visibleText(a,clipped);
     a.call('resizeTableCellsByPath', owner.sec, owner.para, path, JSON.stringify(updates));
     const after = structure(a,owner);
-    const painted = layout(a,owner,after,texts);
+    const painted = layout(a,owner,after,texts,before.overflowPage);
+    if (painted.overflowPage !== before.overflowPage) throw refusal('splitPostLayoutFlowChanged');
     if (JSON.stringify(after.cells) !== JSON.stringify(expected))
+      throw refusal('splitPostLayoutFlowChanged');
+    if (track.axis === 'row' && painted.fragments.some((boxes,i) =>
+      boxes.some(box => !before.fragments[i].some(old => old.x === box.x && old.w === box.w))))
       throw refusal('splitPostLayoutFlowChanged');
     if (track.axis === 'column' && updates.some(({cellIdx,widthDelta}) => painted.fragments[cellIdx].some(box =>
       Math.abs(box.w - before.fragments[cellIdx][0].w - widthDelta * scale) > .2)))
@@ -210,16 +243,16 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
       throw refusal('contentHeightFloor');
     const repartitioned = painted.pages !== before.pages ||
       JSON.stringify(painted.partition) !== JSON.stringify(before.partition);
-    if (!repartitioned) a.exportChecked();
+    if (!repartitioned && !clipped) a.exportChecked();
     else {
-      containsVisibleText(a,body);
+      containsVisibleText(a,body,clipped);
       // Page ownership may change, but each split run must still appear once
       // inside its owning cell both now and after HWPX is opened independently.
       a.withCheckedReopen(reopened => {
-        const cold = layout(reopened,owner,structure(reopened,owner),texts);
+        const cold = layout(reopened,owner,structure(reopened,owner),texts,before.overflowPage);
         if (cold.pages !== painted.pages || JSON.stringify(cold.fragments) !== JSON.stringify(painted.fragments))
           throw refusal('splitPostLayoutFlowChanged');
-        containsVisibleText(reopened,body);
+        containsVisibleText(reopened,body,clipped);
       });
     }
   }} as const;

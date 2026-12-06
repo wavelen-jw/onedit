@@ -284,7 +284,10 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
           }
         }
       }else if(b.role==='list'){
-        const marker=b.prefix?.trim()??'-';
+        let marker=b.prefix?.trim()??'-';
+        // An authored reference inside a dash item uses the reference preset.
+        // Keep the text runs after the marker, including their inline emphasis.
+        if (marker === '-' && !b.runs[0]?.code && stripPrefix(b.runs, /^\s*※[ \t]+(?=\S)/u)) marker = '※';
         const nestedDash = marker === '-' && symbolReport && numberedSection === undefined;
         const level=Math.min(4,(b.level??1)+(informalParent&&(b.level??1)===1?1:0));
         b.reportRole = nestedDash ? 'symbolDetail'

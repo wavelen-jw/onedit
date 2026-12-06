@@ -121,9 +121,9 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   let ordinaryGrid: ReturnType<Interaction["adapter"]["cells"]> | undefined;
   if(!base)try{
     const p=editor.selection.focus;
-    if(p.kind!=='cell'||nested(p))throw Error('본문 표의 셀을 선택하세요.');
+    if(p.kind!=='cell')throw Error('표의 셀을 선택하세요.');
     const cells=editor.adapter.cells(p);
-    if(cells.every(c=>c.rowSpan===1&&c.colSpan===1)) ordinaryGrid=cells;
+    if(!nestedFocus && cells.every(c=>c.rowSpan===1&&c.colSpan===1)) ordinaryGrid=cells;
     try {
       editor.tableSplitDraftTarget(editor.selection,cells);
     } catch(error) { splitDraftReason=editorFeedbackText(error); }
@@ -133,8 +133,10 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
         return "";
       } catch (error) { return editorFeedbackText(error); }
     };
-    addTrackReason = trackReason(true);
-    deleteTrackReason = trackReason(false);
+    if (!nestedFocus) {
+      addTrackReason = trackReason(true);
+      deleteTrackReason = trackReason(false);
+    }
   }catch(error){
     splitDraftReason=addTrackReason=deleteTrackReason=editorFeedbackText(error);
   }
