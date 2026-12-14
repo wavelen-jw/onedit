@@ -19,7 +19,7 @@ function bodyDrawingAnchor(a:RhwpAdapter, owner:BodyOwner, control:BodyControl, 
     if(inline.length===length)
       return inline.filter(c=>c.controlIndex<control.controlIndex).length;
   }
-  const raw=a.call<number[]>('getControlTextPositions',sec,para)[control.controlIndex];
+  const raw=a.readModel('getControlTextPositions',sec,para)[control.controlIndex];
   if(!Number.isSafeInteger(raw)||raw<0)throw Error('개체의 본문 문자 위치를 확인할 수 없습니다.');
   const anchor=a.doc.textToLogicalOffset(sec,para,raw);
   if(!Number.isSafeInteger(anchor)||anchor<0||anchor>length)
@@ -31,7 +31,7 @@ function bodyDrawingAnchor(a:RhwpAdapter, owner:BodyOwner, control:BodyControl, 
 // object IDs. Core owns the closed fragment graph, ID remap and resource checks.
 export function bodyClipboardObjects(a: RhwpAdapter) {
   const positions = bodyParagraphOwners(a);
-  const controls=a.call<any[]>('getControls');
+  const controls=a.readModel('getControls');
   return controls.filter(c => c.list === 0 && c.ctrlId === 'gso').flatMap(c => {
     const p = positions[c.para];
     if (!p) return [];
@@ -41,7 +41,7 @@ export function bodyClipboardObjects(a: RhwpAdapter) {
       kind = 'picture';
     } catch {
       try {
-        props = a.call('getShapeProperties', p.sec, p.para, c.controlIndex);
+        props = a.readModel('getShapeProperties', p.sec, p.para, c.controlIndex);
         // The getter and deleteShapeControl resolve the same existing Shape
         // variant. A group has no Rectangle-only roundRate/textbox fields.
         kind = Object.hasOwn(props, 'roundRate') && Object.hasOwn(props, 'tbVerticalAlign') ? 'textbox' : 'shape';
@@ -168,7 +168,7 @@ function prepareCellObjectCut(a: RhwpAdapter, s: Selection, source: Extract<Clip
 // unchanged. Every cell owner is resolved from Core's actual list ancestry.
 export function fragmentClipboardObjects(a: RhwpAdapter) {
   const roots=bodyParagraphOwners(a);
-  const lists=a.call<any>('getCursorModel').lists as any[];
+  const lists=a.readModel('getCursorModel').lists as any[];
   const locate=(list:number,para:number,seen=new Set<number>()):import('./model.js').Position|undefined=>{
     if(list===0){const p=roots[para];return p?{kind:'body',...p,offset:0}:undefined;}
     const e=lists.find(e=>e.listId===list);
@@ -179,14 +179,14 @@ export function fragmentClipboardObjects(a: RhwpAdapter) {
     const path=parent.kind==='cell'?JSON.parse(a.path(parent)):[];
     return a.fromPath(parent.sec,parent.para,[...path,{controlIndex:e.controlIndex,cellIndex:e.cellIndex,cellParaIndex:para}],0);
   };
-  const controls=a.call<any[]>('getControls');
+  const controls=a.readModel('getControls');
   return controls.filter(c=>c.ctrlId==='gso').flatMap(c=>{
     const focus=locate(c.list,c.para);if(!focus)return[];
     const path=focus.kind==='cell'?a.path(focus):'[]';
     let props:Record<string,any>,kind:string;
     try{props=focus.kind==='cell'?a.call('getCellPicturePropertiesByPath',focus.sec,focus.para,path,c.controlIndex):a.call('getPictureProperties',focus.sec,focus.para,c.controlIndex);kind='그림';}
-    catch{try{props=focus.kind==='cell'?a.call('getCellShapePropertiesByPath',focus.sec,focus.para,path,c.controlIndex):a.call('getShapeProperties',focus.sec,focus.para,c.controlIndex);kind=c.userDesc||'개체';}catch{return[];}}
-    const anchor=focus.kind==='cell'?a.call<{charIndex:number}>('getCharIndexAtStreamPos',c.list,c.para,c.pos).charIndex
+    catch{try{props=focus.kind==='cell'?a.readModel('getCellShapePropertiesByPath',focus.sec,focus.para,path,c.controlIndex):a.readModel('getShapeProperties',focus.sec,focus.para,c.controlIndex);kind=c.userDesc||'개체';}catch{return[];}}
+    const anchor=focus.kind==='cell'?a.call('getCharIndexAtStreamPos',c.list,c.para,c.pos).charIndex
       :bodyDrawingAnchor(a,focus,c,controls);
     if(!Number.isSafeInteger(anchor)||anchor<0||anchor>a.length(focus))throw Error('개체의 정확한 문자 경계를 확인할 수 없습니다.');
     const at={...focus,offset:anchor};a.validate(at);

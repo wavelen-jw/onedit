@@ -14,7 +14,7 @@ type ControlOwner = {
 function controlsAt(a: RhwpAdapter, p: Position): ControlOwner[] {
   const para = p.kind === 'body' ? bodyWordParagraph(a, p) : paraIndex(p);
   const list = p.kind === 'body' ? 0 : a.list(p).listId;
-  return a.call<ControlOwner[]>('getControls').filter(c => c.list === list && c.para === para);
+  return a.readModel('getControls').filter(c => c.list === list && c.para === para);
 }
 
 function glyphAtPoint(a: RhwpAdapter, page: number, x: number, y: number, hit: Position): Position | undefined {
@@ -119,12 +119,12 @@ function cellBackgroundTextRange(a: RhwpAdapter, page: number, x: number, y: num
   if (hit.kind !== 'cell' || hit.textbox || !a.cells(hit).some(box =>
     box.pageIndex === page && box.cellIdx === hit.cell &&
     x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h)) return;
-  const layout = a.call<{controls?: {type: string; x: number; y: number; w: number; h: number}[]}>('getPageControlLayout', page);
+  const layout = a.readModel('getPageControlLayout', page);
   if (layout.controls?.some(box => box.type !== 'table' &&
     x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h)) return;
 
   const list = a.list(hit).listId;
-  const controlParas = new Set(a.call<ControlOwner[]>('getControls').filter(c => c.list === list).map(c => c.para));
+  const controlParas = new Set(a.readModel('getControls').filter(c => c.list === list).map(c => c.para));
   // A plain cell owns one continuous text range. In a mixed cell keep the
   // range within the clicked text paragraph so it cannot include an object.
   const first = {...hit, cellPara: controlParas.size ? hit.cellPara : 0, offset: 0};

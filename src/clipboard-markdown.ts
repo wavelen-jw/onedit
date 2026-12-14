@@ -96,7 +96,7 @@ export function pasteClipboardMarkdown(editor: Interaction, selection: Selection
   if (selection.kind !== "caret" && selection.kind !== "text")
     throw new PasteFormatUnavailable("마크다운을 붙일 위치에 커서를 두거나 글자를 선택하세요.");
   const [from, to] = selection.kind === "text" ? ordered(selection.anchor, selection.focus) : [selection.focus, selection.focus];
-  const controls = from.kind === "body" ? a.call<Parameters<typeof a.hasBodyLayoutObject>[1]>("getControls") : undefined;
+  const controls = from.kind === "body" ? a.readModel("getControls") : undefined;
   for (let index = paraIndex(from); index <= paraIndex(to); index++) {
     const position = index === paraIndex(from) ? from : { ...withPara(from, index), offset: 0 };
     a.assertEditable(position);

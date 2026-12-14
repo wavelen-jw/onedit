@@ -86,7 +86,7 @@ export function applyNestedValign(editor:Interaction,doc:Document,draft:NestedVa
     else if(r.status==="unchanged"&&r.verticalAlign===draft.verticalAlign&&next===draft.verticalAlign)outcome="unchanged";
     else return recovery(editor);
     return editor.selection;
-  },()=>outcome!=="applied",undefined,true);
+  },{ unchanged: ()=>outcome!=="applied", nativeVerifiedNoop: true });
   if(outcome==="refused")throw Error(refusal(reason));
   if(outcome==="applied")editor.history.endTypingRun();
 }

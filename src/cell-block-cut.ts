@@ -16,7 +16,7 @@ type CellBlockObject =
 export function captureCellBlockObjectCut(a:RhwpAdapter,s:Selection,indices:readonly number[]){
  if(s.kind!=='cells'||nested(s.focus)||!indices.length)return;
  const positions=indices.map(cell=>({...s.focus,cell,cellPara:0,offset:0}));
- const controls=a.call<OwnedControl[]>('getControls');
+ const controls=a.readModel('getControls');
  const controlsByList=new Map<number,OwnedControl[]>();
  for(const control of controls){
   const list=controlsByList.get(control.list);
@@ -83,14 +83,14 @@ export function prepareCellBlockObjectCut(a:RhwpAdapter,s:Selection,capture:Cell
    const {position,controlIndex}=object;
    if(object.kind==='drawing')prepareObjectCut(a,{kind:'object',focus:position,control:controlIndex},object.source)();
    else {
-    const removed=a.call<{ok:boolean}>('deleteCellTableControlByPath',position.sec,position.para,a.path(position),controlIndex);
+    const removed=a.call('deleteCellTableControlByPath',position.sec,position.para,a.path(position),controlIndex);
     if(!removed.ok)throw Error('잘라낼 셀에 있던 표를 지우지 못했습니다.');
    }
   }
   // Resolve each surviving cell paragraph before clearing its complete content.
   // All selected controls are already gone; text-only clear cannot leave a
   // copied floating object behind or cut it twice through a scalar range.
-  for(const cell of capture.cells){a.resolveParagraph(cell.paragraphs[0].target);if(a.call<any[]>('getControls').some(c=>c.list===a.list(cell.p).listId))throw Error('선택 셀에 삭제하지 못한 개체가 있어 잘라내기를 취소합니다.');}
+  for(const cell of capture.cells){a.resolveParagraph(cell.paragraphs[0].target);if(a.readModel('getControls').some(c=>c.list===a.list(cell.p).listId))throw Error('선택 셀에 삭제하지 못한 개체가 있어 잘라내기를 취소합니다.');}
   clear();
   if(!equal(fragmentClipboardObjects(a),expected))throw Error('셀 블록 삭제 후 비선택 개체가 달라져 원문을 복원합니다.');
   for(const cell of capture.cells){if(a.count(cell.p)!==1||a.text(cell.p)!=='')throw Error('선택 셀 내용이 완전히 삭제되지 않았습니다.');if(!equal(a.cellProps(cell.p),cell.props))throw Error('셀 블록 삭제 중 셀 서식이 변경되었습니다.');}

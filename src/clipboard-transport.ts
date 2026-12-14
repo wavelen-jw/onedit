@@ -71,7 +71,9 @@ function htmlCarriesFragment(data: ClipboardData) {
 export async function writeClipboard(
   data: ClipboardData, operation: "copy" | "cut", nativeCopy?: DataTransfer,
 ): Promise<string> {
-  const standard = !data.structured || operation === "copy" && htmlCarriesFragment(data);
+  // Avoid requesting a second, custom clipboard flavor when the standard
+  // HTML already carries the exact fragment. Cut still awaits write() below.
+  const standard = !data.structured || htmlCarriesFragment(data);
   const format = data.html ? "HTML 클립보드 (RHWP fragment 포함)" : "텍스트 클립보드 (서식 제외)";
   if (operation === "copy" && data.structured && standard && externalCopyCompressionEnabled() &&
       typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -185,16 +187,22 @@ async function matchingMarkdown(data: NativePastePayload) {
 }
 
 // The browser paste event owns these synchronously captured strings and files.
-export async function readNativePaste(data: NativePastePayload): Promise<ClipboardRead> {
+export async function readNativePaste(data: NativePastePayload, plainOnly = false): Promise<ClipboardRead> {
   for (const value of [data.html, data.text, data.structured ?? "", data.markdown ?? ""])
     if (new TextEncoder().encode(value).byteLength > MAX_CLIPBOARD_BYTES * 2)
       throw Error("클립보드 크기 제한을 초과했습니다.");
+  if (plainOnly) return plainPaste(data.text || data.markdown);
   if (data.structured) return { text: data.text, html: data.html, structured: data.structured };
   return choosePasteFormat(
     data.html, data.text, () => data.files, () => data.markdown || matchingMarkdown(data),
     data.advertisedFiles ? "브라우저에서 클립보드 파일 데이터를 읽을 수 없습니다." : undefined,
   );
 }
+function plainPaste(text?: string): ClipboardRead {
+  if (!text) throw Error("클립보드에 붙일 일반 텍스트가 없습니다.");
+  return { text, html: "" };
+}
+
 export async function readClipboard(plainOnly = false): Promise<ClipboardRead> {
   if (!navigator.clipboard?.read)
     throw Error("이 브라우저는 클립보드 읽기를 지원하지 않습니다.");
@@ -205,8 +213,7 @@ export async function readClipboard(plainOnly = false): Promise<ClipboardRead> {
   const read = (type: string) => readItemText(item, type);
   if (plainOnly) {
     const text = await read("text/plain") || await read("text/markdown") || await read("web text/markdown");
-    if (!text) throw Error("클립보드에 붙일 일반 텍스트가 없습니다.");
-    return {text,html:""};
+    return plainPaste(text);
   }
   if (item.types.includes(CLIPBOARD_MIME)) {
     const structured = await read(CLIPBOARD_MIME);

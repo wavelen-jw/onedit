@@ -1,4 +1,4 @@
-import {bodyParagraphOwners} from './body-paragraph-owners.js';
+import { bodyParagraphIndex,bodyParagraphOwners} from './body-paragraph-owners.js';
 import type {RhwpAdapter} from './adapter.js';
 import {cellPath,copy,samePosition,type CellPathEntry,type Position,type Selection} from './model.js';
 export type NoteKind='footnote'|'endnote';
@@ -22,7 +22,7 @@ export function noteInsertion(a:RhwpAdapter,s:Selection){
   if(!cellNoteCore(a))throw Error('설치된 Core에서 셀의 각주·미주를 지원하지 않습니다.');
   const path=cellPath(p);
   for(let i=1;i<path.length;i++){
-   if(a.call('getCellPropertiesByPath',p.sec,p.para,JSON.stringify(path.slice(0,i+1)),path[i].cellIndex).cellProtect)
+   if(a.readModel('getCellPropertiesByPath',p.sec,p.para,JSON.stringify(path.slice(0,i+1)),path[i].cellIndex).cellProtect)
     throw Error('보호된 셀은 편집할 수 없습니다.');
   }
  }
@@ -38,8 +38,8 @@ export function noteView(a:RhwpAdapter,t:NoteTarget){
    throw Error('선택한 셀의 각주·미주 위치가 변경되었습니다.');
   properties=raw.properties;
  }else{
-  let global=t.para;for(let sec=0;sec<t.sec;sec++)global+=a.doc.getParagraphCount(sec);
-  const owner=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===t.control);
+  const global = bodyParagraphIndex(a, t);
+  const owner=a.readModel('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===t.control);
   if(!owner||owner.ctrlId!==id(t.kind)||owner.props?.Lock)throw Error('선택한 각주·미주의 소유 위치가 변경되었습니다.');
   raw=a.call('getFootnoteInfo',t.sec,t.para,t.control);
  }
@@ -54,10 +54,10 @@ export function noteView(a:RhwpAdapter,t:NoteTarget){
 }
 export function noteCatalog(a:RhwpAdapter){
  const body=bodyParagraphOwners(a);
- const targets=a.call<any[]>('getControls').filter(c=>c.list===0&&['fn','en'].includes(c.ctrlId)).map((c):NoteTarget=>{
+ const targets=a.readModel('getControls').filter(c=>c.list===0&&['fn','en'].includes(c.ctrlId)).map((c):NoteTarget=>{
   const p=body[c.para];if(!p)throw Error('주석의 실제 본문 소유자가 없습니다.');return {...p,control:c.controlIndex,kind:c.ctrlId==='fn'?'footnote':'endnote'};
  });
- if(cellNoteCore(a))targets.push(...a.call<NoteTarget[]>('getEditorCellNoteTargets'));
+ if(cellNoteCore(a))targets.push(...a.call('getEditorCellNoteTargets'));
  return targets.map(t=>noteView(a,t));
 }
 export function sameNote(a:NoteTarget,b:NoteTarget){
@@ -70,14 +70,13 @@ export function noteAtCaret(a: RhwpAdapter, s: Selection, rows: readonly {target
  const candidates = rows.map(row => row.target)
   .filter(target => samePosition({...p, offset: 0}, ownerPosition(a, target)));
  if (!candidates.length) return;
- const controls = a.call<{list:number;para:number;controlIndex:number;ctrlId:string;pos:number;
-   props?:{TreatAsChar?:number}}[]>('getControls');
+ const controls = a.readModel('getControls');
  if (p.kind === 'cell') {
   const list = a.list(p);
   const matches = candidates.filter(note => {
    const marker = controls.find(c => c.list === list.listId && c.para === p.cellPara &&
     c.controlIndex === note.control && c.ctrlId === id(note.kind));
-   return marker && a.call<{charIndex:number}>('getCharIndexAtStreamPos',marker.list,marker.para,marker.pos)
+   return marker && a.call('getCharIndexAtStreamPos',marker.list,marker.para,marker.pos)
     .charIndex === p.offset;
   });
   if (matches.length === 1) return matches[0];
@@ -89,9 +88,8 @@ export function noteAtCaret(a: RhwpAdapter, s: Selection, rows: readonly {target
  if (p.offset >= length || a.textOffset(p,p.offset+1) !== text) return;
  const first = a.logical(p,text);
  const last = text === a.textOffset(p,length) ? length : a.logical(p,text+1)-1;
- let global = p.para;
- for (let sec=0; sec<p.sec; sec++) global += a.doc.getParagraphCount(sec);
- const positions = a.call<number[]>('getControlTextPositions',p.sec,p.para);
+ const global = bodyParagraphIndex(a, p);
+ const positions = a.readModel('getControlTextPositions',p.sec,p.para);
  const siblings = controls.filter(c => c.list===0 && c.para===global && positions[c.controlIndex]===text &&
   (c.ctrlId==='fn' || c.ctrlId==='en' || c.props?.TreatAsChar===1)).sort((x,y)=>x.controlIndex-y.controlIndex);
  if (siblings.length !== last-first) return;

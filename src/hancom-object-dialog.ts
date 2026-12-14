@@ -1,3 +1,4 @@
+import { huToMm, mmToHu } from "./layout-units.js";
 // Shared property form for an existing picture, textbox or rectangle.
 // Move existing draft inputs; only their existing Command may mutate a document.
 import { objectLinePalette } from './object-line-palette.js';
@@ -9,7 +10,7 @@ type Fields = { title: HTMLElement; width: HTMLInputElement; height: HTMLInputEl
   message: HTMLElement; note: HTMLElement; ok: HTMLButtonElement; cancel: HTMLButtonElement; remove?: HTMLButtonElement; editLine?: boolean; editTextbox?: boolean; readOnlyReason?:string };
 const lifetimes = new WeakMap<HTMLElement, () => void>();
 export function resetHancomObjectDialog(form: HTMLElement) { lifetimes.get(form)?.(); lifetimes.delete(form); }
-const unitMM = (n: unknown) => typeof n === "number" && Number.isFinite(n) ? (n * 25.4 / 7200).toFixed(2) : undefined;
+const unitMM = (n: unknown) => typeof n === "number" && Number.isFinite(n) ? huToMm(n).toFixed(2) : undefined;
 const color = (n: unknown) => typeof n === "number" ? `#${(n & 0xffffff).toString(16).padStart(6,"0")}` : undefined;
 // Shape/picture line getters use COLORREF (low byte red), unlike CSS hex.
 const lineColor = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 0xffffff
@@ -90,10 +91,10 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
     } else if (control instanceof HTMLInputElement && type==='checkbox') {
       control.type='checkbox';control.checked=value===true;initial=control.checked;read=()=>control.checked;
     } else if (control instanceof HTMLInputElement) {
-      control.type='number';control.min=String(min*25.4/7200);control.max=String(limit*25.4/7200);control.step='any';
+      control.type='number';control.min=String(huToMm(min));control.max=String(huToMm(limit));control.step='any';
       control.value=unitMM(value) ?? '';initial=control.value;
       read=()=>{
-        const result=Math.round(Number(control.value)*7200/25.4);
+        const result=Math.round(mmToHu(Number(control.value)));
         if (control.value.trim()==='' || !Number.isSafeInteger(result) || result < min || result > limit) {
           reveal(tab);control.focus();throw Error(label+' 값을 확인하세요.');
         }
@@ -225,7 +226,7 @@ export function mountHancomObjectDialog(form: HTMLFormElement, kind: "picture" |
       const validColor=palette.read();
       if(!width.value.trim()||!width.checkValidity()){reveal(2);width.focus();width.reportValidity();throw Error('선 굵기는 0~25.4mm 범위로 입력하세요.');}
       const borderColor = cssToColorRef(validColor);
-      const borderWidth=width.value===initialWidth?props.borderWidth:Math.round(Number(width.value)*7200/25.4);
+      const borderWidth=width.value===initialWidth?props.borderWidth:Math.round(mmToHu(Number(width.value)));
       return {...(borderColor!==props.borderColor?{borderColor}:{}),...(borderWidth!==props.borderWidth?{borderWidth}:{}),...readType()};
     };
   } else {

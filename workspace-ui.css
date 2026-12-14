@@ -133,11 +133,6 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   content: "⌄";
   font: 13px/19px sans-serif;
 }
-.workspace-classic #main-menu > details[open] > summary {
-  color: #0d62a8;
-  box-shadow: inset 0 -3px #2885ca;
-  background: #eaf2fb;
-}
 .workspace-classic #main-menu details {
   position: relative;
 }
@@ -218,9 +213,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   color: #315b84;
 }
 .workspace-classic #toolbar {
-  min-height: 64px;
   padding: 5px 12px;
-  gap: 8px;
   align-items: stretch;
   background: #f8fafc;
   border-bottom: 1px solid #d6dee8;
@@ -303,11 +296,6 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 }
 .workspace-classic #format-bar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 5px 12px;
-  min-height: 38px;
   background: #f8fafc;
   border-bottom: 1px solid #cdd5df;
 }
@@ -386,13 +374,35 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   min-width: 110px;
   margin: 0;
 }
-.workspace-classic dialog {
-  border: 1px solid #9eacbd;
-  border-radius: 5px;
-  box-shadow: 0 14px 60px #162b4d40;
-  background: #f7f9fc;
-  color: #24364d;
+/* Shared editor controls. Only the dialog subtree uses these sizes. */
+:is(.workspace-classic, .workspace-modern) {
+  --popup-ink: #19263b;
+  --popup-muted: #53647a;
+  --popup-line: #c9d3df;
+  --popup-divider: #e3e8ef;
+  --popup-tint: #f6f8fc;
+  --popup-blue: #2454bc;
+  --popup-blue-dark: #183f99;
+  --popup-selected: #edf3ff;
+  --popup-shadow: 0 16px 48px #172a4926, 0 2px 8px #172a4914;
+  --popup-heading: 650 19px/1.4 system-ui, "Malgun Gothic", sans-serif;
+  --popup-font: 13px/1.5 system-ui, "Malgun Gothic", sans-serif;
+  --popup-field-height: 32px;
+  --popup-field-size: 13px;
+  --popup-action-height: 34px;
+  --popup-action-gap: 8px;
+  --popup-action-inset: 14px;
+  --popup-action-padding: 10px 16px;
+  --popup-heading-padding: 14px 18px;
+  --popup-gutter: 16px;
 }
+/* Dense property grids and file prompts each have a deliberate control size. */
+.workspace-classic #format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields {
+  --popup-field-height: 27px;
+  --popup-field-size: 12px;
+}
+.workspace-classic .popup-file-task .popup-body { --popup-field-height: 38px; --popup-field-size: 14px; }
+.workspace-classic #search-dialog .find-field { --popup-field-height: 36px; --popup-field-size: 14px; }
 .workspace-classic #format {
   width: 720px;
   max-width: calc(100vw - 28px);
@@ -608,7 +618,6 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   align-self: center;
   color: #477199;
   font-size: 11px;
-  min-width: 76px;
 }
 .workspace-classic #main-menu > details[open] > summary {
   color: #0d62a8;
@@ -766,7 +775,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 /* Home: original controls in Clipboard / Font / Paragraph / Editing order.
    One permanent row; the existing overflow moves each complete group/form. */
 .workspace-modern #format-bar .home-toolbar-group {
-  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;min-width:0;
+  display:inline-flex;align-items:center;min-width:0;
   padding-inline-end:8px;border-inline-end:1px solid var(--ui-line);
   flex-wrap:nowrap;max-width:none;
 }
@@ -1145,7 +1154,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-classic #format[data-format-kind="cell"] #fields :is(input,select):disabled { color:#aaa; background:#fafafa; border-color:#eee; }
 .workspace-classic #format[data-format-kind="cell"] #fields label:has(> input:disabled,> select:disabled) { color:#aaa; }
 .workspace-classic #format[data-format-kind="cell"] #fields .cell-unsupported { color:#aaa; }
-.workspace-classic #format[data-format-kind="cell"] #fields .cell-unsupported:has(input:not([type=checkbox])) { flex-direction:row-reverse; justify-content:end; }
+.workspace-classic #format[data-format-kind="cell"] #fields .cell-unsupported:has(input:not([type=checkbox])) { flex-direction:row-reverse; }
 .workspace-classic #format[data-format-kind="cell"] #fields label[data-cell-backing] { display:none; }
 .workspace-classic #format[data-format-kind="cell"] #fields .cell-inner-toggle { grid-column:1/-1; }
 .workspace-classic #format[data-format-kind="cell"] .cell-aligns { display:flex; flex-wrap:wrap; gap:6px; grid-column:1 / -1; align-self:start; }
@@ -1354,16 +1363,15 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-classic .object-extras>p:not([role=status]),.workspace-classic .object-extras>button { display:none; }
 .workspace-classic .object-ui1-dialog :is(input,select,button):focus-visible { outline:1px dotted #444; outline-offset:1px; }
 .object-ui1-context { position:fixed; z-index:30; width:245px; box-sizing:border-box; padding:2px; border:1px solid #c9c9c9; border-radius:0; background:white; box-shadow:2px 2px 2px #aaa6; color:#333; font:12px "Malgun Gothic","맑은 고딕",sans-serif; }
-.object-ui1-context[data-object-kind=textbox] { width:271px; }
-.object-ui1-context button { display:flex; justify-content:space-between; align-items:center; width:100%; min-height:27px; padding:4px 10px 4px 30px; margin:0; font:inherit; background:white; border:0; border-radius:0; color:#333; text-align:left; }
+.object-ui1-context button { display:flex; justify-content:space-between; align-items:center; width:100%; padding:4px 10px 4px 30px; margin:0; font:inherit; background:white; border:0; border-radius:0; color:#333; text-align:left; }
 .object-ui1-context .object-menu-shortcut { margin-left:10px; font-size:11px; white-space:nowrap; }
-.object-ui1-context .object-menu-separator { border-top:1px solid #ddd; padding-top:8px; margin-top:3px; }
+.object-ui1-context .object-menu-separator { border-top:1px solid #ddd; }
 .object-ui1-context button:disabled { color:#aaa; }
 .object-ui1-context button:focus-visible { outline:1px solid #c6d7f6; outline-offset:-1px; background:#edf3fe; }
 @media(max-width:690px) { .workspace-classic .object-ui1-dialog { max-width:calc(100vw - 16px); } .workspace-classic .object-tab-panel { padding:12px 6px 34px; } .workspace-classic .object-tabs button { padding-left:5px; padding-right:5px; } }
-.workspace-classic #picture-context-menu.object-ui1-context { width:245px; padding:2px; border:1px solid #c9c9c9; border-radius:0; box-shadow:2px 2px 2px #aaa6; }
-.workspace-classic #picture-context-menu.object-ui1-context>button { display:flex; justify-content:space-between; min-height:27px; padding:4px 10px 4px 30px; background:white; color:#333; }
-.workspace-classic #picture-context-menu.object-ui1-context>button.object-menu-separator { border-top:1px solid #ddd; padding-top:8px; margin-top:3px; }
+.workspace-classic #picture-context-menu.object-ui1-context { padding:2px; border:1px solid #c9c9c9; border-radius:0; box-shadow:2px 2px 2px #aaa6; }
+.workspace-classic #picture-context-menu.object-ui1-context>button { display:flex; justify-content:space-between; padding:4px 10px 4px 30px; background:white; color:#333; }
+.workspace-classic #picture-context-menu.object-ui1-context>button.object-menu-separator { border-top:1px solid #ddd; }
 .workspace-classic #picture-context-menu.object-ui1-context>button:disabled { color:#aaa; }
 .workspace-classic .object-size>.object-ratio { grid-row:3; grid-column:1; margin-left:105px; }
 .workspace-classic .object-size>label:has([data-object-read=sizeProtect]) { grid-row:3; grid-column:1; }
@@ -1763,24 +1771,23 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #workspace-quickbar #save:disabled { color:#91a6d1; background:#eff3fc; border-color:var(--ui-line); }
 .workspace-modern #workspace-quickbar :is(#undo,#redo) { font-size:0; width:30px; padding:6px; }
 .workspace-modern #workspace-quickbar :is(#undo,#redo) .command-icon { width:16px; height:16px; }
-.workspace-modern #main-menu { height:32px; min-height:32px; box-sizing:border-box; flex-wrap:nowrap; gap:0; padding:0 14px; border-top:0; border-bottom:1px solid var(--ui-line); background:white; align-items:center; }
+.workspace-modern #main-menu { box-sizing:border-box; flex-wrap:nowrap; border-top:0; border-bottom:1px solid var(--ui-line); background:white; }
 .workspace-modern #main-menu > [data-toolbox-tab] { display:none; }
-.workspace-modern #main-menu > details > summary { height:28px; box-sizing:border-box; padding:5px 10px; font-size:13px; color:var(--ui-ink); font-weight:400; background:transparent; border:0; border-radius:6px; }
+.workspace-modern #main-menu > details > summary { font-size:13px; color:var(--ui-ink); font-weight:400; background:transparent; border:0; border-radius:6px; }
 .workspace-modern #main-menu > details[open] > summary { background:var(--ui-selected); color:var(--ui-accent); }
 .workspace-modern #main-menu > details > summary::after { display:none; }
 .workspace-modern #main-menu > details > :not(summary) { border-radius:var(--ui-pop-radius); box-shadow:0 8px 28px #172c4a20; border-color:var(--ui-line); }
 .workspace-modern #main-menu .ui2-help-panel { display:block; padding:14px 18px; width:300px; line-height:1.65; }
 .workspace-modern #main-menu .ui2-help-panel p { margin:0 0 8px; }
-.workspace-modern #format-bar { height:44px; min-height:44px; max-height:44px; box-sizing:border-box; gap:8px; padding:5px 16px; background:white; border-bottom:1px solid var(--ui-line); scrollbar-width:thin; }
+.workspace-modern #format-bar { height:44px; min-height:44px; max-height:44px; box-sizing:border-box; padding:5px 16px; background:white; border-bottom:1px solid var(--ui-line); scrollbar-width:thin; }
 .workspace-modern #format-bar :is(input,select,button) { height:29px; min-height:29px; box-sizing:border-box; font-size:13px; padding:3px 6px; }
 .workspace-modern #format-bar .style-unavailable { width:83px; padding:5px 7px; border:1px solid var(--ui-line); border-radius:var(--ui-radius); font-size:12px; color:#8a94a3; white-space:nowrap; cursor:not-allowed; }
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) { gap:5px; }
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) label > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) input[name=quickFont] { width:136px; }
-.workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) input[name=quickSize] { width:56px; }
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) input[name=quickColor] { width:83px; }
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) select { width:78px; }
-.workspace-modern #format-bar .quick-format-icons { gap:3px; padding:0 7px; border-inline:1px solid var(--ui-line); }
+.workspace-modern #format-bar .quick-format-icons { padding:0 7px; border-inline:1px solid var(--ui-line); }
 .workspace-modern #format-bar .quick-format-icons > button { flex:0 0 29px; width:29px; }
 /* Preserve live draft errors and font status without spending a permanent row.
    Focus reveals the exact unchanged output; full text is also in its title. */
@@ -1794,7 +1801,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #format-bar > button { font-size:12px; }
 .workspace-modern #toolbox-collapse { width:auto; min-width:78px; margin:0; flex:0 0 auto; font-size:12px; }
 .workspace-modern #toolbox-collapse::before { content:"추가 도구 "; }
-.workspace-modern #toolbar { position:absolute; z-index:48; top:126px; left:16px; right:16px; width:auto; max-height:35vh; overflow:auto; padding:12px; border:1px solid var(--ui-line); background:white; border-radius:var(--ui-pop-radius); box-shadow:0 8px 28px #172c4a24; }
+.workspace-modern #toolbar { position:absolute; z-index:48; left:16px; right:16px; width:auto; max-height:35vh; overflow:auto; padding:12px; border:1px solid var(--ui-line); background:white; border-radius:var(--ui-pop-radius); box-shadow:0 8px 28px #172c4a24; }
 .workspace-modern #toolbar[hidden],.workspace-modern #format-bar[hidden] { display:none; }
 .workspace-modern #toolbar #toolbox-context { color:var(--ui-muted); }
 .workspace-modern .layout { position:relative; background:var(--ui-canvas); }
@@ -1802,29 +1809,32 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 @media (max-width:720px) {
   .workspace-modern #viewport[data-view-mode="width"] { padding-inline:2px; }
 }
-.workspace-modern #pages { padding-top:24px; padding-bottom:24px; }
+.workspace-modern #pages { padding-top:24px; }
 @media screen and (hover:hover) and (pointer:fine) {
   /* Desktop paper start and vertical page gap are document pixels at 100%. */
   .workspace-modern[data-windows-paper-view]:not([data-mobile-editing]) #viewport { padding-top:0; }
   .workspace-modern[data-windows-paper-view]:not([data-mobile-editing]) #pages { padding-top:12px; row-gap:16px; }
+  .workspace-modern[data-windows-paper-view]:not([data-mobile-editing]) #viewport[data-view-mode="page"] #pages {
+    --fit-side:24px;
+    column-gap:16px;
+  }
+  .workspace-modern[data-windows-paper-view]:not([data-mobile-editing]) #viewport:is([data-view-mode="width"],[data-view-mode="page"]) { padding-inline:0; }
 }
 .workspace-modern #selection-properties { background:white; border-left:1px solid var(--ui-line); }
-.workspace-modern footer.workspace-main-status { height:34px; min-height:34px; max-height:34px; box-sizing:border-box; display:flex; flex-wrap:nowrap; gap:12px; padding:0 14px; background:white; border-top:1px solid var(--ui-line); color:var(--ui-muted); font-size:12px; }
-.workspace-modern #workspace-status-line { flex:1 1 180px; min-width:70px; gap:8px; }
-.workspace-modern #workspace-status-line #status { max-width:220px; }
-.workspace-modern footer.workspace-main-status #page-navigation { width:auto; flex:0 1 auto; flex-wrap:nowrap; margin:0; overflow-x:auto; scrollbar-width:thin; }
-.workspace-modern #status-navigation-form { flex:0 0 auto; flex-wrap:nowrap; font-size:12px; }
-.workspace-modern #status-navigation-form input { height:24px; width:46px; box-sizing:border-box; font-size:12px; }
+.workspace-modern footer.workspace-main-status { box-sizing:border-box; display:flex; background:white; border-top:1px solid var(--ui-line); color:var(--ui-muted); font-size:12px; }
+.workspace-modern footer.workspace-main-status #page-navigation { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; }
+.workspace-modern #status-navigation-form { flex:0 0 auto; font-size:12px; }
+.workspace-modern #status-navigation-form input { box-sizing:border-box; font-size:12px; }
 .workspace-modern #page-navigation button { font-size:11px; min-height:24px; height:24px; white-space:nowrap; }
 .workspace-modern #workspace-status-notices { order:3; flex:0 0 auto; }
 .workspace-modern #workspace-status-notices > summary { font-size:11px; color:var(--ui-muted); }
-.workspace-modern #workspace-status-notice-body { border-radius:var(--ui-pop-radius); border-color:var(--ui-line); box-shadow:0 8px 28px #172c4a24; }
+.workspace-modern #workspace-status-notice-body { border-radius:var(--ui-pop-radius); border-color:var(--ui-line); }
 #paste-policy-help { margin:6px 10px; max-width:100%; white-space:normal; overflow-wrap:anywhere; line-height:1.5; }
 #paste-result { border-top:1px solid var(--ui-line,#d5dce5); margin-top:8px; padding-top:8px; white-space:normal; overflow-wrap:anywhere; }
 #paste-result p { margin:6px 0; }
 #paste-result ul { margin:6px 0; padding-left:20px; }
 @media(max-width:1000px) {
-  .workspace-modern #selection-properties:not([hidden]) { position:absolute; right:0; top:0; bottom:0; width:min(300px,90%); z-index:30; box-shadow:-8px 0 24px #172c4a18; }
+  .workspace-modern #selection-properties:not([hidden]) { position:absolute; right:0; top:0; bottom:0; z-index:30; box-shadow:-8px 0 24px #172c4a18; }
   .workspace-modern #workspace-status-line #status { display:none; }
   .workspace-modern #page-navigation > button { display:none; } /* Existing View commands and page/zoom form stay reachable. */
 }
@@ -1849,7 +1859,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 /* UI2-2: contextual, exact-target forms. Original document SVG stays untouched. */
 .workspace-modern #selection-properties { width:344px; min-width:344px; padding:0 16px 18px; box-sizing:border-box; font:13px/1.5 system-ui,"맑은 고딕",sans-serif; color:var(--ui-ink); }
 .workspace-modern #selection-properties > button:first-of-type { float:right; margin-top:12px; font-size:12px; }
-.workspace-modern #selection-properties .ui2-panel-heading { display:block; height:auto; min-height:0; padding:16px 0 12px; color:var(--ui-ink); background:transparent; border:0; }
+.workspace-modern #selection-properties .ui2-panel-heading { display:block; height:auto; min-height:0; padding:16px 0 12px; color:var(--ui-ink); border:0; }
 .workspace-modern #selection-properties .ui2-panel-heading h2 { font:600 16px/1.45 system-ui,"맑은 고딕",sans-serif; margin:0 0 6px; padding-right:65px; }
 .workspace-modern #ui2-context-scope { color:var(--ui-muted); font-size:12px; margin:0; overflow-wrap:anywhere; }
 .workspace-modern #selection-properties .ui2-property-section { border:0; border-bottom:1px solid var(--ui-line); padding:10px 0 14px; margin:0; }
@@ -1885,7 +1895,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #selection-properties .ui2-border-presets > button:last-child { grid-column:1/-1; }
 .workspace-modern #selection-properties .ui2-border-edges { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; grid-column:1/-1; }
 .workspace-modern #selection-properties .object-line-color-row { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; position:relative; min-width:0; }
-.workspace-modern #selection-properties .object-color-popup { max-width:calc(100vw - 50px); z-index:65; border-radius:var(--ui-pop-radius); border-color:var(--ui-line); box-shadow:0 8px 28px #172c4a24; }
+.workspace-modern #selection-properties .object-color-popup { z-index:65; border-radius:var(--ui-pop-radius); border-color:var(--ui-line); box-shadow:0 8px 28px #172c4a24; }
 .workspace-modern #selection-properties .object-color-grid > button { min-height:20px; border-radius:2px; padding:0; }
 .workspace-modern .ui2-border-preview { position:absolute; inset:0; pointer-events:none; z-index:6; overflow:visible; }
 .workspace-modern .ui2-border-preview svg { overflow:visible; display:block; }
@@ -1911,16 +1921,15 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .ui2-command-search output,.ui2-command-search p { font-size:12px;line-height:1.5;margin:0; }
 .ui2-command-search [data-command-cancel] { justify-self:end; }
 .ui2-slash-menu { width:min(420px,calc(var(--editor-width,100vw) - 32px)); max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow:auto; padding:16px; border:1px solid var(--ui-border,#c5cfdd); border-radius:12px; color:var(--ui-text,#22364a); background:#fff; }
-.ui2-slash-menu form { display:grid; gap:8px; }
+.ui2-slash-menu form { display:grid; }
 .ui2-slash-menu h2 { margin:0; font-size:16px; }
-.ui2-slash-menu .slash-query-label { display:flex;align-items:center;gap:6px;font-size:20px; }
-.ui2-slash-menu input { width:100%;min-width:0;box-sizing:border-box;min-height:36px; }
+.ui2-slash-menu .slash-query-label { display:flex;align-items:center;gap:6px; }
+.ui2-slash-menu input { width:100%;min-width:0;box-sizing:border-box; }
 #slash-results { display:grid;gap:3px; }
-#slash-results button { display:grid;grid-template-columns:24px minmax(0,1fr);grid-template-rows:auto auto;column-gap:8px;text-align:left;height:auto;min-height:48px;padding:6px 8px;white-space:normal;border:1px solid transparent; }
-#slash-results .slash-icon { grid-row:1/3;align-self:center;text-align:center;color:#2557a5;font-size:18px; }
+#slash-results button { display:grid;text-align:left;white-space:normal; }
+#slash-results .slash-icon { grid-row:1/3;align-self:center;text-align:center;font-size:18px; }
 #slash-results strong { font-size:13px;font-weight:600; }
-#slash-results small { font-size:12px;line-height:1.3;color:#4b5e73;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-#slash-results button[aria-selected=true] { background:#edf3ff;border-color:#7194cc; }
+#slash-results small { font-size:12px;line-height:1.3; }
 .ui2-slash-menu p,.ui2-slash-menu output { margin:0;font-size:12px;line-height:1.4; }
 .ui2-slash-menu [data-slash-close] { justify-self:end; }
 [data-slash-back] { margin-bottom:8px; }
@@ -2222,7 +2231,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 #selection-tools .selection-icon-choice[data-field=fontFamily] select { background-image:linear-gradient(45deg,transparent 50%,#536477 50%),linear-gradient(135deg,#536477 50%,transparent 50%); background-position:calc(100% - 8px) 50%,calc(100% - 5px) 50%; background-size:3px 3px; background-repeat:no-repeat; padding:2px 12px 2px 4px; font:12px/20px system-ui,sans-serif; border-color:#d9e0e9; }
 #selection-tools .selection-icon-choice:has(select[data-value-state=mixed])::after,#selection-tools .selection-icon-choice:has(select[data-value-state=unavailable])::after { content:'±'; position:absolute; right:0; top:-3px; padding:0 1px; pointer-events:none; background:#fff; color:var(--floating-muted); font:10px/12px system-ui,sans-serif; }
 #selection-tools .selection-icon-choice:has(select[data-value-state=unavailable])::after { content:'?'; }
-.workspace-modern #selection-tools .selection-icon-button { flex:none; width:24px; min-width:24px; height:28px; min-height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; gap:0; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--floating-text); font:13px/20px system-ui,sans-serif; }
+.workspace-modern #selection-tools .selection-icon-button { flex:none; padding:0; display:inline-flex; align-items:center; justify-content:center; gap:0; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--floating-text); font:13px/20px system-ui,sans-serif; }
 #selection-tools .selection-icon-button:hover { background:var(--floating-hover); border-color:#d6dfeb; }
 #selection-tools .selection-icon-button[aria-pressed=true] { background:var(--floating-selected); border-color:#9fb7da; color:#2459a5; }
 #selection-tools .selection-icon-button svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5; }
@@ -2244,7 +2253,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 @media print { .overlay>.body-corner-guides { display:none!important; } }
 
 /* Direct selection controls: no Apply step, preserved document hover preview. */
-.workspace-modern #selection-tools:has([data-selection-section]) { width:392px; padding:10px; display:grid; gap:8px; border:1px solid var(--floating-line); border-radius:12px; background:#fff; color:var(--floating-text); box-shadow:var(--floating-shadow); overflow:auto; scrollbar-width:thin; }
+.workspace-modern #selection-tools:has([data-selection-section]) { display:grid; border:1px solid var(--floating-line); background:#fff; color:var(--floating-text); box-shadow:var(--floating-shadow); scrollbar-width:thin; }
 #selection-tools [data-selection-section] { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; }
 #selection-tools [data-selection-section=char] { padding-right:24px; }
 #selection-tools [data-selection-section=paragraph] { border-top:1px solid var(--floating-line); padding-top:6px; }
@@ -2290,24 +2299,38 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .ui2-slash-inline output:empty { display:none; }
 .ui2-slash-inline footer { margin:0; }
 
-/* RHW65: shared editor dialogs. Styling never reaches page SVG/content. */
-.workspace-modern dialog:not(#slash-menu) { box-sizing:border-box;max-width:calc(100vw - 20px);max-height:calc(100dvh - 24px);border:1px solid #c8d2df;border-radius:12px;background:#fff;color:#24334a;box-shadow:0 14px 44px #23344b33;font:13px/1.5 system-ui,sans-serif;padding:16px; }
-.workspace-modern dialog:not(#slash-menu) :is(input,select,button,textarea) { box-sizing:border-box;font:inherit;border:1px solid #b8c5d5;border-radius:6px; }
-.workspace-modern dialog:not(#slash-menu) :is(input:not([type=radio]):not([type=checkbox]),select) { min-height:32px;padding:5px 8px;min-width:0;max-width:100%; }
-.workspace-modern dialog:not(#slash-menu) button { min-height:32px;padding:5px 12px;background:#fff;color:#24334a; }
+/* Field layout and button defaults. Final colors and actions are owned by
+   popup-surface below, never by a document SVG or a preview. */
+.workspace-modern dialog:not(#slash-menu) {
+  box-sizing: border-box;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  font: var(--popup-font);
+}
+.workspace-modern dialog:not(#slash-menu) :is(input,select,button,textarea) {
+  box-sizing: border-box;
+  font: inherit;
+  border: 1px solid #b8c5d5;
+  border-radius: 6px;
+}
+.workspace-modern dialog:not(#slash-menu) :is(input:not([type=radio]):not([type=checkbox]),select) {
+  min-height: var(--popup-field-height);
+  padding: 5px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace-modern dialog:not(#slash-menu) button { min-height: 32px; padding: 5px 12px; background: #fff; color: var(--popup-ink); }
 .workspace-modern dialog:not(#slash-menu) button:not(:disabled):hover { background:#edf3ff;border-color:#8ba8cf; }
-.workspace-modern dialog:not(#slash-menu) :is(input,select,button,textarea):focus-visible { outline:2px solid #2463c5;outline-offset:2px; }
 .workspace-modern dialog:not(#slash-menu) :is(input,select,button,textarea):disabled { color:#718096;background:#f3f5f8;border-color:#d9e0e8;cursor:default; }
-.workspace-modern dialog:not(#slash-menu) h2 { margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid #dce3ec;background:transparent;font:600 17px/24px system-ui; }
+.workspace-modern dialog:not(#slash-menu) h2 { margin:0 0 14px; padding:0 0 12px; border-bottom:1px solid var(--popup-divider); }
 .workspace-modern dialog:not(#slash-menu) output { display:block;margin:10px 0;font-size:12px;overflow-wrap:anywhere; }
-.workspace-modern dialog:not(#slash-menu) button.primary { background:#245cbd;color:white;border-color:#245cbd; }
-.workspace-modern dialog:not(#slash-menu) button.primary:not(:disabled):hover { background:#184b9e; }
 .workspace-modern #format#format { width:740px;padding:16px; }
 .workspace-modern #format#format #format-form { display:flex;flex-direction:column;gap:10px;padding:0;min-width:0; }
 .workspace-modern #format#format #format-title { margin:0;padding:0 32px 10px 0; }
 .workspace-modern #format#format #format-note { order:2;position:static;margin:0;padding:0;max-height:75px;overflow:auto;font:12px/18px system-ui; }
 .workspace-modern #format#format #fields { min-width:0;max-width:100%; }
-.workspace-modern #format#format #fields :is(input,select) { height:auto;min-height:32px;border-radius:6px;font:13px/20px system-ui; }
+.workspace-modern #format#format #fields :is(input,select) { height:auto; min-height:var(--popup-field-height); font:var(--popup-field-size)/20px system-ui; }
 .workspace-modern #format#format #fields [hidden] { display:none !important; }
 .workspace-modern #format#format :is(.character-tab-panel,.paragraph-tab-panel) { height:auto;min-height:0;max-height:56dvh;padding:12px;gap:10px;border:1px solid #dce3ec;border-radius:8px; }
 .workspace-modern #format#format #fields label { min-width:0;gap:6px;font:13px/20px system-ui; }
@@ -2316,7 +2339,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #format#format #fields .character-preview { min-height:90px;border:1px solid #dce3ec;border-radius:6px;box-shadow:none; }
 .workspace-modern #format#format :is(.character-close,.paragraph-close,.cell-close) { top:8px;right:8px;width:28px;min-height:28px;height:28px;padding:0;border:0;border-radius:6px;font-size:20px; }
 .workspace-modern #format#format menu { order:3;display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin:0;padding:12px 0 0;border:0;border-top:1px solid #dce3ec; }
-.workspace-modern #format#format menu button { width:auto;min-width:72px;height:34px;padding:5px 14px;border-radius:6px;font:13px/20px system-ui; }
+.workspace-modern #format#format menu button { width:auto; min-width:72px; height:var(--popup-action-height); padding-block:5px; }
 .workspace-modern #format#format #fields [role=tab] { border-radius:6px 6px 0 0;min-height:34px;font:13px/20px system-ui; }
 .workspace-modern #search-dialog { position:fixed; inset:calc(var(--workspace-header-height,110px) + 8px) 12px auto auto; margin:0; width:min(390px,calc(100vw - 24px)); max-height:60dvh; box-sizing:border-box; padding:10px; overflow:auto; }
 .workspace-modern #search-dialog::backdrop { background:transparent; }
@@ -2415,14 +2438,12 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #format-bar .workspace-tool-icon,.workspace-modern > header .workspace-tool-icon { display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:30px;min-width:30px;height:30px;padding:5px;gap:0; }
 .workspace-modern .workspace-tool-icon svg { display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round; }
 .workspace-modern #format-bar #toolbox-collapse.workspace-tool-icon::before { content:none; }
-.workspace-modern #format-bar .home-toolbar-group { flex:none;gap:3px;padding:0 7px;border-right:1px solid var(--ui-line,#dce2ea); }
+.workspace-modern #format-bar .home-toolbar-group { flex:none;padding:0 7px;border-right:1px solid var(--ui-line,#dce2ea); }
 .workspace-modern #format-bar .home-toolbar-group:first-child { padding-left:0; }
 .workspace-modern #format-bar .home-toolbar-group:last-of-type { border-right:0; }
 .workspace-modern #format-bar [name=quickLanguage] { display:none; }
 .workspace-modern #format-bar label[hidden] { display:none!important; }
-.workspace-modern #main-menu { height:34px;min-height:34px;align-items:center;gap:2px;padding:0 10px; }
-.workspace-modern #main-menu > details > summary { display:flex;align-items:center;box-sizing:border-box;height:30px;min-height:30px;padding:0 10px;line-height:20px; }
-.workspace-modern #main-menu .menu-grid-row { position:relative;display:grid!important;grid-template-columns:18px minmax(0,1fr) fit-content(42%) 12px;align-items:center;column-gap:7px;box-sizing:border-box;width:100%;min-height:32px;margin:0;padding:5px 8px!important;line-height:20px;text-align:left;white-space:normal; }
+.workspace-modern #main-menu .menu-grid-row { position:relative;display:grid!important;grid-template-columns:18px minmax(0,1fr) fit-content(42%) 12px;align-items:center;box-sizing:border-box;width:100%;margin:0;text-align:left; }
 .workspace-modern #main-menu .menu-grid-row::before { content:'';display:block;grid-column:1;grid-row:1;width:18px;position:static; }
 .workspace-modern #main-menu .menu-grid-row:is([aria-checked=true],[aria-pressed=true])::before { content:'✓'; }
 .workspace-modern #main-menu .menu-grid-row > :is(.menu-row-label,span:not([class*=submenu-hint])) { grid-column:2;grid-row:1;min-width:0; }
@@ -2431,7 +2452,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #main-menu .menu-grid-row > [class*=submenu-hint] { display:none; }
 .workspace-modern #main-menu .menu-grid-row::after { content:none;position:static;grid-column:4;grid-row:1;justify-self:end; }
 .workspace-modern #main-menu summary.menu-grid-row::after,.workspace-modern #main-menu .menu-grid-row[aria-haspopup=menu]::after { content:'›'; }
-.workspace-modern #main-menu hr { margin:5px 6px;border:0;border-top:1px solid var(--ui-line,#dce2ea); }
+.workspace-modern #main-menu hr {border:0;border-top:1px solid var(--ui-line,#dce2ea); }
 .workspace-modern #main-menu details > :is(.workspace-menu-panel,[data-format-panel],[data-view-panel]) { padding:5px; }
 .workspace-modern #selection-tools:has([data-selection-section]) { box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);padding:7px;gap:5px;border-radius:10px;overflow:auto; }
 .workspace-modern #selection-tools [data-selection-section] { max-width:100%;gap:3px; }
@@ -2444,7 +2465,6 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #format-tools-overflow .home-toolbar-group { max-width:100%;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--ui-line,#dce2ea);padding:7px 0; }
 .workspace-modern #format-tools-overflow .home-toolbar-group :is(form,.quick-format-icons) { max-width:100%;flex-wrap:wrap; }
 .workspace-modern #format-bar #toolbox-collapse.workspace-tool-icon::after { content:none; }
-.workspace-modern #main-menu .menu-grid-row { min-height:32px!important;height:auto!important;line-height:20px!important;white-space:normal!important; }
 .workspace-modern #main-menu .menu-grid-row:has(kbd) > :is(.menu-row-label,span:not([class*=submenu-hint])) { white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 .workspace-modern #main-menu > details > div { box-sizing:border-box;width:320px!important;min-width:min(288px,calc(100vw - 16px))!important;max-width:calc(100vw - 16px)!important;padding:5px!important; }
 .workspace-modern #main-menu .menu-grid-row[hidden],.workspace-modern .workspace-tool-icon[hidden] { display:none!important; }
@@ -2459,11 +2479,13 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .ui2-slash-inline #slash-results button > span:nth-child(2) { flex:1; min-width:0; }
 .ui2-slash-inline .slash-key { margin-left:auto; flex:0 0 20px; text-align:right; font:11px/20px system-ui; color:var(--floating-muted); }
 
-/* One baseline for all menu tabs, including File's legacy min-width rule.
- * Horizontal inset 10 -> 15px and gap 2 -> 3px (1.5 times). */
-.workspace-modern #main-menu { gap:3px; }
+/* One baseline for all menu tabs, including File. */
+.workspace-modern #main-menu { height:34px; min-height:34px; align-items:center; gap:3px; padding:0 10px; }
 .workspace-modern #main-menu > details > summary,
-.workspace-modern #main-menu #file-menu > summary { min-width:0;padding:0 15px;height:30px;min-height:30px;display:flex;align-items:center;text-align:left; }
+.workspace-modern #main-menu #file-menu > summary {
+  display:flex; align-items:center; box-sizing:border-box; min-width:0; height:30px;
+  min-height:30px; padding:0 15px; line-height:20px; text-align:left;
+}
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) button[type=submit][hidden],
 .workspace-modern #quick-paragraph button[type=submit][hidden] { display:none!important; }
 @media(max-width:720px) { .workspace-modern #main-menu {height:auto;flex-wrap:wrap;} }
@@ -2489,7 +2511,10 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern .context-label { min-width:0;overflow-wrap:anywhere;text-align:left; }
 .workspace-modern :is(#body-context-menu,#table-context-menu) kbd { font-size:11px;color:var(--ui-muted);white-space:nowrap; }
 /* Approved compact Studio-order menus. Existing hidden command owners stay live. */
-.workspace-modern #main-menu .menu-grid-row {min-height:26px!important;padding:2px 7px!important;line-height:19px!important;column-gap:5px!important;}
+.workspace-modern #main-menu .menu-grid-row {
+  height:auto!important; min-height:26px!important; padding:2px 7px!important;
+  line-height:19px!important; column-gap:5px!important; white-space:normal!important;
+}
 .workspace-modern #main-menu :is(.workspace-menu-panel,[data-menu-panel],[data-format-panel],[data-view-panel],.studio-subpanel) {padding:3px!important;}
 .workspace-modern #main-menu hr {margin:3px 4px!important;}
 .workspace-modern #main-menu button:disabled {color:#7a8390!important;opacity:1;}
@@ -2502,7 +2527,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #main-menu .studio-subpanel button {background:transparent;border:0;text-align:left;}
 .workspace-modern #main-menu .studio-subpanel button:hover:enabled {background:#edf3fc;}
 .workspace-modern #main-menu :is(button,summary):focus-visible {outline:2px solid #4a78b4;outline-offset:-2px;}
-#product-info {max-width:min(540px,calc(100vw - 24px));border:1px solid #cbd5e1;border-radius:10px;padding:20px;}
+#product-info {max-width:min(540px,calc(100vw - 24px));border:1px solid #cbd5e1;border-radius:10px;}
 #product-info>button {display:block;margin:16px 0 0 auto;}
 
 /* Supported cell drafts no longer reserve Studio's disconnected full-dialog
@@ -2546,7 +2571,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields label[data-field][hidden],
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields :is([data-character-backing="true"],[data-paragraph-backing="true"]) { display:none; }
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields label[data-field]>span>small { display:none; }
-.workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields :is(input:not([type=checkbox]):not([type=radio]),select) { width:100%;min-width:0;height:27px;min-height:0;padding:3px 5px;border:1px solid #bbc9d7;border-radius:2px;font-size:12px;box-sizing:border-box; }
+.workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields :is(input:not([type=checkbox]):not([type=radio]),select) { width:100%;min-width:0;height:var(--popup-field-height);padding:3px 5px;border:1px solid #bbc9d7;font-size:var(--popup-field-size);box-sizing:border-box; }
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) #fields .dialog-unit { font-size:11px;white-space:nowrap; }
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) .dialog-gap { display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;margin:4px 0; }
 .workspace-modern #format#format:is([data-format-kind="char"],[data-format-kind="paragraph"]) .dialog-gap select { width:140px; }
@@ -2744,7 +2769,7 @@ dialog.markdown-import{box-sizing:border-box;width:min(720px,calc(100vw - 32px))
 header .product-brand { display:flex; }
 header .product-brand > span { display:none; }
 header .product-brand::before { content:none; }
-#product-info .product-brand { gap:0; font-family:"Malgun Gothic","맑은 고딕",system-ui,sans-serif; font-size:21px; line-height:1.2; letter-spacing:-1px; }
+#product-info .product-brand { gap:0; font-family:"Malgun Gothic","맑은 고딕",system-ui,sans-serif; line-height:1.2; letter-spacing:-1px; }
 #product-info .product-name-on { color:#185795; font-weight:800; font-size:inherit; }
 #product-info .product-name-edit { color:#000000; font-weight:600; font-size:inherit; }
 #product-info { width:520px; max-height:calc(100dvh - 32px); overflow:auto; padding:24px; color:#243247; font:14px/1.65 system-ui,sans-serif; }
@@ -2814,18 +2839,11 @@ dialog.compact-dialog[open] {
   min-inline-size: 0;
   min-block-size: 0;
   overflow: auto;
-  border: 1px solid #c7d0df;
-  border-radius: 10px;
-  box-shadow: 0 12px 36px #1727442b;
 }
 dialog.compact-dialog[open] h2 {
   margin-block: 0 10px;
   padding-block: 0;
   min-block-size: 0;
-  color: #1e2d43;
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.4;
 }
 dialog.compact-dialog[open] :is(form, fieldset, section, label, output) { min-inline-size: 0; }
 dialog.compact-dialog[open] :is(input, select, textarea, button) { max-inline-size: 100%; }
@@ -2873,8 +2891,8 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
 /* Editing dialogs use a scrollable body and keep their actions in view. */
 .workspace-classic dialog.compact-dialog[open] {
   --dialog-width: 520px;
-  max-width: min(var(--dialog-width), calc(100vw - 16px)) !important;
-  max-height: calc(100dvh - 16px);
+  max-width: min(var(--dialog-width), calc(100vw - var(--popup-gutter))) !important;
+  max-height: calc(100dvh - var(--popup-gutter));
 }
 .workspace-classic dialog.compact-dialog[open]:is(
   #format#format[data-format-kind], #number-manager, #markdown-import-dialog,
@@ -2887,14 +2905,8 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   #format-copy-dialog, #paste-chooser, #paste-format-fallback,
   #table-key-draft, #page-number-dialog, #product-info, #document-transition
 ) { --dialog-width: 480px; width: min(480px, calc(100vw - 16px)); }
-.workspace-classic dialog.compact-dialog[open] :is(.manager-footer, .table-insert-footer) {
-  gap: 8px;
-}
 .workspace-classic dialog.compact-dialog[open] :is(output, p[role="status"], p[role="alert"]):empty {
   display: none;
-}
-.workspace-classic dialog.compact-dialog[open] :is(.dialog-actions, .manager-footer, form > footer) button {
-  min-block-size: 30px;
 }
 .workspace-classic dialog.compact-dialog[open]:is(#format#format[data-format-kind], #paper-dialog.web-paper-dialog) :is(#format-form, form) {
   display: flex;
@@ -2907,9 +2919,6 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
 .workspace-classic dialog.compact-dialog[open]:is(#format#format[data-format-kind], #paper-dialog.web-paper-dialog) h2 {
   flex: none;
   margin: 0;
-  padding: 9px 16px;
-  background: #f4f7fb;
-  border-bottom: 1px solid #dce3ec;
 }
 .workspace-classic dialog.compact-dialog[open]:is(#format#format[data-format-kind], #paper-dialog.web-paper-dialog) :is(#fields, .paper-content) {
   flex: 1 1 auto;
@@ -2936,22 +2945,17 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   flex: none;
   flex-direction: row;
   align-self: stretch;
-  justify-content: flex-end;
-  gap: 8px;
   margin: 0;
-  padding: 9px 16px;
   block-size: auto;
   inline-size: auto;
   border: 0;
   border-top: 1px solid #dce3ec;
-  background: #fff;
 }
 .workspace-classic dialog.compact-dialog[open]:is(#format#format[data-format-kind], #paper-dialog.web-paper-dialog) :is(menu, .dialog-actions) button {
   inline-size: auto;
   min-inline-size: 72px;
   margin: 0;
   order: 0;
-  border-radius: 5px;
 }
 .workspace-classic #format#format.compact-dialog[open][data-format-kind="char"] #fields .character-preview {
   min-block-size: 0;
@@ -3120,24 +3124,11 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   }
 }
 
-/* The same surface is used by mounted, lazy and context-specific popups. Keep
-   the palette samples, formatting previews and editor canvas in document colors. */
-.workspace-classic {
-  --popup-ink: #19263b;
-  --popup-muted: #53647a;
-  --popup-line: #c9d3df;
-  --popup-divider: #e3e8ef;
-  --popup-tint: #f6f8fc;
-  --popup-blue: #2454bc;
-  --popup-blue-dark: #183f99;
-  --popup-selected: #edf3ff;
-  --popup-shadow: 0 16px 48px #172a4926, 0 2px 8px #172a4914;
-}
-
-/* The older Hancom property pages set visual properties with ID selectors.
-   Isolate those overrides from the layout and hit areas of individual fields. */
+/* One priority boundary for mounted and lazy dialogs. These declarations
+   override legacy ID-based property grids. No rule targets document text,
+   swatch contents or the drawing layers of a formatting preview. */
 @layer popup-surface {
-  .workspace-classic dialog[open] {
+  :is(.workspace-classic,.workspace-modern) dialog[open] {
     background-color: white !important;
     color: var(--popup-ink) !important;
     border: 1px solid var(--popup-line) !important;
@@ -3148,8 +3139,8 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   .workspace-classic dialog.compact-dialog[open] h2 {
     color: var(--popup-ink) !important;
     background: white !important;
-    font: 650 19px/1.4 system-ui, "Malgun Gothic", sans-serif !important;
-    letter-spacing: -.035em !important;
+    font: var(--popup-heading) !important;
+    letter-spacing: -.035em;
     height: auto !important;
   }
   .workspace-classic dialog[open] :is(button,summary,input,select,textarea,[tabindex]):focus-visible {
@@ -3168,21 +3159,26 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   .workspace-classic dialog[open] :is(input[type=radio],input[type=checkbox]) { accent-color: var(--popup-blue); }
   .workspace-classic dialog[open] :is(form > menu,form > footer,.dialog-actions,.manager-footer,.table-insert-footer,.popup-actions) {
     justify-content: flex-end !important;
-    gap: 8px !important;
+    gap: var(--popup-action-gap) !important;
   }
   .workspace-classic dialog[open] :is(form > menu,form > footer,.dialog-actions,.manager-footer,.table-insert-footer,.popup-actions) > button,
   .workspace-classic dialog[open] :is(form,dialog) > button {
     border-radius: 7px !important;
-    min-height: 34px !important;
-    padding-inline: 14px !important;
+    min-height: var(--popup-action-height) !important;
+    font-size: 13px !important;
+    padding-inline: var(--popup-action-inset) !important;
   }
-  .workspace-classic dialog[open] :is(button.primary,button[type=submit],button[data-transition-choice="save"]):enabled {
+  .workspace-classic dialog[open] button.popup-destructive {
+    --action-fill: #a52c39;
+    --action-hover: #852332;
+  }
+  .workspace-classic dialog[open] :is(button.primary,button[type=submit],button[data-transition-choice="save"],button.popup-destructive):enabled {
     color: #fff !important;
-    border-color: var(--popup-blue) !important;
-    background: var(--popup-blue) !important;
+    border-color: var(--action-fill, var(--popup-blue)) !important;
+    background: var(--action-fill, var(--popup-blue)) !important;
   }
-  .workspace-classic dialog[open] :is(button.primary,button[type=submit],button[data-transition-choice="save"]):enabled:hover {
-    background: var(--popup-blue-dark) !important;
+  .workspace-classic dialog[open] :is(button.primary,button[type=submit],button[data-transition-choice="save"],button.popup-destructive):enabled:hover {
+    background: var(--action-hover, var(--popup-blue-dark)) !important;
   }
   .workspace-classic dialog[open] :is(button.primary,button[type=submit]):disabled {
     background: #e8edf4 !important;
@@ -3373,7 +3369,8 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
     font: 22px/1 system-ui,sans-serif !important;
   }
   .workspace-classic dialog.popup-file-task[open] .popup-body :is(input:not([type=checkbox]),select) {
-    min-height: 38px !important; font-size: 14px !important;
+    min-height: var(--popup-field-height) !important;
+    font-size: var(--popup-field-size) !important;
   }
   .workspace-classic dialog.popup-file-task[open] .popup-name-field input { padding-inline: 10px 64px !important; }
   .workspace-classic dialog.popup-file-task[open] .popup-dimensions input { padding-inline-end: 32px !important; }
@@ -3404,21 +3401,15 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
   .workspace-classic dialog.object-ui1-dialog[open] .object-tab-panel { height: auto !important; min-height: 0; }
   .workspace-classic dialog.object-ui1-dialog[open] menu {
     order: 1; flex: none; position: static !important; flex-direction: row !important;
-    align-self: stretch !important; margin: 0 !important; padding: 10px 16px !important;
+    align-self: stretch !important; margin: 0 !important; padding: var(--popup-action-padding) !important;
     border-top: 1px solid var(--popup-divider) !important; background-color: var(--popup-tint) !important;
   }
-  .workspace-classic dialog[open] button.popup-destructive:enabled {
-    background: #a52c39 !important; border-color: #a52c39 !important; color: #fff !important;
-  }
-  .workspace-classic dialog[open] button.popup-destructive:enabled:hover {
-    background: #852332 !important; border-color: #852332 !important;
-  }
   .workspace-classic dialog:is(#format,#paper-dialog)[open] :is(#format-title,form > h2) {
-    padding: 14px 18px !important;
+    padding: var(--popup-heading-padding) !important;
     border-bottom: 1px solid var(--popup-divider) !important;
   }
   .workspace-classic dialog:is(#format,#paper-dialog)[open] :is(#format-form > menu,.dialog-actions) {
-    padding: 10px 16px !important;
+    padding: var(--popup-action-padding) !important;
     background: var(--popup-tint) !important;
   }
 }
@@ -3455,8 +3446,8 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
 #search-dialog .find-body { display: grid; gap: 10px; padding: 14px var(--find-pad); }
 #search-dialog .find-field { display: grid; gap: 5px; margin: 0; font-size: 13px; font-weight: 600; }
 #search-dialog .find-field :is(input,select) {
-  width: 100%; min-width: 0; box-sizing: border-box; min-height: 36px;
-  margin: 0; padding: 6px 10px; font: 400 14px/1.4 system-ui,"Malgun Gothic",sans-serif;
+  width: 100%; min-width: 0; box-sizing: border-box; min-height: var(--popup-field-height);
+  margin: 0; padding: 6px 10px; font: 400 var(--popup-field-size)/1.4 system-ui,"Malgun Gothic",sans-serif;
 }
 #search-dialog .find-navigation { justify-content: space-between; }
 #search-dialog .find-navigation output { margin: 0; min-width: 0; font-size: 13px; color: var(--popup-muted,#485971); }

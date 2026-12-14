@@ -1,3 +1,4 @@
+import { sameSelection } from "./selection-identity.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {readFormatPresentation} from './typing-format-presentation.js';
 import { paragraphListItems } from "./paragraph-lists.js";
@@ -68,7 +69,7 @@ export function mountFormatAdditions(toolbar: HTMLElement, editor: Interaction, 
     button.onclick = () => {
       sync(); if (button.disabled || !captured) return;
       const target = captured, now = editor.capture();
-      if (target.documentId !== now.documentId || target.revision !== now.revision || JSON.stringify(target.selection) !== JSON.stringify(now.selection)) {
+      if (target.documentId !== now.documentId || target.revision !== now.revision || !sameSelection(target.selection, now.selection)) {
         root.open = false; actions.feedback("문서·선택이 변경되었습니다. 메뉴를 다시 여세요."); return;
       }
       root.open = false;

@@ -113,7 +113,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
       compositionKeys.start();
       if (files.busy || context.clipboardBusy || document.querySelector("dialog[open]"))
         throw Error("문서 작업·대화상자를 마친 뒤 입력하세요.");
-      typingStart = {target:editor.capture(),count:editor.history.undoStack.length};
+      typingStart = {target:editor.capture(),count:editor.history.undoDepth};
       context.composition = new LiveComposition(editor);
       context.composing = true;
       $("error").hidden = true;
@@ -206,7 +206,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
         ev.data === ' ' && value === old.value + ' ' && editor.selection.kind === 'caret' &&
         input.selectionStart === value.length && input.selectionEnd === value.length;
       safe(() => {
-        const before = editor.capture(true), count = editor.history.undoStack.length;
+        const before = editor.capture(true), count = editor.history.undoDepth;
         if (trailingSpace) {
           editor.execute({type:'insert',text:' ',nativeTypingAppend:before.selection.focus.kind === 'cell'}, before);
           editor.history.recordTyping(before,count);
@@ -240,7 +240,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
     }
     const text = old ? '' : ev.data ?? value;
     if (text) safe(() => {
-        const before = editor.capture(), count = editor.history.undoStack.length;
+        const before = editor.capture(), count = editor.history.undoDepth;
         const typedReplacement = before.selection.kind === "text" && ev.isTrusted &&
           ev.inputType === "insertText" && !/[\r\n]/.test(text);
         editor.execute({ type: "insert", text, typedReplacement });

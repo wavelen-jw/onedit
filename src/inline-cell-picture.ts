@@ -9,7 +9,7 @@ export function inlineCellPicture(a: RhwpAdapter, p: Position) {
   if (p.kind !== 'cell' || p.offset !== 0 || a.length(p) !== 0) return;
   a.validate(p);
   const list = a.list(p).listId;
-  const controls = a.call<any[]>('getControls').filter(c => c.list === list && c.para === p.cellPara);
+  const controls = a.readModel('getControls').filter(c => c.list === list && c.para === p.cellPara);
   if (controls.length !== 1) return;
   const row = fragmentClipboardObjects(a).find(r => samePosition(r.focus, p) && r.control === controls[0].controlIndex);
   if (!row || row.kind !== '그림' || !row.props.treatAsChar || row.locked) return;
@@ -36,7 +36,7 @@ function cellPictureBoxes(a: RhwpAdapter, row: NonNullable<ReturnType<typeof inl
   const path = JSON.parse(row.path), stable = [row.sec, row.para, ...path.flatMap((p: any) => [p.controlIndex, p.cellIndex, p.cellParaIndex]), row.control];
   const boxes: Box[] = [];
   for (let page = 0; page < a.pageCount; page++) {
-    for (const c of a.call('getPageControlLayout', page).controls ?? []) {
+    for (const c of a.readModel('getPageControlLayout', page).controls ?? []) {
       if (c.type !== 'image' || JSON.stringify(c.stableIndex) !== JSON.stringify(stable)) continue;
       if (![c.x,c.y,c.w,c.h].every(Number.isFinite) || c.w <= 0 || c.h <= 0)
         throw Error('셀 그림의 표시 위치가 유효하지 않습니다.');

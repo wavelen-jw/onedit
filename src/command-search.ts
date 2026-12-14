@@ -1,5 +1,5 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { closeEditorDialog, closeForDialogAction, focusEditorAfterPopup, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import { activeWorkset } from "./active-workset.js";
 import type { Interaction } from "./interaction.js";
 import { sameFormatTarget, formatInputGuard } from "./integration/a-format-input-guard.js";
@@ -8,7 +8,7 @@ import { dialogShortcutPrefix } from "./browser-shortcut-scope.js";
 
 /** Search is a view of the existing catalog, never a second document editor. */
 export function mountCommandSearch(doc:Document,editor:Interaction,actions:{
-  busy:()=>boolean; refresh:()=>void; focus:()=>void;
+  busy:()=>boolean; refresh:()=>void;
   reasons:()=>Map<string,string>;
   direct?: (row: SearchCommand, target: ReturnType<Interaction["capture"]>) => boolean;
   invoke:(row:SearchCommand,target:ReturnType<Interaction["capture"]>)=>void;
@@ -36,14 +36,20 @@ export function mountCommandSearch(doc:Document,editor:Interaction,actions:{
     status.textContent=`${rows.length}개`;mark();
   };
   const disposeRows=()=>{if(activeWorkset(doc)){releaseSearchCatalog(doc);rows=[];admission.clear();list.replaceChildren();}};
-  const close=(focus=true)=>{guard.close();captured=undefined;closeEditorDialog(dialog, focus);if(focus){disposeRows();actions.focus();}};
+  const close=(focus=true)=>{guard.close();captured=undefined;closeEditorDialog(dialog,focus);disposeRows();};
+  dialog.addEventListener("close",()=>{
+    if(!dialog.open && !running){guard.close();captured=undefined;disposeRows();}
+  },{signal});
   async function run(){
     if(!guard.ready()||running)return;
     const original=captured;running=true;
+    let currentReturn: (() => boolean) | undefined;
     try{
       if(!current())throw Error("문서·선택이 바뀌었습니다. 취소 후 다시 여세요.");if(actions.busy())throw Error("입력·문서 작업을 먼저 마치세요.");
       const choice=rows[active];if(!choice)return;if(choice.reason){status.textContent=choice.reason;return;}
-      const target=captured!;guard.consume();close(false);
+      const target=captured!;
+      guard.consume();guard.close();captured=undefined;
+      currentReturn=closeForDialogAction(dialog);
       if (actions.direct?.(choice.row, target)) {
         recent.splice(0,recent.length,choice.row.id,...recent.filter(id=>id!==choice.row.id).slice(0,2));
         disposeRows();return;
@@ -52,22 +58,34 @@ export function mountCommandSearch(doc:Document,editor:Interaction,actions:{
       // dialog MutationObserver. Let close finish, then validate fresh state in
       // this same user activation; never click a stale-disabled source button.
       await Promise.resolve();
-      if(signal.aborted)return;
+      if(signal.aborted || !currentReturn()) {disposeRows();return;}
       actions.refresh();
+      if (!currentReturn()) { disposeRows();return; }
       // Closing our modal restores the existing entrance's own admission.
       if(!sameFormatTarget(target,editor.capture()))throw Error("실행 직전 선택이 바뀌었습니다.");
       {const row=choice.row,why=row.unavailable||actions.reasons().get(row.id)||"";if(why)throw Error(why);actions.invoke(row,target);recent.splice(0,recent.length,row.id,...recent.filter(id=>id!==row.id).slice(0,2));}
-      disposeRows();if(!doc.querySelector("dialog[open]"))actions.focus();
-    }catch(error){captured=original;status.textContent=editorFeedbackText(error);if(!dialog.open){if(activeWorkset(doc)){admission=actions.reasons();render();}showEditorDialog(dialog);query.focus();}guard.open();}
+      disposeRows();
+      if(currentReturn())focusEditorAfterPopup(doc);
+    }catch(error){
+      if(signal.aborted || currentReturn && !currentReturn()){disposeRows();return;}
+      captured=original;
+      status.textContent=editorFeedbackText(error);
+      if(!dialog.open){
+        if(activeWorkset(doc)){admission=actions.reasons();render();}
+        showDocumentEditingDialog(dialog);
+        query.focus();
+      }
+      guard.open();
+    }
     finally{running=false;}
   }
   function show(){
-    if(dialog.open||actions.busy()||doc.querySelector("dialog[open]"))return false;
+    if(running||dialog.open||actions.busy()||doc.querySelector("dialog[open]"))return false;
     captured=editor.capture();access=accessKey();admission=actions.reasons();query.value="";active=0;
     for(const n of doc.querySelectorAll("#main-menu details[open]"))n.removeAttribute("open");
     heading.textContent="명령 찾기";
     help.textContent="↑↓ 이동 · Enter 실행 · Esc 닫기";
-    render();guard.open();showEditorDialog(dialog);query.focus();return true;
+    render();guard.open();showDocumentEditingDialog(dialog);query.focus();return true;
   }
   button.onclick=()=>show();query.addEventListener("input",()=>{active=0;render();},{signal});
   form.onsubmit=e=>{e.preventDefault();run();};guard.bindCancel(cancel,close);
@@ -78,5 +96,5 @@ export function mountCommandSearch(doc:Document,editor:Interaction,actions:{
     if(e.target===query&&["ArrowDown","ArrowUp"].includes(e.key)){e.preventDefault();e.stopPropagation();active=(active+(e.key==="ArrowDown"?1:-1)+rows.length)%Math.max(rows.length,1);mark();return;}
     if(e.key==="Tab"){e.preventDefault();(doc.activeElement===query?cancel:query).focus();}e.stopPropagation();
   },{signal});
-  return{sync(){if(!activeWorkset(doc))button.disabled=actions.busy()||!!doc.querySelector("dialog[open]");if(dialog.open&&activeWorkset(doc)&&captured&&captured.documentId!==editor.adapter.documentId){close(false);disposeRows();return;}if(dialog.open&&!current()){status.textContent="문서·선택이 바뀌었습니다. 취소 후 다시 여세요.";for(const b of list.querySelectorAll("button"))b.setAttribute("aria-disabled","true");}},dispose(){life.abort();guard.dispose();disposeRows();button.remove();dialog.remove();}};
+  return{sync(){if(!activeWorkset(doc))button.disabled=actions.busy()||!!doc.querySelector("dialog[open]");if(dialog.open&&activeWorkset(doc)&&captured&&captured.documentId!==editor.adapter.documentId){close(false);return;}if(dialog.open&&!current()){status.textContent="문서·선택이 바뀌었습니다. 취소 후 다시 여세요.";for(const b of list.querySelectorAll("button"))b.setAttribute("aria-disabled","true");}},dispose(){life.abort();guard.dispose();disposeRows();button.remove();dialog.remove();}};
 }

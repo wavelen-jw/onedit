@@ -1,5 +1,5 @@
 import type { RhwpAdapter } from "./adapter.js";
-import { cellPath, copy, nested, samePosition, type CellBox, type ParagraphTarget, type Position, type SelectionReference } from "./model.js";
+import { cellPath, copy, nested, samePosition, type CellBox, type Position, type SelectionReference } from "./model.js";
 
 type Cell = Extract<Position, {kind:"cell"}>;
 export type ClickedTableTarget = {
@@ -26,13 +26,13 @@ export function prepareClickedTable(a:RhwpAdapter,p:Position,page:number,x:numbe
   try{
     // This native getter checks that the addressed control is an actual Table;
     // a textbox with a compatible paragraph path cannot enter this branch.
-    const own=a.call("getCellOwnProperties",p.sec,p.para,p.control,p.cell);
+    const own=a.readModel("getCellOwnProperties",p.sec,p.para,p.control,p.cell);
     if(own.fieldName!==""||typeof own.editableInForm!=="boolean"||own.editableInForm||
       typeof own.cellProtect!=="boolean")return {reason:"field-or-unknown-properties"};
     // W802e path-only getClipboardTarget cannot prove canonical global
     // uniqueness. Keep the one existing canonical capture for the stored
     // reference; replace its repeated App list prechecks, not that contract.
-    const path=cellPath(p),t=a.call<{target:ParagraphTarget}>(
+    const path=cellPath(p),t=a.readModel(
       "captureCellParagraphPath",p.sec,p.para,JSON.stringify(path)).target;
     const hop=t?.path?.[0];
     if(!t||!/^cell-para-[1-9][0-9]*$/.test(t.targetId)||t.sectionIndex!==p.sec||
@@ -51,7 +51,7 @@ export function prepareClickedTable(a:RhwpAdapter,p:Position,page:number,x:numbe
       if(attempted)return boxes;
       attempted=true;
       try{
-        const raw=a.call<CellBox[]>("getTableCellBboxes",p.sec,p.para,p.control);
+        const raw=a.readModel("getTableCellBboxes",p.sec,p.para,p.control);
         if(!Array.isArray(raw)||!raw.length||raw.length>256||
           new Set(raw.map(c=>c.cellIdx)).size!==raw.length||
           raw.some(c=>c.pageIndex!==page||![c.cellIdx,c.row,c.col].every(index)||

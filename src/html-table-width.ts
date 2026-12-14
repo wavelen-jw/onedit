@@ -30,7 +30,7 @@ export function htmlTableFrame(a: RhwpAdapter, p: Position): number {
   if (p.kind !== "body") return 0;
   const columns = a.call("getColumnDef", p.sec);
   if (columns.columnCount !== 1 || columns.columnType !== 0) return 0;
-  const page = a.call("getPageDef", p.sec);
+  const page = a.readModel("getPageDef", p.sec);
   const para = paragraphAdjustmentRaw(a, p);
   const indents = [para.LeftMargin, para.RightMargin, para.Indentation];
   if (!indents.every(Number.isSafeInteger)) return 0;

@@ -1,10 +1,12 @@
+import {hasDrawing,hasTextBox} from './core-model-reads.js';
+import { HU_PER_CSS_PX } from "./layout-units.js";
 import {objectPointsToHu} from "./object-size-inputs.js";
 import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import { coreRuntimeHasCapability } from './core-runtime.js';
 import type { RhwpAdapter } from './adapter.js';
 import { copy, type Selection } from './model.js';
 
-export type ShapeTarget = { sec: number; para: number; control: number; instanceId: number; scInstId: number };
+export type ShapeTarget = { sec: number; para: number; control: number; instanceId: number; scInstId?: number };
 // Line color is the existing Core COLORREF/BGR integer; width is integer HU.
 export type ShapeSize = { target: ShapeTarget; width: number; height: number; borderColor?: number; borderWidth?: number; lineType?: number; roundRate?: number; fillBgColor?: number; layout?: Record<string, string | number | boolean> };
 // The existing rectangle renderer and HWPX parser/writer agree on these codes.
@@ -25,13 +27,13 @@ export function editableShapeRoundRate(p: Record<string, any>) {
 // with a shape setter. Its paragraph index spans all sections.
 export function shapeCatalog(a: RhwpAdapter) {
   const body = bodyParagraphOwners(a);
-  const controls = a.call<any[]>('getControls');
-  return a.call<any[]>('getObjects').filter(o => o.kind === 'shape').map(o => {
+  const controls = a.readModel('getControls');
+  return a.readModel('getObjects').filter(o => o.kind === 'shape').map(o => {
     const p = body[o.para];
     if (!p || !Number.isInteger(o.controlIndex)) throw Error('개체 위치를 확인할 수 없습니다.');
     const c = controls.find(c => c.list === 0 && c.para === o.para && c.controlIndex === o.controlIndex);
     if (!c || c.ctrlId !== 'gso') throw Error('개체 종류를 확인할 수 없습니다.');
-    const props = a.call('getShapeProperties', p.sec, p.para, o.controlIndex);
+    const props = a.readModel('getShapeProperties', p.sec, p.para, o.controlIndex);
     const target: ShapeTarget = { ...p, control: o.controlIndex, instanceId: props.instanceId, scInstId: props.scInstId };
     const reason = shapeReason(a, props, !!c.props?.Lock);
     const propertiesReason = shapeReason(a, props, !!c.props?.Lock, true);
@@ -70,7 +72,7 @@ function shapeReason(a: RhwpAdapter, p: Record<string, any>, locked: boolean, pr
 
 export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize): (() => Selection) | undefined {
   const t = change.target;
-  if (!t || ![t.sec, t.para, t.control, t.instanceId, t.scInstId].every(n => Number.isSafeInteger(n) && n >= 0))
+  if (!t || ![t.sec, t.para, t.control, t.instanceId, t.scInstId].every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0))
     throw Error('잘못된 개체 대상입니다.');
   if (Object.keys(change).some(k => !['target', 'width', 'height', 'borderColor', 'borderWidth', 'lineType', 'roundRate', 'fillBgColor', 'layout'].includes(k))) throw Error('지원하지 않는 개체 속성입니다.');
   if (!['caret','object'].includes(s.kind) || s.focus.kind !== 'body' || s.focus.sec !== t.sec || s.focus.para !== t.para || (s.kind === 'object' && s.control !== t.control))
@@ -80,11 +82,14 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
   if (!row || row.target.instanceId !== t.instanceId || row.target.scInstId !== t.scInstId)
     throw Error('개체 대상이 변경되었습니다. 다시 여세요.');
   if (row.propertiesReason) throw Error(row.propertiesReason);
+  if (!hasDrawing(row.props) || row.name === '글상자' && !hasTextBox(row.props))
+    throw Error('개체 속성이 불완전합니다. 원본을 유지합니다.');
+  const borderAttr = row.props.borderAttr;
   if (row.reason && (change.width !== row.props.width || change.height !== row.props.height))
     throw Error(row.reason);
   for (const n of [change.width, change.height])
     if (!Number.isInteger(n) || n < 200 || n > 72000) throw Error('개체 크기는 2~720pt 범위입니다.');
-  if (row.name==='글상자' && change.width<=row.props.tbMarginLeft+row.props.tbMarginRight)
+  if (hasTextBox(row.props) && change.width<=row.props.tbMarginLeft+row.props.tbMarginRight)
     throw Error('안쪽 여백을 제외하고 글을 넣을 공간이 남아야 합니다.');
   const props: Record<string, number | string | boolean> = {};
   if (change.width !== row.props.width) props.width = change.width;
@@ -112,12 +117,12 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
     if (change.roundRate !== row.props.roundRate) props.roundRate = change.roundRate;
   }
   if(change.fillBgColor!==undefined){
-    if(row.name!=='글상자'||row.props.fillType!=='solid'||row.props.fillPatType!==-1||!Number.isInteger(row.props.fillBgColor)||row.props.fillBgColor<0||row.props.fillBgColor>0xffffff)throw Error('무늬 없는 단색 글상자 배경만 변경합니다. 나머지 채우기는 원본을 유지합니다.');
+    if(row.name!=='글상자'||row.props.fillType!=='solid'||row.props.fillPatType!==-1||row.props.fillBgColor===undefined||!Number.isInteger(row.props.fillBgColor)||row.props.fillBgColor<0||row.props.fillBgColor>0xffffff)throw Error('무늬 없는 단색 글상자 배경만 변경합니다. 나머지 채우기는 원본을 유지합니다.');
     if(!Number.isInteger(change.fillBgColor)||change.fillBgColor<0||change.fillBgColor>0xffffff)throw Error('배경색은 #RRGGBB로 입력하세요.');
     if(change.fillBgColor!==row.props.fillBgColor)props.fillBgColor=change.fillBgColor;
   }
   if (change.layout && Object.keys(change.layout).length) {
-    if (row.name !== '글상자') throw Error('글상자의 위치와 여백만 변경할 수 있습니다.');
+    if (!hasTextBox(row.props)) throw Error('글상자의 위치와 여백만 변경할 수 있습니다.');
     const choices: Record<string, readonly string[]> = {
       vertRelTo: ['Paper', 'Page', 'Para'], horzRelTo: ['Paper', 'Page', 'Column', 'Para'],
       vertAlign: ['Top', 'Center', 'Bottom'], horzAlign: ['Left', 'Center', 'Right'],
@@ -148,13 +153,13 @@ export function prepareShapeSize(a: RhwpAdapter, s: Selection, change: ShapeSize
   if (!Object.keys(props).length) return;
   return () => {
     a.call('setShapeProperties', t.sec, t.para, t.control, JSON.stringify(props));
-    const after = a.call('getShapeProperties', t.sec, t.para, t.control);
+    const after = a.readModel('getShapeProperties', t.sec, t.para, t.control);
     const expected = { ...row.props, ...props };
     // Native reflow may raise the requested frame to fit the measured content.
     const grew = row.name==='글상자' && Number.isSafeInteger(after.height) && after.height>expected.height;
     if(grew) expected.height=after.height;
     // lineType occupies only bits0..5; all cap/arrow/fill bits must stay exact.
-    if (props.lineType !== undefined) expected.borderAttr = ((row.props.borderAttr & ~0x3f) | Number(props.lineType)) >>> 0;
+    if (props.lineType !== undefined) expected.borderAttr = ((borderAttr & ~0x3f) | Number(props.lineType)) >>> 0;
     if (Object.entries(props).some(([k,v]) => after[k] !== v && !(grew && k==="height")) ||
         Object.keys(expected).some(k => JSON.stringify(expected[k]) !== JSON.stringify(after[k])))
       throw Error('개체 속성 변경 후 재조회 값이 일치하지 않습니다.');
@@ -211,15 +216,15 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
         Object.keys(paper).some(key=>!['page','x','y'].includes(key)) || paper.page >= a.pageCount)
       throw Error('글상자를 놓을 용지를 확인할 수 없습니다.');
     const dimensions=a.readLayout('getPageInfo',paper.page);
-    if (paper.x+change.width>Math.round(dimensions.width*75) ||
-        paper.y+change.height>Math.round(dimensions.height*75))
+    if (paper.x+change.width>Math.round(dimensions.width*HU_PER_CSS_PX) ||
+        paper.y+change.height>Math.round(dimensions.height*HU_PER_CSS_PX))
       throw Error('글상자 전체가 용지 안에 들어오게 놓으세요.');
-    p=a.paperBodyAnchor(paper.page,paper.x/75,paper.y/75);
+    p=a.paperBodyAnchor(paper.page,paper.x/HU_PER_CSS_PX,paper.y/HU_PER_CSS_PX);
   }
   const before=shapeCatalog(a);
   const rootControl=originalTable && (originalTable.ancestors?.[0]?.controlIndex ?? originalTable.control);
   const tableProperties=rootControl === undefined ? undefined
-    : a.call('getTableProperties', selectedHost.sec, selectedHost.para, rootControl);
+    : a.readModel('getTableProperties', selectedHost.sec, selectedHost.para, rootControl);
   const nestedDimensions=originalTable?.ancestors?.length
     ? a.readLayout('getTableDimensionsByPath', selectedHost.sec, selectedHost.para, a.path(originalTable)) : undefined;
   return ()=>{
@@ -236,7 +241,7 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
     if (paper && originalTable && rootControl !== undefined) {
       const sharesHost=p.sec===selectedHost.sec && p.para===selectedHost.para;
       const tableControl=rootControl+(sharesHost && r.controlIdx<=rootControl?1:0);
-      const afterTable=a.call('getTableProperties',selectedHost.sec,selectedHost.para,tableControl);
+      const afterTable=a.readModel('getTableProperties',selectedHost.sec,selectedHost.para,tableControl);
       if (nestedDimensions !== undefined && originalTable.ancestors) {
         const target={...originalTable,
           ancestors:originalTable.ancestors.map((entry,i)=>i===0?{...entry,controlIndex:tableControl}:entry)};
@@ -246,10 +251,10 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
       }
       const ownerPage=a.rect(p).pageIndex;
       const ownerPaper=a.readLayout('getPageInfo',ownerPage);
-      if (paper.x+change.width>Math.round(ownerPaper.width*75) ||
-          paper.y+change.height>Math.round(ownerPaper.height*75))
+      if (paper.x+change.width>Math.round(ownerPaper.width*HU_PER_CSS_PX) ||
+          paper.y+change.height>Math.round(ownerPaper.height*HU_PER_CSS_PX))
         throw Error('본문이 속한 용지 안에 글상자 전체가 들어오게 놓으세요.');
-      const controls=a.call('getPageControlLayout',ownerPage).controls??[];
+      const controls=a.readModel('getPageControlLayout',ownerPage).controls??[];
       if (JSON.stringify(tableProperties)!==JSON.stringify(afterTable) || !row.props.allowOverlap ||
           row.props.horzOffset!==paper.x || row.props.vertOffset!==paper.y ||
           !controls.some((control:any)=>control.type==='shape'&&control.secIdx===p.sec&&

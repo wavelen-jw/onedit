@@ -1,3 +1,25 @@
+import type { Command } from "./model.js";
+import type { TableDraft } from "./table-command-access.js";
+
+type TableEdit = Extract<Command, {type:"table-edit"}>;
+export const directTableOperations = [
+  "merge", "split", "row-add", "row-delete", "col-add", "col-delete",
+] as const satisfies readonly TableEdit["operation"][];
+
+export function directTableEdit(id: string | undefined): TableEdit {
+  const operation = directTableOperations.find(value => value === id);
+  if (!operation) throw Error("표 편집 명령을 확인하세요.");
+  return {type:"table-edit", operation};
+}
+
+export function tableDraftAction(id: string): TableDraft | undefined {
+  switch (id) {
+    case "split-dialog": return "cell-split";
+    case "add-dialog": return "table-add";
+    case "delete-dialog": return "table-delete";
+  }
+}
+
 type RowColumnItem = { label: string; key?: string };
 
 export const rowColumnItems = {

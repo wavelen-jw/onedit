@@ -45,12 +45,12 @@ export function assertCellTableRemovable(
   checkEditable(from);
   const path = cellPath(from);
   for (let depth = 1; depth < path.length; depth++) {
-    const props = a.call('getCellPropertiesByPath', from.sec, from.para,
+    const props = a.readModel('getCellPropertiesByPath', from.sec, from.para,
       JSON.stringify(path.slice(0, depth + 1)), path[depth].cellIndex);
     if (props.cellProtect !== false) throw Error('보호된 셀은 편집할 수 없습니다.');
   }
   if (table.props?.Lock) throw Error('잠긴 표가 포함된 셀 문단은 편집할 수 없습니다.');
-  const {lists} = a.call<{lists: CursorListRow[]}>('getCursorModel');
+  const {lists} = a.readModel('getCursorModel');
   const list = a.list(from).listId;
   const owned = lists.filter(row => row.hostListId === list &&
     row.hostPara === from.cellPara && row.controlIndex === table.controlIndex);
@@ -62,18 +62,18 @@ export function assertCellTableRemovable(
       throw Error('선택한 표의 하위 소유자를 확인할 수 없습니다.');
     descendants.add(row.listId);
     const p = a.listPosition(row, lists);
-    if (a.call('getCellPropertiesByPath', from.sec, from.para, a.path(p), row.cellIndex).cellProtect)
+    if (a.readModel('getCellPropertiesByPath', from.sec, from.para, a.path(p), row.cellIndex).cellProtect)
       throw Error('보호된 하위 셀이 포함된 표는 편집할 수 없습니다.');
     owned.push(...lists.filter(item => item.hostListId === row.listId));
   }
-  if (a.call<{list: number; props?: {Lock?: number}}[]>('getControls')
+  if (a.readModel('getControls')
       .some(control => descendants.has(control.list) && control.props?.Lock))
     throw Error('잠긴 개체가 포함된 표는 편집할 수 없습니다.');
 }
 
 function prepareCellTableRemoval(a: RhwpAdapter, from: Extract<Position, {kind: 'cell'}>, controlIndex: number) {
   const path = a.path(from), text = a.text(from);
-  const positions = () => a.call<number[]>('getControlTextPositions', from.sec, from.para, path);
+  const positions = () => a.readModel('getControlTextPositions', from.sec, from.para, path);
   const before = positions();
   if (before[controlIndex] === undefined) throw Error('지울 표의 기준 위치를 확인할 수 없습니다.');
   const expected = before.filter((_, index) => index !== controlIndex);
@@ -81,7 +81,7 @@ function prepareCellTableRemoval(a: RhwpAdapter, from: Extract<Position, {kind: 
   const styles = () => length > 0 ? JSON.stringify(shapeRuns(a, from, 0, length)) : '';
   const beforeStyles = styles();
   return () => {
-    const result = a.call<{ok: boolean}>('deleteCellTableControlByPath', from.sec, from.para, path, controlIndex);
+    const result = a.call('deleteCellTableControlByPath', from.sec, from.para, path, controlIndex);
     if (result.ok !== true || a.text(from) !== text || styles() !== beforeStyles ||
         JSON.stringify(positions()) !== JSON.stringify(expected))
       throw Error('지운 표와 주변 글자·서식의 보존 결과를 확인할 수 없습니다.');

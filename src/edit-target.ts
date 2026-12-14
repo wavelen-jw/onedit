@@ -1,12 +1,15 @@
 import type { Interaction } from "./interaction.js";
+import type { Selection } from "./model.js";
+import { captureDocumentVersion } from "./document-version.js";
+import { sameSelection, sameSelectionReference } from "./selection-identity.js";
 
-type SelectionStamp = { documentId: string; revision: number; selection: unknown };
+type SelectionStamp = { documentId: string; revision: number; selection: Selection };
 type Capture = ReturnType<Interaction["capture"]>;
 
 export function sameEditTarget(expected: SelectionStamp, current: SelectionStamp) {
   return expected.documentId === current.documentId &&
     expected.revision === current.revision &&
-    JSON.stringify(expected.selection) === JSON.stringify(current.selection);
+    sameSelection(expected.selection, current.selection);
 }
 
 /** Keep preparation outside History. Recheck the live target before a synchronous
@@ -16,11 +19,10 @@ export function editTarget(editor: Interaction, expected: Capture, options: {
   coalesceCellCaret?: boolean;
   current?: () => boolean;
 }) {
-  const adapter = editor.adapter;
-  const native = adapter.doc;
+  const version = captureDocumentVersion(editor.adapter);
   function checkContext() {
-    if (editor.adapter !== adapter || adapter.doc !== native ||
-        expected.documentId !== adapter.documentId || expected.revision !== adapter.revision ||
+    if (!version.current(editor.adapter) ||
+        expected.documentId !== version.documentId || expected.revision !== version.revision ||
         options.current?.() === false)
       throw Error(options.message);
   }
@@ -29,7 +31,7 @@ export function editTarget(editor: Interaction, expected: Capture, options: {
     checkContext();
     const current = editor.capture(options.coalesceCellCaret);
     if (!sameEditTarget(expected, current) ||
-        JSON.stringify(expected.paths) !== JSON.stringify(current.paths))
+        !sameSelectionReference(expected.paths, current.paths))
       throw Error(options.message);
     checkContext();
     return current;

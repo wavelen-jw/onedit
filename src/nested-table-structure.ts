@@ -54,7 +54,7 @@ export function assertNestedRowDeletion(
   const p = s.focus;
   if (p.kind !== "cell" || !p.ancestors?.length) return;
   const target = a.resolveParagraph(a.captureParagraph(p));
-  const controls = a.call<any[]>("getControls");
+  const controls = a.readModel("getControls");
   for (let level = 1; level < target.path.length; level++) {
     const host = a.fromPath(p.sec, p.para, target.path.slice(0, level), 0);
     if (host.kind !== "cell") throw Error("중첩 표의 부모 경로를 확인할 수 없습니다.");
@@ -64,7 +64,7 @@ export function assertNestedRowDeletion(
         owned[0].controlIndex !== target.path[level].controlIndex)
       throw Error("중첩 행 삭제 미지원: 바깥 셀에서 자식 표가 문단 하나를 단독으로 차지해야 합니다.");
   }
-  const table = a.call("getTableStructureByPath", p.sec, p.para,
+  const table = a.readModel("getTableStructureByPath", p.sec, p.para,
     JSON.stringify(target.path), target.targetId).table;
   const cells: Cell[] = table.cells;
   const chosen = selected.map(index => {
@@ -80,7 +80,7 @@ export function assertNestedRowDeletion(
   const firstRow = chosen[0].row;
   const end = firstRow + deletionCount;
   for (const cell of cells.filter(c => c.row < firstRow || c.row + c.rowSpan > end)) {
-    const live = a.call("resolveTableCell", cell.cellId);
+    const live = a.readModel("resolveTableCell", cell.cellId);
     if (!live.valid) throw Error("셀 선택이 만료되었습니다.");
     const remaining = a.fromPath(p.sec, p.para, live.target.path, 0);
     const list = a.list(remaining);

@@ -54,16 +54,9 @@ export function planBodySelectionToTable(a: RhwpAdapter, selection: Selection,
     return {kind: "caret", focus: from, afterBodyTable: result.controlIdx} as const;
   };
 }
-type RootControl = {
-  list: number;
-  para: number;
-  controlIndex: number;
-  ctrlId: string;
-  props?: { Lock?: number; TreatAsChar?: number };
-};
 
 function rootControls(a: RhwpAdapter, globalPara: number) {
-  return a.call<RootControl[]>("getControls")
+  return a.readModel("getControls")
     .filter(control => control.list === 0 && control.para === globalPara)
     .sort((left, right) => left.controlIndex - right.controlIndex);
 }
@@ -84,7 +77,7 @@ export function planTableInsertionBeforeObject(a: RhwpAdapter, selection: Select
     throw Error("선택한 표의 소유 위치나 보호 상태를 확인하세요.");
   if (controls.some(row => !["tbl", "secd", "cold"].includes(row.ctrlId)))
     throw Error("같은 문단의 다른 개체와 표의 경계를 확인할 수 없습니다.");
-  const positions = a.call<number[]>("getControlTextPositions", sec, para);
+  const positions = a.readModel("getControlTextPositions", sec, para);
   const offset = positions[control];
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > Array.from(a.text(body)).length)
     throw Error("선택한 표의 본문 위치를 확인할 수 없습니다.");
@@ -92,12 +85,12 @@ export function planTableInsertionBeforeObject(a: RhwpAdapter, selection: Select
   // Every other control admitted above is a stationary section/column record.
   const splitOffset = offset + tableIndex;
   const insertAtStart = splitOffset === 0 && controls.length === tables.length;
-  const table = a.call("getTableProperties", sec, para, control);
+  const table = a.readModel("getTableProperties", sec, para, control);
   if (!insertAtStart && splitOffset === 0 && !table.treatAsChar && !a.text(body))
     throw Error("구역 시작에 있는 부동 표의 앞 경계를 안전하게 나눌 수 없습니다.");
   const expectExisting = (pi: number, globalPi: number, index: number) => {
     const row = rootControls(a, globalPi).filter(item => item.ctrlId === "tbl")[index];
-    if (!row || JSON.stringify(a.call("getTableProperties", sec, pi, row.controlIndex)) !== JSON.stringify(table))
+    if (!row || JSON.stringify(a.readModel("getTableProperties", sec, pi, row.controlIndex)) !== JSON.stringify(table))
       throw Error("기존 표 위치 또는 속성이 달라져 새 표 삽입을 취소했습니다.");
   };
   return {

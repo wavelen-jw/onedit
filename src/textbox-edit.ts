@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import type { RhwpAdapter } from './adapter.js';
 import { copy, type ParagraphTarget, type Selection } from './model.js';
 import { shapeCatalog } from './shapes.js';
@@ -15,20 +16,20 @@ export function textboxView(a:RhwpAdapter,s:Selection,paragraph?:number){
   const sec=target?.sectionIndex??s.focus.sec,para=target?.parentParaIndex??s.focus.para,control=target?.path[0].controlIndex??s.control;
   if(sec!==s.focus.sec||para!==s.focus.para||control!==s.control)throw Error('글상자 소유 위치가 변경되었습니다. 다시 선택하세요.');
   const row=shapeCatalog(a).find(r=>r.target.sec===sec&&r.target.para===para&&r.target.control===control);
-  if(!row||row.name!=='글상자'||!Object.hasOwn(row.props,'roundRate')||row.props.hasCaption)throw Error('캡션·그룹·중첩을 제외한 본문 일반 글상자만 편집합니다.');
+  if(!row||row.name!=='글상자'||row.target.scInstId===undefined||!Object.hasOwn(row.props,'roundRate')||row.props.hasCaption)throw Error('캡션·그룹·중첩을 제외한 본문 일반 글상자만 편집합니다.');
   if(s.textbox&&(row.target.instanceId!==s.textbox.instanceId||row.target.scInstId!==s.textbox.scInstId))throw Error('선택한 글상자가 다른 개체로 바뀌었습니다.');
-  const global=Array.from({length:sec},(_,n)=>a.doc.getParagraphCount(n)).reduce((x,y)=>x+y,0)+para;
-  const own=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===control);
+  const global=bodyParagraphIndex(a, {sec, para});
+  const own=a.readModel('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===control);
   if(!own||own.props?.Lock||row.props.sizeProtect)throw Error('보호된 글상자는 편집할 수 없습니다.');
-  const list=a.call('getCursorModel').lists.find((l:any)=>l.isCell===false&&l.hostListId===0&&l.sectionIndex===sec&&l.hostPara===para&&l.controlIndex===control);
+  const list=a.readModel('getCursorModel').lists.find((l)=>l.isCell===false&&l.hostListId===0&&l.sectionIndex===sec&&l.hostPara===para&&l.controlIndex===control);
   if(!list||!Number.isSafeInteger(list.listId)||!Number.isSafeInteger(list.paraCount)||list.paraCount<1)throw Error('글상자 내부 문단을 확인할 수 없습니다.');
-  if(a.call<any[]>('getControls').some(c=>c.list===list.listId))throw Error('내부 개체가 있는 글상자는 아직 편집하지 않습니다.');
+  if(a.readModel('getControls').some(c=>c.list===list.listId))throw Error('내부 개체가 있는 글상자는 아직 편집하지 않습니다.');
   const index=paragraph??target?.path[0].cellParaIndex??0;
   if(!Number.isSafeInteger(index)||index<0||index>=list.paraCount)throw Error('글상자 문단이 현재 문서에 없습니다.');
   const path=[{controlIndex:control,cellIndex:0,cellParaIndex:index}];
   // A deliberate paragraph switch captures the actual new paragraph. Ordinary
   // restore/edit always resolves the original handle; no index recapture fallback.
-  if(!target||paragraph!==undefined)target=a.call('captureCellParagraphPath',sec,para,JSON.stringify(path)).target;
+  if(!target||paragraph!==undefined)target=a.readModel('captureCellParagraphPath',sec,para,JSON.stringify(path)).target;
   if(!target||target.path[0].cellParaIndex!==index)throw Error('글상자 문단 식별자가 일치하지 않습니다.');
   const text=a.doc.getTextInCellByPath(sec,para,JSON.stringify(path),0,target.charLength);
   if([...text].length!==target.charLength)throw Error('글상자 문자 범위를 확인할 수 없습니다.');
@@ -50,7 +51,7 @@ export function prepareTextboxEdit(a:RhwpAdapter,s:Selection,c:TextboxEdit):(()=
   while(start<end&&start<tail&&before[start]===next[start])start++;
   while(end>start&&tail>start&&before[end-1]===next[tail-1]){end--;tail--;}
   const stream=(scalar:number)=>{
-    const stops=a.call<number[]>('getCaretStops',v.listId,v.index),t=a.resolveParagraph(v.marker.target);
+    const stops=a.call('getCaretStops',v.listId,v.index),t=a.resolveParagraph(v.marker.target);
     if(!Array.isArray(stops)||stops.length!==t.charLength+1)throw Error('글상자 캐럿 범위를 확인할 수 없습니다.');
     const pos=stops[scalar];if(!Number.isSafeInteger(pos)||pos<0)throw Error('글상자 캐럿 변환에 실패했습니다.');return pos;
   };

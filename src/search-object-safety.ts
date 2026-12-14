@@ -1,3 +1,4 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type { RhwpAdapter } from "./adapter.js";
 import type { Position } from "./model.js";
 
@@ -10,7 +11,7 @@ type AnchoredControl = SearchControl & {anchor: number};
 
 function paragraphControls(a: RhwpAdapter, p: Position) {
   a.validate(p);
-  const positions = a.call<number[]>("getControlTextPositions", p.sec, p.para,
+  const positions = a.readModel("getControlTextPositions", p.sec, p.para,
     p.kind === "cell" ? a.path(p) : undefined);
   if (!positions.length) return [];
   // getControls uses one flat body paragraph index across sections (list 0).
@@ -19,9 +20,9 @@ function paragraphControls(a: RhwpAdapter, p: Position) {
     list = a.list(p).listId;
     para = p.cellPara;
   } else {
-    for (let sec = 0; sec < p.sec; sec++) para += a.doc.getParagraphCount(sec);
+    para += sectionParagraphStart(a, p.sec);
   }
-  const controls = a.call<SearchControl[]>("getControls")
+  const controls = a.readModel("getControls")
     .filter(c => c.list === list && c.para === para)
     .sort((x, y) => x.controlIndex - y.controlIndex);
   if (controls.length !== positions.length || controls.some((row, i) =>
@@ -104,7 +105,7 @@ export function assertBodySearchEdit(a: RhwpAdapter, start: BodyPosition, end: P
     if (structuralControl(control.ctrlId)) continue;
     if (!isPicture(control) && !isTable(control)) throw unsupported();
     const method = isTable(control) ? "getTableProperties" : "getPictureProperties";
-    const {treatAsChar} = a.call<{treatAsChar: boolean}>(method, start.sec, start.para, control.controlIndex);
+    const {treatAsChar} = a.call(method, start.sec, start.para, control.controlIndex);
     if (typeof treatAsChar !== "boolean") throw unsupported();
     if (!treatAsChar) {
       if (from < control.anchor && control.anchor < to)

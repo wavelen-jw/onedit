@@ -1,3 +1,4 @@
+import { HU_PER_CSS_PX } from "./layout-units.js";
 import type {Interaction} from "./interaction.js";
 import {sameFormatTarget} from "./integration/a-format-input-guard.js";
 import {pagePoint, pageScale} from "./integration/a-view-menu.js";
@@ -116,8 +117,8 @@ export function startTextboxPlacement(
       if (!inside(from)||!inside(finish)) throw Error("글상자 전체가 용지 안에 들어오게 놓으세요.");
       const {x,y,w,h}=rectangle(from,finish);
       const click=Math.hypot(w,h)*scale<3;
-      const change={width:click?defaultSizeHu:Math.round(w*75),height:click?defaultSizeHu:Math.round(h*75),
-        paper:{page:pageIndex,x:Math.round((click?from.x:x)*75),y:Math.round((click?from.y:y)*75)}};
+      const change={width:click?defaultSizeHu:Math.round(w*HU_PER_CSS_PX),height:click?defaultSizeHu:Math.round(h*HU_PER_CSS_PX),
+        paper:{page:pageIndex,x:Math.round((click?from.x:x)*HU_PER_CSS_PX),y:Math.round((click?from.y:y)*HU_PER_CSS_PX)}};
       stop();
       apply(change,target);
       focus();

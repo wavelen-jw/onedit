@@ -1,7 +1,7 @@
 import { setViewAttribute } from "./view-menu-presentation.js";
 import { hasOpenDialog } from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { bindModalNavigation, closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { Interaction } from './interaction.js';
 import { formatInputGuard, sameFormatTarget } from './integration/a-format-input-guard.js';
 import { headerFooterCatalog, headerFooterView, headerFooterEditReason, headerFooterPages, headerFooterTextEditable, type HeaderFooterAlignment, type HeaderFooterView } from './header-footer.js';
@@ -86,7 +86,7 @@ export function mountHeaderFooter(doc:Document,editor:Interaction,actions:{busy:
     rows.forEach((v,n)=>{const o=doc.createElement('option');o.value=String(n);o.textContent=`${v.target.section+1}구역 · ${v.target.isHeader?'머리말':'꼬리말'} · ${headerFooterPages.find(([code])=>code===v.target.applyTo)![1]}`;list.append(o);});
     const page=actions.page();if(!Number.isSafeInteger(page)||page<0||page>=a.pageCount)throw Error('현재 쪽을 확인할 수 없습니다.');
     const current=a.call('getHeaderFooterEditTarget',page,true);headerFooterView(a,{section:current.sectionIndex,isHeader:true,applyTo:current.applyTo});section.value=String(current.sectionIndex);kind.value='header';applyTo.value=String(current.applyTo);
-    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();read();showEditorDialog(dialog);sync();(text.disabled ? list : text.readOnly ? alignment : text).focus();
+    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();read();showDocumentEditingDialog(dialog);sync();(text.disabled ? list : text.readOnly ? alignment : text).focus();
   }catch(error){captured=undefined;actions.error(error);}};
   launch.onclick=open;
   const close=()=>{guard.close();captured=undefined;view=undefined;closeEditorDialog(dialog);};

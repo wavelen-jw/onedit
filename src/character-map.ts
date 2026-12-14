@@ -1,12 +1,12 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type {Interaction} from './interaction.js';
 import {formatInputGuard,sameFormatTarget} from './integration/a-format-input-guard.js';
 import {formatValueState} from './format-value-state.js';
 import {visibleManagerControls} from './manager-layout.js';
 import {allowedCharacter,unicodeCharacter,characterCatalog,characterCategories,characterCode,describeCharacter,searchCharacters,type CharacterEntry} from './character-map-data.js';
 
-type Actions={blocked:()=>boolean;inFlight:()=>boolean;focus:()=>void;changed:()=>void};
+type Actions={blocked:()=>boolean;inFlight:()=>boolean;changed:()=>void};
 const recentKey='rhwp.character-map.recent.v1';
 export function characterMapAdmission(editor:Interaction){
   if(editor.selection.kind!=='caret'&&editor.selection.kind!=='text')throw Error('본문·지원 셀 문자 위치 또는 텍스트 블록을 선택하세요.');
@@ -139,11 +139,6 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
   dialog.addEventListener('cancel',e=>{if(!guard.ready())e.preventDefault();});
   dialog.addEventListener('close',()=>{if(!dialog.open){
     guard.close();target=undefined;
-    // Native dialog restoration can already report the textarea as focused
-    // while its editing caret still belongs to the closed dialog. Reacquire
-    // that control's native input focus; the logical selection is untouched.
-    const input=doc.getElementById('input');if(doc.activeElement===input)input?.blur();
-    actions.focus();
   }});
   return{show(){
     if(actions.blocked()||doc.querySelector('dialog[open]'))return;
@@ -162,6 +157,6 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
       }
     }
     doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));
-    guard.open();showEditorDialog(dialog);focusSelected();
-  },dispose(){guard.close();dialog.remove();}};
+    guard.open();showDocumentEditingDialog(dialog);focusSelected();
+  },dispose(){guard.dispose();dialog.remove();}};
 }

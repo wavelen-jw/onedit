@@ -4,11 +4,10 @@ import type { OwnerProjection } from "./owner-projection.js";
 import { readEditorDisplay } from "./editor-state-coordinator.js";
 import { cellDialogFor } from "./cell-dialog-command.js";
 import {observeSelectorMembership} from './selector-membership.js';
-import {coreRuntimeSupportsNestedTableCreation} from './core-runtime.js';
 // Fixed A7e toolbar projection, adapted only to D menu paths and D cell-format guard.
 import { nested } from "./model.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
-import type { Interaction } from "./interaction.js";
+import type { HistoryAction, HistoryDepthRead, ToolbarRead, ToolbarReadWithRefresh } from "./menu-read.js";
 import { formatMenuState } from "./integration/a-format-menu.js";
 import { editItems, editMenuState } from "./integration/a-edit-menu.js";
 import { markFormatToggle } from "./format-value-state.js";
@@ -17,7 +16,7 @@ const staticToolbars = new WeakSet<ParentNode>();
 export function initializeStaticToolbar(root:ParentNode) {
   if(staticToolbars.has(root))return;
   staticToolbars.add(root);
-  for(const node of root.querySelectorAll<HTMLButtonElement>("#character,#paragraph,#bold,#italic,#underline,[data-script],[data-align],#undo,#redo,#table,#inline-table")) {
+  for(const node of root.querySelectorAll<HTMLButtonElement>("#character,#paragraph,#bold,#italic,#underline,[data-script],[data-align],#undo,#redo")) {
     node.disabled=false;node.setAttribute("aria-disabled","false");
     node.dataset.commandTitle ??= node.title || node.getAttribute("aria-label") || node.textContent || "";
     node.title=node.dataset.commandTitle;
@@ -25,7 +24,7 @@ export function initializeStaticToolbar(root:ParentNode) {
 }
 // Same selector membership, including duplicate IDs and document order.
 // Only membership is retained; admission/value/lock/History are read each call.
-const toolbarSelector = "#character, #paragraph, #cell-format, #bold, #italic, #underline, [data-script], [data-align], #undo, #redo, #table, #inline-table";
+const toolbarSelector = "#character, #paragraph, #cell-format, #bold, #italic, #underline, [data-script], [data-align], #undo, #redo";
 const toolbarMembership = new WeakMap<ParentNode, ReturnType<typeof observeSelectorMembership>>();
 function toolbarControls(root: ParentNode): readonly Element[] | NodeListOf<Element> {
   // Product callers pass Document. Preserve other ParentNode consumers through
@@ -63,8 +62,8 @@ function toolbarSurface(root: ParentNode) {
   if (state.length > 16_384) return;
   return {controls, state};
 }
-export function cellToolbarContext(editor: Interaction, busy: boolean, reason: string) {
-  return JSON.stringify([busy, reason, editor.history.undoStack.length, editor.history.redoStack.length]);
+export function cellToolbarContext(editor: HistoryDepthRead, busy: boolean, reason: string) {
+  return JSON.stringify([busy, reason, editor.history.undoDepth, editor.history.redoDepth]);
 }
 export function rememberCellToolbar(root: ParentNode, token: object, context: string) {
   const surface = toolbarSurface(root);
@@ -81,7 +80,7 @@ export function cellToolbarAlreadyPainted(root: ParentNode, token: object, conte
     current.controls.every((node, i) => node === receipt.controls[i]);
 }
 
-export function projectToolbarAdmission(root: ParentNode, editor: Interaction, busy: boolean, reason: string,
+export function projectToolbarAdmission(root: ParentNode, editor: ToolbarReadWithRefresh, busy: boolean, reason: string,
   readDisplay: Parameters<typeof formatMenuState>[3], owners?: Parameters<typeof formatMenuState>[4],
   edits?: ReturnType<typeof editMenuState>, cellModalCaret = false) {
   if (activeWorkset(document)) { initializeStaticToolbar(root); return; }
@@ -121,7 +120,7 @@ export function projectToolbarAdmission(root: ParentNode, editor: Interaction, b
 
 // Project the existing menu capabilities onto toolbar controls. No second
 // command dispatcher, Core mutation or formatting inference lives here.
-export function syncCommandToolbar(root: ParentNode, editor: Interaction, busy = false,
+export function syncCommandToolbar(root: ParentNode, editor: ToolbarRead, busy = false,
   formats?: ReturnType<typeof formatMenuState> | null, edits?: ReturnType<typeof editMenuState>,
   owners?: Parameters<typeof formatMenuState>[4]) {
   if (activeWorkset(document)) { initializeStaticToolbar(root); return; }
@@ -153,11 +152,7 @@ export function syncCommandToolbar(root: ParentNode, editor: Interaction, busy =
         editor.formatState("cell");
       } catch (error) { reason = String(error); }
     }
-    else if (id === "table" || id === "inline-table") {
-      reason = formats!.get("character")?.reason ?? "선택 조회 불가";
-      if (!reason && !["body","cell"].includes(editor.selection.focus.kind)) reason = "본문이나 셀 안에 커서를 두세요.";
-      if (!reason && editor.selection.focus.kind === "cell" && !coreRuntimeSupportsNestedTableCreation(editor.adapter.doc)) reason = "현재 Core에서 셀 안의 표 만들기를 지원하지 않습니다.";
-    } else {
+    else {
       const state = formats!.get(id);
       reason = state?.reason ?? "지원하지 않는 명령";
       if (state?.valueState)markFormatToggle(b,{valueState:state.valueState,pressed:state.pressed},state.valueReason||state.reason);
@@ -189,8 +184,8 @@ export function syncCommandToolbar(root: ParentNode, editor: Interaction, busy =
 
 // History has one admission rule for menu, toolbar and keyboard. The existing
 // History.travel remains the final document-wide read-only/lock guard.
-export function runHistory(editor: Interaction, redo = false, busy = false) {
-  if (!(redo ? editor.history.redoStack : editor.history.undoStack).length) return;
+export function runHistory(editor: HistoryAction, redo = false, busy = false) {
+  if (!(redo ? editor.history.redoDepth : editor.history.undoDepth)) return;
   const reason = editor.history.commandReason(redo, busy);
   if (reason) throw Error(reason);
   editor.undo(redo);

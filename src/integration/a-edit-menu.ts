@@ -10,6 +10,7 @@ import { checkCellParagraphTableEdit, selectsCellParagraphTable } from "../cell-
 import { pastePolicyHelp } from "../paste-result-ui.js";
 import { selectedPicture } from "../pictures.js";
 import { assertSelectedBodyTextbox, selectedCellPictureForRemoval } from "../object-clipboard.js";
+import type { EditMenuRead } from "../menu-read.js";
 import type { Interaction } from "../interaction.js";
 import { crossSectionBounds, nested, samePosition } from "../model.js";
 export const editItems = [
@@ -29,7 +30,7 @@ export const editItems = [
   ["paste-special", "텍스트만 붙이기", "Ctrl+Shift+V"],
 ] as const;
 export type EditAction = (typeof editItems)[number][0];
-export function editMenuState(editor: Interaction, busy = false, onlyHistory = false,
+export function editMenuState(editor: EditMenuRead, busy = false, onlyHistory = false,
   checkEditable = (position: Parameters<Interaction["adapter"]["assertEditable"]>[0]) => editor.adapter.assertEditable(position),
   readTargets = () => editor.targets(),
   validate = (position:Parameters<Interaction["adapter"]["validate"]>[0]) => editor.adapter.validate(position),

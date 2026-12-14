@@ -2,13 +2,51 @@ import type { TablePropertyMember } from "./table-property-projection.js";
 import type { RhwpAdapter } from './adapter.js';
 import type { Interaction } from './interaction.js';
 import type { CellBox, Position, Props, Selection } from './model.js';
-import { nested } from './model.js';
+import { copy, nested } from './model.js';
 import { displayed, mixed, sides, type FormatState } from './formatting.js';
+
+// A split or repeated cell can have several display boxes but one logical id.
+export function uniqueCells(boxes: readonly CellBox[]) {
+  return [...new Map(boxes.map(c => [c.cellIdx, c])).values()].sort((a,b) => a.row-b.row || a.col-b.col);
+}
+
+// A block owns logical cells. The text hit (including the paragraph number)
+// only belongs to the gesture that started the block, not its exit caret.
+export function cellBlock(anchor: CellBlockPosition, focus: CellBlockPosition, phase: 1 | 2) {
+  const start = (p: CellBlockPosition) => ({...copy(p), cellPara: 0, offset: 0});
+  return {kind: "cells" as const, phase, anchor: start(anchor), focus: start(focus)};
+}
+
+// Painting, formatting and dragging use the same closure over merged owners.
+// Keep every page fragment of an included logical cell.
+export function selectedBlockCells(all: CellBox[], s: Extract<Selection, {kind:'cells'|'table'}>) {
+  if (s.kind === "table" || s.phase === 3) return all;
+  const a = all.find((c) => c.cellIdx === s.anchor.cell)!;
+  const b = all.find((c) => c.cellIdx === s.focus.cell)!;
+  if (!a || !b) throw Error("셀 선택이 만료되었습니다.");
+  let r0 = Math.min(a.row, b.row),
+    r1 = Math.max(a.row + a.rowSpan - 1, b.row + b.rowSpan - 1),
+    c0 = Math.min(a.col, b.col),
+    c1 = Math.max(a.col + a.colSpan - 1, b.col + b.colSpan - 1);
+  // Close the rectangle over real merged spans; never invent cells or split
+  // a merged owner just because its anchor was not an original endpoint.
+  for(let changed=true;changed;){changed=false;for(const c of all)if(c.row<=r1&&c.row+c.rowSpan>r0&&c.col<=c1&&c.col+c.colSpan>c0){
+    const next=[Math.min(r0,c.row),Math.max(r1,c.row+c.rowSpan-1),Math.min(c0,c.col),Math.max(c1,c.col+c.colSpan-1)];
+    if(next.some((n,i)=>n!==[r0,r1,c0,c1][i])){[r0,r1,c0,c1]=next;changed=true;}
+  }}
+  return all.filter(
+    (c) =>
+      c.row <= r1 &&
+      c.row + c.rowSpan > r0 &&
+      c.col <= c1 &&
+      c.col + c.colSpan > c0,
+  );
+}
 
 export const cellPhysicalBorderKey = /^border(Left|Right|Top|Bottom|InsideH|InsideV)\.(type|width|color)$/;
 export type CellBlockPosition = Extract<Position, {kind: 'cell'}>;
 type ZoneLine = {type: number; width: number; color: string};
-type ZoneFormat = Record<`border${typeof sides[number]}`, ZoneLine> & {
+export type ZoneFormat = Record<`border${typeof sides[number]}`, ZoneLine> & {
   borderFillId: number; fillType: string; fillColor: string; patternType: number; patternColor: string;
 };
 
@@ -35,8 +73,8 @@ export function cellBlockRectangle(all: CellBox[], ids: number[]) {
 
 export function cellBlockZone(a: RhwpAdapter, focus: CellBlockPosition, range: ReturnType<typeof cellBlockRectangle>) {
   if (nested(focus))
-    return a.call<ZoneFormat | null>('getCellZonePropertiesByPath', focus.sec, focus.para, a.path(focus), ...range);
-  return a.call<ZoneFormat | null>('getCellZoneProperties', focus.sec, focus.para, focus.control, ...range);
+    return a.call('getCellZonePropertiesByPath', focus.sec, focus.para, a.path(focus), ...range);
+  return a.call('getCellZoneProperties', focus.sec, focus.para, focus.control, ...range);
 }
 
 export function cellBlockMasks(all: CellBox[], ids: number[]) {

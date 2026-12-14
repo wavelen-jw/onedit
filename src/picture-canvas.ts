@@ -1,3 +1,4 @@
+import { huPerPixel } from "./layout-units.js";
 import { paintedAboveDrawing } from './object-hit-point.js';
 import type { Interaction } from './interaction.js';
 import { selectedPicture, pictureCanvasPlacement, pictureLayoutBoxes, type PictureLayoutBox } from './pictures.js';
@@ -16,7 +17,7 @@ export function pictureCanvasHit(editor:Interaction,page:number,x:number,y:numbe
   if(candidates.length!==1)return;
   const b=candidates[0];
   // Preserve existing behavior for tables, tied planes and ambiguous owners.
-  const layout=editor.adapter.call('getPageControlLayout',page).controls??[];
+  const layout=editor.adapter.readModel('getPageControlLayout',page).controls??[];
   const owner=layout.find((c:any)=>c.type==='image'&&c.secIdx===b.sec&&c.paraIdx===b.para&&c.controlIdx===b.control);
   if(!owner)return;
   const others=layout.filter((c:any)=>c!==owner&&!paintedAboveDrawing(owner,c));
@@ -104,14 +105,14 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     const shape=selectedBodyTextbox(a,s);
     if(shape){
       if(shape.reason)return;
-      const {props,target}=shape, unitsPerPixel=7200/a.presentationDpi();
+      const {props,target}=shape, unitsPerPixel=huPerPixel(a.presentationDpi());
       const id=JSON.stringify([target.sec,target.para,target.control]);
-      const matches=pageIndices.flatMap(page=>(a.call('getPageControlLayout',page).controls??[])
-        .filter((b:any)=>b.type==='shape'&&JSON.stringify(b.stableIndex)===id&&
+      const matches=pageIndices.flatMap(page=>(a.readModel('getPageControlLayout',page).controls??[])
+        .filter((b)=>b.type==='shape'&&JSON.stringify(b.stableIndex)===id&&
           !b.cellPath?.length&&!b.path?.length&&!b.headerFooter&&!b.noteRef&&
           [b.x,b.y,b.w,b.h].every(Number.isFinite)&&b.w>0&&b.h>0&&
           Math.abs(b.w-props.width/unitsPerPixel)<=.11&&Math.abs(b.h-props.height/unitsPerPixel)<=.11)
-        .map(({x,y,w,h}:Box)=>({x,y,w,h,page,sec:target.sec,para:target.para,control:target.control,click:false})));
+        .map(({x,y,w,h})=>({x,y,w,h,page,sec:target.sec,para:target.para,control:target.control,click:false})));
       if(matches.length===1)return {box:matches[0],props,shape:target,handles:true,
         canReposition:!!textboxPaperOffsets(props),unitsPerPixel};
       return;
@@ -180,7 +181,7 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
       if(!handle){
         const s=selection(b);
         selectedPicture(editor.adapter,s);editor.adapter.assertEditable(s.focus);
-        editor.selection=s;(actions.selectionChanged??actions.changed)();actions.focus();return;
+        editor.finishSelection(s);(actions.selectionChanged??actions.changed)();actions.focus();return;
       }
       const direction=pictureHandles.find(item=>item.name===(handle.dataset.pictureHandle??handle.dataset.textboxHandle));
       if(!object?.handles||!direction||Number(page.dataset.page)!==b.page||

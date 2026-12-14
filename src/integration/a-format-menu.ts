@@ -10,18 +10,14 @@ import { relativeCharacterMenuItems } from "../character-increments.js";
 import { listGroup, paragraphListItems } from "../paragraph-lists.js";
 import { stylesUnavailable } from "../style-availability.js";
 import { paragraphAdjustmentItems, paragraphAdjustmentGroup, hangingIndentCommand, paragraphAlignments, paragraphAlignmentCommand, paragraphAdjustmentCommand } from "../paragraph-adjustments.js";
+import type { FormatMenuRead } from "../menu-read.js";
 import type { Interaction } from "../interaction.js";
 import { crossSectionBounds, isTextRangeFormatCommand, type Command as EditorCommand } from "../model.js";
 import type { FormatKind, FormatState } from "../formatting.js";
 import { mountFormatMenuUI1 } from "../format-menu-ui1.js";
 import { formatToggleState, markFormatToggle, type FormatValueState } from "../format-value-state.js";
 
-export type CatalogCommand =
-  | EditorCommand
-  | {type:"script-cycle"}
-  | { type: "toggle-char"; property: "italic" | "strikethrough" }
-  | { type: "underline" }
-  | { type: "script"; mode: "superscript" | "subscript" | "normal" };
+export type CatalogCommand = EditorCommand | {type:"script-cycle"};
 type Item = {
   id: string;
   label: string;
@@ -169,7 +165,7 @@ export type MenuState = {
   valueReason?: string;
 };
 export function formatMenuState(
-  editor: Interaction,
+  editor: FormatMenuRead,
   composing = false,
   blockedReason = "입력·저장 또는 대화상자 작업을 마친 뒤 사용하세요.",
   readDisplay: (kind: FormatKind) => FormatState = kind => editor.formatState(kind),

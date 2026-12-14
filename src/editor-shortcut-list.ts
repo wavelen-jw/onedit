@@ -1,5 +1,5 @@
 import { relativeCharacterMenuItems } from "./character-increments.js";
-import { sequenceHint } from "./editor-key-sequence.js";
+import { sequenceHint, tableCreationShortcuts } from "./editor-key-sequence.js";
 import { hancomColorKeys } from "./hancom-key-links.js";
 import type { ShortcutResultRow } from "./shortcut-reference-data.js";
 
@@ -18,8 +18,7 @@ type CurrentShortcut = {
 const sequence = sequenceHint;
 const browserNewWindow = "일반 Chrome 탭은 Ctrl+N을 새 창에 사용합니다. 표시된 Alt 또는 Ctrl+; 조합을 사용하세요.";
 const browserSearch = "브라우저가 Ctrl+K를 주소창 검색에 사용하면 Alt+K 조합을 사용하세요.";
-const tableCreation = sequence("Ctrl+N", "T") + " / Alt+N+T";
-const tableCreationNote = "Chrome에서 Ctrl+N이 새 창을 열면 Alt와 N을 누른 채 T를 누르세요.";
+const {keys: tableCreation, note: tableCreationNote} = tableCreationShortcuts;
 const bodyCaret = "본문 커서";
 const cellCaret = "셀 텍스트 커서";
 const cellBlock = "F5 셀 블록";
@@ -82,7 +81,7 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   }),
   {id:"number-pattern", name:"문단 번호 모양", group:"서식", keys:[sequence("Alt+K","N"),sequence("Ctrl+;","N"),sequence("Ctrl+K","N")].join(" / "), context:text, state:"브라우저 제한", note:browserSearch, references:["HK163","HK279","W092"]},
   {id:"outline-pattern", name:"개요 번호 모양", group:"서식", keys:sequence("Alt+K","O")+" / "+sequence("Ctrl+K","O"), context:text, state:"브라우저 제한", note:browserSearch, references:["HK170"]},
-  {id:"indent", name:"빠른 내어쓰기", group:"서식", keys:"Shift+Tab / Ctrl+Shift+`", macKeys:"Shift+Tab / Command+Shift+`", context:text, note:"커서 위치를 기준으로 다음 줄을 맞춥니다.", references:["HK269","W164"]},
+  {id:"indent", name:"빠른 내어쓰기", group:"서식", keys:"Shift+Tab / Ctrl+Shift+`", macKeys:"Shift+Tab / Command+Shift+`", context:"본문 글자 커서", note:"Shift+Tab은 커서 위치에 다음 줄을 맞춥니다. Ctrl+Shift+역따옴표는 고정값을 적용합니다.", references:["HK269","W164"]},
   ...colors,
   {id:"paper", name:"편집 용지", group:"쪽", keys:"F7", context:bodyCaret, note:"F5 셀 블록에서 F7은 칸 전체 선택", references:["HK045","W032"]},
   {id:"header-footer", name:"머리말·꼬리말", group:"쪽", keys:[sequence("Ctrl+;","H"),sequence("Alt+N","H"),sequence("Ctrl+N","H")].join(" / "), context:bodyCaret, state:"브라우저 제한", note:browserNewWindow, references:["HK216"]},
@@ -97,7 +96,8 @@ export const editorShortcutList: readonly CurrentShortcut[] = [
   {id:"select-table", name:"표 전체 선택", group:"표", keys:"F5 세 번", context:cellCaret, note:"표 왼쪽의 :: 핸들로도 전체를 선택할 수 있습니다.", references:["W154"]},
   {id:"select-columns", name:"칸 전체 선택", group:"표", keys:"F7", context:cellBlock, references:["HK290","W166"]},
   {id:"select-rows", name:"줄 전체 선택", group:"표", keys:"F8", context:cellBlock, references:["HK291","W167"]},
-  {id:"next-cell", name:"다음 셀로 이동", group:"표", keys:"Tab", context:cellCaret, note:"Shift+Tab은 빠른 내어쓰기입니다.", references:["HK266","HK296","W161","W171"]},
+  {id:"next-cell", name:"다음 셀로 이동", group:"표", keys:"Tab", context:cellCaret, note:"Shift+Tab은 이전 셀로 이동합니다.", references:["HK266","HK296","W161","W171"]},
+  {id:"previous-cell", name:"이전 셀로 이동", group:"표", keys:"Shift+Tab", context:cellCaret, note:"이전 셀의 끝으로 이동합니다. 첫 셀에서는 현재 위치를 유지합니다.", references:["HK267","W162"]},
   {id:"previous-selected-cell", name:"이전 셀 선택", group:"표", keys:"Shift+Tab", context:"셀 블록", note:"셀 하나를 선택한 상태에서는 이전 셀로 이동합니다. 블록 확장 중에는 시작 셀을 유지하고 끝 셀을 옮깁니다.", references:["HK297","W172"]},
   {id:"cell-neighbour", name:"방향에 따라 다른 셀로 이동", group:"표", keys:"Alt+방향키", context:cellCaret, references:["HK263"]},
   {id:"leave-table", name:"표 빠져나가기", group:"표", keys:"Shift+Esc", context:"일반 표의 셀", references:["HK300","W173"]},
@@ -140,22 +140,9 @@ export const shortcutByReference = new Map(
   editorShortcutList.flatMap(item => item.references?.map(id => [id, item] as const) ?? []),
 );
 
-const previousCellFromCaret = "글자 커서가 셀 안에 있을 때 Alt+방향키로 인접 셀로 이동합니다.";
-export const previousCellAlternatives = new Map([
-  ["HK267", previousCellFromCaret], ["W162", previousCellFromCaret],
-]);
-
 export function withCurrentShortcut(row: ShortcutResultRow): ShortcutResultRow {
   const item = shortcutByReference.get(row.id);
-  if (!item) {
-    const proposal = previousCellAlternatives.get(row.id);
-    if (proposal) return {
-      ...row, reason:"셀의 글자 커서에서 Shift+Tab은 빠른 내어쓰기를 적용합니다.",
-      edit:"이전 셀 이동 단축키 없음", ...(row.macNative ? {macEdit:"이전 셀 이동 단축키 없음"} : {}),
-      proposal,
-    };
-    return row;
-  }
+  if (!item) return row;
   const status = item.state ?? (["HK249","HK292"].includes(row.id) ? "일부 지원" : "구현");
   const edit = item.state === "사용 중지" ? "사용 중지" : item.keys;
   return {

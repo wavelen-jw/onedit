@@ -4,6 +4,7 @@ import type { Interaction } from "./interaction.js";
 import { nested, type CellBox, type Position } from "./model.js";
 
 const tableGuideModes = ["all", "selected", "hidden"] as const;
+type Borders=Record<keyof import("./core-model-reads.js").CellBorders,{type:number}>;
 export type TableGuideMode = typeof tableGuideModes[number];
 // Session view preference, not document/History/serialized state or a geometry cache.
 const modes=new WeakMap<Interaction,TableGuideMode>(),failures=new WeakMap<Interaction,string>();
@@ -16,7 +17,7 @@ type Edge={axis:"x"|"y";line:number;start:number;end:number;visible:boolean};
 // Core page cell boxes are rounded to 0.1 CSSpx. Only the overlay joins those
 // adjacent paint edges; this tolerance never feeds document geometry or hits.
 const sameLine=(a:Pick<Edge,"axis"|"line">,b:Pick<Edge,"axis"|"line">)=>a.axis===b.axis&&Math.abs(a.line-b.line)<.11;
-export function missingTableEdges(cells:{box:Pick<CellBox,"x"|"y"|"w"|"h">;borders:Record<string,{type:number}>;top?:boolean;bottom?:boolean}[]):Omit<Edge,"visible">[]{
+export function missingTableEdges(cells:{box:Pick<CellBox,"x"|"y"|"w"|"h">;borders:Borders;top?:boolean;bottom?:boolean}[]):Omit<Edge,"visible">[]{
   const edges:Edge[]=[];
   for(const {box:c,borders,top,bottom}of cells){
     if(![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0)throw Error("표 보조선 경계를 확인할 수 없습니다.");
@@ -25,7 +26,7 @@ export function missingTableEdges(cells:{box:Pick<CellBox,"x"|"y"|"w"|"h">;borde
       ["Top","y",c.y,c.x,c.x+c.w],["Bottom","y",c.y+c.h,c.x,c.x+c.w],
     ] as const){
       if(side==="Top"&&top===false||side==="Bottom"&&bottom===false)continue;
-      const type=borders["border"+side]?.type;
+      const type=borders[`border${side}`]?.type;
       if(!Number.isInteger(type)||type<0)throw Error("현재 셀의 실제 테두리 조회 미지원");
       edges.push({axis,line,start,end,visible:type!==0});
     }
@@ -57,9 +58,9 @@ export function paintTableGuides(editor:Interaction,pages:HTMLElement){
     // Paint-node paraIdx is local inside nested tables and is not a body
     // address. Resolve the existing cursor model's full table owner/path first.
     const warnings:string[]=[];
-    const owners:Position[]=mode==="selected"?[focus]:a.call("getCursorModel").lists
-      .filter((l:any)=>l.isCell&&l.row!==undefined&&l.cellIndex===0).flatMap((l:any)=>{
-        try{return[a.listPosition(l,a.call("getCursorModel").lists)];}
+    const owners:Position[]=mode==="selected"?[focus]:a.readModel("getCursorModel").lists
+      .filter((l)=>l.isCell&&l.row!==undefined&&l.cellIndex===0).flatMap((l)=>{
+        try{return[a.listPosition(l,a.readModel("getCursorModel").lists)];}
         catch(error){warnings.push(editorFeedbackText(error));return[];}
       });
     const tables=owners.flatMap(owner=>{
@@ -67,15 +68,14 @@ export function paintTableGuides(editor:Interaction,pages:HTMLElement){
         if(owner.kind!=="cell")throw Error("표 보조선 소유권을 확인할 수 없습니다.");
         const scoped=mode==="selected"?editor.clickedTableDisplayGrid(owner,"guides"):undefined;
         const click=scoped&&editor.clickedTableDisplay();
-        type Borders=Record<string,{type:number}>;
         const props=new Map<number,Borders>();
         const borders=(cell:number):Borders=>{
           const previous=props.get(cell);
           if(previous)return previous;
           const value=click&&editor.clickedTableDisplay()===click?
             a.readClickedTableGuideBorders(click.position,cell):nested(owner)?
-            a.call("getCellPropertiesByPath",owner.sec,owner.para,a.path(owner),cell):
-            a.call("getCellProperties",owner.sec,owner.para,owner.control,cell);
+            a.readModel("getCellPropertiesByPath",owner.sec,owner.para,a.path(owner),cell):
+            a.readModel("getCellProperties",owner.sec,owner.para,owner.control,cell);
           props.set(cell,value);
           return value;
         };
@@ -88,7 +88,7 @@ export function paintTableGuides(editor:Interaction,pages:HTMLElement){
               let cell=0;
               for(;cell<cellCount;cell++){
                 const sides=borders(cell);
-                if(!["borderLeft","borderRight","borderTop","borderBottom"].every(key=>
+                if(!(["borderLeft","borderRight","borderTop","borderBottom"] as const).every(key=>
                   Number.isInteger(sides[key]?.type)&&sides[key].type>0))break;
               }
               if(cell===cellCount)return [];

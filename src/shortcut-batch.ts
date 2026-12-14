@@ -26,7 +26,7 @@ export function wordAcrossPosition(a: RhwpAdapter,p: Position,direction: -1|1,
 }
 type ParagraphStep = { p: Position; props: Props } | { p: Position; styleId: number; paragraphShapeId: number };
 
-function outlineStyle(rows: StyleRow[], level: number): StyleRow | undefined {
+export function outlineStyle(rows: StyleRow[], level: number): StyleRow | undefined {
   const name = level < 0 ? '바탕글' : `개요 ${level + 1}`;
   const englishName = level < 0 ? 'Normal' : `Outline ${level + 1}`;
   const matches = rows.filter(row => row.type === 0 && (row.name === name || row.englishName === englishName));
@@ -59,11 +59,11 @@ export function paragraphStepPlan(a:RhwpAdapter,targets:{p:Position}[],type:'lis
       if (next < -1 || next > 6) continue;
       // A named outline style supplies the full paragraph shape, not just the level.
       if (!childCell && (raw.headType === 'None' || (raw.headType === 'Outline' && raw.numberingId === 0))) {
-        styles ??= a.call<StyleRow[]>('getStyleList');
+        styles ??= a.call('getStyleList');
         if (level < 0 || outlineStyle(styles, level)?.id === styleAt(a, p).id) {
           const style = outlineStyle(styles, next);
           if (!style) throw Error('변경할 개요 스타일을 문서에서 하나로 확인할 수 없습니다.');
-          const {paraProps} = a.call<{paraProps: Props}>('getStyleDetail', style.id);
+          const {paraProps} = a.call('getStyleDetail', style.id);
           if (paraProps.paraShapeId !== style.paraShapeId ||
               paraProps.headType !== (next < 0 ? 'None' : 'Outline') ||
               (next >= 0 && (paraProps.paraLevel !== next || paraProps.numberingId !== 0)))

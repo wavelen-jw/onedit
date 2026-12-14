@@ -1,3 +1,4 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type {RhwpAdapter} from './adapter.js';
 import type {Interaction} from './interaction.js';
 import {type BodyObjectTarget,type Selection} from './model.js';
@@ -11,7 +12,9 @@ const focus=({sec,para}:BodyObjectTarget)=>({kind:'body' as const,sec,para,offse
 const supported=new Set(['image','shape','line','group','path','table']);
 
 function frames(a:RhwpAdapter,page:number):Frame[]{
-  return (a.call('getPageControlLayout',page).controls??[]).flatMap((r:any)=>{
+  return (a.readModel('getPageControlLayout',page).controls??[]).flatMap((r)=>{
+    if (r.secIdx===undefined || r.paraIdx===undefined || r.controlIdx===undefined ||
+        r.plane===undefined || r.zOrder===undefined) return [];
     const item:Frame={sec:r.secIdx,para:r.paraIdx,control:r.controlIdx,page,
       x:r.x,y:r.y,w:r.w,h:r.h,type:r.type,plane:r.plane,zOrder:r.zOrder,wrap:r.wrap};
     return supported.has(item.type)&&r.stableIndex&&JSON.stringify(r.stableIndex)===key(item)&&
@@ -34,10 +37,9 @@ function groupingFrames(a:RhwpAdapter,s:Selection){
   if(s.members.some(t=>t.page!==page||t.sec!==sec))
     throw Error('같은 쪽과 구역에 있는 개체를 선택하세요.');
   const list=frames(a,page),first=s.members.map(target=>list.find(f=>key(f)===key(target)));
-  const owners=a.call<any[]>('getControls');
-  const groupLists=a.call('getCursorModel').lists;
-  let start=0;
-  for(let i=0;i<sec;i++)start+=a.doc.getParagraphCount(i);
+  const owners=a.readModel('getControls');
+  const groupLists=a.readModel('getCursorModel').lists;
+  const start = sectionParagraphStart(a, sec);
   const rows=first.map(item=>{
     if(!item||!['image','shape','line','path'].includes(item.type))throw Error('그림과 일반 도형을 묶을 수 있습니다.');
     a.assertEditable(focus(item));
@@ -92,14 +94,14 @@ export function mountObjectGroupSelection(doc:Document, editor:Interaction, acti
       .sort((a,b)=>b.plane-a.plane||b.zOrder-a.zOrder||b.para-a.para||b.control-a.control)[0];
   };
   const choose=(s:Selection)=>{
-    editor.selection=s;editor.block=false;editor.preferredX=undefined;
+    editor.finishSelection(s);
     actions.selectionChanged();actions.focus();
   };
   let groupPresence:{doc:RhwpAdapter['doc'];revision:number;exists:boolean}|undefined;
   function hasGroup(){
     const a=editor.adapter;
     if(groupPresence?.doc!==a.doc||groupPresence.revision!==a.revision)
-      groupPresence={doc:a.doc,revision:a.revision,exists:a.call<any[]>('getControls')
+      groupPresence={doc:a.doc,revision:a.revision,exists:a.readModel('getControls')
         .some(c=>c.list===0&&c.ctrlId==='gso'&&c.userDesc==='그리기')};
     return groupPresence.exists;
   }

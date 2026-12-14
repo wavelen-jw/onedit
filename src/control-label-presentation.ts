@@ -19,7 +19,7 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
   const tableLabels=svg.querySelectorAll<SVGTextElement>('text[data-table-control-marker="true"]');
   if(!labels.length&&!tableLabels.length)return;
   const info=a.readLayout("getPageInfo",page),obstacles:Box[]=runs.filter(r=>Object.hasOwn(r,"charStart"));
-  for(const c of a.call("getPageControlLayout",page).controls??[])if([c.x,c.y,c.w,c.h].every(Number.isFinite))obstacles.push(c);
+  for(const c of a.readModel("getPageControlLayout",page).controls??[])if([c.x,c.y,c.w,c.h].every(Number.isFinite))obstacles.push(c);
   const bands=[
     {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:4,bottom:info.headerArea.y-4},
     {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:info.footerArea.y+info.footerArea.height+4,bottom:info.height-4},

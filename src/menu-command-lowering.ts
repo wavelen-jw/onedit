@@ -1,27 +1,18 @@
-import { toggleUnderline } from "./line-position.js";
+import { resolveCharacterAlias } from "./character-style-commands.js";
 import type { Interaction } from "./interaction.js";
-import type { Command } from "./model.js";
+import type { Command, Selection } from "./model.js";
 import type { CatalogCommand } from "./integration/a-format-menu.js";
-import { hancomScriptCycle } from "./hancom-key-links.js";
+import { scriptCycleFromState } from "./hancom-key-links.js";
 
-// UI intent lowering only. Interaction keeps its separate captured-target aliases.
+// A menu may have captured a range before the input regained focus.
+// Resolving a visible value never grants permission to edit that range.
 export function lowerMenuCommand(
-  editor: Interaction,
+  editor: Pick<Interaction, "formatState">,
   command: CatalogCommand,
+  selection?: Selection,
 ): Command {
-  if(command.type==='script-cycle')command=hancomScriptCycle(editor);
-  if (command.type === "toggle-char")
-    return {
-      type: "char",
-      props: {
-        [command.property]:
-          editor.formatState("char")[command.property] !== true,
-      },
-    };
-  if (command.type === "underline")
-    return {
-      type: "char",
-      props: toggleUnderline(editor.formatState("char").underline === true),
-    };
+  if (command.type === "script-cycle") return scriptCycleFromState(editor.formatState("char", selection));
+  if (command.type === "toggle-char" || command.type === "underline")
+    return resolveCharacterAlias(command, () => editor.formatState("char", selection));
   return command;
 }

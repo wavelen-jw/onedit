@@ -1,5 +1,6 @@
 import type {FileLifecycle} from './file-lifecycle.js';
 import type {Interaction} from './interaction.js';
+import {withSelectionRollback} from './selection-rollback.js';
 import {copy,type Position} from './model.js';
 import {sameFormatTarget} from './integration/a-format-input-guard.js';
 import {pagePoint} from './integration/a-view-menu.js';
@@ -22,7 +23,7 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
     const index=Number(page.dataset.page),{x,y}=pagePoint(page,e.clientX,e.clientY),a=editor.adapter,info=a.readLayout('getPageInfo',index);
     if(x<info.bodyLeft||x>info.bodyRight||y<info.headerArea.y+info.headerArea.height||y>=info.footerArea.y)
       throw Error('그림은 쪽 여백이 아닌 본문 글줄에 놓으세요.');
-    if((a.call('getPageControlLayout',index).controls??[]).some((c:any)=>x>=c.x&&x<=c.x+c.w&&y>=c.y&&y<=c.y+c.h))
+    if((a.readModel('getPageControlLayout',index).controls??[]).some((c)=>x>=c.x&&x<=c.x+c.w&&y>=c.y&&y<=c.y+c.h))
       throw Error('표·개체 위 파일 드롭은 지원하지 않습니다. 본문 글줄에 놓으세요.');
     const p=a.hit(index,x,y);a.assertEditable(p);
     if(p.kind!=='body'||a.hasBodyLayoutObject(p))throw Error('그림 파일 드롭은 개체 없는 본문 문단에서 지원합니다.');
@@ -61,15 +62,14 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
             throw Error('파일을 읽는 동안 문서·선택이 변경되어 그림 삽입을 취소했습니다.');
           editor.adapter.assertEditable(position);
           const command={type:'picture' as const,change:{action:'insert' as const,file:fileData,...clipboardPictureSize(fileData),placement:'inline'}};
-          const before={selection:copy(editor.selection),block:editor.block,typing:copy(editor.typing),preferredX:editor.preferredX};
-          try{
-            editor.selection=editor.history.atomic('file-picture-drop',before.selection,()=>{
+          withSelectionRollback(editor, before=>{
+            editor.finishSelection(editor.history.atomic('file-picture-drop',before.selection,()=>{
               editor.point(position); // exact drop owner, inside the same rollback/History boundary
               editor.execute(command,{documentId:captured.documentId,revision:captured.revision,selection:{kind:'caret',focus:position}});
               editor.adapter.exportChecked();
               return copy(editor.selection);
-            });
-          }catch(error){Object.assign(editor,before);throw error;}
+            }));
+          });
           doc.getElementById('error')?.setAttribute('hidden','');files.ui.change(true);actions.focus();
         }catch(error){if(image===ticket)files.ui.error(error);}
         finally{if(image===ticket){image=undefined;actions.imageBusy(false);}}

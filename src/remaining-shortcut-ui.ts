@@ -1,5 +1,5 @@
 import {groupSelectionReason} from './object-group-selection.js';
-import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import {editorFeedbackText} from './editor-feedback-text.js';
 import {captionTarget} from './captions.js';
 import {noteInsertion,noteCatalog,noteView,sameNote,noteAtCaret,type NoteKind,type NoteTarget} from './notes.js';
@@ -25,7 +25,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
   form.addEventListener('keydown',e=>{e.stopPropagation();wrapDialogTab(e,dialog);if(e.isComposing||e.keyCode===229)return;if(e.key==='Escape'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.cancelable){e.preventDefault();if(guard.ready())closeEditorDialog(dialog);}});
   disposers.push(()=>{guard.close();dialog.remove();});
   return{dialog,form,note,body,status,ok,guard,get target(){if(!target)throw Error('대상이 만료되었습니다.');return target;},open(run:()=>void,focus:HTMLElement){
-   if(actions.blocked()||doc.querySelector('dialog[open]'))return;target=editor.capture();apply=run;status.textContent='';doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showEditorDialog(dialog);focus.focus();
+   if(actions.blocked()||doc.querySelector('dialog[open]'))return;target=editor.capture();apply=run;status.textContent='';doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);focus.focus();
   }};
  };
  const field=(parent:HTMLElement,label:string,input:HTMLElement)=>{const row=doc.createElement('label'),text=doc.createElement('span');text.textContent=label;input.setAttribute('aria-label',label);row.append(text,input);parent.append(row);return input;};

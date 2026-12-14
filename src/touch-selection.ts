@@ -1,3 +1,4 @@
+import {withSelectionRollback} from './selection-rollback.js';
 import type { Interaction } from './interaction.js';
 import {copy, sameContainer, samePosition, type Position} from './model.js';
 import {pagePoint,viewportPoint} from './integration/a-view-menu.js';
@@ -26,17 +27,18 @@ export function mountTouchSelectionHandles(document:Document,editor:Interaction,
   }
   const publish=()=>{options.changed();refresh();document.dispatchEvent(new Event('rhwp:touch-selection'));};
   function move(end:'anchor'|'focus',action:(fixed:Position)=>void) {
-    const before=copy(editor.selection),typing={...editor.typing},block=editor.block,preferred=editor.preferredX;
-    if(before.kind!=='text')return;
-    const fixed=copy(end==='anchor'?before.focus:before.anchor);
+    if(editor.selection.kind!=='text')return;
+    const fixed=copy(end==='anchor'?editor.selection.focus:editor.selection.anchor);
     applying=true;
     try {
-      action(fixed);
-      const next=editor.selection;
-      if(next.kind!=='text')throw Error('선택 끝점을 확인할 수 없습니다.');
-      if(end==='anchor')editor.selection={kind:'text',anchor:copy(next.focus),focus:copy(next.anchor)};
-      editor.block=false;if(drag)drag.stamp=stamp();
-    }catch(error){editor.selection=before;editor.typing=typing;editor.block=block;editor.preferredX=preferred;drag=undefined;options.error(error);}
+      withSelectionRollback(editor, () => {
+        action(fixed);
+        const next=editor.selection;
+        if(next.kind!=='text')throw Error('선택 끝점을 확인할 수 없습니다.');
+        if(end==='anchor')editor.retarget({kind:'text',anchor:copy(next.focus),focus:copy(next.anchor)});
+        editor.endExtension();if(drag)drag.stamp=stamp();
+      });
+    }catch(error){drag=undefined;options.error(error);}
     finally{applying=false;publish();}
   }
   buttons.forEach((button,i)=>{
@@ -63,7 +65,7 @@ export function mountTouchSelectionHandles(document:Document,editor:Interaction,
     button.addEventListener('keydown',e=>{
       if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||options.blocked())return;
       e.preventDefault();e.stopPropagation();
-      move(end,fixed=>{const s=editor.selection;if(s.kind!=='text')return;const moving=copy(end==='anchor'?s.anchor:s.focus);editor.selection={kind:'text',anchor:fixed,focus:moving};editor.move(e.key,true,viewport.clientHeight);});
+      move(end,fixed=>{const s=editor.selection;if(s.kind!=='text')return;const moving=copy(end==='anchor'?s.anchor:s.focus);editor.retarget({kind:'text',anchor:fixed,focus:moving});editor.move(e.key,true,viewport.clientHeight);});
     });
   });
   document.addEventListener('rhwp:editor-state',refresh);

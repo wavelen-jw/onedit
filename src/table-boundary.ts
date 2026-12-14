@@ -1,10 +1,13 @@
+import { huPerPixel } from "./layout-units.js";
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import {UnsupportedTableOperation} from './table-capability.js';
 import { lowerPairGrid } from './table-boundary-grid.js';
 import type { Interaction } from './interaction.js';
-import type { CellBox, Position, Selection } from './model.js';
+import { sameTable, type CellBox, type Position, type Selection } from './model.js';
 import { sameFormatTarget } from './integration/a-format-input-guard.js';
 import {coreRuntimeTableTrackDragEpoch} from './core-runtime.js';
-import { assertSplitTrackEditable,hasSplitTableFrames,pickNativeTrackEdge,previewSharedTrackBoundary,readSplitTableRowEdge,splitTableResizeRefusal,type NativeResizeEdge,type SplitTableRowEdge } from './table-track-resize.js';
+import { assertSplitTrackEditable,hasSplitTableFrames,pickNativeTrackEdge,previewSharedTrackBoundary,readBoundaryPolicy,readSplitTableRowEdge,splitTableResizeRefusal,type NativeResizeEdge,type SplitTableRowEdge } from './table-track-resize.js';
+import { trackDragDelta } from './table-track-intent.js';
 type Cell = Extract<Position,{kind:'cell'}>;
 type Edge = {p:Cell;axis:'x'|'y';line:number;start:number;end:number;cells:CellBox[];adjacent:CellBox[];selection:Selection;nativeEdge?:NativeResizeEdge};
 // Read only Core-serialized data. No input XML mutation or inferred noAdjust default.
@@ -34,7 +37,7 @@ async function sectionXml(bytes:Uint8Array,sec:number):Promise<Document>{
   if(!found)throw Error('대상 구역 없음');const xml=new DOMParser().parseFromString(new TextDecoder().decode(found),'application/xml');
   if(xml.querySelector('parsererror'))throw Error('구역 XML 오류');return xml;
 }
-export async function assertBoundaryTable(editor:Interaction,p:Cell){
+export async function assertBoundaryTable(editor:Interaction,p:Cell,edge?:NativeResizeEdge){
   const a=editor.adapter,target=editor.capture(),inline=a.inline({kind:'body',sec:p.sec,para:p.para,offset:0});
   const native=a.doc,generation=editor.currentSelectionGeneration;
   let epoch=a.nativeMutationGeneration();
@@ -44,6 +47,19 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell){
     'resize-drag-stale','표 제한 조회 중 문서·선택이 변경되어 경계 조절을 취소했습니다.');};
   // Only a sole root inline table is unambiguous without extending control identity.
   if(p.ancestors?.length||inline.length!==1||inline[0].controlIndex!==p.control)throw new UnsupportedTableOperation('resize-source-limit','중첩·복수 개체 표의 경계 조절은 미지원입니다.');
+  const restricted=()=>new UnsupportedTableOperation('resize-source-limit','표의 수동 크기 조절 조건을 확인할 수 없습니다.');
+  // Avoid a ZIP round-trip across keyboard events for a proven single
+  // table. Only this synchronous native read may advance the dispatch fence.
+  // Never cache its result or reuse a different control's policy.
+  const policy=edge&&sameTable(p,edge.owner)?readBoundaryPolicy(a,p):undefined;
+  if(policy){
+    epoch=a.nativeMutationGeneration();
+    requireCurrent();
+    // noAdjust governs automatic reflow, not an explicit cell edge move.
+    // The bound native plan checks lock and sz.protect on both plan and
+    // apply. Legacy writers cannot use this proof.
+    if(policy.single)return epoch;
+  }
   const tablesIn=(xml:Document,para:number)=>{
     const paragraph=Array.from(xml.documentElement.children).filter(e=>e.localName==='p')[para];
     return Array.from(paragraph?.getElementsByTagNameNS('*','tbl')??[]);
@@ -52,8 +68,8 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell){
   try{
     // Do not omit a sibling object's nested table from the original sole-table
     // guard. Only a single root control qualifies for the smaller projection.
-    let para=p.para;for(let sec=0;sec<p.sec;sec++)para+=a.doc.getParagraphCount(sec);
-    const controls=a.call<any[]>('getControls').filter(c=>c.list===0&&c.para===para);
+    const para = bodyParagraphIndex(a, p);
+    const controls=a.readModel('getControls').filter(c=>c.list===0&&c.para===para);
     if(controls.length!==1||controls[0].ctrlId!=='tbl'||controls[0].controlIndex!==p.control)throw Error('단일 본문 표 원문 제한 조회 미지원');
     // Existing immutable selected-IR capture preserves the table's attr/raw
     // restriction bits; its serializer validates references, content loss and
@@ -85,7 +101,7 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell){
     flag=tables[0].getAttribute('noAdjust');
   }
   requireCurrent();
-  if(flag!=='0')throw new UnsupportedTableOperation('resize-source-limit','크기 고정(noAdjust) 또는 제한 미확인 표입니다.');
+  if(policy ? flag!==(policy.noAdjust?'1':'0') : flag!=='0')throw restricted();
   return epoch;
 }
 export function boundaryAt(editor:Interaction,page:number,x:number,y:number,tolerance:number):Edge|undefined{
@@ -126,11 +142,15 @@ export function boundaryBlockReason(editor:Interaction,page:number,x:number,y:nu
   if(!boundaryAt(editor,page,x,y,tolerance))return '왼쪽·위 외곽선 및 교차점 조절은 미지원입니다. 오른쪽·아래 경계선을 사용하세요.';
   return '';
 }
-export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;layout:(page:HTMLElement)=>string|undefined;changed:()=>void;focus:()=>void;error:(e:unknown)=>void}){
+export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:{
+  busy:()=>boolean;layout:(page:HTMLElement)=>string|undefined;changed:()=>void;focus:()=>void;error:(e:unknown)=>void;
+  deferAutomaticCheckpoint:()=> (()=>void)|undefined;
+}){
   type Drag={id:number;page:HTMLElement;edge:Edge;target:ReturnType<Interaction['capture']>;
     start:{x:number;y:number};delta:number;released?:boolean;preview:HTMLElement;scale:number;units:number;
     layout:string;svg:Element;adapter:Interaction['adapter'];native:Interaction['adapter']['doc'];selectionGeneration:number;
     mutationEpoch:ReturnType<Interaction['adapter']['nativeMutationGeneration']>;
+    resumeCheckpoint?:()=>void;
     previewInput?:number;previewPlan?:Record<string,unknown>;moveFrame?:number;moveEvent?:PointerEvent};
   let drag:Drag|undefined,hover:HTMLElement|undefined;
   // A press on a verified right/bottom edge is only a resize attempt once
@@ -160,13 +180,20 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     }
   };
   const unhover=()=>{if(hover){hover.style.removeProperty('cursor');hover.removeAttribute('title');hover=undefined;}};
-  const stop=()=>{const d=drag;drag=undefined;if(d?.moveFrame!==undefined)cancelAnimationFrame(d.moveFrame);d?.preview.remove();unhover();};
+  const stop=()=>{
+    const d=drag;
+    drag=undefined;
+    if(d?.moveFrame!==undefined)cancelAnimationFrame(d.moveFrame);
+    d?.preview.remove();
+    unhover();
+    d?.resumeCheckpoint?.();
+  };
   const frame=(page:HTMLElement)=>{
     const rect=page.getBoundingClientRect(),scale=rect.width/parseFloat(page.style.width);
     if(!Number.isFinite(scale)||scale<=0)return;
     return {scale,point:(e:PointerEvent)=>({x:(e.clientX-rect.left)/scale,y:(e.clientY-rect.top)/scale})};
   };
-  const units=()=>7200/editor.adapter.doc.getDpi();
+  const units=()=>huPerPixel(editor.adapter.doc.getDpi());
   const unstable=()=>new UnsupportedTableOperation('resize-drag-layout-pending','글꼴과 페이지 표시가 끝난 뒤 표 경계를 다시 끌어 주세요.');
   const cancelled=()=>new UnsupportedTableOperation('resize-drag-stale','표나 화면이 바뀌었습니다. 다시 끌어 주세요.');
   const refuseDrag=(d:Drag,stage:'move'|'release',reason:string,observed?:unknown):never=>{
@@ -217,8 +244,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
     const p=valid(d,stage).point(e),axis=d.edge.axis;
     // The current page origin already includes scroll. Convert client CSS px
     // to page px, then to HU once using the actual Core DPI (not browser DPR).
-    const delta=Math.round((p[axis]-d.start[axis])*d.units);
-    if(!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)throw cancelled();
+    const delta=trackDragDelta(d.start[axis],p[axis],d.edge.line,d.units);
     d.delta=delta;
     let visibleDelta=delta;
     if(d.edge.nativeEdge?.sharedTrackPreview){
@@ -307,6 +333,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
       drag={id:e.pointerId,page:h.page,edge:h.edge,target,start:h.pos,delta:0,preview,scale:h.scale,units:scaleUnits,
         layout,svg,adapter,native:adapter.doc,selectionGeneration:editor.currentSelectionGeneration,
         mutationEpoch:epoch};
+      drag.resumeCheckpoint=actions.deferAutomaticCheckpoint();
     }catch(error){stop();actions.error(error);}
   },true);
   window.addEventListener('pointerup',async e=>{
@@ -329,7 +356,7 @@ export function mountTableBoundary(pages:HTMLElement,editor:Interaction,actions:
       // Layout can change without a revision bump during the source query.
       if(!current||JSON.stringify(current)!==JSON.stringify(d.edge))refuseDrag(d,'release','edgeChanged');
       editor.execute(command(d),{documentId:d.target.documentId,revision:d.target.revision,selection:d.edge.selection,resizeSelectionBefore:d.target.selection});
-      if(editor.adapter.revision===d.target.revision)editor.selection=d.target.selection;
+      if(editor.adapter.revision===d.target.revision)editor.retarget(d.target.selection);
       stop();if(editor.adapter.documentId!==d.target.documentId||editor.adapter.revision!==d.target.revision){actions.changed();actions.focus();}
     }catch(error){if(drag===d){stop();actions.error(error);}}
   },true);

@@ -33,12 +33,12 @@ export function mountSelectionFormatControls(doc:Document,editor:Interaction,cha
     const exact=[['spacingBefore','PrevSpacing'],['spacingAfter','NextSpacing']] as const;
     const fields: [string, (number|undefined)[]][] = exact.map(([key,rawKey])=>[key,metrics.map(v=>{
       const raw=v?.raw[rawKey],scale=v?.scale;
-      return Number.isSafeInteger(raw)&&scale!==undefined&&[1,2].includes(scale)?raw/scale/100:undefined;
+      return raw!==undefined&&Number.isSafeInteger(raw)&&scale!==undefined&&[1,2].includes(scale)?raw/scale/100:undefined;
     })]);
     if(formatValueState(result,'lineSpacingType')==='common'){
       fields.push(['lineSpacing',metrics.map(v=>{
         const raw=v?.raw.LineSpacing;
-        return Number.isSafeInteger(raw)?raw/(result.lineSpacingType==='Percent'?1:200):undefined;
+        return raw!==undefined&&Number.isSafeInteger(raw)?raw/(result.lineSpacingType==='Percent'?1:200):undefined;
       })]);
     }
     for(const [key,values] of fields){

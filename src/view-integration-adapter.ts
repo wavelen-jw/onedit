@@ -1,3 +1,4 @@
+import { editorSequencePrefix, editorSequenceTakesKey } from "./editor-key-sequence.js";
 import {firstPageBelow} from './active-workset.js';
 import { StalePointerTarget } from "./interaction.js";
 import { editorChanged } from "./editor-state-adapter.js";
@@ -175,6 +176,11 @@ export function connectViewIntegration(
     },
     undefined,
     {read:()=>tableGuideState(connection.files.editor),set:setGuides},
+    () => {
+      const a = connection.files.adapter;
+      return a.scope === "edit" && !a.documentLocked && !a.viewerOnlyReason
+        ? readLocation()?.selectionPage : undefined;
+    },
   );
   // Browser pinch/modified wheel is document zoom only while over its surface.
   // Regular wheel scroll and gestures outside the viewport remain browser-owned.
@@ -384,8 +390,7 @@ export function connectViewIntegration(
   let holdTimer: number | undefined;
   const clearHold = () => { if (holdTimer !== undefined) window.clearTimeout(holdTimer); holdTimer = undefined; };
   const captureTouch = () => ({documentId:connection.files.adapter.documentId,revision:connection.files.adapter.revision,
-    selection:copy(connection.files.editor.selection),typing:{...connection.files.editor.typing},
-    block:connection.files.editor.block,preferredX:connection.files.editor.preferredX,selecting:touch.selecting});
+    ...connection.files.editor.captureEditingState(),selecting:touch.selecting});
   let downBefore: ReturnType<typeof captureTouch> | undefined;
   let tapRestore: {before:ReturnType<typeof captureTouch>;after:string} | undefined;
   const selectionStamp = () => JSON.stringify(connection.files.editor.selection);
@@ -415,9 +420,7 @@ export function connectViewIntegration(
     const at = pagePoint(page,x,y), f = connection.files;
     const range = pointerTextRange(f.adapter,Number(page.dataset.page),at.x,at.y,'touch-word');
     if (!range) return false;
-    f.editor.point(range[0]);
-    f.editor.point(range[1],true);
-    f.editor.block = false;
+    f.editor.selectPointerRange(range[0],range[1]);
     touch.selecting = true;
     touchMode();
     f.ui.change(false);
@@ -478,8 +481,7 @@ export function connectViewIntegration(
       if(restore&&restore.before.documentId===connection.files.adapter.documentId&&
           restore.before.revision===connection.files.adapter.revision&&restore.after===selectionStamp()){
         const f=connection.files,old=restore.before;
-        f.editor.selection=copy(old.selection);f.editor.typing={...old.typing};
-        f.editor.block=old.block;f.editor.preferredX=old.preferredX;touch.selecting=old.selecting;
+        f.editor.restoreEditingState(copy(old));touch.selecting=old.selecting;
       }
       view.toggleTouchWidth();touchMode();
       tapRelease={x:e.clientX,y:e.clientY,key:touchKey(),focus:false};return;
@@ -527,7 +529,13 @@ export function connectViewIntegration(
     else if (r.top < top + 16) viewport.scrollTop -= top + 16 - r.top;
   };
   window.visualViewport?.addEventListener('resize', () => {
-    if (!document.body.hasAttribute('data-mobile-editing')) revealMobileCaret();
+    // Window resizing (including scrollbar changes) must keep the viewed
+    // page, even if a menu restored focus to an off-screen text input.
+    // A touch keyboard can also shrink the layout viewport on tablets.
+    if (document.body.hasAttribute('data-mobile-editing')) return;
+    const visual = window.visualViewport;
+    if (visual && (Math.round(visual.height) < document.documentElement.clientHeight ||
+        window.matchMedia('(pointer: coarse)').matches)) revealMobileCaret();
   });
   document.addEventListener('rhwp:mobile-keyboard-layout', revealMobileCaret);
   pages.addEventListener(
@@ -661,6 +669,10 @@ export function connectViewIntegration(
         !e.isComposing && e.keyCode !== 229 && !e.getModifierState("AltGraph");
       // Screen paging owns reveal after the command. Revealing the previous
       // caret here would reset the scroll before crossing a blank paper area.
+      // A command chord has no caret motion until its command runs. Revealing
+      // the caret on the prefix alone loses the viewport before view fitting.
+      if (target === input && e.ctrlKey && !modifierKey &&
+          (editorSequencePrefix(e) === "Ctrl+G" || editorSequenceTakesKey(input, e))) return;
       if (target === input && !nativeTextKey && !textEditKey && !modifierKey && !isWindowsScreenStep(e) && !blocked())
         queueMicrotask(revealAndPublish);
     },

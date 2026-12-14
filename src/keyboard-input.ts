@@ -6,7 +6,8 @@ import { routeKey } from "./keyboard.js";
 import { editorSequencePrefix, editorSequenceSuffix, modifierKey, sequenceKey,
   type EditorKeySequence } from "./editor-key-sequence.js";
 import { viewSequenceAction } from "./view-sequence.js";
-import { hancomColorKeys, hancomScriptCycle } from "./hancom-key-links.js";
+import { hancomColorKeys } from "./hancom-key-links.js";
+import { sameEditTarget } from "./edit-target.js";
 import { textboxInsertReason } from "./shapes.js";
 import { lowerMenuCommand } from "./menu-command-lowering.js";
 import { runHistory } from "./command-state-integration.js";
@@ -108,8 +109,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     if (kind === "disabled") return;
     try {
       const current = editor.capture();
-      if (current.documentId !== target.documentId || current.revision !== target.revision ||
-          JSON.stringify(current.selection) !== JSON.stringify(target.selection))
+      if (!sameEditTarget(target, current))
         throw Error(`문서·리비전·선택이 변경되었습니다. ${label}를 다시 실행하세요.`);
 
       if (kind === "view") {
@@ -173,9 +173,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
       const captured = editor.capture();
       runAfterRelease(key, () => {
         try {
-          const current = editor.capture();
-          if (captured.documentId === current.documentId && captured.revision === current.revision &&
-              JSON.stringify(captured.selection) === JSON.stringify(current.selection)) run();
+          if (sameEditTarget(captured, editor.capture())) run();
         } catch (error) { files.ui.error(error); }
       });
     } catch (error) { files.ui.error(error); }
@@ -227,14 +225,12 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
     if (prefix && consumeSequenceKey(event)) {
       if (!event.repeat) {
         pending = undefined;
-        try { pending = {prefix, firstKeyHeld: true, target: editor.capture()}; }
+        try { pending = {prefix, target: editor.capture()}; }
         catch (error) { files.ui.error(error); }
       }
     } else pending = undefined;
   }, true);
   window.addEventListener("keyup", event => {
-    if (pending?.prefix === "Alt+N" && (event.key === "Alt" || shortcutLetter(event) === "n"))
-      pending.firstKeyHeld = false;
     const finished = gesture;
     if (!finished || sequenceKey(event) !== finished.key) return;
     // Give the release's native input events the rest of the current task.
@@ -324,16 +320,16 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
       if (target === input && route.kind === "command" && route.command.type === "delete-line-end" &&
           context.confirmLineEndDelete(e.repeat)) return;
       const heldResize=!process&&e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
-        keys.key.startsWith('Arrow')&&route.kind==='command'&&route.command.type==='resize';
+        keys.key.startsWith('Arrow')&&route.kind==='command'&&route.command.type==='resize' ? route.command : undefined;
       if(heldResize){
         if(target!==input||!e.cancelable){resizeKeyHold.cancel();return;}
-        if(e.repeat&&route.kind==='command'){
-          const key=keys.key,command=route.command;
+        if(e.repeat){
+          const key=keys.key,command=heldResize;
           resizeKeyHold.repeat(key,e.timeStamp,resizeKeyContext(),()=>{
             if(!resizeKeyHold.matches(key,resizeKeyContext())||document.hidden||document.activeElement!==input||
               document.querySelector('dialog[open]')||context.composing||context.clipboardBusy||files.busy){resizeKeyHold.cancel();return;}
             const revision=adapter.revision;
-            safe(()=>editor.execute(lowerMenuCommand(editor,command)),false,true);
+            safe(()=>editor.execute(command),false,true);
             if(adapter.revision!==revision&&$("error").hidden){resizeKeyHold.completed(key,resizeKeyContext());revealCursor();}
             else resizeKeyHold.cancel(); // actual floor/refusal is terminal, never a spin
           });
@@ -470,7 +466,7 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
               document.dispatchEvent(new CustomEvent('rhwp:cell-block-format',{detail:route.background}));
               break;
             case "script-cycle":
-              editor.execute(lowerMenuCommand(editor,hancomScriptCycle(editor)));
+              editor.execute(lowerMenuCommand(editor,{type:"script-cycle"}));
               break;
             case "command":
               editor.execute(lowerMenuCommand(editor, route.command));

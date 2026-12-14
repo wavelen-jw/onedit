@@ -16,7 +16,7 @@ export function localBodyRequest(a: RhwpAdapter, from: Position, to: Position, t
   // this validated paragraph, including structural markers. Its empty array
   // is equivalent to the former document-wide ROOT control-membership test.
   // Keep fail-closed behavior for a non-array reply and all existing guards.
-  const controls = a.call<number[]>("getControlTextPositions", from.sec, from.para);
+  const controls = a.readModel("getControlTextPositions", from.sec, from.para);
   if (!Array.isArray(controls) || controls.length) return;
   const start = a.textOffset(from), end = a.textOffset(to);
   if (end < start || end - start > 8 || to.offset - from.offset !== end - start ||

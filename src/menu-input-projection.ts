@@ -1,13 +1,13 @@
-import type {Interaction} from './interaction.js';
+import type {TargetRead} from "./menu-read.js";
 import type {OwnerProjection} from './owner-projection.js';
 import type {Selection} from './model.js';
 
 /** @internal One format-menu publication, common inputs only. Every metric,
  * direction, readonly/lock rule and actual command retains its own verdict.
  * Same existing256/65536 bounds; never raises the Adapter's raw cache budget. */
-export function menuTargetReader(editor:Interaction,owners?:OwnerProjection, read?: (selection:Selection) => ReturnType<Interaction["targets"]>) {
-  let key:string|undefined,targets:ReturnType<Interaction['targets']>|undefined;
-  return (selection:Selection=editor.selection):ReturnType<Interaction['targets']>=>{
+export function menuTargetReader(editor:TargetRead,owners?:OwnerProjection, read?: (selection:Selection) => ReturnType<TargetRead["targets"]>) {
+  let key:string|undefined,targets:ReturnType<TargetRead['targets']>|undefined;
+  return (selection:Selection=editor.selection):ReturnType<TargetRead['targets']>=>{
     if (read) return read(selection);
     // Existing caret targets are a constant one-position array, with no native
     // owner/table traversal. Serializing and cloning it costs more preparation

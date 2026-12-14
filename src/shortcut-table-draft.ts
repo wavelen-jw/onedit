@@ -1,8 +1,8 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type {Interaction} from './interaction.js';
-import {nested} from './model.js';
-import {sameFormatTarget,formatInputGuard} from './integration/a-format-input-guard.js';
+import { planTableDraft, sameTableTarget, type SelectedTracks, type TableDraft } from "./table-command-access.js";
+import { formatInputGuard } from "./integration/a-format-input-guard.js";
 export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{blocked:()=>boolean;inFlight:()=>boolean;changed:()=>void;error:(e:unknown)=>void}) {
   const dialog=doc.createElement('dialog');dialog.id='table-key-draft';dialog.className='manager-dialog';
   const form=doc.createElement('form'),title=doc.createElement('h2'),fields=doc.createElement('div'),status=doc.createElement('p');status.setAttribute('role','status');
@@ -24,15 +24,17 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
   const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='취소';cancel.dataset.tableKeyCancel='';
   const footer=doc.createElement('footer');footer.className='manager-footer';footer.append(cancel,ok);
   form.dataset.ui2Draft='';form.append(title,description,fields,status,footer);dialog.append(form);doc.body.append(dialog);const guard=formatInputGuard(form);
-  let target:ReturnType<Interaction['capture']>|undefined,mode:'table-add'|'table-delete'|'cell-split'='table-add',exactTracks:{row?:number;col?:number}|undefined;
-  let nestedOptions: ReturnType<Interaction['nestedTrackDraftOptions']> = [];
+  let target:ReturnType<Interaction['capture']>|undefined,mode:TableDraft='table-add',exactTracks:SelectedTracks|undefined;
   let lastSplitRows = '2';
   let lastDeletionAxis: string | undefined;
   let lastInsertion: {axis: string; after: boolean; count: string} | undefined;
   form.onsubmit=e=>{e.preventDefault();try{
     if(!guard.ready())return;
     if(actions.inFlight())throw Error('입력·저장·클립보드 작업을 마친 뒤 설정하세요.');
-    if(!target||!sameFormatTarget(target,editor.capture()))throw Error('문서·선택이 변경되었습니다. 취소 후 다시 여세요.');
+    if(!target||!sameTableTarget(target,editor.capture()))throw Error('문서·선택이 변경되었습니다. 취소 후 다시 여세요.');
+    const {nestedOptions, deleteCounts} = planTableDraft(editor, mode, undefined, exactTracks);
+    if (deleteCounts && deleteCounts[axis.value === "row" ? "row" : "col"] !== Number(count.value))
+      throw Error("기준 셀이 차지하는 줄이나 칸을 다시 확인하세요.");
     if(mode==='cell-split')editor.execute({type:'table-split',rows:Number(rows.value),cols:Number(cols.value),equalHeight:equal.checked},target);
     else if (nestedOptions.length) {
       const choice = nestedOptions.find(({axis: value}) => value === axis.value);
@@ -42,7 +44,7 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
     } else {
       const which=axis.value==='row'?'row':'col';
       const selected=exactTracks?.[which];
-      if(exactTracks&&(!selected||editor.selectedDeleteTracks()[which]!==selected))
+      if (exactTracks && !selected)
         throw Error('선택한 줄/칸을 확인할 수 없습니다. 취소 후 다시 선택하세요.');
       if(exactTracks&&e.submitter===keep)editor.execute({type:'clear-cells'},target);
       else editor.execute({type:'table-edit',operation:which==='row'?(mode==='table-add'?'row-add':'row-delete'):(mode==='table-add'?'col-add':'col-delete'),count:selected??Number(count.value),...(mode==='table-add'?{after}:{}),...(exactTracks?{fromCellBlock:true}:{})},target);
@@ -52,24 +54,13 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
     if (mode === 'table-add') lastInsertion = {axis: axis.value, after, count: count.value};
     guard.consume();closeEditorDialog(dialog);actions.changed();
   }catch(error){status.textContent=editorFeedbackText(error);}};
-  dialog.addEventListener('close',()=>{if(dialog.open)return;guard.close();target=undefined;exactTracks=undefined;nestedOptions=[];});
+  dialog.addEventListener('close',()=>{if(dialog.open)return;guard.close();target=undefined;exactTracks=undefined;});
 
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
   bindModalNavigation(form, dialog);
-  return {show(next:typeof mode,tracks?:typeof exactTracks){if(actions.blocked()||dialog.open)return;const p=editor.selection.focus;
-    if(p.kind!=='cell')throw Error('표의 셀을 선택하세요.');
-    const child = nested(p);
-    // Track commands use a single reference cell. Block deletion (Ctrl+E)
-    // supplies its validated tracks explicitly through the same dialog.
-    if (next !== 'cell-split' && !tracks && editor.hasMultipleSelectedCells()) return;
-    nestedOptions = child && next !== 'cell-split' && !tracks
-      ? editor.nestedTrackDraftOptions(next === 'table-add' ? 'add' : 'delete') : [];
-    if (child && next !== 'cell-split' && !nestedOptions.length)
-      throw Error('중첩 표에서 줄이나 칸을 편집할 기준 셀 하나를 선택하세요.');
-    if (next === "cell-split") editor.tableSplitDraftTarget();
-    const merged = !child && next !== "cell-split" && !tracks && editor.tableTrackDraftProfile(next === "table-add") === "merged";
+  return {show(next:typeof mode,tracks?:typeof exactTracks){if(actions.blocked()||dialog.open)return;
+    const { focus:p, child, merged, nestedOptions, deleteCounts } = planTableDraft(editor, next, undefined, tracks);
     target=editor.capture();mode=next;title.textContent=next==='cell-split'?'셀 나누기':next==='table-add'?'줄/칸 추가하기':'줄/칸 지우기';dialog.setAttribute('aria-label',title.textContent);
-    const deleteCounts = next === "table-delete" && !tracks ? editor.tableTrackDeleteCounts() : undefined;
     count.readOnly = !!deleteCounts;
     status.textContent = deleteCounts ? "기준 셀이 차지하는 줄이나 칸을 지웁니다."
       : next === "table-delete" ? "지정한 줄이나 칸을 내용과 함께 지웁니다."
@@ -247,5 +238,5 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
       description.textContent = '남김을 선택하면 내용만 비웁니다. 지우기를 선택하면 줄이나 칸도 삭제합니다.';
     }
     doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);
-    (tracks ? keep : firstControl).focus();},dispose(){guard.close();dialog.remove();}};
+    (tracks ? keep : firstControl).focus();},dispose(){guard.dispose();dialog.remove();}};
 }

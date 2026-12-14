@@ -1,12 +1,12 @@
-import {bodyParagraphOwners} from './body-paragraph-owners.js';
+import { bodyParagraphIndex,bodyParagraphOwners} from './body-paragraph-owners.js';
 import type {RhwpAdapter} from './adapter.js';
 export type CaptionTarget={kind:'table'|'picture'|'shape';sec:number;para:number;control:number};
 export function captionView(a:RhwpAdapter,t:CaptionTarget){
- return captionViewWithOwners(a,t,()=>a.call<any[]>('getObjects'),()=>a.call<any[]>('getControls'));
+ return captionViewWithOwners(a,t,()=>a.readModel('getObjects'),()=>a.readModel('getControls'));
 }
 function captionViewWithOwners(a:RhwpAdapter,t:CaptionTarget,objects:()=>any[],owners:()=>any[]){
  if(!t||!['picture','table','shape'].includes(t.kind)||![t.sec,t.para,t.control].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('캡션 소유 위치를 확인하세요.');
- a.validate({kind:'body',sec:t.sec,para:t.para,offset:0});let global=t.para;for(let sec=0;sec<t.sec;sec++)global+=a.doc.getParagraphCount(sec);
+ a.validate({kind:'body',sec:t.sec,para:t.para,offset:0});const global = bodyParagraphIndex(a, t);
  const object=objects().find(o=>o.para===global&&o.controlIndex===t.control);
  const owner=owners().find(o=>o.list===0&&o.para===global&&o.controlIndex===t.control);
  if(!object||object.kind!==t.kind||!owner)throw Error('선택한 캡션 개체가 변경되었습니다.');
@@ -21,8 +21,17 @@ function captionViewWithOwners(a:RhwpAdapter,t:CaptionTarget,objects:()=>any[],o
  const paragraphs=Array.from({length:count},(_,i)=>{const n=a.doc.getCellParagraphLength(t.sec,t.para,t.control,cell,i),text=a.doc.getTextInCell(t.sec,t.para,t.control,cell,i,0,n);if([...text].length!==n)throw Error('캡션 문자 범위가 일치하지 않습니다.');return{text,properties:a.call('getCellParaPropertiesAt',t.sec,t.para,t.control,cell,i),chars:[...text].map((_,offset)=>a.call('getCellCharPropertiesAt',t.sec,t.para,t.control,cell,i,offset))};});
  return{target:{...t},cell,props,locked:!!owner.props?.Lock,paragraphs};
 }
-export function captionCatalog(a:RhwpAdapter,objects=a.call<any[]>('getObjects')){
+export function captionCatalog(a:RhwpAdapter,objects=a.readModel('getObjects')){
  const body=bodyParagraphOwners(a);
  let owners:any[]|undefined;
- return objects.filter(o=>['table','picture'].includes(o.kind)||o.kind==='shape'&&(()=>{const p=body[o.para],v=a.call('getShapeProperties',p.sec,p.para,o.controlIndex);return typeof v.tbVerticalAlign==='string'&&Object.hasOwn(v,'roundRate');})()).map(o=>captionViewWithOwners(a,{...body[o.para],kind:o.kind,control:o.controlIndex},()=>objects,()=>owners??=a.call<any[]>('getControls'))).filter(v=>v.props.hasCaption);
+ return objects.flatMap(({kind,para,controlIndex})=>{
+   if(kind!=='shape' && kind!=='table' && kind!=='picture') return [];
+   const p=body[para];
+   if(kind==='shape'){
+     const v=a.readModel('getShapeProperties',p.sec,p.para,controlIndex);
+     if(typeof v.tbVerticalAlign!=='string'||!Object.hasOwn(v,'roundRate')) return [];
+   }
+   const view=captionViewWithOwners(a,{...p,kind,control:controlIndex},()=>objects,()=>owners??=a.readModel('getControls'));
+   return view.props.hasCaption?[view]:[];
+ });
 }

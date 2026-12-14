@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { digest, limits } from "./ai-integration/contract.js";
 import { RhwpAdapter } from "./adapter.js";
 import { siblingDocument } from "./core-runtime.js";
@@ -105,7 +106,7 @@ function editable(a: RhwpAdapter) {
   );
 }
 function rootTableControls(
-  lists: any[],
+  lists: import("./cursor-model-memo.js").CursorModelView["lists"],
   p: Extract<Position, { kind: "cell" }>,
 ) {
   return [
@@ -165,7 +166,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
   // A body paragraph with a structural Section/Column definition is safe only
   // if Core proves the selected text has no logical object slots.
   need(!nested(start), "UNSUPPORTED_RANGE", "NESTED_TABLE");
-  const lists: any[] = a.call("getCursorModel").lists;
+  const lists = a.readModel("getCursorModel").lists;
   const list = start.kind === "cell" ? a.list(at) : undefined;
   let nativeOwner: unknown, semanticControl: number | undefined;
   if (start.kind === "cell") {
@@ -178,7 +179,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
       "UNSUPPORTED_RANGE",
       "NON_ROOT_TABLE_CELL",
     );
-    const info = a.call(
+    const info = a.readModel(
       "getCellInfo",
       start.sec,
       start.para,
@@ -229,12 +230,9 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
     semanticControl = controls.indexOf(start.control);
     need(semanticControl >= 0, "TARGET_CONFLICT");
   }
-  let controlPara = paraIndex(start);
-  if (start.kind === "body")
-    for (let n = 0; n < start.sec; n++)
-      controlPara += a.doc.getParagraphCount(n);
+  const controlPara = start.kind === "body" ? bodyParagraphIndex(a, start) : paraIndex(start);
   const listId = list?.listId ?? 0;
-  const controls = a.call<any[]>("getControls");
+  const controls = a.readModel("getControls");
   need(
     !controls.some((c) => c.props?.Lock),
     "READ_ONLY",
@@ -282,14 +280,14 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
     charShapeId: number;
   }[] =
     start.kind === "body"
-      ? a.call(
+      ? a.readModel(
           "getCharShapeRuns",
           start.sec,
           start.para,
           scalarStart,
           scalarEnd,
         )
-      : a.call(
+      : a.readModel(
           "getCharShapeRunsInCellByPath",
           start.sec,
           start.para,
@@ -551,7 +549,7 @@ export class AiNativeRange {
     {
       doc: RhwpAdapter["doc"];
       v: Version;
-      entry: Interaction["history"]["undoStack"][number];
+      entry: NonNullable<Interaction["history"]["undoTop"]>;
       redo: boolean;
     }
   >();
@@ -587,10 +585,7 @@ export class AiNativeRange {
         a.doc === record.doc &&
         equal(version(a), record.v) &&
         record.redo === redo &&
-        (redo
-          ? this.editor.history.redoStack
-          : this.editor.history.undoStack
-        ).at(-1) === record.entry,
+        (redo ? this.editor.history.redoTop : this.editor.history.undoTop) === record.entry,
       redo ? "REDO_NOT_LATEST" : "UNDO_NOT_LATEST",
     );
     need(!documentWriters.has(a.doc), "BUSY_TRANSACTION");
@@ -701,14 +696,14 @@ export class AiNativeRange {
         end = r.end;
       if (start.kind === "cell") {
         const control = rootTableControls(
-          a.call("getCursorModel").lists,
+          a.readModel("getCursorModel").lists,
           start,
         )[r.semanticControl!];
         need(Number.isSafeInteger(control), "TARGET_CONFLICT", "DETACHED_CELL");
         start = { ...start, control };
         end = { ...end, control } as Position;
       }
-      editor.selection = { kind: "text", anchor: start, focus: end };
+      editor.retarget({ kind: "text", anchor: start, focus: end });
       const cold = inspect(a, editor.capture().selection);
       need(
         cold.text === r.text &&
@@ -799,11 +794,8 @@ export class AiNativeRange {
       const originalCellFrames =
         r.start.kind === "cell" ? a.cells(r.start) : undefined;
       const selection = this.editor.selection,
-        undo = this.editor.history.undoStack,
-        redo = this.editor.history.redoStack;
-      const saved = a.savedRevision,
-        undoCount = undo.length,
-        redoCount = redo.length;
+        history = this.editor.history, currentHistory = history.checkpoint();
+      const saved = a.savedRevision;
       this.#current(doc, r.version);
       let attempted = false;
       let next: Selection;
@@ -850,14 +842,14 @@ export class AiNativeRange {
                   );
                 const formatted: any[] =
                   p.kind === "body"
-                    ? a.call(
+                    ? a.readModel(
                         "getCharShapeRuns",
                         p.sec,
                         p.para,
                         r.scalarStart,
                         r.scalarStart + size,
                       )
-                    : a.call(
+                    : a.readModel(
                         "getCharShapeRunsInCellByPath",
                         p.sec,
                         p.para,
@@ -903,10 +895,7 @@ export class AiNativeRange {
               equal(version(a), r.version) &&
               a.savedRevision === saved &&
               equal(this.editor.selection, selection) &&
-              this.editor.history.undoStack === undo &&
-              this.editor.history.redoStack === redo &&
-              undo.length === undoCount &&
-              redo.length === redoCount &&
+              this.editor.history === history && currentHistory() &&
               equal(a.semantic(), before) &&
               exact(a.exportChecked().bytes, pre.bytes);
           } catch {
@@ -922,17 +911,15 @@ export class AiNativeRange {
         throw error;
       }
       // History has committed. No export/validation/async call belongs here.
-      this.editor.selection = next;
+      this.editor.finishSelection(next);
       this.editor.refreshFontGeometry();
-      this.editor.block = false;
-      this.editor.typing = {};
       this.#ranges.delete(r.rangeId);
       this.#intents.delete(intent);
       const result = receipt(true, next.focus);
       this.#travel.set(result, {
         doc,
         v: version(a),
-        entry: this.editor.history.undoStack.at(-1)!,
+        entry: this.editor.history.undoTop!,
         redo: false,
       });
       return result;

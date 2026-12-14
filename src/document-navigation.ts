@@ -31,7 +31,7 @@ export function mountDocumentNavigation(doc:Document,editor:Interaction,options:
   const allowed=()=>!options.busy()&&!hasOpenDialog(doc);
   function hide(restore=true,focus=true){
     if(panel.hidden)return;if(frame)cancelAnimationFrame(frame);frame=0;panel.hidden=true;toggle.setAttribute("aria-expanded","false");guard.close();
-    if(restore&&origin&&owned&&sameFormatTarget(owned,editor.capture())){editor.adapter.captureSelection(origin.selection);editor.selection=structuredClone(origin.selection);options.changed();if(scroll){viewport.scrollLeft=scroll.left;viewport.scrollTop=scroll.top;}}
+    if(restore&&origin&&owned&&sameFormatTarget(owned,editor.capture())){editor.adapter.captureSelection(origin.selection);editor.retarget(structuredClone(origin.selection));options.changed();if(scroll){viewport.scrollLeft=scroll.left;viewport.scrollTop=scroll.top;}}
     origin=owned=undefined;searchKey="";if(focus)options.focus();
   }
   function activate(id:string){

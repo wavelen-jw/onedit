@@ -84,7 +84,7 @@ export class OwnerProjection {
     if (this.rows) return this.rows;
     this.loading=true;
     try {
-      const model=adapter.call('getCursorModel');
+      const model=adapter.readModel('getCursorModel');
       // Preserve the authoritative first result/error. Unsupported responses
       // are never normalized, refused or requested a second time just to cache.
       if (this.nativeRead?.()===false) {this.close();return adapter.readOwnerModelFresh().lists;}
@@ -133,4 +133,4 @@ export class OwnerProjection {
   }
 }
 export const ownerLists = (adapter:RhwpAdapter,projection?:OwnerProjection):readonly OwnerList[] =>
-  projection ? projection.lists(adapter) : adapter.call('getCursorModel').lists;
+  projection ? projection.lists(adapter) : adapter.readModel('getCursorModel').lists;

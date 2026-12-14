@@ -1,5 +1,6 @@
+import { sameSelectionReference } from "./selection-identity.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import {bindEditorDialogFormSubmit, closeEditorDialog, showEditorDialog, wrapDialogTab} from './editor-popup-focus.js';
+import {bindEditorDialogFormSubmit, closeEditorDialog, showDocumentEditingDialog, wrapDialogTab} from './editor-popup-focus.js';
 import {formatInputGuard, sameFormatTarget} from './integration/a-format-input-guard.js';
 import type {Interaction} from './interaction.js';
 import {sameTable, type Command} from './model.js';
@@ -30,8 +31,8 @@ export function explicitTableRangeCommand(axis: string, input: string): Extract<
   if(!/^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(input)||!['row','column'].includes(axis))
     throw Error('변경할 크기를 소수 둘째 자리까지 pt 단위로 입력하세요.');
   const delta=Math.round(Number(input)*100);
-  if(!delta||!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)
-    throw Error('0이 아닌 유효한 변경량을 입력하세요.');
+  if(!Number.isSafeInteger(delta)||Math.abs(delta)>2147483647)
+    throw Error('유효한 변경량을 입력하세요.');
   return {type:'resize',nativeTrackKeys:true,nativeTrackRequired:true,nativeTrackMenu:true,
     width:axis==='column'?delta:0,height:axis==='row'?delta:0};
 }
@@ -65,13 +66,13 @@ export function mountTableRangeSize(doc: Document, editor: Interaction,
       const live=editor.capture();
       if(!captured||editor.adapter!==captured.adapter||editor.adapter.doc!==captured.native||
           editor.currentSelectionGeneration!==captured.generation||!sameFormatTarget(captured.target,live)||
-          JSON.stringify(captured.target.paths)!==JSON.stringify(live.paths))
+          !sameSelectionReference(captured.target.paths, live.paths))
         throw Error('문서나 선택이 바뀌었습니다. 범위를 다시 선택하세요.');
       const reason=tableRangeSizeReason(editor, axis.value);
       if(reason)throw Error(reason);
       const command=explicitTableRangeCommand(axis.value,delta.value);
       const revision=editor.adapter.revision;
-      editor.execute(command,captured.target);
+      if(command.width||command.height)editor.execute(command,captured.target);
       guard.consume();
       try { if(editor.adapter.revision!==revision)actions.changed(); }
       finally { close(); }
@@ -91,12 +92,12 @@ export function mountTableRangeSize(doc: Document, editor: Interaction,
         const reason=tableRangeSizeReason(editor);
         if(reason)throw Error(reason);
         const live=editor.capture();
-        if(target&&(!sameFormatTarget(target,live)||JSON.stringify(target.paths)!==JSON.stringify(live.paths)))
+        if(target&&(!sameFormatTarget(target,live)||!sameSelectionReference(target.paths, live.paths)))
           throw Error('문서나 선택이 바뀌었습니다. 범위를 다시 선택하세요.');
         const adapter=editor.adapter;
         captured={target:live,adapter,native:adapter.doc,generation:editor.currentSelectionGeneration};
         axis.value='row'; delta.value=''; status.textContent='';
-        guard.open();showEditorDialog(dialog);delta.focus();
+        guard.open();showDocumentEditingDialog(dialog);delta.focus();
       } catch(error) { actions.error(error); }
     },
     dispose(){guard.dispose();dialog.remove();},

@@ -1,4 +1,5 @@
 import { mountStatusNavigation } from "./status-navigation.js";
+import { focusEditorAfterPopup } from "./editor-popup-focus.js";
 
 const bindings = new WeakMap<Document, {
   busy: () => boolean;
@@ -14,7 +15,7 @@ export function connectHostViewUI(doc: Document, busy: () => boolean) {
     status = doc.getElementById("view-status"), footer = doc.querySelector("footer");
   // Only consume the real controller's DOM/state; never synthesize view state.
   if (!input || !menu || !status || !footer || doc.getElementById("page-navigation")) return;
-  const focus = () => input.focus({ preventScroll: true });
+  const focus = () => focusEditorAfterPopup(doc);
   const bar = doc.createElement("span"); bar.id = "page-navigation";
   bar.className = "host-view-navigation";
   bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "문서 보기·쪽 탐색");

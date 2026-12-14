@@ -145,7 +145,8 @@ export type Command =
   | {type:"textbox-edit";change:import("./textbox-edit.js").TextboxEdit}
   | {type:'remaining-edit';change:import('./remaining-shortcut-commands.js').RemainingEdit}
   | {type:'table-object';action:'transpose'|'format'|'pagination';props?:Props}
-  | {type:'object-ungroup'|'object-group'}
+  | {type:'object-ungroup'}
+  | {type:'object-group'}
   | {type:'paper';change:import('./shortcut-supported2.js').PaperChange}
   | {type:'cell-equal';axis:'width'|'height'}
   | {type:'paragraph-move';direction:-1|1}
@@ -289,7 +290,7 @@ export const start = (): Position => ({
 export const copy = <T>(v: T): T => structuredClone(v);
 // Core JSON and render paths may enumerate the same keys in different orders.
 // Compare path coordinates structurally; object insertion order is not identity.
-const sameAncestors = (a: CellPathEntry[] = [], b: CellPathEntry[] = []) =>
+export const sameCellPath = (a: CellPathEntry[] = [], b: CellPathEntry[] = []) =>
   a.length === b.length &&
   a.every(
     (step, n) =>
@@ -305,7 +306,7 @@ export const sameContainer = (a: Position, b: Position) =>
       a.para === b.para &&
       a.control === b.control &&
       a.textbox === b.textbox &&
-      sameAncestors(a.ancestors, b.ancestors) &&
+      sameCellPath(a.ancestors, b.ancestors) &&
       a.cell === b.cell));
 export const sameTable = (a: Position, b: Position) =>
   a.kind === "cell" && !a.textbox &&
@@ -313,7 +314,7 @@ export const sameTable = (a: Position, b: Position) =>
   a.sec === b.sec &&
   a.para === b.para &&
   a.control === b.control &&
-  sameAncestors(a.ancestors, b.ancestors);
+  sameCellPath(a.ancestors, b.ancestors);
 export const nested = (p: Position) =>
   p.kind === "cell" && !!p.ancestors?.length;
 export const cellPath = (p: Extract<Position, { kind: "cell" }>) => [

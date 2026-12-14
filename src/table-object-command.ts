@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import {PassiveOwnerBatchRetired} from './passive-owner-batch.js';
 import type {RhwpAdapter} from './adapter.js';
 import {copy,nested,samePosition,sameTable,type Position,type Props,type Selection} from './model.js';
@@ -11,10 +12,10 @@ export function selectedTableObject(a:RhwpAdapter,s:Selection,transpose=false, p
       : '본문의 일반 표 개체 한 개를 선택하세요. 셀 블록·중첩 표는 기존 별도 명령을 사용하세요.');
   }
   const p=s.focus;a.validate(p);a.assertEditable(p);
-  let global=p.para;for(let sec=0;sec<p.sec;sec++)global+=a.doc.getParagraphCount(sec);
-  const row=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===p.control);
+  const global = bodyParagraphIndex(a, p);
+  const row=a.readModel('getControls').find(c=>c.list===0&&c.para===global&&c.controlIndex===p.control);
   if(!row||row.ctrlId!=='tbl'||row.props?.Lock)throw Error('선택 표의 정확한 owner·보호 상태를 확인하세요.');
-  const raw=a.call('getTableProperties',p.sec,p.para,p.control);
+  const raw=a.readModel('getTableProperties',p.sec,p.para,p.control);
   const passiveBatchFence=prepareBatch?.(p);
   const cells=a.cells(p);
   if(!cells.length)throw Error('표의 셀 범위를 조회할 수 없습니다.');
@@ -62,6 +63,12 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
   if(s.kind==='objects')throw Error('표 한 개를 선택하세요.');
   const {p,cells,raw,row}=selectedTableObject(a,s,action==='transpose',undefined,action==='pagination'),patch=action==='format'?tableObjectDelta(props):undefined;
   const flipMargins = action === 'transpose' && props.flipMargins === true;
+  // Last synchronous operation in each branch. Pagination must pass the loss
+  // report and independent reopen check. Compare those exact bytes in History
+  // without creating another document or retaining bytes for a later save.
+  const finish = (selection:Selection) => ({
+    selection, bytes: action === "pagination" ? a.exportChecked().bytes : a.doc.exportHwpx(),
+  });
   if (action === 'pagination') {
     const {treatAsChar, pageBreak, textWrap: requestedWrap} = props;
     if (typeof treatAsChar !== 'boolean' || (!treatAsChar && pageBreak !== 0 && pageBreak !== 1 && pageBreak !== 2))
@@ -83,11 +90,10 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
     let splitTerminalTable = false;
     if (inheritedPageOrigin && originalText.trim() !== '') {
       a.assertEditable(body);
-      let global = p.para;
-      for (let sec = 0; sec < p.sec; sec++) global += a.doc.getParagraphCount(sec);
-      const owner = a.call<{list:number; para:number; controlIndex:number; ctrlId:string}[]>('getControls')
+      const global = bodyParagraphIndex(a, p);
+      const owner = a.readModel('getControls')
         .filter(control => control.list === 0 && control.para === global);
-      const positions = a.call<number[]>('getControlTextPositions', p.sec, p.para);
+      const positions = a.readModel('getControlTextPositions', p.sec, p.para);
       splitTerminalTable = positions[p.control] === splitOffset
         && owner.every(control => control.controlIndex === p.control || ['secd','cold'].includes(control.ctrlId));
       if (!splitTerminalTable) throw Error('같은 문단의 글과 개체 경계를 확인할 수 없어 현재 표를 유지합니다.');
@@ -108,53 +114,61 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
           throw Error('표 앞 문단을 정확히 분리하지 못했습니다.');
         target = {...p, para:split.paraIdx, control:0};
         a.validate(target);
-        if (JSON.stringify(a.call('getTableProperties', target.sec, target.para, target.control)) !== JSON.stringify(raw))
+        if (JSON.stringify(a.readModel('getTableProperties', target.sec, target.para, target.control)) !== JSON.stringify(raw))
           throw Error('분리한 표의 속성이 달라졌습니다.');
       }
       a.call('setTableProperties', target.sec, target.para, target.control, JSON.stringify(change));
-      const after = a.call('getTableProperties', target.sec, target.para, target.control);
+      const after = a.readModel('getTableProperties', target.sec, target.para, target.control);
       if (JSON.stringify(after) !== JSON.stringify({...raw, ...change}))
         throw Error('표의 배치 또는 쪽 나누기 설정을 적용하지 못했습니다.');
       a.validate(target);
-      a.exportChecked();
-      if (!splitTerminalTable) return copy(s);
+      if (!splitTerminalTable) return finish(copy(s));
       if (s.kind === 'cells')
-        return {...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}};
+        return finish({...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}});
       if (s.kind === 'text' && s.anchor.kind === 'cell')
-        return {...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}};
-      return {...copy(s), focus:target};
+        return finish({...copy(s), focus:target, anchor:{...s.anchor, para:target.para, control:target.control}});
+      return finish({...copy(s), focus:target});
     };
   }
   if(patch&&!Object.keys(patch).length)return;
+  if (patch && !(raw.cellSpacing > 0) && Object.keys(patch).some(key=>key.startsWith('border')))
+    throw Error('셀 간격이 없을 때는 셀 테두리/배경에서 선을 지정하세요.');
   // The existing setter rebinds table.common.attr from table.attr even for a
   // fill-only request. Round-trip the exact already-queried wrap value so that
   // its common-control metadata cannot silently fall back to Square in hot UI.
   // Unknown/collapsed wrap variants are refused, never guessed.
-  const controls=action==='format'?a.call('getControls'):undefined;
-  if(patch){const wrap=['Square','TopAndBottom','BehindText','InFrontOfText'][row.props.TextWrap];if(!wrap||wrap!==raw.textWrap)throw Error('표 배치의 두 기존 조회가 일치하지 않아 원본을 유지합니다.');patch.textWrap=wrap;}
-  const cellProps = (cell:number) => action === 'transpose'
-    ? a.call('getCellOwnProperties',p.sec,p.para,p.control,cell)
-    : a.cellProps({...p,cell});
+  const controls=action==='format'?a.readModel('getControls'):undefined;
+  if(patch){const wrap=row.props.TextWrap===undefined ? undefined : ['Square','TopAndBottom','BehindText','InFrontOfText'][row.props.TextWrap];if(!wrap||wrap!==raw.textWrap)throw Error('표 배치의 두 기존 조회가 일치하지 않아 원본을 유지합니다.');patch.textWrap=wrap;}
+  const cellProps = (cell:number) => a.readModel('getCellOwnProperties',p.sec,p.para,p.control,cell);
   const before=cells.map(c=>({c,props:cellProps(c.cellIdx),text:Array.from({length:a.count({...p,cell:c.cellIdx})},(_,cellPara)=>a.text({...p,cell:c.cellIdx,cellPara,offset:0}))}));
   return ()=>{
     selectedTableObject(a,s,action==='transpose');
     let preservedCellBorderIds: number[] = [];
     if(action==='transpose'){
-      const receipt = a.call<{preservedCellBorderIds:number[]}>('transposeTableCellsInPlace',p.sec,p.para,p.control,flipMargins);
+      const receipt = a.call('transposeTableCellsInPlace',p.sec,p.para,p.control,flipMargins);
       if (!Array.isArray(receipt.preservedCellBorderIds) || receipt.preservedCellBorderIds.some(id => !Number.isSafeInteger(id) || id <= 0))
         throw Error('표 뒤집기의 보존 테두리 정의를 확인할 수 없습니다.');
       preservedCellBorderIds = receipt.preservedCellBorderIds;
-      const now = a.call('getTableProperties',p.sec,p.para,p.control);
+      const now: Record<string,unknown> = {...a.readModel('getTableProperties',p.sec,p.para,p.control)};
       const expected = transposedAppearance(raw, flipMargins);
       delete now.tableWidth; delete now.tableHeight; delete now.borderFillId;
       delete expected.tableWidth; delete expected.tableHeight;
       if (JSON.stringify(now) !== JSON.stringify(expected))
         throw Error('표 뒤집기 후 테두리나 여백이 일치하지 않습니다.');
     }
-    else a.call('setTableProperties',p.sec,p.para,p.control,JSON.stringify(patch));
+    else {
+      a.call('setTableProperties',p.sec,p.para,p.control,JSON.stringify({...patch,tableObjectOnly:true}));
+      const now: Record<string,unknown> = {...a.readModel('getTableProperties',p.sec,p.para,p.control)};
+      const expected: Record<string,unknown> = {...raw,...patch};
+      delete expected.borderFillId;
+      delete now.borderFillId;
+      if(patch!.fillType==='none') Object.assign(expected,{fillColor:'#ffffff',patternColor:'#000000',patternType:0});
+      if(JSON.stringify(now)!==JSON.stringify(expected))
+        throw Error('표 개체 서식 변경 결과가 요청과 다릅니다. 변경을 취소합니다.');
+    }
     const after=a.cells(p);if(after.length!==cells.length)throw Error('표 변경 후 셀 개수가 다릅니다. 변경을 취소합니다.');
     for(const old of before){const c=after.find(c=>action==='transpose'?c.row===old.c.col&&c.col===old.c.row:c.cellIdx===old.c.cellIdx);if(!c)throw Error('변경한 셀의 정확한 주소를 확인할 수 없습니다.');
-      const now=cellProps(c.cellIdx);
+      const now:Partial<typeof old.props>={...cellProps(c.cellIdx)};
       const expected=action==='transpose'
         ?transposedAppearance(old.props,flipMargins && old.props.applyInnerMargin === true,!preservedCellBorderIds.includes(old.props.borderFillId))
         :{...old.props};
@@ -163,13 +177,12 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
         delete now.borderFillId;
         delete expected.width;delete expected.height;delete now.width;delete now.height;
       }
-      else{delete expected.borderFillId;delete now.borderFillId;for(const [k,v]of Object.entries(patch!))if(k!=='textWrap')expected[k]=v;if(patch!.fillType==='none')Object.assign(expected,{fillColor:'#ffffff',patternColor:'#000000',patternType:0});}
       if(JSON.stringify(now)!==JSON.stringify(expected))throw Error('표 변경 결과가 요청한 속성 또는 비대상 속성과 다릅니다. 변경을 취소합니다.');
       const text=Array.from({length:a.count({...p,cell:c.cellIdx})},(_,cellPara)=>a.text({...p,cell:c.cellIdx,cellPara,offset:0}));if(JSON.stringify(text)!==JSON.stringify(old.text))throw Error('표 변경 중 셀 내용이 달라졌습니다. 변경을 취소합니다.');
     }
-    if(controls&&JSON.stringify(a.call('getControls'))!==JSON.stringify(controls))throw Error('서식 변경 중 개체 배치·보호·비대상 메타데이터가 달라져 취소합니다.');
+    if(controls&&JSON.stringify(a.readModel('getControls'))!==JSON.stringify(controls))throw Error('서식 변경 중 개체 배치·보호·비대상 메타데이터가 달라져 취소합니다.');
     const next=copy(s);if(next.focus.kind!=='cell')throw Error('표 선택이 만료되었습니다.');
     if(action==='transpose'){const old=cells.find(c=>c.cellIdx===p.cell)!,moved=after.find(c=>c.row===old.col&&c.col===old.row)!;next.focus.cell=moved.cellIdx;}
-    a.validate(next.focus);return next;
+    a.validate(next.focus);return finish(next);
   };
 }

@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import {tableAutofillRange} from './table-autofill-range.js';
 import type {RhwpAdapter} from './adapter.js';
 import {copy,nested,type Position,type Selection} from './model.js';
@@ -10,7 +11,7 @@ const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 function state(a:RhwpAdapter,p:Position,admit=true){
  if(admit){
   const list=a.list(p).listId;
-  if(a.call<any[]>('getControls').some(c=>c.list===list))
+  if(a.readModel('getControls').some(c=>c.list===list))
    throw Error('개체·필드가 있는 셀은 문자·서식 반복에서 보존합니다.');
  }
  const paragraphs=Array.from({length:a.count(p)},(_,cellPara)=>{
@@ -19,7 +20,7 @@ function state(a:RhwpAdapter,p:Position,admit=true){
   if(!chars.length)chars.push(strip(a.charProps(q)));
   return{text,properties:strip(a.paraProps(q)),chars};
  });
- const own=a.cellProps(p),effective=a.call('getCellProperties',p.sec,p.para,(p as any).control,(p as any).cell);
+ const own=a.cellProps(p),effective=a.readModel('getCellProperties',p.sec,p.para,(p as any).control,(p as any).cell);
  if(admit&&(own.fieldName||own.editableInForm||own.borderFillId!==effective.borderFillId))
   throw Error('셀 필드·양식 또는 별도 영역 서식이 있는 셀은 반복 채우기에서 보존합니다.');
  return{paragraphs,own};
@@ -27,8 +28,8 @@ function state(a:RhwpAdapter,p:Position,admit=true){
 export function repeatAutofillPlan(a:RhwpAdapter,s:Selection){
  if(s.kind!=='cells'||nested(s.focus))throw Error('일반 표의 연속된 셀 블록을 선택하세요.');
  const p=s.focus;a.validate(p);
- const root=Array.from({length:p.sec},(_,sec)=>a.doc.getParagraphCount(sec)).reduce((n,count)=>n+count,0)+p.para;
- const host=a.call<any[]>('getControls').find(c=>c.list===0&&c.para===root&&c.controlIndex===p.control);
+ const root=bodyParagraphIndex(a, p);
+ const host=a.readModel('getControls').find(c=>c.list===0&&c.para===root&&c.controlIndex===p.control);
  if(!host||host.ctrlId!=='tbl'||host.props?.Lock)throw Error('보호되었거나 정확한 소유 표를 확인할 수 없습니다.');
  const {all,cells}=tableAutofillRange(a,s,'병합·분할 없는 일반 표에서 문자·서식 반복을 지원합니다.');
  const entries=cells.map(c=>{const q={...p,cell:c.cellIdx,cellPara:0,offset:0};return{p:q,...state(a,q)};});

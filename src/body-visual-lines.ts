@@ -72,7 +72,7 @@ export function bodyVisualLines(editor:Interaction,page:number):BodyVisualLine[]
   let controls: BodyLayoutControl[] | undefined;
   for(const group of groups)for(const run of group.runs){
     const p=a.position(run,run.charStart+Math.floor(Array.from(run.text).length/2));
-    if(p.kind!=='body'||a.hasBodyLayoutObject(p,controls??=a.call<BodyLayoutControl[]>('getControls')))continue;
+    if(p.kind!=='body'||a.hasBodyLayoutObject(p,controls??=a.readModel('getControls')))continue;
     const line=lineFor(p),key=JSON.stringify([p.sec,p.para,line.lineIndex,line.charStart,line.charEnd]);
     let edge=edges.get(key);
     if(!edge){edge={start:a.bodyLineEdge(p,line,false),end:a.bodyLineEdge(p,line,true)};edges.set(key,edge);}

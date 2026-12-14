@@ -1,3 +1,4 @@
+import { cssLengthInHu, HU_PER_CSS_PX } from "./layout-units.js";
 import { decodePictureBytes, imageDimensions, pictureFile, pictureInitialSize, type PictureFile } from './pictures.js';
 export type ClipboardPicture = PictureFile & {displaySize?:{width:number;height:number}};
 
@@ -65,7 +66,7 @@ export function clipboardImageFrame(html:string): {width:number;height:number}|u
   for(const m of tags[0].matchAll(/\s(width|height|style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi))attrs[m[1].toLowerCase()]=m[2]??m[3]??m[4];
   const css:Record<string,string>={};
   for(const part of (attrs.style??'').split(';')){const m=part.trim().match(/^(width|height)\s*:\s*(.+)$/i);if(m)css[m[1].toLowerCase()]=m[2].trim();}
-  const length=(s:string|undefined)=>{if(!s)return;const m=s.trim().match(/^(\d+(?:\.\d+)?)\s*(pt|px|in|cm|mm)?$/i);if(!m)return;const n=Number(m[1]),factor:Record<string,number>={pt:100,px:75,in:7200,cm:7200/2.54,mm:7200/25.4};const v=n*factor[(m[2]??'px').toLowerCase()];return Number.isFinite(v)&&v>0&&v<=2147483647?Math.round(v):undefined;};
+  const length=(s:string|undefined)=>{if(!s)return;const m=s.trim().match(/^(\d+(?:\.\d+)?)\s*(pt|px|in|cm|mm)?$/i);if(!m)return;const n=Number(m[1]),factor=cssLengthInHu;const v=n*factor[(m[2]??'px').toLowerCase()];return Number.isFinite(v)&&v>0&&v<=2147483647?Math.round(v):undefined;};
   const width=length(css.width??attrs.width),height=length(css.height??attrs.height);
   if(width&&height)return {width,height};
 }
@@ -134,7 +135,7 @@ export async function hancomMixedPicture(
     Math.abs(native.frame.width - declared.width) >= 100 ||
     Math.abs(native.frame.height - declared.height) >= 100))
     throw Error("한/글 그림의 표시 크기와 원본 개체 크기가 일치하지 않습니다.");
-  const frame = native?.frame ?? declared ?? { width: file.naturalWidth * 75, height: file.naturalHeight * 75 };
+  const frame = native?.frame ?? declared ?? { width: file.naturalWidth * HU_PER_CSS_PX, height: file.naturalHeight * HU_PER_CSS_PX };
   if ([frame.width, frame.height].some(n => n < 100 || n > 72000))
     throw Error("혼합 붙여넣기에서 그림의 원래 표시 크기를 유지할 수 없습니다.");
   const result = Object.freeze({ tag, file, ...frame });

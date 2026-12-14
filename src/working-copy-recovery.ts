@@ -1,4 +1,5 @@
 import { exportDocumentHwpx } from "./adapter-save.js";
+import { captureDocumentVersion } from "./document-version.js";
 import { editorChanged } from "./editor-state-adapter.js";
 import { closeEditorDialog, showUtilityDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import type { FileLifecycle } from "./file-lifecycle.js";
@@ -10,6 +11,8 @@ import {
 type ActiveDocument = {
   id: string;
   savedRevision: number;
+  gestures?: Set<symbol>;
+  checkpointDue?: boolean;
   checkpoint?: { copy: WorkingCopy; revision: number };
   failedRevision?: number;
   clearing?: Promise<void>;
@@ -46,6 +49,15 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     timer = scheduledRevision = undefined;
   }
 
+  // A checked export opens a sibling Core document, invalidating a gesture's
+  // operation snapshot. Check both the timer and every asynchronous yield.
+  // Never defer the final hidden-page checkpoint or an explicit request here.
+  function deferForGesture(state: ActiveDocument) {
+    if (!state.gestures?.size || doc.visibilityState === "hidden") return false;
+    state.checkpointDue = true;
+    return true;
+  }
+
   function observe(soon = false) {
     if (active?.id !== adapter.documentId) {
       active = { id: adapter.documentId, savedRevision: adapter.savedRevision };
@@ -78,7 +90,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
       firstPending = undefined;
       return;
     }
-    if (exporting || state.clearing) return;
+    if (exporting || state.clearing || (state.checkpointDue && deferForGesture(state))) return;
     if (timer !== undefined && scheduledRevision === adapter.revision && !soon) return;
     resetTimer();
     const now = performance.now();
@@ -87,24 +99,28 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     scheduledRevision = adapter.revision;
     timer = view!.setTimeout(() => {
       resetTimer();
-      if (!exporting) void startCheckpoint(state);
+      if (active === state && !exporting && !deferForGesture(state)) void startCheckpoint(state, "timer");
     }, delay);
   }
 
-  function startCheckpoint(state: ActiveDocument, transition = false) {
+  type Trigger = "timer" | "retry" | "transition";
+  function startCheckpoint(state: ActiveDocument, trigger: Trigger) {
+    state.checkpointDue = false;
     firstPending = undefined;
-    exporting = checkpointCurrent(state, transition).finally(() => {
+    exporting = checkpointCurrent(state, trigger).finally(() => {
       exporting = undefined;
       observe();
     });
     return exporting;
   }
 
-  async function checkpointCurrent(state: ActiveDocument, transition: boolean) {
-    const { doc: native, revision } = adapter;
+  async function checkpointCurrent(state: ActiveDocument, trigger: Trigger) {
+    const transition = trigger === "transition";
+    const version = captureDocumentVersion(adapter);
+    const { revision } = version;
     const name = files.filename;
-    const current = () => active === state && adapter.documentId === state.id && adapter.doc === native &&
-      revision === adapter.revision && files.dirty && !state.clearing &&
+    const current = () => active === state && state.id === version.documentId && version.current() &&
+      (trigger !== "timer" || !deferForGesture(state)) && files.dirty && !state.clearing &&
       (transition || !files.busy) && !adapter.transientEdit && !editingBusy() &&
       adapter.scope === "edit" && !adapter.documentLocked && !adapter.viewerOnlyReason;
     if (!current()) return false;
@@ -206,10 +222,10 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     if (busy || blocked()) return;
     busy = true;
     feedback.textContent = "";
-    const { documentId, revision } = adapter;
+    const { current } = captureDocumentVersion(adapter);
     try {
       const bytes = await readWorkingCopy(copy);
-      if (!dialog.open || blocked() || documentId !== adapter.documentId || revision !== adapter.revision) return;
+      if (!dialog.open || blocked() || !current()) return;
       if (!bytes) throw Error("복구본이 다른 창에서 변경되었거나 지워졌습니다.");
       closeEditorDialog(dialog, false);
       await files.openRecovery(copy.name, bytes, () => {
@@ -249,6 +265,20 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     }
   }
 
+  files.ui.deferAutomaticCheckpoint = () => {
+    const state = active;
+    if (!state || state.id !== adapter.documentId) return;
+    const token = Symbol();
+    const gestures = state.gestures ??= new Set<symbol>();
+    gestures.add(token);
+    return () => {
+      if (!gestures.delete(token) || gestures.size || !state.checkpointDue) return;
+      state.checkpointDue = false;
+      // Re-read the live revision after both commit and cancellation. The
+      // timer runs after the caller has completed its own cleanup.
+      if (active === state && state.id === adapter.documentId) observe(true);
+    };
+  };
   files.ui.prepareDiscard = () => {
     const state = active;
     return () => {
@@ -262,13 +292,12 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   };
   if (view.indexedDB) files.ui.keepWorkingCopy = async () => {
     const state = active;
-    const { documentId, revision } = adapter;
+    const { current } = captureDocumentVersion(adapter);
     resetTimer();
     await exporting;
     await state?.clearing;
     resetTimer();
-    if (state && active === state && documentId === adapter.documentId && revision === adapter.revision &&
-        await startCheckpoint(state, true)) return true;
+    if (state && active === state && current() && await startCheckpoint(state, "transition")) return true;
     throw Error("현재 작업을 복구본으로 보관하지 못했습니다. 파일로 저장하거나 다시 시도하세요.");
   };
   retry.onclick = () => {
@@ -278,7 +307,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     state.failedRevision = undefined;
     resetTimer();
     setNotice("복구본을 보관하는 중입니다.");
-    void startCheckpoint(state);
+    void startCheckpoint(state, "retry");
     observe();
   };
   button.onclick = () => {

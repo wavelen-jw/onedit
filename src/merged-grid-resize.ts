@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import type {RhwpAdapter} from './adapter.js';
 import {nested, type Command, type Position, type Selection} from './model.js';
 import {exactCellFrames} from './resize-height-bases.js';
@@ -38,7 +39,7 @@ function frame(a:RhwpAdapter,p:Owner){
     for(const c of active){if(c.col!==col)refuse('병합 격자에 빈칸 또는 중복 영역이 있습니다.');col+=c.colSpan;}
     if(col!==grid.colCount)refuse('병합 격자가 전체 열을 덮지 않습니다.');
   }
-  const total= a.call('getTableProperties',p.sec,p.para,p.control),page=[...geometry!.cells.values()][0].box.pageIndex;
+  const total= a.readModel('getTableProperties',p.sec,p.para,p.control),page=[...geometry!.cells.values()][0].box.pageIndex;
   const left=Math.min(...[...geometry!.cells.values()].map(f=>f.rect[0])),right=Math.max(...[...geometry!.cells.values()].map(f=>f.rect[0]+f.rect[2]));
   for(const c of all){const g=geometry!.cells.get(c.cellIdx)!,v=props.get(c.cellIdx)!;
     if(v.width!==widths.slice(c.col,c.col+c.colSpan).reduce((n,w)=>n+w,0)||Math.round(g.rect[2]*geometry!.units)!==v.width||
@@ -63,16 +64,16 @@ export function prepareMergedGridResize(a:RhwpAdapter,s:Selection,command:Extrac
   // A selected spanning cell must have explicit anchors for each of its tracks.
   // Crossing siblings added below are affected data, not invented selection.
   for(const c of selection)for(let i=c[axis];i<c[axis]+c[span];i++)if(!tracks.has(i))refuse('선택 범위의 병합 행·열 기준이 모호합니다.');
-  const controls=a.call<any[]>('getControls'),model=a.call('getCursorModel');
+  const controls=a.readModel('getControls'),model=a.readModel('getCursorModel');
   const lists=model.lists.filter((l:any)=>l.isCell&&l.hostListId===0&&l.sectionIndex===p.sec&&l.hostPara===p.para&&l.controlIndex===p.control);
-  let hostPara=p.para;for(let sec=0;sec<p.sec;sec++)hostPara+=a.doc.getParagraphCount(sec);
+  const hostPara = bodyParagraphIndex(a, p);
   const host=controls.filter(c=>c.list===0&&c.para===hostPara),ids=new Set(lists.map((l:any)=>l.listId));
   if(p.control!==0||host.length!==1||host[0].ctrlId!=='tbl'||host[0].props?.Lock||host[0].props?.SizeProtect||
     a.text({kind:'body',sec:p.sec,para:p.para,offset:0}).trim()||lists.length!==before.all.length||controls.some(c=>ids.has(c.list)))refuse('개체가 섞이거나 잠긴 병합 표의 크기 조절은 지원하지 않습니다.');
   const table=before.total;
   if(!table.treatAsChar||table.hasCaption||table.cellSpacing!==0||table.textWrap!=='TopAndBottom'||table.allowOverlap)refuse('현재 병합 표 배치의 단일 본문 흐름을 확인할 수 없습니다.');
   for(const c of before.all)a.assertEditable({...p,cell:c.cellIdx,cellPara:0,offset:0});
-  const page=a.call('getPageDef',p.sec),columns=a.call('getColumnDef',p.sec),parent=a.paraProps({kind:'body',sec:p.sec,para:p.para,offset:0});
+  const page=a.readModel('getPageDef',p.sec),columns=a.call('getColumnDef',p.sec),parent=a.paraProps({kind:'body',sec:p.sec,para:p.para,offset:0});
   const parentIdentity=JSON.stringify({page,columns,parent}),pageInfo=a.readLayout('getPageInfo',before.page);
   if(horizontal){
     if(columns.columnCount!==1||page.landscape||page.marginGutter!==0||table.horzRelTo!=='Para'||table.horzAlign!=='Left'||
@@ -98,7 +99,7 @@ export function prepareMergedGridResize(a:RhwpAdapter,s:Selection,command:Extrac
     apply(){if(doc!==a.doc||id!==a.documentId||revision!==a.revision)throw Error('병합 표 조절의 문서·리비전이 변경되었습니다.');a.call('resizeTableCells',p.sec,p.para,p.control,JSON.stringify(updates));},
     unchanged(){
       const after=frame(a,p),fail=():never=>{throw Error('Core 병합 격자 결과가 요청·비대상·저장 프레임과 달라 원문을 복원했습니다.');};
-      if(JSON.stringify({page:a.call('getPageDef',p.sec),columns:a.call('getColumnDef',p.sec),parent:a.paraProps({kind:'body',sec:p.sec,para:p.para,offset:0})})!==parentIdentity||
+      if(JSON.stringify({page:a.readModel('getPageDef',p.sec),columns:a.call('getColumnDef',p.sec),parent:a.paraProps({kind:'body',sec:p.sec,para:p.para,offset:0})})!==parentIdentity||
         stable(before.total,['tableWidth','tableHeight'])!==stable(after.total,['tableWidth','tableHeight'])||
         before.geometry.units!==after.geometry.units||before.all.length!==after.all.length||before.grid.rowCount!==after.grid.rowCount||before.grid.colCount!==after.grid.colCount)fail();
       for(const c of before.all){const next=after.all.find(n=>n.cellIdx===c.cellIdx),old=before.props.get(c.cellIdx)!,now=after.props.get(c.cellIdx);

@@ -28,8 +28,8 @@ export function observeStyle(a: RhwpAdapter, p: Position) {
     charShapeId: number;
   }[] =
     p.kind === "body"
-      ? a.call("getCharShapeRuns", p.sec, p.para, 0, length)
-      : a.call(
+      ? a.readModel("getCharShapeRuns", p.sec, p.para, 0, length)
+      : a.readModel(
           "getCharShapeRunsInCellByPath",
           p.sec,
           p.para,

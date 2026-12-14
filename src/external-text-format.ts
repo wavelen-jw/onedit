@@ -1,3 +1,4 @@
+import { huToPixels } from "./layout-units.js";
 import { htmlCellPaddingHu, naturalHtmlColumns, type HtmlTablePlacement } from "./html-table-width.js";
 import type { ClipboardData } from "./clipboard.js";
 import { htmlParagraphFamily, htmlParagraphLineSpacing, htmlHeadingSizePt, htmlListIndentPt } from "./html-block-format.js";
@@ -581,7 +582,7 @@ export function externalCoreHTML(html: string, text: string, picture?: HancomMix
       const { file, width, height } = picture;
       const mime = file.extension === "png" ? "png" : "jpeg";
       replacements.push({at: token.index!, length: token[0].length,
-        value: `<img src="data:image/${mime};base64,${encodeClipboardBytes(file.bytes)}" width="${width*dpi/7200}" height="${height*dpi/7200}">`});
+        value: `<img src="data:image/${mime};base64,${encodeClipboardBytes(file.bytes)}" width="${huToPixels(width, dpi)}" height="${huToPixels(height, dpi)}">`});
       imageCount++;
       at = token.index! + token[0].length;
       continue;

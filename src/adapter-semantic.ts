@@ -28,7 +28,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         projection: "readonly-rendering-not-editable-semantics",
         reason: this.viewerOnlyReason,
         pages,
-        cursorModel: this.call("getCursorModel"),
+        cursorModel: this.readModel("getCursorModel"),
       };
     }
     const strip = (o: any) => {
@@ -57,8 +57,8 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
       } else {
         const runs: { startOffset: number; endOffset: number; charShapeId: number }[] =
           p.kind === "body"
-            ? this.call("getCharShapeRuns", p.sec, p.para, 0, letters.length)
-            : this.call("getCharShapeRunsInCellByPath", p.sec, p.para, this.path(p), 0, letters.length);
+            ? this.readModel("getCharShapeRuns", p.sec, p.para, 0, letters.length)
+            : this.readModel("getCharShapeRunsInCellByPath", p.sec, p.para, this.path(p), 0, letters.length);
         // One paragraph in this synchronous projection only. Core properties
         // depend on shape AND character language, so a shape-only cache would
         // lose mixed-language source fonts. Reuse only an identical character
@@ -104,7 +104,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
       }
       return { text, properties: strip(this.paraProps(p)), chars };
     };
-    const objects = this.call<{para:number;kind:string;anchored:boolean}[]>("getObjects");
+    const objects = this.readModel("getObjects");
     // Core lists every root table and sets anchored from treat_as_char.
     // Only those paragraphs can own the inline offsets queried below.
     const inlineTableParagraphs = new Set(objects.filter(o => o.kind === "table" && !o.anchored).map(o => o.para));
@@ -125,7 +125,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         });
         yield;
       }
-    const model = this.call("getCursorModel");
+    const model = this.readModel("getCursorModel");
     const unaddressable=new Set<number>(), requiredOwners=new Map<string,any>();
     const listById = new Map<number, any>();
     for (const entry of model.lists) {
@@ -155,7 +155,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         rowSpan: l.rowSpan,
         colSpan: l.colSpan,
         properties: strip(
-          this.call(
+          this.readModel(
             "getCellOwnProperties",
             l.sectionIndex,
             l.hostPara,
@@ -183,7 +183,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
       const key = `${sec}/${para}/${control}`;
       if (tableKeys.has(key)) continue;
       tableKeys.add(key);
-      tables.push({ sec, para, control, properties: strip(this.call("getTableProperties", sec, para, control)) });
+      tables.push({ sec, para, control, properties: strip(this.readModel("getTableProperties", sec, para, control)) });
       yield;
     }
     const nestedCells = [];

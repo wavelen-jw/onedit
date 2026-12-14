@@ -1,3 +1,4 @@
+import { directTableEdit } from "./table-menu-items.js";
 import { forwardDeleteCommand, lineBreakCommand } from "./text-edit-commands.js";
 import { characterStyleCommand, characterStyleShortcut } from "./character-style-commands.js";
 import { nested, type Command, type Selection } from "./model.js";
@@ -55,6 +56,21 @@ export function searchShortcut(input: KeyInput): "find" | "replace" | undefined 
   if (key === "h" || e.ctrlKey && key === "f2") return "replace";
 }
 
+// Called by both the menu capture listener and the input receiver after
+// their focus, composition, and browser-specific shortcut gates.
+export function authoringShortcut(
+  e: KeyInput, s: Selection, letter = shortcutLetter(e),
+): Extract<KeyRoute, {kind:"command" | "unsupported"}> | undefined {
+  if (!e.shiftKey || e.metaKey || e.isComposing || e.altGraph || isProcessKey(e)) return;
+  if (e.altKey && !e.ctrlKey) {
+    const command = characterStyleShortcut(letter);
+    if (command) return {kind:"command", command};
+  } else if (e.ctrlKey && !e.altKey && letter === "l") {
+    if (nested(s.focus)) return {kind:"unsupported", message:"중첩 셀 문단 정렬은 현재 Core 연결에서 미지원입니다."};
+    return {kind:"command", command:paragraphAlignmentCommand("left")};
+  }
+}
+
 export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatform()): KeyRoute {
   const e = normalizeProcessShortcut(event, commandSelection(s.kind));
   const key = shortcutLetter(e);
@@ -74,8 +90,10 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
     return { kind: "input" };
   const web = hancomWebKey(e, s, platform);
   if (web) return web;
-  if(e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&(key==='e'||e.code==='KeyE')) {
-    if(s.kind==='cells') return {kind:'existing-ui',action:'table-smart-delete'};
+  const eraseBlock=e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&(key==='e'||e.code==='KeyE');
+  if(s.kind==='cells' && (eraseBlock || (plain && !e.shiftKey && e.key==="Delete")))
+    return {kind:'existing-ui',action:'table-smart-delete'};
+  if(eraseBlock) {
     if(s.kind==='object') return {kind:'existing-ui',action:'selected-object-delete'};
     if(s.kind==='text'||s.kind==='table') return command({type:'delete',backward:false});
     return {kind:'unsupported',message:'지울 내용의 블록을 선택하세요.'};
@@ -93,18 +111,9 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
   if (e.altKey && e.shiftKey && !ctrl) {
     const relative = relativeCharacterShortcut(e.key, e.code);
     if (relative) return command({ type: "char-relative", change: relative });
-    const letter = /^Key[BIPSU]$/.test(e.code) ? e.code.slice(3).toLowerCase() : key;
-    const style = characterStyleShortcut(letter);
-    if (style) return command(style);
   }
-  // Hancom paragraph alignment. C/R/M stay browser-owned (DevTools/reload/profile).
-  if (e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey) {
-    const letter = /^KeyL$/.test(e.code) ? e.code.slice(3).toLowerCase() : key;
-    if (letter === "l") {
-      if (nested(s.focus)) return { kind: "unsupported", message: "중첩 셀 문단 정렬은 현재 Core 연결에서 미지원입니다." };
-      return command(paragraphAlignmentCommand("left"));
-    }
-  }
+  const authoring = e.shiftKey && authoringShortcut(e, s, key);
+  if (authoring) return authoring;
   // User restored native outline shortcut. Ctrl+C remains copy in text contexts;
   // Ctrl+Insert keeps copying objects/cell blocks where outline is not applicable.
   if(e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&key==='insert'&&(s.kind==='caret'||s.kind==='text'))
@@ -143,7 +152,7 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
   if (primary && e.shiftKey && key === "v") return {kind:"clipboard",operation:"paste-text"};
   if (primary && key === "z") return { kind: "history", redo: e.shiftKey };
   if (plain && !e.shiftKey && key === "m" && s.kind === "cells")
-    return command({ type: "table-edit", operation: "merge" });
+    return command(directTableEdit("merge"));
   if (e.altKey && !ctrl && !e.shiftKey && (key === "l" || key === "t"))
     return { kind: "format", target: key === "l" ? "char" : "paragraph" };
   if (primary && e.shiftKey && e.code === "Backquote")
@@ -153,12 +162,12 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
     if (e.key === "F3") return view("block");
     if (e.key === "Escape") return view("escape");
   }
-  // F5 cell selections navigate in either direction. Text cursors
-  // retain the shared quick-indent command in the body and inside a cell.
-  if (plain && e.key === "Tab" && s.kind === "cells" && s.phase !== 3 && !s.focus.textbox)
+  // Cell carets and F5 blocks share the table navigator. Shift changes
+  // direction without writing a paragraph property or adding a row.
+  if (plain && e.key === "Tab" && s.focus.kind === "cell" && !s.focus.textbox &&
+      (!e.shiftKey || s.kind === "caret" || (s.kind === "cells" && s.phase !== 3)))
     return view("tab");
   if (plain && e.shiftKey && e.key === 'Tab') return command({ type: 'paragraph-current-position' });
-  if (plain && e.key === "Tab" && s.focus.kind === "cell" && !s.focus.textbox) return view("tab");
   if (plain && !e.shiftKey && e.key === "Tab" && (s.focus.kind === "body" || s.focus.textbox) && ["caret", "text"].includes(s.kind))
     return command({ type: "insert", text: "\t" });
   // Coarse split-row adjustment is opt-in per keypress. The table dispatcher

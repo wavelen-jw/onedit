@@ -4,14 +4,14 @@ import type {Position} from './model.js';
 // Outbound only: a detached, already validated Core fragment. Never consumes
 // external clipboard HTML, changes the document, or changes the fragment wire.
 export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
- const controls=a.call<any[]>('getControls').filter(c=>c.list===0&&!['secd','cold'].includes(c.ctrlId));
+ const controls=a.readModel('getControls').filter(c=>c.list===0&&!['secd','cold'].includes(c.ctrlId));
  if(!controls.some(c=>c.ctrlId==='tbl')||controls.some(c=>c.ctrlId!=='tbl'))return;
  const htmlDoc=new DOMParser().parseFromString('<!doctype html><body></body>','text/html');
  const parse=(html:string)=>new DOMParser().parseFromString(html,'text/html').body;
  const point=(n:number)=>{if(!Number.isFinite(n))throw Error('클립보드의 실제 길이 값을 확인할 수 없습니다.');return `${n}pt`;};
  const paragraph=(element:HTMLElement,p:Position)=>{
   const list=p.kind==='cell'?a.list(p).listId:0,para=p.kind==='cell'?p.cellPara:p.para;
-  const raw=a.call<any>('getParaShapeSet',list,para),props=a.paraProps(p);
+  const raw=a.call('getParaShapeSet',list,para),props=a.paraProps(p);
   for(const key of ['LeftMargin','RightMargin','Indentation','PrevSpacing','NextSpacing'])
    if(!Number.isSafeInteger(raw[key]))throw Error('클립보드 문단의 원래 단위를 확인할 수 없습니다.');
   // Existing resolver contract: horizontal HWP ParaShape units are doubled;
@@ -26,7 +26,7 @@ export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
  const root=htmlDoc.body;
  for(let para=0;para<a.doc.getParagraphCount(0);para++){
   const owner={kind:'body' as const,sec:0,para,offset:0},text=a.text(owner),length=Array.from(text).length;
-  const tables=controls.filter(c=>c.para===para),positions=a.call<number[]>('getControlTextPositions',0,para);
+  const tables=controls.filter(c=>c.para===para),positions=a.readModel('getControlTextPositions',0,para);
   if(!tables.length){root.insertAdjacentHTML('beforeend',a.doc.exportSelectionHtml(0,para,0,para,length).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,''));continue;}
   const group=htmlDoc.createElement('div');let start=0,style:string|undefined;
   const appendText=(end:number)=>{
@@ -47,7 +47,7 @@ export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
    appendText(offset);
    const body=parse(a.doc.exportControlHtml(0,para,'[]',t.controlIndex));
    if(body.children.length!==1||body.firstElementChild?.tagName!=='TABLE')throw Error('클립보드 표 구조가 다릅니다.');
-   const table=body.firstElementChild as HTMLTableElement,props=a.call<any>('getTableProperties',0,para,t.controlIndex);
+   const table=body.firstElementChild as HTMLTableElement,props=a.readModel('getTableProperties',0,para,t.controlIndex);
    if(typeof props.treatAsChar!=='boolean')throw Error('표의 글자 취급 속성을 확인할 수 없습니다.');
    table.style.display=props.treatAsChar?'inline-table':'table';table.style.verticalAlign='baseline';
    for(const [side,key]of [['Left','outerLeft'],['Right','outerRight'],['Top','outerTop'],['Bottom','outerBottom']]as const)

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {esbuild} from './prepare-build-tools.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
-export async function bundleDevelopment(root,out,source,runtime){
+export async function bundleDevelopment(root,out,source,runtime,published=out){
  const coreFile=runtime.files['rhwp.js']+'-rhwp.js',assets=path.join(out,'assets');await fs.mkdir(assets,{recursive:true});
  // Never bundle wasm-bindgen's singleton closure into the UI/shared chunks.
  // The byte-exact hash-named glue still receives a private UUID per instance.
@@ -11,7 +11,10 @@ export async function bundleDevelopment(root,out,source,runtime){
  const wasmFile=runtime.files['rhwp_bg.wasm']+'-rhwp_bg.wasm';
  await fs.copyFile(path.join(root,'development/core/rhwp_bg.wasm'),path.join(assets,wasmFile));
  const entries=['workspace-startup','ui','interaction','core-runtime','font-provider','verified-asset-cache','cursor-model-memo'];
- const result=await esbuild.build({absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:assets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:true,legalComments:'none',plugins:[{
+ // esbuild records outdir in output names and inter-chunk edges. Plan for
+ // the final directory, but write exclusively to this build's staging tree.
+ const publishedAssets=path.join(published,'assets');
+ const result=await esbuild.build({absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
   name:'exact-private-core',setup(build){
    // A canonical virtual module path keeps chunk identities independent of the
    // temporary tsc/output directory while consuming the exact checked JS emit.
@@ -34,7 +37,16 @@ export async function bundleDevelopment(root,out,source,runtime){
    });
   }
  }]});
- const emitted={};for(const[name,info]of Object.entries(result.metafile.outputs)){if(info.entryPoint){const base=path.basename(info.entryPoint,'.js');if(entries.includes(base))emitted[base]=path.relative(out,path.resolve(root,name)).replaceAll(path.sep,'/');}}
+ for(const file of result.outputFiles){
+  if(path.dirname(file.path)!==publishedAssets)throw Error('Unexpected bundle output: '+file.path);
+  await fs.writeFile(path.join(assets,path.basename(file.path)),file.contents,{flag:'wx'});
+ }
+ const emitted={};
+ for(const [name,info] of Object.entries(result.metafile.outputs)){
+  if(!info.entryPoint)continue;
+  const base=path.basename(info.entryPoint,'.js');
+  if(entries.includes(base))emitted[base]=path.relative(published,path.resolve(root,name)).replaceAll(path.sep,'/');
+ }
  if(entries.some(name=>!emitted[name]))throw Error('Bundle entry missing');
  // Preserve existing internal inspection paths with facades to the SAME modules,
  // not duplicate compiled Interaction/WeakMap/font-provider copies.

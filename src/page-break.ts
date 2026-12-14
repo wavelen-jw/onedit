@@ -1,3 +1,5 @@
+import type { ControlRecord as RootControl } from "./core-model-reads.js";
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { RhwpAdapter } from "./adapter.js";
 import { coreRuntimeHasCapability } from "./core-runtime.js";
@@ -8,12 +10,12 @@ export const pageBreakLabels = {
   column: "단 나누기",
 } as const;
 
-type RootControl = { list:number; para:number; ctrlId:string; userDesc:string; props?:{Lock?:boolean} };
+
 const documentDefinitions = new Set(["secd", "cold"]);
 const pageAnchors = new Set(["head", "foot", "pgnp"]);
 const movableObjects = new Set(["tbl", "gso", "eqed"]);
 function paragraphControls(a: RhwpAdapter, root: number, count = 1) {
-  return a.call<RootControl[]>("getControls").filter(c => c.list === 0 && c.para >= root && c.para < root + count);
+  return a.readModel("getControls").filter(c => c.list === 0 && c.para >= root && c.para < root + count);
 }
 
 // Existing insertPageBreak is a logical-cursor split + explicit page break;
@@ -25,7 +27,7 @@ function target(a: RhwpAdapter, s: Selection) {
     throw Error("쪽 나누기는 본문 한 곳에 커서를 놓으세요. 셀·범위·개체 선택은 지원하지 않습니다.");
   const p = s.focus; a.validate(p); a.assertEditable(p);
   if (typeof a.doc.insertPageBreak !== "function") throw Error("기존 Core 쪽 나누기 API가 없습니다.");
-  const rootPara = Array.from({ length: p.sec }, (_, sec) => a.doc.getParagraphCount(sec)).reduce((n, c) => n + c, 0) + p.para;
+  const rootPara = bodyParagraphIndex(a, p);
   const controls = paragraphControls(a, rootPara);
   if (controls.some(c => c.props?.Lock || (!documentDefinitions.has(c.ctrlId)
     && !pageAnchors.has(c.ctrlId) && !movableObjects.has(c.ctrlId))))

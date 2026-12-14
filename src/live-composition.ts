@@ -1,5 +1,4 @@
 import { Interaction } from "./interaction.js";
-import { History } from "./history.js";
 import { prepareCharacterDelta } from "./character-count-delta.js";
 import { copy, nested, type Selection } from "./model.js";
 
@@ -12,8 +11,7 @@ export class LiveComposition {
   private readonly revision;
   private readonly original;
   private readonly typing;
-  private readonly block;
-  private readonly preferredX;
+  private readonly startingState;
   private readonly localEnvironment;
   private readonly countDelta?: ReturnType<typeof prepareCharacterDelta>;
   private localRangeInvalidated = false;
@@ -34,10 +32,9 @@ export class LiveComposition {
     this.doc = a.doc; this.documentId = a.documentId;
     this.revision = this.expectedRevision = a.revision;
     this.expectedSelection = JSON.stringify(editor.selection);
-    this.typing = { ...editor.typing };
-    this.block = editor.block; this.preferredX = editor.preferredX;
-    this.pending = new Interaction(a);
-    this.pending.history = new History(a, true);
+    this.startingState = editor.captureEditingState();
+    this.typing = this.startingState.typing;
+    this.pending = new Interaction(a, "composition");
     a.transientEdit = true;
   }
   private assertCurrent() {
@@ -71,16 +68,13 @@ export class LiveComposition {
     return {kind: "text", anchor, focus: end};
   }
   private restore() {
-    if (this.pending.history.undoStack.length) {
+    if (this.pending.history.undoDepth) {
       const selection = this.pending.history.travel();
       if (!selection) throw Error("조합 원문 복원 실패");
       this.pending.history.clear();
     }
     this.adapter.revision = this.revision;
-    this.editor.selection = copy(this.original);
-    this.editor.typing = { ...this.typing };
-    this.editor.block = this.block;
-    this.editor.preferredX = this.preferredX;
+    this.editor.restoreEditingState(copy(this.startingState));
     this.expectedRevision = this.adapter.revision;
     this.expectedSelection = JSON.stringify(this.editor.selection);
   }
@@ -105,7 +99,7 @@ export class LiveComposition {
         !nested(this.original.focus) && this.editor.selection.focus.kind === "cell" &&
         text.length === 1 && this.text.length === 1 && typeof this.doc.amendCellComposition === "function";
       const range = bodyPreview || cellPreview ? this.presentationRange() : undefined;
-      if (range && this.pending.history.undoStack.length === 1) {
+      if (range && this.pending.history.undoDepth === 1) {
         const next = this.pending.history.amendComposition(() => {
           const p = range.anchor;
           if (cellPreview && p.kind === "cell") {
@@ -127,10 +121,8 @@ export class LiveComposition {
           return {kind: "caret", focus: end};
         });
         if (next) {
-          this.pending.selection = copy(next);
-          this.editor.selection = copy(next);
-          this.editor.typing = { ...this.typing };
-          this.editor.block = false;
+          this.pending.retarget(copy(next));
+          this.editor.finishSelection(copy(next), { ...this.typing });
           this.text = text;
           this.expectedRevision = this.adapter.revision;
           this.expectedSelection = JSON.stringify(this.editor.selection);
@@ -139,11 +131,9 @@ export class LiveComposition {
       }
       this.restore();
       if (text) {
-        this.pending.selection = copy(this.original);
-        this.pending.typing = { ...this.typing };
+        this.pending.finishSelection(copy(this.original), { ...this.typing });
         this.pending.execute({ type: "insert", text });
-        this.editor.selection = copy(this.pending.selection);
-        this.editor.block = false;
+        this.editor.finishSelection(copy(this.pending.selection), { ...this.typing });
       }
       this.text = text;
       this.expectedRevision = this.adapter.revision;

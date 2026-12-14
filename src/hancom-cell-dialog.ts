@@ -1,3 +1,4 @@
+import { huToMm } from "./layout-units.js";
 import { tablePaginationOptions } from './table-pagination-options.js';
 import { sides } from './formatting.js';
 import type { Props } from './model.js';
@@ -122,7 +123,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     };
     const coordinate = (origin?: string, alignment?: string, offset?: number) => {
       if (!origin || !alignment || typeof offset !== "number" || !Number.isFinite(offset)) return;
-      return `${placementLabels.get(origin) ?? origin} 기준 ${placementLabels.get(alignment) ?? alignment} ${(offset * 25.4 / 7200).toFixed(2)} mm`;
+      return `${placementLabels.get(origin) ?? origin} 기준 ${placementLabels.get(alignment) ?? alignment} ${huToMm(offset).toFixed(2)} mm`;
     };
     const {horzRelTo, horzAlign, horzOffset, vertRelTo, vertAlign, vertOffset} = pagination;
     value("가로 위치", coordinate(horzRelTo, horzAlign, horzOffset));

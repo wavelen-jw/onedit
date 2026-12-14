@@ -1,10 +1,13 @@
+import { sameSelection } from "./selection-identity.js";
+import { assertTableEntry, quickTableEntries, quickTableCommand, directTableReason } from "./table-command-access.js";
+import { directTableEdit } from "./table-menu-items.js";
 import { approvedLocalWorkspace } from "./approved-embed-chrome.js";
 import { lineBreakCommand } from "./text-edit-commands.js";
 import { characterStyleCommand } from "./character-style-commands.js";
 import { mountedPaperBoxes } from "./paper-boxes.js";
 import { hasOpenDialog } from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { bindEditorDialogFormSubmit, bindEditorPopupFocus, closeEditorDialog, showDocumentEditingDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { bindEditorDialogFormSubmit, bindEditorPopupFocus, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import {coreRuntimeScreenInputEpoch as screenInputDispatchEpoch} from "./core-runtime.js";
 import {activeWorkset, activePageRange} from "./active-workset.js";
 import { withQaReadPhase, qaReadPhaseSnapshot } from "./cursor-model-memo.js";
@@ -35,14 +38,11 @@ import { applyUserMenuDecisions } from './user-menu-decisions.js';
 import {pointerTextRange} from "./pointer-text-selection.js";
 import {appendSelectionMark, clearSelectionMarks} from "./page-layers.js";
 import {paintBodyCorners, type BodyPageInfo} from './body-corner-guides.js';
-import {captureParentTableCut} from './parent-table-cut.js';
-import {captureCellBlockObjectCut} from './cell-block-cut.js';
+import { clipboardPasteTarget, prepareClipboardWrite } from "./clipboard-edit.js";
 import {UnsupportedTableOperation,recordTableRefusal,tableOperationNotice} from './table-capability.js';
 import {authorizeLocalResize,localResizeCommand} from './cell-local-resize.js';
 import { mountTextboxEditor } from "./textbox-edit-ui.js";
-import { clipboardPictureSize } from "./clipboard-image.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
-import { adoptPreparedHancomPaste } from "./hancom-paste-adoption.js";
 import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
@@ -61,7 +61,6 @@ import {
   clipboardSupport,
   mayRestoreClipboardFocus,
 } from "./clipboard-ui-state.js";
-import { editTarget } from "./edit-target.js";
 import { mountWorkingCopyRecovery } from "./working-copy-recovery.js";
 import { FileLifecycle, downloadHwpx } from "./file-lifecycle.js";
 import { type FormatKind, type FormatState } from "./formatting.js";
@@ -77,7 +76,6 @@ import { mountInlineTableRecoveryDialog } from "./inline-table-recovery-dialog.j
 import { mountObjectDeleteConfirmation } from "./inline-picture-delete.js";
 import { mountNativeClipboardInput } from "./native-clipboard-input.js";
 import { writeClipboard, type NativePastePayload } from "./clipboard-transport.js";
-import { selectedCutObject } from './object-clipboard.js';
 import { loadCoreRuntime,coreRuntimeSha256,coreRuntimeIdentity } from "./core-runtime.js";
 import type { LiveComposition } from "./live-composition.js";
 import { RhwpAdapter } from "./adapter.js";
@@ -109,6 +107,19 @@ const adapter = new RhwpAdapter(core.createDocument(), {localBodyText: true, pas
 initializeBlankDocument(adapter);
 const editor = new Interaction(adapter);
 let tableNoticeOwner:{id:string;revision:number}|undefined;
+document.addEventListener("rhwp:table-track-resize", event => {
+  const detail = (event as CustomEvent).detail;
+  const notice = detail?.notice;
+  if (detail?.status !== "applied" || !notice?.visibility || notice.id !== adapter.documentId ||
+      notice.revision !== adapter.revision) return;
+  const { belowPage, narrowCells } = notice.visibility;
+  const message = belowPage && narrowCells
+    ? "좁아진 셀의 글자와 쪽 아래의 행이 일부 보이지 않습니다."
+    : belowPage ? "표가 길어져 쪽 아래의 행이 일부 보이지 않습니다."
+      : "좁아진 셀의 글자가 일부 보이지 않습니다.";
+  $("table-operation-status").textContent = message + " 열을 넓히거나 실행 취소하세요.";
+  tableNoticeOwner = { id: notice.id, revision: notice.revision };
+});
 function clearStaleTableNotice() {
   if(tableNoticeOwner&&(tableNoticeOwner.id!==adapter.documentId||tableNoticeOwner.revision!==adapter.revision)){
     $("table-operation-status").textContent="";
@@ -204,8 +215,8 @@ configureReporting({
     const save = request?.documentId === adapter.documentId && request.status !== "superseded"
       ? reportSaveState[request.status] : undefined;
     return {
-      revision: adapter.revision, undoCount: editor.history.undoStack.length,
-      redoCount: editor.history.redoStack.length, dirty: files.dirty, save,
+      revision: adapter.revision, undoCount: editor.history.undoDepth,
+      redoCount: editor.history.redoDepth, dirty: files.dirty, save,
       selection: selection.kind === "caret" ? "caret" : selection.kind === "text" ? "range"
         : selection.kind === "object" || selection.kind === "objects" ? "object" : "cell",
       // Counting a cell block or text range would require an additional Core query.
@@ -292,7 +303,7 @@ document.addEventListener('rhwp:shortcut-ui',event=>{
  if(typeof action!=='string'||!action.startsWith('local-'))return;
  const command=localResizeCommand(action.slice(6));if(!command||files.busy||clipboardBusy||composing||hasOpenDialog(document))return;
  $("error").hidden=true;focus();const origin=document.activeElement;
- void authorizeLocalResize(editor,command).then(captured=>{if(files.busy||clipboardBusy||composing||hasOpenDialog(document)||document.activeElement!==origin&&document.activeElement!==input){console.debug('현재 셀 조절 대기 중 입력 문맥 변경: 취소');return;}safe(()=>editor.execute(command,captured),false,true);focus();},error=>{files.ui.error(error);if(document.activeElement===origin||document.activeElement===input)focus();});
+ void authorizeLocalResize(editor,command).then(plan=>{if(!plan)return;const {captured,command:validated}=plan;if(files.busy||clipboardBusy||composing||hasOpenDialog(document)||document.activeElement!==origin&&document.activeElement!==input){console.debug('현재 셀 조절 대기 중 입력 문맥 변경: 취소');return;}safe(()=>editor.execute(validated,captured),false,true);focus();},error=>{files.ui.error(error);if(document.activeElement===origin||document.activeElement===input)focus();});
 });
 function focus() {
   input.focus({ preventScroll: true });
@@ -598,13 +609,13 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     // Restrict resize use to table/text pages, with exact Core cell boxes on
     // every selected page. Objects keep the ordinary validated SVG route.
     if (resize) {
-      const controls = [...needed].flatMap(page => adapter.call("getPageControlLayout", page).controls ?? []);
+      const controls = [...needed].flatMap(page => adapter.readModel("getPageControlLayout", page).controls ?? []);
       const roots = controls.filter((c: any) => c.type === "table");
-      const cellLists = new Set(adapter.call("getCursorModel").lists.filter((l: any) =>
+      const cellLists = new Set(adapter.readModel("getCursorModel").lists.filter((l) =>
         l.isCell && l.hostListId === 0 && roots.some((t: any) =>
           l.sectionIndex === t.secIdx && l.hostPara === t.paraIdx && l.controlIndex === t.controlIdx)).map((l: any) => l.listId));
       if (needed.size > 2 || controls.some((c: any) => c.type !== "table") ||
-          adapter.call<any[]>("getControls").some(c => cellLists.has(c.list))) {
+          adapter.readModel("getControls").some(c => cellLists.has(c.list))) {
         render(); return;
       }
     }
@@ -1089,7 +1100,7 @@ function currentF5Epoch(native:typeof adapter.doc, observeOnly=false): F5Epoch |
   return {docId:adapter.documentId,revision:adapter.revision,selectionGen:editor.currentSelectionGeneration,
     layoutGen:renderGeneration,fontEpoch:fontSupplyRevision(),native:adapter.nativeMutationGeneration(),
     state:JSON.stringify([environment,pages.style.zoom,editor.selection,editor.typing,
-      adapter.savedRevision,files.dirty,editor.history.undoStack.length,editor.history.redoStack.length])};
+      adapter.savedRevision,files.dirty,editor.history.undoDepth,editor.history.redoDepth])};
 }
 function f5SelectionCells(owners?:OwnerProjection){
   if(!owners?.isCurrent(adapter))return;
@@ -1366,8 +1377,7 @@ function format(kind: FormatKind) {
     const form = $<HTMLFormElement>("format-form");
     const guard = embeddedFormatGuard ??= formatInputGuard(form, {deferPointerSubmit: true});
     guard.open();
-    if (kind === "char" || kind === "paragraph") showDocumentEditingDialog(dialog);
-    else showEditorDialog(dialog);
+    showDocumentEditingDialog(dialog);
     if(f5SliceEnabled)f5Render.open(dialog);
     ($("fields").querySelector("input,select") as HTMLElement)?.focus();
     form.onsubmit = (e) => {
@@ -1467,29 +1477,27 @@ $("redo").onclick = () => {
   safe(() => runHistory(editor, true, clipboardBusy || files.busy), true);
   focus();
 };
-$("table").onclick = () => {
-  safe(() => editor.execute({ type: "insert-table", rows: 2, cols: 2 }));
-  focus();
-};
-$("inline-table").onclick = () => {
-  safe(() =>
-    editor.execute({ type: "insert-table", rows: 2, cols: 2, inline: true }),
-  );
-  focus();
-};
-
-for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "[data-table]",
-))
-  button.onclick = () => {
-    safe(() =>
-      editor.execute({
-        type: "table-edit",
-        operation: button.dataset.table as any,
-      }),
-    );
+const tableToolBusy = () => files.busy || clipboardBusy || composing || adapter.transientEdit || hasOpenDialog(document);
+for (const [id, mode] of Object.entries(quickTableEntries)) {
+  $(id).onclick = () => {
+    safe(() => {
+      const target = assertTableEntry(editor, editor.capture(), mode, tableToolBusy());
+      editor.execute(quickTableCommand(mode), target);
+    });
     focus();
   };
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-table]")) {
+  button.onclick = () => {
+    safe(() => {
+      const command = directTableEdit(button.dataset.table);
+      const reason = directTableReason(editor, command, tableToolBusy());
+      if (reason) throw Error(reason);
+      editor.execute(command, editor.capture());
+    });
+    focus();
+  };
+}
 async function save(as = false) {
   $("error").hidden = true;
   await files.save(as);
@@ -1649,7 +1657,7 @@ function selectPointerText(e: MouseEvent, unit: 'word' | 'sentence') {
   const page=(e.target as Element).closest<HTMLElement>('.page');if(!page||!pages.contains(page))return;
   try{
     const captured=editor.capture(),point=pagePoint(page,e.clientX,e.clientY),range=pointerTextRange(adapter,Number(page.dataset.page),point.x,point.y,unit);
-    if(!range||!page.isConnected||captured.documentId!==adapter.documentId||captured.revision!==adapter.revision||JSON.stringify(captured.selection)!==JSON.stringify(editor.selection))return;
+    if(!range||!page.isConnected||captured.documentId!==adapter.documentId||captured.revision!==adapter.revision||!sameSelection(captured.selection, editor.selection))return;
     e.preventDefault();updateView(()=>editor.selectPointerRange(...range));focus();
   }catch(error){files.ui.error(error);}
 }
@@ -1723,23 +1731,13 @@ async function clipboardAction(
       return;
     }
     const isPaste = kind === "paste" || kind === "paste-text";
-    const origin = editor.adapter, nativeDoc = origin.doc;
-    const generation = editor.currentSelectionGeneration, undo = editor.history.undoStack.length,
-      redo = editor.history.redoStack.length;
-    const pasteMessage = "붙여넣을 위치가 바뀌었습니다. 위치를 선택해 다시 붙여넣으세요.";
-    const target = editTarget(editor, captured, {
-      message: isPaste ? pasteMessage : "클립보드 대기 중 문서 또는 선택이 변경되어 작업을 취소했습니다.",
-      current: () => {
-        if (!document.hasFocus())
-          throw Error("클립보드 작업 중 편집기 포커스가 변경되었습니다.");
-        return !isPaste || (!composing && !files.busy && !origin.transientEdit &&
-          !hasOpenDialog(document) && editor.currentSelectionGeneration === generation &&
-          editor.history.undoStack.length === undo && editor.history.redoStack.length === redo);
-      },
-    });
     $("error").hidden = true;
     $("clipboard-status").textContent = "클립보드 처리 중";
     if (isPaste) {
+      const target = clipboardPasteTarget(editor, captured, {
+        focused: () => document.hasFocus(),
+        available: () => !composing && !files.busy && !hasOpenDialog(document),
+      });
       let plain = kind === "paste-text";
       const dest = captured.selection;
       const source = await prepareClipboardPaste(editor, captured, plain, native, target.assertCurrent);
@@ -1748,19 +1746,13 @@ async function clipboardAction(
       let markdown: ReturnType<typeof clipboardMarkdownPlan>;
       let nativeTableApplied = false;
       if (data?.image) {
-        const size = clipboardPictureSize(data.image);
-        const image = data.image;
-        target.apply(capture => editor.execute({type:"picture",change:{action:"insert",file:image,...size,placement:"inline",replaceSelection:true}},capture));
+        target.insertPicture(data.image);
       } else if (data) {
         try {
           markdown = clipboardMarkdownPlan(data, plain);
-          const { prepared, fragment, mixedRange, nestedTable } = await source.plan(data, markdown);
-          const sourceGrid = !plain && dest.focus.kind === "cell" &&
-            (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table")
-            ? (nestedTable ? mixedRange : editor.clipboard.tableGridWire(data.html, data.structured))
-            : undefined;
+          const plan = await source.plan(markdown);
           let cellPasteMode: CellPasteMode | undefined;
-          if (sourceGrid) {
+          if (plan.sourceGrid) {
             target.assertCurrent();
             fallbackDialog = true;
             cellPasteMode = await chooseCellPaste(document, !!nestedTablePastePosition(dest));
@@ -1769,22 +1761,7 @@ async function clipboardAction(
               return;
             }
           }
-          const content = data;
-          if (prepared) {
-            const assertDestination = () => {
-              target.assertCurrent();
-              if (origin.scope !== "edit" || origin.documentLocked)
-                throw Error(pasteMessage);
-            };
-            assertDestination();
-            adoptPreparedHancomPaste(editor, dest, prepared,
-              next => files.ui.prepareDisplay?.(next, true), assertDestination);
-          } else target.apply(capture => editor.execute({
-            type: "paste", text: content.text, html: content.html, structured: sourceGrid ?? mixedRange ?? content.structured, cellPasteMode,
-            responseSpacing: content.responseSpacing,
-            markdown, mixedPicture: content.mixedPicture, nativeHancomRange: !!(fragment || mixedRange),
-            hancomMixedBody: !!mixedRange && !nestedTable,
-          }, capture));
+          target.insert(plan, cellPasteMode, next => files.ui.prepareDisplay?.(next, true));
           nativeTableApplied = cellPasteMode === "nested";
         } catch (e) {
           const refusedRichScope = e instanceof UnsupportedTableOperation &&
@@ -1795,9 +1772,8 @@ async function clipboardAction(
           const fallback = !markdown && e instanceof PasteFormatUnavailable
             ? clipboardMarkdownFallback(data) : undefined;
           if (fallback) {
-            const text = data.text;
             try {
-              target.apply(capture => editor.execute({type:"paste", text, html:"", markdown:fallback}, capture));
+              target.insertText(data.text, fallback);
               markdown = fallback;
               refused = undefined;
             } catch (retryError) {
@@ -1816,18 +1792,7 @@ async function clipboardAction(
           $("clipboard-status").textContent = "붙여넣지 않음";
           return;
         }
-        const validateAlternative = () => {
-          const live = target.assertCurrent();
-          if (live.selection.kind !== "caret" && live.selection.kind !== "text")
-            throw Error("텍스트를 붙일 위치에 커서를 두거나 텍스트를 선택하세요.");
-          for (const {p} of editor.targets(live.selection)) {
-            origin.assertEditable(p);
-            origin.assertTextOnly(p);
-            if (live.selection.kind === "text" && p.kind === "body" && origin.hasBodyLayoutObject(p))
-              throw Error("개체를 피해서 텍스트를 붙일 위치를 선택하세요.");
-          }
-        };
-        if (!hancomFile) validateAlternative();
+        if (!hancomFile) target.validateAlternative();
         $("clipboard-status").textContent = "";
         fallbackDialog = true;
         restoreTarget = captured;
@@ -1841,15 +1806,15 @@ async function clipboardAction(
           return;
         }
         if (!text) return;
-        validateAlternative();
+        target.validateAlternative();
         plain = true;
         data = {text, html: ""};
         pasteResult.start(true);
-        target.apply(capture => editor.execute({type: "paste", text, html: ""}, capture));
+        target.insertText(text);
       }
       if (!data) return;
       pasteApplied = adapter.revision !== captured.revision;
-      if(adapter.doc!==nativeDoc) files.ui.change(true);
+      if (adapter.doc !== target.nativeDoc) files.ui.change(true);
       else publishBodyPaste(captured, !data.image);
       const markdownApplied = !!markdown && !plain;
       const detail = nativeTableApplied ? "셀 안에 표 넣기 완료" : markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
@@ -1858,24 +1823,12 @@ async function clipboardAction(
       pasteResult.applied({ detail, changed: pasteApplied, formatted: !!(markdownApplied || data.image || data.structured || data.html),
         extensionMetadata: !nativeTableApplied && !markdownApplied && !data.structured && !hasClipboardMarker(data.html) && /hwpEditorBoardContent|data-hjsonver|hwpjson/i.test(data.html) });
     } else {
-      const objectSource = kind === 'cut' && captured.selection.kind === 'object'
-        ? selectedCutObject(adapter, captured.selection) : undefined;
-      if (kind === "cut" && !objectSource)
-        for (const t of editor.targets()) adapter.assertEditable(t.p);
-      const cellBlockCut=kind==='cut'&&captured.selection.kind==='cells'
-        ? captureCellBlockObjectCut(adapter,captured.selection,editor.cells(captured.selection).map(c=>c.cellIdx)) : undefined;
-      const parentTableCut=kind==='cut'?captureParentTableCut(adapter,captured.selection):undefined;
-      const data = editor.copyClipboard();
-      if (!data.text && !data.html) throw Error("복사할 영역을 선택하세요.");
-      if (nativeCopy) target.assertCurrent();
-      const path = await writeClipboard(data, kind, nativeCopy);
+      const source = prepareClipboardWrite(editor, captured, kind, () => document.hasFocus());
+      if (nativeCopy) source.assertCurrent();
+      const path = await writeClipboard(source.data, kind, nativeCopy);
       osWriteCompleted = true;
-      if (kind === "cut") {
-        target.apply(capture => editor.execute(objectSource ? { type: 'cut-object', source: objectSource }
-          : { type: "delete", backward: false },
-          parentTableCut ? { ...capture, parentTableCut } : cellBlockCut ? { ...capture, cellBlockCut } : capture));
-        files.ui.change(true);
-      } else target.assertCurrent();
+      source.afterWrite();
+      if (kind === "cut") files.ui.change(true);
       $("clipboard-status").textContent =
         `${path} ${kind === "cut" ? "잘라내기" : "복사"} 완료`;
     }
@@ -1914,7 +1867,7 @@ mountKeyboardInput({
   get menuSettings() { return menuSettings; }, get headerFooter() { return headerFooter; },
 });
 window.addEventListener("beforeunload", (e) => {
-  if (adapter.revision !== adapter.savedRevision) {
+  if (files.dirty) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -1952,7 +1905,7 @@ queueMicrotask(() => {
     },
     capture: () => editor.capture(),
   });
-  mountTextboxEditor(document,editor,{busy:()=>composing||clipboardBusy||files.busy,changed:render,focus,error:e=>{$("error").textContent=editorFeedbackText(e);$("error").hidden=false;}});
+  mountTextboxEditor(document,editor,{busy:()=>composing||clipboardBusy||files.busy,changed:()=>{files.enteredTextbox();render();},focus,error:e=>{$("error").textContent=editorFeedbackText(e);$("error").hidden=false;}});
   mountShortcutResults(document,{blocked:()=>composing||clipboardBusy||files.busy||hasOpenDialog(document),preferences:()=>menuSettings?.read()??[]});
   // Embedded Host has no standalone page-menu launchers. Do not partially
   // mount their dialogs or abort the remaining UI bootstrap on a null button.
@@ -1989,8 +1942,8 @@ Object.defineProperty(window, "studioNext", {
       revision: adapter.revision,
       selection: copy(editor.selection),
       semantic: adapter.semantic(),
-      undo: editor.history.undoStack.length,
-      redo: editor.history.redoStack.length,
+      undo: editor.history.undoDepth,
+      redo: editor.history.redoDepth,
     }),
   }),
 });

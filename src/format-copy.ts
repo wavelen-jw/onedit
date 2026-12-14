@@ -1,10 +1,11 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { HwpBodyClipboard, HwpDocument, OneditPrivateFormatSnapshotV1 } from "../development/core/rhwp.js";
 import { RhwpAdapter } from "./adapter.js";
 import { coreRuntimeIdentity, fragmentForDocument, siblingDocument } from "./core-runtime.js";
 import { formatSnapshotCoreSha256, formatSnapshotOptIn } from "./format-snapshot-binding.js";
 import {activeWorkset} from './active-workset.js';
+import type { SelectionRead } from "./menu-read.js";
 import type { Interaction } from "./interaction.js";
 import {recordTableRefusal,UnsupportedTableOperation} from './table-capability.js';
 import { type Position, type Props, nested } from "./model.js";
@@ -23,11 +24,11 @@ export type FormatCopySample = {
   snapshot?: Readonly<{ native: HwpDocument; transfer?: HwpBodyClipboard; value?: OneditPrivateFormatSnapshotV1;
     paragraphOnly?: OneditPrivateFormatSnapshotV1; cell?: OneditPrivateFormatSnapshotV1 }>;
 };
-function allowsFormatSnapshot(editor: Interaction) {
+function allowsFormatSnapshot(editor: SelectionRead) {
   return formatSnapshotOptIn() &&
     coreRuntimeIdentity(editor.adapter.doc)?.sha256 === formatSnapshotCoreSha256;
 }
-export function formatCopySelectionReason(editor: Interaction) {
+export function formatCopySelectionReason(editor: SelectionRead) {
   const s = editor.selection;
   if (s.kind === "object" || s.kind === "table")
     return "본문이나 표 셀에서 모양을 복사할 위치 또는 적용할 블록을 선택하세요.";
@@ -299,7 +300,7 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
         target = editor.capture(); guard.open(); dialog.querySelector("#format-copy-note")!.textContent = "";
         cellOptions.hidden = cellOptions.disabled = editor.selection.focus.kind !== "cell" || !allowsFormatSnapshot(editor);
         updateScope();
-        showEditorDialog(dialog);
+        showDocumentEditingDialog(dialog);
         form.querySelector<HTMLInputElement>(bodyOptions.disabled ? 'input[name="cellScope"]:checked' : 'input[name="mode"]:checked')!.focus();
       } else {
         const reason = pasteReason();

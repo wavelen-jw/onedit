@@ -180,7 +180,7 @@ export function mountMobileEditTools(doc: Document, editor: Interaction, actions
     const busy = actions.busy();
     const readOnly = editor.adapter.scope !== "edit" || editor.adapter.documentLocked;
     for (const control of row.querySelectorAll("button")) {
-      control.disabled = busy || control === undo && !editor.history.undoStack.length ||
+      control.disabled = busy || control === undo && !editor.history.undoDepth ||
         (control === cut || control === paste) && readOnly ||
         control === file && !actions.fileActionAvailable("download-copy") && !actions.fileActionAvailable("confirm-download");
     }
@@ -194,8 +194,8 @@ export function mountMobileEditTools(doc: Document, editor: Interaction, actions
       if (action === "download-copy" || action === "confirm-download")
         control.hidden = !actions.fileActionAvailable(action);
       control.disabled = busy || action === "paste" && cellEditBlocked ||
-        action === "undo" && (cellEditBlocked || !editor.history.undoStack.length) ||
-        action === "redo" && (cellEditBlocked || !editor.history.redoStack.length);
+        action === "undo" && (cellEditBlocked || !editor.history.undoDepth) ||
+        action === "redo" && (cellEditBlocked || !editor.history.redoDepth);
     }
     if ((keyboard && (reveal || geometryChanged)) || keyboardChanged)
       doc.dispatchEvent(new Event("rhwp:mobile-keyboard-layout"));

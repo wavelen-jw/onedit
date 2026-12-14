@@ -12,7 +12,7 @@ function target(a: RhwpAdapter, s: Selection) {
   // their UI selection contracts have direct acceptance.
   if (at <= 0 || at >= text.length) throw Error("본문 문단의 글자 사이에서 앞 단 설정을 이어 나눕니다. 새 단의 설정 지정은 아직 지원하지 않습니다.");
   if (typeof a.doc.breakAtCursor !== "function") throw Error("기존 Core 단 설정 나누기 API가 없습니다.");
-  const stops = a.call<number[]>("getCaretStops", 0, p.para);
+  const stops = a.call("getCaretStops", 0, p.para);
   const stream = stops[at];
   if (stops.length !== text.length + 1 || !Number.isSafeInteger(stream) || stream < 0)
     throw Error("단 설정을 나눌 실제 캐럿 위치를 확인할 수 없습니다.");
@@ -27,7 +27,7 @@ export function prepareColumnDefinitionBreak(a: RhwpAdapter, s: Selection): () =
     const result = a.call("breakAtCursor", 0, p.para, stream, "colDef");
     if (result.ok !== true || result.para !== p.para + 1 || !Number.isSafeInteger(result.pos))
       throw Error("단 설정 나누기의 실제 반환 위치가 일치하지 않습니다.");
-    const stops = a.call<number[]>("getCaretStops", 0, result.para);
+    const stops = a.call("getCaretStops", 0, result.para);
     const scalar = stops.indexOf(result.pos), next = { ...p, para: result.para, offset: 0 };
     // Native stream slots and Edit logical offsets are different contracts.
     // Resolve the returned stop to its actual scalar, then use the existing

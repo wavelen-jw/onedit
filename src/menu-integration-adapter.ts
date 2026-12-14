@@ -2,11 +2,11 @@ import { editorSequenceTakesKey } from "./editor-key-sequence.js";
 import { focusObjectPropertySection } from './hancom-object-dialog.js';
 import { forwardDeleteCommand } from "./text-edit-commands.js";
 import { objectLineCommand } from "./object-context-menu.js";
-import { characterStyleCommand, characterStyleShortcut } from "./character-style-commands.js";
+import { characterStyleCommand } from "./character-style-commands.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { recordUsageShortcut } from "./feature-usage.js";
 import { approvedEmbedChrome } from "./approved-embed-chrome.js";
-import { closeEditorDialog, keepDialogFieldFocus, showDocumentEditingDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
+import { closeEditorDialog, focusEditorAfterPopup, keepDialogFieldFocus, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import { subscribeWhileOpen } from "./ui-demand-lifetime.js";
 import {activeWorkset,withMenuDemand} from "./active-workset.js";
 import { withQaReadPhase } from "./cursor-model-memo.js";
@@ -52,14 +52,14 @@ import { mountStudioMenus } from "./studio-menu-presentation.js";
 import {mountSlashMenu} from "./slash-menu.js";
 import {mountCommandSearch} from "./command-search.js";
 import {searchCommands,collectSupportedMenuCommands,type SearchCommand} from "./command-search-catalog.js";
-import {assertTableInsertTarget} from "./table-insert.js";
+import type { KeyRoute } from "./keyboard.js";
 import {textboxInsertReason} from "./shapes.js";
 import {pageBreakReason} from "./page-break.js";
 import {columnBreakReason} from "./column-break.js";
 import {mountObjectClipboard} from './object-clipboard-ui.js';
 import { mountFormatCopy } from "./format-copy.js";
 import { mountToolboxView } from "./toolbox-view.js";
-import { searchShortcut } from "./keyboard.js";
+import { authoringShortcut, searchShortcut } from "./keyboard.js";
 import { afterShortcutRelease, commandSelection, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { mountShapes } from "./shape-ui.js";
 import { formatUIBlockReason } from "./format-ui-state.js";
@@ -67,7 +67,9 @@ import { stylesUnavailable } from "./style-availability.js";
 import { initializeStaticToolbar, cellToolbarAlreadyPainted, cellToolbarContext, projectToolbarAdmission, syncCommandToolbar } from "./command-state-integration.js";
 import { mountNativePrint } from "./native-print.js";
 import { mountOutlineNavigation } from "./outline-navigation.js";
-import { mountTableInsert } from "./table-insert.js";
+import { directTableEdit, tableDraftAction } from "./table-menu-items.js";
+import { directTableReason, quickTableEntries, tableEntryReason } from "./table-command-access.js";
+import { assertTableInsertTarget, mountTableInsert } from "./table-insert.js";
 import { mountInsertMenuUI1 } from "./insert-menu-ui1.js";
 import { mountPageMenuUI1 } from "./page-menu-ui1.js";
 import { mountPropertiesPanel } from "./properties-panel.js";
@@ -121,11 +123,21 @@ import { mountSectionOutline } from "./section-outline.js";
 import {
   mountFormatMenu,
   formatMenuState,
-  formatMenuItems,
   type CatalogCommand,
 } from "./integration/a-format-menu.js";
 
-const legacyTableControlSelector = '[data-resize],[data-table="row-delete"]';
+// Workspace moves quick insert into the Input toolbox. It has its own
+// consumers, independent of the hidden resize and structure controls.
+const legacyTableControlSelector = '[data-resize],[data-table]';
+
+function updateTableButton(button: HTMLButtonElement, reason: string, label?: string) {
+  const disabled = !!reason;
+  const title = reason ? editorFeedbackText(reason) : label || button.textContent || "";
+  if (button.disabled !== disabled) button.disabled = disabled;
+  if (button.getAttribute("aria-disabled") !== String(disabled))
+    button.setAttribute("aria-disabled", String(disabled));
+  if (button.title !== title) button.title = title;
+}
 
 /** One display-only demand boundary. No selection/protection data is read or
  * reused here. Unknown, rehosted, classic or visible toolbars stay eager. */
@@ -141,22 +153,6 @@ function legacyTableToolbarDemand(doc:Document,current:()=>boolean, mountedContr
   if(!(activeWorkset(doc)&&root.hidden===true)&&doc.defaultView?.getComputedStyle(root).display!=="none")
     return "visible-or-unknown";
   return current()?"dormant":"stale";
-}
-
-export function authoringShortcutCommand(
-  e: Pick<
-    KeyboardEvent,
-    "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"
-  >,
-): CatalogCommand | undefined {
-  if (
-    e.ctrlKey &&
-    !e.metaKey &&
-    !e.altKey &&
-    e.shiftKey &&
-    (e.code === "KeyL" || e.key.toLowerCase() === "l")
-  )
-    return formatMenuItems.find((item) => item.id === "left")?.command;
 }
 
 const formatGuards = new WeakMap<
@@ -240,6 +236,19 @@ export function qaLocalCellSubmit(url: string): boolean {
   } catch { return false; }
 }
 
+type SharedAction = Extract<KeyRoute,{kind:"existing-ui"}>["action"] | "table-object-pagination";
+
+// Menu IDs and key routes name the same editor intent. Local edge operations
+// still belong to the surface handling the live pointer and its preview.
+function tableMenuAction(id: string): SharedAction | undefined {
+  const draft = tableDraftAction(id);
+  if (draft) return draft;
+  switch (id) {
+    case "table-transpose": case "table-object-line": case "table-object-background":
+    case "table-object-pagination": case "equal-width": case "equal-height": return id;
+  }
+}
+
 export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const documentTools = doc.querySelector("header nav, #workspace-quickbar nav");
   if (
@@ -279,7 +288,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   };
   format.addEventListener("keydown", formatKeyDown);
   let composing = false;
-  const focus = () => input.focus({ preventScroll: true });
+  const focus = () => focusEditorAfterPopup(doc);
   // This is a live tag collection, not a cached modal state. Repeated menu
   // admission reads need only inspect dialogs, without walking every SVG node.
   // Attribute presence matches dialog[open], including dynamically added dialogs.
@@ -341,7 +350,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     }
     focus();
   };
-  const search = mountSearch(editor, changed, focus, unavailable);
+  const search = mountSearch(editor, changed, unavailable);
   const documentInfo=mountDocumentInfo(doc,editor,{blocked:unavailable});
   mountStatusStatistics(doc,editor,{blocked:unavailable,show:launcher=>{try{documentInfo.show(launcher);}catch(error){files.ui.error(error);}}});
   const paper=mountPaper(doc,editor,{blocked:unavailable,inFlight:busy,focus,changed,error:files.ui.error});
@@ -356,8 +365,9 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     const state=editor.formatState('char');
     return fontCycleCommand(state,fontFamilyChoices(fontSuggestions(state)),fontCycleScope(),direction,fontChoiceFamily);
   };
-  const shortcutUI=async(event:Event)=>{
-    if(unavailable())return;try{const action=(event as CustomEvent<string>).detail;
+  const runAction=async(action:SharedAction)=>{
+    if(unavailable())return;
+    try {
     if(action==='character-map'){remainingShortcuts?.show('character-map');return;}
     if (action === 'table-object-pagination') { tableObjectDraft.show('pagination'); return; }
     if(action==='table-transpose'||action==='table-object-line'||action==='table-object-background'){tableObjectDraft.show(action==='table-transpose'?'transpose':action==='table-object-line'?'line':'background');return;}
@@ -410,6 +420,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     if (action === 'object-line') lineProperties.run();
     }catch(error){files.ui.error(error);}
   };
+  const shortcutUI=(event:Event)=>{void runAction((event as CustomEvent<SharedAction>).detail);};
   doc.addEventListener('rhwp:query-shortcut',queryShortcut);
   doc.addEventListener('rhwp:shortcut-ui',shortcutUI);
   const searchRoot = doc.getElementById("search-dialog")!;
@@ -498,7 +509,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       const path = a.path(p);
       const state = isBlock(mode) ? cellBlockState(editor, selection) : mixed(cells.map(cell => {
         if (mode === "properties")
-          return displayed("cell", a.call("getCellPropertiesByPath", p.sec, p.para, path, cell));
+          return displayed("cell", a.readModel("getCellPropertiesByPath", p.sec, p.para, path, cell));
         const position = { ...p, cell, cellPara: 0, offset: 0 };
         a.assertEditableForPresentation(position);
         const props = a.cellAppearanceProps(position);
@@ -645,7 +656,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
         let pagination: TablePaginationDisplay | undefined;
         if(group !== "테두리·배경" && !cellBlock && focus.kind === "cell" && !nested(focus)){
           try {
-            const properties = files.adapter.call("getTableProperties", focus.sec, focus.para, focus.control);
+            const properties = files.adapter.readModel("getTableProperties", focus.sec, focus.para, focus.control);
             const {treatAsChar, pageBreak} = properties;
             if(typeof treatAsChar === "boolean" && (pageBreak === 0 || pageBreak === 1 || pageBreak === 2))
               pagination = {...properties, treatAsChar, pageBreak};
@@ -665,7 +676,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
           const s6=kind==="cell"&&cellMode==="properties"&&!cellBlock&&!nestedDraft&&!merged?.draft&&!placement&&
             capture.selection.kind==="caret"&&capture.selection.focus.kind==="cell"&&!nested(capture.selection.focus)&&
             studioS6DormantToolsEnabled(doc.defaultView,coreRuntimeIdentity(editor.adapter.doc)?.sha256);
-          const previousEntry=s6?editor.history.undoStack.at(-1):undefined;
+          const previousEntry=s6?editor.history.undoTop:undefined;
           if (nestedDraft) {
             if (!guard.ready()) return;
             applyNestedValign(editor,doc,nestedDraft,read());
@@ -686,11 +697,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
               const original = editor.selection;
               const restore = editor.captureDocumentReplacementRollback();
               try {
-                editor.selection = editor.history.atomic("표/셀 속성", original, () => {
+                editor.retarget(editor.history.atomic("표/셀 속성", original, () => {
                   applyFormat();
                   editor.execute({type: "table-object", action: "pagination", props: placement}, editor.capture());
                   return editor.selection;
-                });
+                }));
               } catch (error) {
                 restore();
                 throw error;
@@ -702,11 +713,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
           const endpoint=s6?capture.paths.focus:undefined;
           if(endpoint&&files.adapter.revision===capture.revision+1){
             const a=editor.adapter,native=a.doc,id=a.documentId,revision=a.revision,h=editor.history;
-            const entry=h.undoStack.at(-1),undo=h.undoStack.length,redo=h.redoStack.length;
+            const entry=h.undoTop,currentHistory=h.checkpoint();
             const selectionCurrent=editor.cellApplySelectionWitness(endpoint);
             if(entry&&entry!==previousEntry&&id===capture.documentId)
               dormantTableTools=()=>editor.adapter===a&&a.doc===native&&a.documentId===id&&a.revision===revision&&
-                editor.history===h&&h.undoStack.at(-1)===entry&&h.undoStack.length===undo&&h.redoStack.length===redo&&
+                editor.history===h&&currentHistory()&&
                 selectionCurrent()&&a.scope==="edit"&&!a.documentLocked&&!a.viewerOnlyReason&&!a.transientEdit&&
                 !a.hasPendingLocalBodyFlow()&&!unavailable()&&doc.fonts.status==="loaded";
           }
@@ -749,8 +760,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       guard.open();
       cellModal = cellMode ? { open: false, document: editor.adapter.doc, id: capture.documentId,
         revision: capture.revision, generation: editor.currentSelectionGeneration } : undefined;
-      if (kind === "char" || kind === "paragraph") showDocumentEditingDialog(format);
-      else showEditorDialog(format);
+      showDocumentEditingDialog(format);
       if(f5SliceEnabled)f5Render.open(format);
       if (cellModal) projectCellModal();
       // Direct list commands expose only the list draft before focusing it.
@@ -785,7 +795,10 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   }
   mountObjectGroupSelection(doc,editor,{busy:unavailable,selectionChanged:()=>files.ui.change(false),focus,
     run:type=>executeSearch({type},editor.capture()),error:e=>files.ui.error(e)});
-  mountTableBoundary(doc.getElementById('pages')!,editor,{busy:unavailable,layout:files.ui.tableDragLayout,changed,focus,error:e=>files.ui.error(e)});
+  mountTableBoundary(doc.getElementById('pages')!,editor,{
+    busy:unavailable, layout:files.ui.tableDragLayout, changed, focus, error:e=>files.ui.error(e),
+    deferAutomaticCheckpoint:()=>files.ui.deferAutomaticCheckpoint?.(),
+  });
   const pictureCanvas = mountPictureCanvas(doc.getElementById('pages')!,editor,{busy:unavailable,changed,selectionChanged:()=>files.ui.change(false),focus,error:e=>files.ui.error(e),selected:selecting=>selectionTools?.pointerSelectionStarted(selecting)});
   const openObjectProperties = () => {
     const entry=objectPropertyEntry();
@@ -865,7 +878,11 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const shapeDialog = doc.getElementById("shape-dialog")!;
   roots.push(shapeDialog);
   const propertyDialogs = [format,pictureDialog,shapeDialog];
-  const restoreObjectHandles = () => { pictureCanvas.sync(); objectHandles.sync(); };
+  const restoreObjectHandles = (event: Event) => {
+    if ((event.currentTarget as HTMLDialogElement).open) return;
+    pictureCanvas.sync();
+    objectHandles.sync();
+  };
   for(const dialog of propertyDialogs)dialog.addEventListener("close",restoreObjectHandles);
   const shapeContext=mountShapeContext(doc,editor,{busy:unavailable,selectionChanged:()=>files.ui.change(false),focus,properties:objectProperties,line:lineProperties,edit:objectEdits,error:e=>files.ui.error(e)});
   // Current product policy: no style application/manager UI; stored styles are untouched.
@@ -874,8 +891,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     busy: () => busy() || !!doc.querySelector("dialog[open]:not(#number-manager)"),
     execute: (command, captured) => editor.execute(command, captured),
     changed,
-    focus: () => {
-      focus();
+    closed: () => {
       doc.dispatchEvent(new Event("rhwp:editor-state"));
     },
   });
@@ -883,7 +899,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const sectionOutline = mountSectionOutline(doc.body, editor, {
     busy: () => busy() || !!doc.querySelector('dialog[open]:not(#section-outline)'),
     execute: (command, captured) => editor.execute(command, captured),
-    changed, focus,
+    changed,
   });
   roots.push(doc.getElementById('section-outline')!);
   const showNumberManager = () => {
@@ -990,14 +1006,14 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     {
       command: (c, captured) => {
         if (c.type === "list-level") requestLevel({command: c, target: captured});
-        else safe(() => editor.execute(lowerMenuCommand(editor, c), captured));
+        else safe(() => editor.execute(lowerMenuCommand(editor, c, captured?.selection), captured));
       },
       dialog: (kind, group) => kind === "styles" ? showStyleManager() : kind === "numbers" ? showNumberManager() : showFormat(kind, group === listGroup, group === listGroup ? "기본" : group),
       composing: unavailable,
       readingBlocked: readUnavailable,
       blockedReason: formatBlockedReason,
       feedback: (message) => files.ui.error(message),
-      fontCycle: direction=>{void shortcutUI(new CustomEvent('rhwp:shortcut-ui',{detail:direction>0?'font-next':'font-previous'}));},
+    fontCycle: direction=>{void runAction(direction>0?'font-next':'font-previous');},
       fontState: direction=>{try{if(unavailable())throw Error(formatBlockedReason());if(editor.selection.kind!=='text')throw Error('글자를 블록으로 선택하세요.');nextFontCommand(direction);return '';}catch(error){return String(error);}},
       objectProperties: {
         state: () => { const target = objectPropertyEntry(); return { disabled: !!target.reason, reason: target.reason }; },
@@ -1061,10 +1077,9 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     (item,target) => {
       if (unavailable()) return;
       if(item.id==='range-size'){tableRangeSize.show(target);return;}
-      if(item.id==='table-transpose'||item.id==='table-object-line'||item.id==='table-object-background'||item.id==='table-object-pagination'){void shortcutUI(new CustomEvent('rhwp:shortcut-ui',{detail:item.id}));return;}
+      const action = tableMenuAction(item.id);
+      if (action) { void runAction(action); return; }
       if(item.id.startsWith('local-')){doc.dispatchEvent(new CustomEvent('rhwp:shortcut-ui',{detail:item.id}));return;}
-      if(item.id==='equal-width'||item.id==='equal-height'){void shortcutUI(new CustomEvent('rhwp:shortcut-ui',{detail:item.id}));return;}
-      if(item.id==='split-dialog'||item.id==='add-dialog'||item.id==='delete-dialog'){tableKeyDraft.show(item.id==='split-dialog'?'cell-split':item.id==='add-dialog'?'table-add':'table-delete');return;}
       safe(() => {
         if (item.command) editor.execute(item.command,target);
         else if (item.id === "select") editor.f5();
@@ -1116,7 +1131,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const displayActionKey = (includeFormat = true) => JSON.stringify([
     editor.adapter.documentId, editor.adapter.revision, editor.adapter.scope,
     editor.adapter.documentLocked, editor.selection, editor.typing,
-    editor.history.undoStack.length, editor.history.redoStack.length,
+    editor.history.undoDepth, editor.history.redoDepth,
     files.busy, composing, doc.getElementById("clipboard-status")?.textContent,
     Array.from(dialogs).some(d => (includeFormat || d !== format) && d.hasAttribute("open")),
   ]);
@@ -1241,6 +1256,10 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     }
     propertiesPanel?.sync();
     if(!activeWorkset(doc))tableContext?.sync();
+    for (const [id, mode] of Object.entries(quickTableEntries)) {
+      for (const button of doc.querySelectorAll<HTMLButtonElement>("#" + id))
+        updateTableButton(button, tableEntryReason(editor, mode, unavailable()));
+    }
     // Modern UI's dormant legacy toolbar has no consumer of these reasons.
     // Its actual Table menu/context commands above retain their own live reads.
     const s6=committedDormantTableTools(event);
@@ -1266,48 +1285,24 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     if (!deferClosedTable && projected === displayActionKey()) projectedActionKey = projected;
     return requiredFormatCurrent;
   });
-  const projectLegacyTableTools=(widthInputs?:import("./interaction.js").WidthPreviewAdmission)=>{
-    if (phase3LiteOptIn(doc.defaultView)) {
-      const resize=Array.from(doc.querySelectorAll<HTMLButtonElement>("[data-resize]"));
-      const deletes=Array.from(doc.querySelectorAll<HTMLButtonElement>('[data-table="row-delete"]'));
-      const commands:Parameters<Interaction["tableCommandReason"]>[0][] = resize.map(button=>{
-        const [width,height]=(button.dataset.resize??"").split(",").map(Number);
-        return {type:"resize",width,height};
-      });
-      for (const _button of deletes) commands.push({type:"table-edit",operation:"row-delete"});
-      const reasons=editor.toolbarTableReasons(commands,unavailable,
-        ()=>doc.fonts.status==="loaded"?doc.getElementById("status-zoom")?.textContent??undefined:undefined,true,widthInputs);
-      for(const [i,button] of [...resize,...deletes].entries()){
-        const reason=reasons[i];
-        button.disabled=!!reason;
-        button.title=reason?editorFeedbackText(reason):(i<resize.length?(button.textContent||"셀 크기 변경"):"현재 행 삭제 (내용 포함)");
-      }
-    } else {
-    // The toolbar and table menu consume the same pre-History Command verdict.
-    // Never enable a known unsafe resize just because its Core API exists.
-    for (const button of doc.querySelectorAll<HTMLButtonElement>(
-      "[data-resize]",
-    )) {
-      const [width, height] = (button.dataset.resize ?? "")
-        .split(",")
-        .map(Number);
-      const reason = unavailable()
-        ? "입력 처리 중"
-        : editor.tableCommandReason({ type: "resize", width, height });
-      button.disabled = !!reason;
-      button.title = reason ? editorFeedbackText(reason) : button.textContent || "셀 크기 변경";
+  const projectLegacyTableTools = (widthInputs?:import("./interaction.js").WidthPreviewAdmission) => {
+    const resize = Array.from(doc.querySelectorAll<HTMLButtonElement>("[data-resize]"));
+    const commands = resize.map(button => {
+      const [width, height] = (button.dataset.resize ?? "").split(",").map(Number);
+      return {type:"resize" as const, width, height};
+    });
+    const reasons = editor.toolbarTableReasons(commands, unavailable,
+      () => doc.fonts.status === "loaded" ? doc.getElementById("status-zoom")?.textContent ?? undefined : undefined,
+      phase3LiteOptIn(doc.defaultView), widthInputs);
+    resize.forEach((button, i) => updateTableButton(button, reasons[i]));
+    for (const button of doc.querySelectorAll<HTMLButtonElement>("[data-table]")) {
+      try {
+        const command = directTableEdit(button.dataset.table);
+        updateTableButton(button, directTableReason(editor, command, unavailable()),
+          command.operation === "row-delete" ? "현재 행 삭제 (내용 포함)" : undefined);
+      } catch (error) { updateTableButton(button, editorFeedbackText(error)); }
     }
-    for (const button of doc.querySelectorAll<HTMLButtonElement>(
-      '[data-table="row-delete"]',
-    )) {
-      const reason = unavailable()
-        ? "입력 처리 중"
-        : editor.tableCommandReason({ type: "table-edit", operation: "row-delete" });
-      button.disabled = !!reason;
-      button.title = reason ? editorFeedbackText(reason) : "현재 행 삭제 (내용 포함)";
-    }
-    }
-    legacyTableToolsDirty=false;
+    legacyTableToolsDirty = false;
   };
   // The native modal makes the rest of the editor inert. Reproject command
   // admission and toolbar state, without refreshing unrelated content panels.
@@ -1401,31 +1396,25 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     // Web aliases use the shared semantic router below, not the legacy capture aliases.
     if (hancomWebKey(keys, editor.selection)) return;
     let action: (() => void) | undefined;
-    const authoring = authoringShortcutCommand(keys);
-    if (authoring)
-      action = () =>
-        safe(() => editor.execute(lowerMenuCommand(editor, authoring)));
+    const authoring = authoringShortcut(keys, editor.selection, k);
+    if (authoring) action = () => safe(() => {
+      if (authoring.kind === "unsupported") throw Error(authoring.message);
+      editor.execute(lowerMenuCommand(editor, authoring.command));
+    });
     const searchAction = searchShortcut(keys);
     if (searchAction)
       action = () => openEditorSearch(editor, searchAction === "replace");
     if (e.altKey && !primary && !e.shiftKey && (k === "l" || k === "t")) {
       action = () => showFormat(k === "l" ? "char" : "paragraph");
     }
-    if (e.altKey && e.shiftKey && !primary) {
-      const style = characterStyleShortcut(k);
-      if (style)
-        action = () => safe(() => editor.execute(lowerMenuCommand(editor, style)));
-    }
     if (!action || isProcessKey(e) && !e.cancelable) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!e.repeat) {
       if (searchAction) recordUsageShortcut(doc,e,'edit:' + searchAction);
-      else if (authoring) recordUsageShortcut(doc,e,'format:align-left');
-      else if (e.shiftKey) {
-        const command = characterStyleShortcut(k);
-        if (command) recordUsageShortcut(doc,e,{kind:'command',command});
-      } else recordUsageShortcut(doc,e,k === 'l' ? 'format:char-shape' : 'format:para-shape');
+      else if (authoring?.kind === "command")
+        recordUsageShortcut(doc,e,keys.ctrlKey ? 'format:align-left' : {kind:'command',command:authoring.command});
+      else if (!authoring) recordUsageShortcut(doc,e,k === 'l' ? 'format:char-shape' : 'format:para-shape');
       afterShortcutRelease(input, e, action);
     }
   };
@@ -1606,10 +1595,14 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const clipboardDisplayObserver=new MutationObserver(() => { publishCellState(); projectDisplay(); });
   const clipboardStatus=doc.getElementById("clipboard-status");
   if(clipboardStatus&&!activeWorkset(doc))clipboardDisplayObserver.observe(clipboardStatus,{childList:true,characterData:true,subtree:true});
-  format.addEventListener("close", projectFormatTransition);
+  const formatClosed = () => { if (!format.open) projectFormatTransition(); };
+  const syncClosed = (event: Event) => {
+    if (!(event.currentTarget as HTMLDialogElement).open) sync(event);
+  };
+  format.addEventListener("close", formatClosed);
   format.addEventListener("cancel", projectFormatTransition);
   for (const dialog of [doc.getElementById("search-dialog")!, doc.getElementById("format-copy-dialog")!]) {
-    dialog.addEventListener("close", sync);
+    dialog.addEventListener("close", syncClosed);
     dialog.addEventListener("cancel", sync);
   }
   // Initial constructor runs before ui.ts finishes; refresh after bootstrap, not while FileLifecycle is in its TDZ.
@@ -1654,7 +1647,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       breakColumnDefinition:target=>safe(()=>editor.execute({type:"column-definition-break"},target))});
     remainingShortcuts=mountRemainingShortcutUI(doc,editor,{blocked:unavailable,inFlight:busy,focus,changed,error:files.ui.error});
     const applyFormatCommand = (command: CatalogCommand, target: ReturnType<Interaction["capture"]>) => {
-      editor.execute(lowerMenuCommand(editor, command), target);
+      editor.execute(lowerMenuCommand(editor, command, target.selection), target);
       changed();
     };
     quickFormat = mountQuickFormat(doc, editor, unavailable, applyFormatCommand, focus, formatBlockedReason, readUnavailable,
@@ -1689,8 +1682,8 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
           case "paragraph": showFormat("paragraph"); return;
           case "bold": safe(() => editor.execute(characterStyleCommand("bold"), target)); return;
           case "insert-table":
-            assertTableInsertTarget(editor, target, unavailable());
-            tableInsert?.show(); return;
+            if (unavailable()) throw Error("입력·저장·다른 대화상자를 마친 후 사용하세요.");
+            tableInsert?.show(target); return;
           case "insert-picture": pictures.showInsert(); return;
         }
       },
@@ -1740,14 +1733,14 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
         const cellMode = searchCellMode(row);
         if(cellMode){if(!cellCommand.open(cellMode,target))throw Error("현재 선택의 표/셀 속성을 열 수 없습니다.");}
         else if(row.entrance){const source=doc.querySelector<HTMLButtonElement>(row.entrance);source?.closest("#main-menu>details")?.dispatchEvent(new Event("rhwp:menu-opening"));if(!source||source.disabled)throw Error("현재 실행할 수 없는 명령입니다.");source.click();}
-        else if(row.command){executeSearch(lowerMenuCommand(editor,row.command),target);changed();}
+        else if(row.command){executeSearch(lowerMenuCommand(editor,row.command,target.selection),target);changed();}
         else if(row.dialog && row.dialog !== "cell")showFormat(row.dialog,row.groupTab===listGroup,row.groupTab===listGroup?"기본":row.groupTab??"기본");
-        else if(row.insertion==="table")tableInsert!.show();
+        else if(row.insertion==="table")tableInsert!.show(target);
         else if(row.insertion==="picture")pictures.showInsert();
         else if(row.insertion==="textbox")(doc.getElementById("textbox-insert-open") as HTMLButtonElement).click();
       };
     commandSearch=mountCommandSearch(doc,editor,{
-      busy,focus,refresh:()=>{signature="";sync();},reasons:searchReasons,invoke:invokeSearch,
+      busy,refresh:()=>{signature="";sync();},reasons:searchReasons,invoke:invokeSearch,
       direct(row, target) {
         const mode = searchCellMode(row);
         if (!mode) return false;
@@ -1815,6 +1808,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     doc.removeEventListener("compositionstart", start, true);
     doc.removeEventListener("compositionend", end, true);
     doc.removeEventListener("rhwp:paragraph-lists", showLists);
+    numberManager.dispose();
     sectionOutline.dispose();
     doc.removeEventListener("rhwp:picture-insert", showPictureInsert);
     doc.removeEventListener('rhwp:cell-block-format',blockFormat);
@@ -1830,10 +1824,10 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     doc.removeEventListener("rhwp:editor-state", publishCellState);
     doc.removeEventListener("rhwp:editor-state", projectDisplay);
     cellCommand.dispose();
-    format.removeEventListener("close", projectFormatTransition);
+    format.removeEventListener("close", formatClosed);
     format.removeEventListener("cancel", projectFormatTransition);
     for (const dialog of [doc.getElementById("search-dialog")!, doc.getElementById("format-copy-dialog")!]) {
-      dialog.removeEventListener("close", sync);
+      dialog.removeEventListener("close", syncClosed);
       dialog.removeEventListener("cancel", sync);
     }
     printDisposed = true; printObserver.disconnect(); nativePrint.dispose();

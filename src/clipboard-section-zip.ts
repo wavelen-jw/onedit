@@ -36,6 +36,20 @@ export async function rewriteHwpxXmlMember(
   member: XmlMember,
   edit: (xml:Document)=>void | false,
 ): Promise<Uint8Array> {
+  return processMember(bytes, member, edit, false);
+}
+
+// Hancom uses ZIP deflate option flags on native saves. Accept those flags
+// only in this read-only path, never when rewriting an archive.
+export async function readHwpxXmlMember(bytes: Uint8Array, member: XmlMember): Promise<Document> {
+  let parsed: Document | undefined;
+  await processMember(bytes, member, xml => { parsed = xml; return false; }, true);
+  if (!parsed) invalid();
+  return parsed;
+}
+
+async function processMember(bytes: Uint8Array, member: XmlMember,
+  edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
   if (bytes.length>archiveLimit || bytes.length<22) invalid();
   const input=view(bytes), eocd=bytes.length-22;
   const u16=(p:number)=>input.getUint16(p,true),u32=(p:number)=>input.getUint32(p,true);
@@ -48,12 +62,14 @@ export async function rewriteHwpxXmlMember(
   let c=centralAt, outputAt=0, inputAt=0, changed=false;
   let foundMember=false;
   for (let i=0;i<count;i++) {
-    if (c+46>eocd || u32(c)!==0x02014b50 || u16(c+8)!==0 || u16(c+34)!==0) invalid();
+    if (c+46>eocd || u32(c)!==0x02014b50 || u16(c+34)!==0) invalid();
+    const flags=u16(c+8);
+    if (flags && !(readOnly && u16(c+10)===8 && (flags & ~6)===0)) invalid();
     const n=u16(c+28), f=u16(c+30), comment=u16(c+32), record=c+46+n+f+comment;
     if (record>eocd) invalid();
     const name=decoder.decode(bytes.subarray(c+46,c+46+n)), local=u32(c+42), packed=u32(c+20);
     if (names.has(name) || local!==inputAt || local+30>centralAt || u32(local)!==0x04034b50 ||
-        u16(local+6)!==0 || u16(local+8)!==u16(c+10) || u16(local+26)!==n ||
+        u16(local+6)!==flags || u16(local+8)!==u16(c+10) || u16(local+26)!==n ||
         u32(local+14)!==u32(c+16) || u32(local+18)!==packed || u32(local+22)!==u32(c+24)) invalid();
     names.add(name);
     const content=local+30+n+u16(local+28), end=content+packed;

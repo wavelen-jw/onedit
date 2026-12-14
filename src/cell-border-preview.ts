@@ -25,7 +25,7 @@ export function readCellBorderPreview(editor: Interaction, selection: Selection,
   const path = nested(p) ? a.path(p) : undefined;
   const zone = block && masks ? cellBlockZone(a, p, cellBlockRectangle(all, chosen.map(c => c.cellIdx))) : undefined;
   return chosen.map((cell): Cell => {
-    const raw = path ? a.call("getCellPropertiesByPath", p.sec, p.para, path, cell.cellIdx)
+    const raw = path ? a.readModel("getCellPropertiesByPath", p.sec, p.para, path, cell.cellIdx)
       : a.cellProps({...p, cell: cell.cellIdx, cellPara: 0, offset: 0});
     const mask = masks?.get(cell.cellIdx);
     const lines = Object.fromEntries(sides.map(side => {

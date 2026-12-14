@@ -133,9 +133,8 @@ export function applyMergedValign(editor: Interaction, doc: Document, draft: Mer
         (before.kind === "cells" && (resolved.kind !== "cells" || !samePosition(resolved.anchor,before.anchor))))
       throw Error(stale);
     return resolved;
-  }, () => refused !== undefined, undefined, true);
+  }, { unchanged: () => refused !== undefined, nativeVerifiedNoop: true });
   if (refused) throw refused.error;
-  editor.selection = selected;
-  editor.preferredX = undefined;
+  editor.finishSelection(selected, editor.typing);
   editor.history.endTypingRun();
 }

@@ -1,3 +1,4 @@
+import { directTableEdit } from "./table-menu-items.js";
 import { characterStyleCommand } from "./character-style-commands.js";
 import { paragraphAlignmentCommand, paragraphMarginShortcut } from './paragraph-adjustments.js';
 import type { KeyInput, KeyRoute } from './keyboard.js';
@@ -7,10 +8,6 @@ import { formatValueState } from './format-value-state.js';
 import { shortcutLetter } from './shortcut-letter.js';
 
 // UI lowering only; the existing explicit character Commands own the edit.
-export function hancomScriptCycle(editor: Interaction) {
-  const state=editor.formatState('char');
-  return scriptCycleFromState(state);
-}
 export function scriptCycleFromState(state: ReturnType<Interaction['formatState']>) {
   for(const key of ['superscript','subscript']) {
     const kind=formatValueState(state,key);
@@ -56,7 +53,7 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'backspace' &&
       (s.kind === 'cells' || s.kind === 'caret' && s.focus.kind === 'cell' && !s.focus.textbox &&
        s.focus.cellPara === 0 && s.focus.offset === 0 && s.afterCellTable === undefined))
-    return {kind:'command',command:{type:'table-edit',operation:'row-delete',fromTableKey:true}};
+    return {kind:'command',command:{...directTableEdit("row-delete"),fromTableKey:true}};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&text&&(key==='delete'||key==='backspace'))return {kind:'command',command:{type:'delete-word',backward:key==='backspace'}};
   if(e.altKey&&!e.shiftKey&&!e.ctrlKey&&letter==='y'&&text)
     return {kind:'command',command:{type:'delete-line-end'}};
@@ -106,7 +103,7 @@ export function hancomKeyLink(e: KeyInput, s: Selection): KeyRoute | undefined {
   if(!e.ctrlKey&&!e.altKey&&!e.shiftKey&&key==='f2')return {kind:'search',replace:false};
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&letter==='p')return {kind:'print'};
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey){
-    if(e.key==='Enter'&&s.focus.kind==='cell')return {kind:'command',command:{type:'table-edit',operation:'row-add',fromTableKey:true}};
+    if(e.key==='Enter'&&s.focus.kind==='cell')return {kind:'command',command:{...directTableEdit("row-add"),fromTableKey:true}};
     if(letter==='e'&&s.focus.kind==='body'&&(s.kind==='caret'||s.kind==='text'))return {kind:'command',command:{type:'delete',backward:false}};
     if(letter==='i')return {kind:'command',command:characterStyleCommand("italic")};
     if(letter==='u')return {kind:'command',command:characterStyleCommand("underline")};

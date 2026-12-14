@@ -7,6 +7,9 @@ const pendingReturns = new WeakMap<Document, {
   stillCurrent: () => boolean;
 }>();
 const cancelPolicy = new WeakMap<HTMLDialogElement, boolean>();
+// Only a handoff past an await needs a ticket. A new interaction cancels it
+// even when focus subsequently returns to the same element.
+const deferredHandoffs = new WeakMap<Document, symbol>();
 const composing = new WeakSet<HTMLDialogElement>();
 const openers = new WeakMap<HTMLDialogElement, Element | null>();
 const utilityReturns = new WeakMap<HTMLDialogElement, {launcher: HTMLElement | null; menu: HTMLElement | null}>();
@@ -15,13 +18,18 @@ const keyboardHandoffs = new WeakMap<Document, {pending?: DismissKey; dismissed?
 const matchesKey = (key: DismissKey | undefined, event: KeyboardEvent) =>
   key?.key === event.key && key.code === event.code && key.location === event.location;
 const keyboardForms = new WeakSet<HTMLFormElement>();
+const navigationBindings = new WeakMap<HTMLFormElement, AbortController>();
 
-export function wrapDialogTab(event: KeyboardEvent, dialog: HTMLDialogElement) {
+type DialogTabOptions = { checkedRadioOnly?: boolean };
+export function wrapDialogTab(event: KeyboardEvent, dialog: HTMLDialogElement, options?: DialogTabOptions) {
   if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.altKey || event.ctrlKey || event.metaKey || !dialog.open) return;
   const controls = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href]')]
     .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') &&
-      !control.closest('[hidden], [inert]') && control.getClientRects().length > 0);
+      !(options?.checkedRadioOnly && control.matches('input[type="radio"]:not(:checked)')) &&
+      !control.closest('[hidden], [inert]') && control.getClientRects().length > 0 &&
+      dialog.ownerDocument.defaultView?.getComputedStyle(control).visibility === 'visible');
+  if (!controls.length) return;
   const active = dialog.ownerDocument.activeElement;
   const edge = controls[event.shiftKey ? 0 : controls.length - 1];
   if (active !== edge) return;
@@ -29,7 +37,10 @@ export function wrapDialogTab(event: KeyboardEvent, dialog: HTMLDialogElement) {
   controls[event.shiftKey ? controls.length - 1 : 0].focus();
 }
 
-export function bindModalNavigation(form: HTMLFormElement, dialog: HTMLDialogElement) {
+export function bindModalNavigation(form: HTMLFormElement, dialog: HTMLDialogElement, options?: DialogTabOptions) {
+  navigationBindings.get(form)?.abort();
+  const life = new AbortController();
+  navigationBindings.set(form, life);
   form.addEventListener('keydown', event => {
     event.stopPropagation();
     if (dialog.open && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
@@ -47,8 +58,8 @@ export function bindModalNavigation(form: HTMLFormElement, dialog: HTMLDialogEle
         return;
       }
     }
-    wrapDialogTab(event, dialog);
-  });
+    if (!composing.has(dialog)) wrapDialogTab(event, dialog, options);
+  }, {signal: life.signal});
 }
 
 /** A single-line draft field's Enter submits the modal, not its native text editor. */
@@ -85,6 +96,7 @@ export function bindEditorPopupFocus(doc: Document, unavailable: () => boolean,
   keyboardHandoffs.set(doc, keys);
   doc.addEventListener('keydown', event => {
     if (!event.isTrusted) return;
+    deferredHandoffs.delete(doc);
     pendingReturns.delete(doc);
     if (event.isComposing || event.keyCode === 229) {
       keys.pending = undefined;
@@ -115,11 +127,13 @@ export function bindEditorPopupFocus(doc: Document, unavailable: () => boolean,
   }, true);
   doc.addEventListener('pointerdown', event => {
     if (event.isTrusted) {
+      deferredHandoffs.delete(doc);
       keys.pending = undefined;
       pendingReturns.delete(doc);
     }
   }, true);
   doc.addEventListener('focusin', event => {
+    deferredHandoffs.delete(doc);
     const pending = pendingReturns.get(doc);
     if (pending && event.target !== pending.origin) pendingReturns.delete(doc);
   }, true);
@@ -131,7 +145,7 @@ export function bindEditorPopupFocus(doc: Document, unavailable: () => boolean,
         editorInput(doc) === pending.input && pending.stillCurrent()) focusEditorAfterPopup(doc);
   });
   win.addEventListener('pagehide', () => pendingReturns.delete(doc));
-  const release = () => { keys.pending = keys.dismissed = undefined; };
+  const release = () => { keys.pending = keys.dismissed = undefined; deferredHandoffs.delete(doc); };
   win.addEventListener('blur', release);
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) release(); });
 }
@@ -173,6 +187,7 @@ export function focusEditorAfterPopup(doc: Document) {
 export function closeEditorDialog(dialog: HTMLDialogElement, returnToEditor = true, value?: string) {
   if (!dialog.open) return;
   const doc = dialog.ownerDocument;
+  deferredHandoffs.delete(doc);
   pendingReturns.delete(doc);
   const active = doc.activeElement;
   const input = doc.getElementById('input');
@@ -221,10 +236,32 @@ export function closeEditorDialog(dialog: HTMLDialogElement, returnToEditor = tr
   }
 }
 
-/** Return utility dialogs to their launcher or to the closed menu's header. */
+/** Close synchronously without taking the editor focus until an asynchronous
+ * action has finished. This is focus ownership only, never an edit permission. */
+export function closeForDialogAction(dialog: HTMLDialogElement): () => boolean {
+  const doc = dialog.ownerDocument, opener = openers.get(dialog);
+  if (!dialog.open) return () => false;
+  const activeIME = composing.has(dialog);
+  closeEditorDialog(dialog, false);
+  if (activeIME) return () => false;
+  const origin = doc.activeElement;
+  if (dialog.open || !origin || !(origin === doc.body || origin === opener || origin === editorInput(doc)) ||
+      !doc.hasFocus() || doc.querySelector("dialog[open]")) return () => false;
+  const token = Symbol();
+  deferredHandoffs.set(doc, token);
+  return () => deferredHandoffs.get(doc) === token && doc.activeElement === origin &&
+    doc.hasFocus() && !doc.querySelector("dialog[open]");
+}
+
+/** A command in a dismissed menu returns to document editing. A persistent
+ * launcher (e.g. a toolbar button) still owns focus when its dialog closes. */
 export function showUtilityDialog(dialog: HTMLDialogElement, launcher: HTMLElement | null) {
   if (!dialog.open) {
-    const menu = launcher?.closest('#main-menu > details')?.querySelector<HTMLElement>(':scope > summary') ?? null;
+    const parent = launcher?.closest<HTMLDetailsElement>('#main-menu > details');
+    if (parent && !parent.open && editorInput(dialog.ownerDocument)) {
+      return showDocumentEditingDialog(dialog);
+    }
+    const menu = parent?.querySelector<HTMLElement>(':scope > summary') ?? null;
     utilityReturns.set(dialog, {launcher, menu});
   }
   showEditorDialog(dialog, false);
@@ -247,6 +284,7 @@ export function showDocumentEditingDialog(dialog: HTMLDialogElement, ownsClipboa
 }
 
 export function showEditorDialog(dialog: HTMLDialogElement, returnOnCancel = true) {
+  deferredHandoffs.delete(dialog.ownerDocument);
   pendingReturns.delete(dialog.ownerDocument);
   if (!cancelPolicy.has(dialog)) {
     dialog.addEventListener('compositionstart', () => composing.add(dialog), true);

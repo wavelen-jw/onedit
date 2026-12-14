@@ -1,3 +1,4 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type {NavigationRect, RhwpAdapter} from './adapter.js';
 import {crossSectionBounds,ordered,type Position,type Selection} from './model.js';
 import type {CursorListRow} from './cursor-model-memo.js';
@@ -13,20 +14,19 @@ export function prepareWholeBodyDelete(a:RhwpAdapter,s:Selection){
  const range=wholeBodySection(a,s);if(!range)throw Error('전체 본문 범위가 아닙니다.');
  const {from,to}=range;
  for(let para=0;para<=to.para;para++)a.assertEditable({...from,para});
- const controls=a.call<RootControl[]>('getControls');
- const base=Array.from({length:from.sec},(_,n)=>a.doc.getParagraphCount(n)).reduce((a,b)=>a+b,0);
+ const controls=a.readModel('getControls');
+ const base=sectionParagraphStart(a, from.sec);
  if(to.para===0&&to.offset===0&&!controls.some(c=>c.list===0&&c.para===base&&['gso','tbl','eqed','fn','en'].includes(c.ctrlId)))return;
  const bodyControls=controls.filter(c=>c.list===0&&c.para>=base&&c.para<=base+to.para);
- if(bodyControls.some(c=>c.props?.Lock))throw Error('보호된 개체가 포함된 본문은 삭제할 수 없습니다.');
  // Full-section deletion also removes floating controls left at the
  // endpoint. Check the table and every descendant before the transaction.
- assertDeletableTables(a,from.sec,base,bodyControls.filter(c=>c.ctrlId==='tbl'));
+ assertBodyObjectRemoval(a,from.sec,base,bodyControls);
  return()=>{
   a.call('deleteBodyBlock',from.sec,0,0,to.para,to.offset);
   if(a.doc.getParagraphCount(from.sec)!==1||a.length(from)!==0)throw Error('전체 본문 삭제 후 빈 문단을 확인할 수 없습니다.');
-  const remaining=a.call<any[]>('getControls').filter(c=>c.list===0&&c.para===base&&['gso','tbl','eqed'].includes(c.ctrlId)).sort((a,b)=>b.controlIndex-a.controlIndex);
+  const remaining=a.readModel('getControls').filter(c=>c.list===0&&c.para===base&&['gso','tbl','eqed'].includes(c.ctrlId)).sort((a,b)=>b.controlIndex-a.controlIndex);
   for(const c of remaining)a.call('deleteControlAt',0,base,c.controlIndex);
-  const after=a.call<any[]>('getControls');
+  const after=a.readModel('getControls');
   if(after.some(c=>c.list===0&&c.para===base&&['gso','tbl','eqed','fn','en'].includes(c.ctrlId)))throw Error('전체 삭제 후 본문 개체가 남아 작업을 취소했습니다.');
   a.validate(from);return{kind:'caret' as const,focus:{...from,offset:0}};
  };
@@ -77,8 +77,16 @@ type RootControl = {
 
 const deletableBodyControls = new Set(['tbl', 'gso', 'eqed', 'fn', 'en', 'atno']);
 
+export function assertInlineTableRemoval(a:RhwpAdapter, p:BodyPosition, controlIndex:number) {
+  const base=sectionParagraphStart(a,p.sec);
+  const owner=a.readModel('getControls').find(c=>c.list===0 && c.para===base+p.para && c.controlIndex===controlIndex);
+  if (owner?.ctrlId!=='tbl' || owner.props.TreatAsChar!==1)
+    throw Error('본문에 놓인 표의 위치를 확인할 수 없습니다.');
+  assertBodyObjectRemoval(a,p.sec,base,[owner]);
+}
+
 function partitionBoundary(a: RhwpAdapter, p: BodyPosition, controls: RootControl[]) {
-  const positions = a.call<number[]>('getControlTextPositions', p.sec, p.para);
+  const positions = a.readModel('getControlTextPositions', p.sec, p.para);
   let inlineSlots = 0;
   const before: RootControl[] = [], after: RootControl[] = [];
   for (const control of controls) {
@@ -95,9 +103,15 @@ function partitionBoundary(a: RhwpAdapter, p: BodyPosition, controls: RootContro
   return {before, after};
 }
 
-function assertDeletableTables(a: RhwpAdapter, section: number, base: number, tables: RootControl[]) {
+// Only the selected body stream owns an inline table slot. A drawing lock
+// disables direct object selection, while cell protection is checked on
+// every descendant. Floating objects do not acquire this slot permission.
+function assertBodyObjectRemoval(a: RhwpAdapter, section: number, base: number, controls: RootControl[]) {
+  if (controls.some(c=>c.props?.Lock && !(c.list===0 && c.ctrlId==='tbl' && c.props.TreatAsChar===1)))
+    throw Error('보호된 개체가 포함된 본문은 삭제할 수 없습니다.');
+  const tables=controls.filter(c=>c.ctrlId==='tbl');
   if (!tables.length) return;
-  const {lists} = a.call<{lists: CursorListRow[]}>('getCursorModel');
+  const {lists} = a.readModel('getCursorModel');
   const children = new Map<number, CursorListRow[]>();
   for (const row of lists) {
     if (!row.isCell || row.row === undefined || row.sectionIndex !== section) continue;
@@ -118,7 +132,7 @@ function assertDeletableTables(a: RhwpAdapter, section: number, base: number, ta
       if (position.kind !== 'cell') throw Error('블록의 표 셀 소유 위치를 확인할 수 없습니다.');
       a.assertEditable(position);
       if (position.ancestors?.length &&
-          a.call('getCellPropertiesByPath', section, host, a.path(position), row.cellIndex).cellProtect)
+          a.readModel('getCellPropertiesByPath', section, host, a.path(position), row.cellIndex).cellProtect)
         throw Error('보호된 셀이 포함된 표는 삭제할 수 없습니다.');
       const nested = children.get(row.listId);
       if (nested) cells.push(...nested);
@@ -131,7 +145,7 @@ export function prepareBodyObjectLineEnd(
 ) {
   const base = Array.from({length: from.sec}, (_, n) => a.count({...from, sec: n}))
     .reduce((sum, count) => sum + count, 0);
-  const readHost = () => a.call<RootControl[]>('getControls')
+  const readHost = () => a.readModel('getControls')
     .filter(c => c.list === 0 && c.para === base + from.para);
   const controls = readHost();
   const objects = controls.filter(c => c.ctrlId !== 'secd' && c.ctrlId !== 'cold').map(control => {
@@ -143,7 +157,7 @@ export function prepareBodyObjectLineEnd(
       return {control, label: '사각형', remove: 'deleteShapeControl', type: 'shape'} as const;
     throw Error('이 줄에 포함된 개체의 삭제 범위를 확인할 수 없습니다.');
   });
-  const anchors = a.call<number[]>('getControlTextPositions', from.sec, from.para);
+  const anchors = a.readModel('getControlTextPositions', from.sec, from.para);
   const inlineTables = objects.some(o => o.type === 'table' && o.control.props?.TreatAsChar === 1)
     ? a.inline(from) : [];
   const text = Array.from(a.text(from));
@@ -168,15 +182,14 @@ export function prepareBodyObjectLineEnd(
     const intersectsLine = (box: {y:number;h:number}) =>
       line.y + line.height > box.y && line.y < box.y + box.h;
     if (table) return table.boxes.some(box => box.pageIndex === line.pageIndex && intersectsLine(box));
-    drawingBoxes ??= a.call('getPageControlLayout', line.pageIndex).controls;
+    drawingBoxes ??= a.readModel('getPageControlLayout', line.pageIndex).controls;
     return drawingBoxes?.some(box => box.type === type &&
       box.stableIndex?.length === 3 && box.stableIndex[0] === from.sec &&
       box.stableIndex[1] === from.para && box.stableIndex[2] === index && intersectsLine(box)) === true;
   });
   if (begin === end && !removed.length) return;
   a.assertEditable(from);
-  if (removed.some(({control}) => control.props?.Lock)) throw Error('보호된 개체는 삭제할 수 없습니다.');
-  assertDeletableTables(a, from.sec, base, removed.filter(o => o.type === 'table').map(o => o.control));
+  assertBodyObjectRemoval(a, from.sec, base, removed.map(o=>o.control));
   removed.sort((left, right) => right.control.controlIndex - left.control.controlIndex);
   const indices = removed.map(o => o.control.controlIndex);
   const labels = [...new Set(removed.map(o => o.label))];
@@ -211,10 +224,9 @@ export function prepareBodyTableDelete(a: RhwpAdapter, s: Selection): (() => Sel
   if (s.kind !== 'text' || s.anchor.kind !== 'body' || s.focus.kind !== 'body') return;
   const [from, to] = ordered(s.anchor, s.focus) as [BodyPosition, BodyPosition];
   if (from.para === to.para && from.offset === to.offset) return;
-  let base = 0;
-  for (let section = 0; section < from.sec; section++) base += a.doc.getParagraphCount(section);
+  const base = sectionParagraphStart(a, from.sec);
   const start = base + from.para, end = base + to.para;
-  const readControls = () => a.call<RootControl[]>('getControls').filter(c => c.list === 0);
+  const readControls = () => a.readModel('getControls').filter(c => c.list === 0);
   const controls = readControls().filter(c => c.para >= start && c.para <= end);
   if (!controls.some(c => c.ctrlId === 'tbl' && c.props?.TreatAsChar === 0))
     throw Error('블록에 포함된 부동 표의 소유 위치를 확인할 수 없습니다.');
@@ -230,8 +242,7 @@ export function prepareBodyTableDelete(a: RhwpAdapter, s: Selection): (() => Sel
   const suffix = partitionBoundary(a, to, last);
   const preserved = new Set([...first.filter(c => !deletableBodyControls.has(c.ctrlId)), ...prefix.before, ...suffix.after]);
   const removed = controls.filter(c => !preserved.has(c));
-  if (removed.some(c => c.props?.Lock)) throw Error('보호된 개체가 포함된 블록은 삭제할 수 없습니다.');
-  assertDeletableTables(a, from.sec, base, removed.filter(c => c.ctrlId === 'tbl'));
+  assertBodyObjectRemoval(a, from.sec, base, removed);
 
   const startText = a.textOffset(from), endText = a.textOffset(to);
   const mergedText = Array.from(a.text(from)).slice(0, startText).join('') +

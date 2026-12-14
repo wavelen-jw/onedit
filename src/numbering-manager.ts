@@ -1,5 +1,5 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import { managerTabs, visibleManagerControls } from "./manager-layout.js";
 import { numberRestartReason } from './numbering-restart.js';
 import type { Interaction } from './interaction.js';
@@ -12,7 +12,7 @@ import { formatInputGuard, sameFormatTarget } from './integration/a-format-input
 // create+apply transaction; closing or editing a draft never changes Core.
 export function mountNumberManager(host:HTMLElement,editor:Interaction,actions:{
   busy:()=>boolean; execute:(command:Command,captured:ReturnType<Interaction['capture']>)=>void;
-  changed:()=>void; focus:()=>void;
+  changed:()=>void; closed:()=>void;
 }) {
   const dialog=document.createElement('dialog'),form=document.createElement('form');
   dialog.id='number-manager';dialog.setAttribute('aria-label','번호 관리');form.id='number-manager-form';form.noValidate=true;dialog.classList.add('manager-dialog');
@@ -33,7 +33,6 @@ export function mountNumberManager(host:HTMLElement,editor:Interaction,actions:{
   const label=(text:string,c:HTMLElement,parent:HTMLElement)=>{const l=document.createElement('label');l.append(document.createTextNode(text),c);parent.append(l);};
   const tabs=document.createElement('div'),selection=document.createElement('section'),connection=document.createElement('section');tabs.id='number-manager-tabs';selection.dataset.managerGroup='selection';fields.dataset.managerGroup='definition';connection.dataset.managerGroup='connection';label('번호 종류',mode,selection);label('문서 정의',list,selection);label('선택 문단 수준 (1~7)',level,selection);label('문단 번호 연결',restart,connection);label('이 문단 시작값 (1~65535)',start,connection);connection.append(restartButton,continueButton);selection.append(bar);tabs.append(selection,fields,connection);const tabState=managerTabs(tabs,[['selection','번호·개요'],['definition','사용자 정의 (7수준)'],['connection','새 시작·이어가기']],row=>row.dataset.managerGroup!);footer.className='manager-footer';status.className='manager-status';note.className='manager-note';form.append(title,tabs,status,note,footer);dialog.append(form);host.append(dialog);
   const guard=formatInputGuard(form);let captured:ReturnType<Interaction['capture']>|undefined,catalog:ListCatalog,creating=false;
-  let focusPending=false;
   let initialMode='',initialLevel='',initialId='',controls=new Map<string,HTMLInputElement|HTMLSelectElement>();
   const current=()=>{if(!captured||!sameFormatTarget(captured,editor.capture()))throw Error('문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.');if(actions.busy())throw Error('입력·저장을 마친 후 사용하세요.');editor.adapter.assertEditable(captured.selection.focus);return captured;};
   const paint=()=>{
@@ -53,10 +52,7 @@ export function mountNumberManager(host:HTMLElement,editor:Interaction,actions:{
 
     status.textContent=creating?'7수준의 새 정의 초안입니다. 적용 시에만 생성하며 선택 밖 문단은 기존 정의를 유지합니다.':`현재 선택: ${initialMode||'혼합 / 번호 없음'} · 정의 ${initialId||'혼합 / 없음'} · 수준 ${initialLevel===''?'혼합':Number(initialLevel)+1}. 기존 수준별 문자 종류는 조회 미지원입니다. ${connection}${feedback||'선택한 한 문단의 목록 연결만 바뀌고 다른 문단의 연결은 유지됩니다. 앞 목록과 이미 같으면 이어가기는 같은 연결로 정규화됩니다.'}`;
   };
-  // close events are queued by the browser. Restore the input synchronously
-  // so a following Undo cannot be routed to a now-hidden modal field.
-  const restoreFocus=()=>{if(dialog.open||!focusPending)return;focusPending=false;actions.focus();};
-  const close=()=>{guard.close();captured=undefined;closeEditorDialog(dialog);restoreFocus();};
+  const close=()=>{guard.close();captured=undefined;closeEditorDialog(dialog);actions.closed();};
   restart.addEventListener('change',()=>{start.disabled=restart.disabled||restart.value!=='2';});
   restartButton.onclick=()=>{if(restartButton.disabled)return;restart.value='2';start.disabled=false;tabState.activate('connection');start.focus();};
   continueButton.onclick=()=>{if(continueButton.disabled)return;restart.value='0';start.disabled=true;};
@@ -84,7 +80,7 @@ export function mountNumberManager(host:HTMLElement,editor:Interaction,actions:{
     guard.consume();if(Object.keys(change).length)actions.execute({type:'paragraph-list',list:change},target);close();actions.changed();
   }catch(error){status.textContent=editorFeedbackText(error);guard.open();}});
   guard.bindCancel(cancel, close);
-  dialog.addEventListener('close',()=>{if(dialog.open)return;guard.close();captured=undefined;restoreFocus();});
+  dialog.addEventListener('close',()=>{if(!dialog.open&&captured){guard.close();captured=undefined;actions.closed();}});
   form.addEventListener('keydown',e=>{if(e.key==='Tab'){const active=visibleManagerControls(form),at=active.indexOf(document.activeElement as HTMLElement);if(active.length&&(at<0||(e.shiftKey?at===0:at===active.length-1))){e.preventDefault();active[e.shiftKey?active.length-1:0].focus();}}e.stopPropagation();});
-  return {get open(){return dialog.open;},show(){if(dialog.open)return;if(actions.busy())throw Error('입력·저장을 마친 후 사용하세요.');touched.clear();captured=editor.capture();editor.adapter.assertEditable(captured.selection.focus);catalog=editor.adapter.paragraphListCatalog();const state=editor.formatState('paragraph');initialMode=['Number','Outline'].includes(String(state.headType))?String(state.headType):'';initialLevel=state.paraLevel===undefined?'':String(state.paraLevel);initialId=initialMode&&catalog.numbers.some(r=>r.id===state.numberingId)?String(state.numberingId):'';mode.value=initialMode;level.value=initialLevel;list.replaceChildren(new Option('혼합 / 유지',''));for(const row of catalog.numbers)list.add(new Option(`정의 ${row.id}: ${row.levelFormats.join(' / ')} · 시작 ${row.startNumber??'조회 미지원'}`,String(row.id)));list.value=initialId;creating=false;restart.value='';start.value=String(editor.adapter.paraProps(editor.selection.focus).numberingStartNum??1);paint();tabState.activate('selection');guard.open();focusPending=true;showEditorDialog(dialog);mode.focus();},sync(){if(dialog.open&&captured&&!sameFormatTarget(captured,editor.capture())){guard.consume();for(const b of [add,existing,ok,restartButton,continueButton,restart,start])b.disabled=true;status.textContent='문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.';}}};
+  return {dispose(){guard.dispose();dialog.remove();},get open(){return dialog.open;},show(){if(dialog.open)return;if(actions.busy())throw Error('입력·저장을 마친 후 사용하세요.');touched.clear();captured=editor.capture();editor.adapter.assertEditable(captured.selection.focus);catalog=editor.adapter.paragraphListCatalog();const state=editor.formatState('paragraph');initialMode=['Number','Outline'].includes(String(state.headType))?String(state.headType):'';initialLevel=state.paraLevel===undefined?'':String(state.paraLevel);initialId=initialMode&&catalog.numbers.some(r=>r.id===state.numberingId)?String(state.numberingId):'';mode.value=initialMode;level.value=initialLevel;list.replaceChildren(new Option('혼합 / 유지',''));for(const row of catalog.numbers)list.add(new Option(`정의 ${row.id}: ${row.levelFormats.join(' / ')} · 시작 ${row.startNumber??'조회 미지원'}`,String(row.id)));list.value=initialId;creating=false;restart.value='';start.value=String(editor.adapter.paraProps(editor.selection.focus).numberingStartNum??1);paint();tabState.activate('selection');guard.open();showDocumentEditingDialog(dialog);mode.focus();},sync(){if(dialog.open&&captured&&!sameFormatTarget(captured,editor.capture())){guard.consume();for(const b of [add,existing,ok,restartButton,continueButton,restart,start])b.disabled=true;status.textContent='문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.';}}};
 }

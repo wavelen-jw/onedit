@@ -23,7 +23,7 @@ export function mountFormatHoverPreview(doc:Document,editor:Interaction){
     };
     const revision=a.revision,before=a.doc.saveSnapshot(),pending=new Interaction(a),markup:{page:HTMLElement;svg:SVGSVGElement}[]=[];
     try{
-      pending.selection=copy(target.selection);pending.typing=copy(editor.typing);pending.execute(command);
+    pending.finishSelection(copy(target.selection), copy(editor.typing));pending.execute(command);
       restoreFlags();
       for(const page of visible){
         const index=Number(page.dataset.page);if(index>=a.pageCount)continue;

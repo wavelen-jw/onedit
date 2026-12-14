@@ -1,6 +1,7 @@
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
 import { nested } from "./model.js";
+import {tableObjectAccess} from "./table-capability.js";
 import type { mountShapes } from "./shape-ui.js";
 import { selectedPicture } from "./pictures.js";
 import { mountPanelCharacter } from "./panel-character.js";
@@ -59,7 +60,10 @@ export function mountContextProperties(doc:Document,editor:Interaction,roots:Roo
     roots.picture.hidden=!object||shapeActive;roots.cell.hidden=table.hidden=p.kind!=="cell"||!!textbox||object||shapeActive;
     if(!table.hidden){
       try{const boxes=editor.adapter.cells(p as Extract<typeof p,{kind:"cell"}>);setText(tableInfo,`${Math.max(...boxes.map(c=>c.row+c.rowSpan))}행 × ${Math.max(...boxes.map(c=>c.col+c.colSpan))}열 · 현재 ${cellCount}개 셀에 적용`);}catch{setText(tableInfo,"표 범위 조회 불가 · 원본 유지");}
-      const source=doc.getElementById("table-object") as HTMLButtonElement|null;all.disabled=options.busy()||!source||source.disabled;all.title=source?.title||"기존 표 전체 선택 명령";
+      const source=doc.getElementById("table-object") as HTMLButtonElement|null;
+      const {reason}=tableObjectAccess(editor.adapter,p);
+      all.disabled=options.busy()||!source||source.disabled||!!reason;
+      all.title=reason||source?.title||"기존 표 전체 선택 명령";
     }
     for(const [root,text]of [[roots.cell,"현재 선택에만 적용합니다. 빈칸·혼합은 유지하며 공유 경계의 비대상 변경은 거절합니다."],[roots.picture,"크기는 아래에서 설정합니다. 배치·파일 교체는 기존 그림 속성을 사용합니다."]] as const){
       const note=root.querySelector<HTMLOutputElement>(":scope > output");

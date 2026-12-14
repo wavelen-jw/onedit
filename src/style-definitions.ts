@@ -12,7 +12,7 @@ export const styleParaFields = ["alignment", "indent", "marginLeft", "marginRigh
 export function styleCatalog(a: RhwpAdapter): StyleRow[] {
   for (const key of ["getStyleList", "getStyleDetail", "createStyle", "updateStyle", "updateStyleShapes", "deleteStyle"] as const)
     if (typeof a.doc[key] !== "function") throw Error("NOT_SUPPORTED: 설치 Core의 스타일 관리 API가 없습니다.");
-  const rows = a.call<StyleRow[]>("getStyleList");
+  const rows = a.call("getStyleList");
   if (!Array.isArray(rows) || !rows.length || rows.length > 256 || rows.some((s, id) =>
     s.id !== id || ![0, 1].includes(s.type) || typeof s.name !== "string" || typeof s.englishName !== "string" ||
     ![s.charShapeId, s.paraShapeId, s.nextStyleId].every(v => Number.isSafeInteger(v) && v >= 0) || s.nextStyleId >= rows.length))
@@ -29,7 +29,7 @@ export function styleDetail(a: RhwpAdapter, row: StyleRow) {
 // Core deleteStyle does not recursively remap every nested/control list. A full
 // census must be possible before admitting shape propagation or deletion.
 export function styleReferences(a: RhwpAdapter, id: number) {
-  const controls = a.call<any[]>("getControls"), lists = a.call("getCursorModel").lists;
+  const controls = a.readModel("getControls"), lists = a.readModel("getCursorModel").lists;
   if (!Array.isArray(controls) || controls.some(c => !["secd", "cold", "tbl"].includes(c.ctrlId)) ||
       !Array.isArray(lists) || lists.some((l: any) => !l.isCell || l.hostListId !== 0))
     throw Error("NOT_SUPPORTED: 중첩 표·머리말·각주·개체의 스타일 참조를 완전히 조회할 수 없어 모양 편집/삭제를 보류합니다.");

@@ -1,3 +1,4 @@
+import { pixelsPerHu } from "./layout-units.js";
 import type { RhwpAdapter } from './adapter.js';
 import { bodyPageBounds } from './body-corner-guides.js';
 import { cellPath, sameTable, type CellBox, type Position } from './model.js';
@@ -14,7 +15,7 @@ function refusal(reason: string) {
 
 function structure(a: RhwpAdapter, owner: Cell): Grid {
   const {path,targetId} = a.captureParagraph(owner);
-  return a.call('getTableStructureByPath', owner.sec, owner.para, JSON.stringify(path), targetId).table;
+  return a.readModel('getTableStructureByPath', owner.sec, owner.para, JSON.stringify(path), targetId).table;
 }
 
 function completeGrid({cells,rowCount,colCount}: Grid) {
@@ -178,8 +179,8 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   if (!boundaries || boundaries[stop] === undefined) return;
 
   const path = a.path(owner);
-  const parent = a.call('getCellOwnPropertiesByPath', owner.sec, owner.para, JSON.stringify(owner.ancestors));
-  const controlLists = new Set(a.call<{list:number}[]>('getControls').map(control=>control.list));
+  const parent = a.readModel('getCellOwnPropertiesByPath', owner.sec, owner.para, JSON.stringify(owner.ancestors));
+  const controlLists = new Set(a.readModel('getControls').map(control=>control.list));
   const texts: string[][] = [];
   for (const cell of grid.cells) {
     const position = {...owner,cell:cell.cellIndex,cellPara:0,offset:0};
@@ -192,7 +193,7 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   const before = layout(a,owner,grid,texts);
   if (!before.partition[owner.cell]?.includes(page)) return;
   const dimension = track.axis === 'row' ? 'height' : 'width';
-  const scale = a.doc.getDpi() / 7200;
+  const scale = pixelsPerHu(a.doc.getDpi());
   const extent = (fragments: CellBox[]) => fragments.reduce((total,box)=>total+box.h,0);
   const resizingRow = grid.cells.filter(c=>c.row<=track.index&&track.index<c.row+c.rowSpan);
   const cutRow = track.axis==='row'&&resizingRow.some(c=>before.fragments[c.cellIndex].length>1);
@@ -221,7 +222,7 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   }]);
   if (!updates.length) return;
   const doc = a.doc, revision = a.revision;
-  return {unchanged:false, apply() {
+  return {unchanged:false, apply():false|void {
     if (a.doc !== doc || a.revision !== revision || a.transientEdit) throw refusal('stalePlan');
     const clipped = before.overflowPage !== undefined;
     const body = visibleText(a,clipped);

@@ -1,8 +1,10 @@
+import { writeTextboxCaret } from "./textbox-caret.js";
+import type { Position } from "./model.js";
 import type { RhwpAdapter } from "./adapter.js";
-import type { HwpDocument } from "../development/core/rhwp.js";
 import { result } from "./adapter-core.js";
 import { projectSemanticParts } from "./adapter-semantic.js";
 import { finishResponsiveWork } from "./responsive-work.js";
+import { captureDocumentVersion } from "./document-version.js";
 
 // The synchronous verification and file export both require a lossless Core snapshot.
 function exportLosslessHwpx(this: RhwpAdapter) {
@@ -13,7 +15,7 @@ function exportLosslessHwpx(this: RhwpAdapter) {
     const out = this.doc.exportHwpxWithReport();
     let bytes: Uint8Array;
     try {
-      const loss = result(out.contentLoss());
+      const loss = result<{count:number}>(out.contentLoss());
       if (loss.count !== 0)
         throw Error(
           "Core가 저장 시 내용 손실을 보고했습니다. 저장을 중단합니다.",
@@ -46,16 +48,16 @@ export function exportCheckedCoreHwpx(this: RhwpAdapter) {
 }
 
 /** Prepare the final bytes delivered by file save, working-copy recovery or Host. */
-export async function exportDocumentHwpx(a: RhwpAdapter, current: () => boolean) {
-    const {documentId, revision, doc} = a;
-    const sameDocument = () => current() && a.documentId === documentId &&
-      a.revision === revision && a.doc === doc && !a.transientEdit && !a.viewerOnlyReason;
+export async function exportDocumentHwpx(a: RhwpAdapter, current: () => boolean, caret?: Position) {
+    const {documentId, revision, current: atSource} = captureDocumentVersion(a);
+    const sameDocument = () => current() && atSource() && !a.transientEdit && !a.viewerOnlyReason;
     const requireCurrent = () => {
       if (!sameDocument()) throw Error("문서 작업 대상이 변경되었습니다. 다시 시도하세요.");
     };
-    // The checked output is the Core's final archive. Source-bound field
-    // metadata and opaque settings are emitted alongside the document.
-    const bytes = exportLosslessHwpx.call(a);
+    // Verify the exact bytes that will be downloaded, including any local caret update.
+    requireCurrent();
+    const raw = exportLosslessHwpx.call(a);
+    const bytes = caret?.kind === "cell" && caret.textbox ? await writeTextboxCaret(a, raw, caret) : raw;
     requireCurrent();
     const verification = verifyCheckedReopen(a, bytes);
     try {

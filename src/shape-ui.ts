@@ -1,6 +1,6 @@
 import { bindObjectSizeRatio } from "./object-size-inputs.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import type { Command } from "./model.js";
 import type { Interaction } from './interaction.js';
 import { mountHancomObjectDialog, resetHancomObjectDialog } from './hancom-object-dialog.js';
@@ -107,12 +107,12 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
   for (const event of ['focus', 'pointerdown', 'keydown']) list.addEventListener(event, () => sync(true));
   copyButton.onclick=()=>{try{
     sync(false,true);if(copyButton.disabled||!selected)return;
-    editor.selection={kind:'object',focus:{kind:'body',sec:selected.sec,para:selected.para,offset:0},control:selected.control};
+    editor.finishSelection({kind:'object',focus:{kind:'body',sec:selected.sec,para:selected.para,offset:0},control:selected.control});
     actions.changed();actions.focus();actions.copy?.();
   }catch(e){actions.error(e);}};
   cutButton.onclick=()=>{try{
     sync(false,true);if(cutButton.disabled||!selected)return;
-    editor.selection={kind:'object',focus:{kind:'body',sec:selected.sec,para:selected.para,offset:0},control:selected.control};
+    editor.finishSelection({kind:'object',focus:{kind:'body',sec:selected.sec,para:selected.para,offset:0},control:selected.control});
     actions.changed();actions.focus();actions.cut?.();
   }catch(e){actions.error(e);}};
   list.onchange = () => {
@@ -149,7 +149,7 @@ export function mountShapes(host: HTMLElement, editor: Interaction, actions: {
       const layout = mountHancomObjectDialog(form, textbox ? 'textbox' : 'rectangle', row.props,
         {title, width, height, ratio, message, note, ok, cancel, editLine: textbox, editTextbox: textbox});
       lineDraft = textbox ? layout.line : undefined; layoutDraft = textbox ? layout.layout : undefined;
-      guard.open(); showEditorDialog(dialog);layout.focus();
+      guard.open(); showDocumentEditingDialog(dialog);layout.focus();
     } catch (e) { actions.error(e); }
   };
   bindObjectSizeRatio(width, height, ratio, () => factor);

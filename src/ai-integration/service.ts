@@ -1,3 +1,4 @@
+import {captureDocumentVersion,type DocumentVersion} from '../document-version.js';
 import {documentWork} from './document-budget.js';
 import {AIError,need,exact,isBinding,isApproval,isNewBinding,isId,sameBinding,limits,reportBudget,methods,digest,validateValue,contractVersion,
  type Approval,type Binding,type NewBinding,type Envelope,type Method,type Permission,type ErrorBody} from './contract.js';
@@ -23,7 +24,9 @@ export type AuthorityRequest={method:Method;sessionId:string;origin:string;permi
 export type Authority=(request:AuthorityRequest)=>Promise<boolean|OpenDenial>;
 export type Adopter=(bytes:Uint8Array,binding:NewBinding,generated:boolean,source?:OpenedSource,prepared?:HwpDocument)=>void;
 type Reply={ok:true;result:unknown}|{ok:false;error:ErrorBody};
-type Target={id:string;binding:Binding;digest:string;expiresAt:number};
+type RequestSource={version:DocumentVersion;selection?:string};
+type Snapshot={version:DocumentVersion;binding:Binding;expiresAt:number};
+type Target=Snapshot&{id:string;digest:string};
 type Draft=Target&{bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
 type Proposal=Target&{intent:ReturnType<AiNativeRange['previewDetached']>;captureId:string};
 type Operation={fingerprint:string;binding:Binding;kind:OperationKind;stage:'pending'|'committed'|'failed'|'cancelled';reply?:Reply};
@@ -48,7 +51,7 @@ export class AIService {
  private queue=Promise.resolve<unknown>(undefined);
  private pending=0;
  private drafts=new Map<string,Draft>();
- private captures=new Map<string,Capture&{binding:Binding}>();
+ private captures=new Map<string,Capture&Snapshot>();
  private proposals=new Map<string,Proposal>();
  private operations=new Map<string,Operation>();
  private exports=new Map<string,Ticket>();
@@ -88,7 +91,7 @@ export class AIService {
   ...(this.hostV1?{selectionRevision:this.observeSelection()}:{}),
   ...(this.openFeature&&this.openedSource()?{source:this.openedSource()}:{}),
   hasSelection:e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
-  readonly:a.scope!=='edit'||a.documentLocked,canUndo:e.history.undoStack.length>0,canRedo:e.history.redoStack.length>0};}
+  readonly:a.scope!=='edit'||a.documentLocked,canUndo:e.history.undoDepth>0,canRedo:e.history.redoDepth>0};}
  close(){this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
  private alive(){need(!this.closed,'SESSION_CLOSED','연결이 종료되었습니다.');}
  private allowed(method:Method){
@@ -117,13 +120,14 @@ export class AIService {
  }
  private prune(){
   const now=this.clock(),binding=this.binding();
-  for(const [id,c]of this.captures)if(c.expiresAt<=now||!sameBinding(c.binding,binding)){
+  const stale=(target:Snapshot)=>target.expiresAt<=now||!target.version.current(this.engine.a)||!sameBinding(target.binding,binding);
+  for(const [id,c]of this.captures)if(stale(c)){
    this.captures.delete(id);this.native.release(c.rangeId);
   }
-  for(const [id,p]of this.proposals)if(p.expiresAt<=now||!sameBinding(p.binding,binding)){
+  for(const [id,p]of this.proposals)if(stale(p)){
    this.proposals.delete(id);
   }
-  for(const [id,d]of this.drafts)if(d.expiresAt<=now||!sameBinding(d.binding,binding))this.drafts.delete(id);
+  for(const [id,d]of this.drafts)if(stale(d))this.drafts.delete(id);
  }
  private approval(p:unknown,subject:Target,kind:Approval['kind']):Approval{
   need(p!==undefined,'APPROVAL_REQUIRED','미리보기에 대한 사용자 승인이 필요합니다.');
@@ -159,16 +163,20 @@ export class AIService {
     return {ok:true,result:{operationId:id,status:op!.stage,...(op!.reply?{receipt:op!.reply}:{})}};
    }
    need(this.pending<1+limits.queue,'BUSY','문서 작업 대기열이 가득 찼습니다.');
+   const source:RequestSource={version:captureDocumentVersion(this.engine.a),
+    selection:e.method==='captureSelection'?this.selectionKey():undefined};
    this.pending++;
-   const selection=e.method==='captureSelection'?this.selectionKey():undefined;
-   const run=async()=>{try{return await this.execute(e,p,selection)}catch(x){return fail(x)}finally{this.pending--}};
+   const run=async()=>{try{return await this.execute(e,p,source)}catch(x){return fail(x)}finally{this.pending--}};
    const result=this.queue.then(run,run);this.queue=result;return await result;
   }catch(e){return fail(e)}
  }
  private selectionKey(){
-  return this.hostV1?String(this.observeSelection()):JSON.stringify(this.engine.editor.selection);
+  // The protocol revision counts *observed* endpoints only. Keep the internal
+  // generation private so a round trip between observations still invalidates a read.
+  const editor=this.engine.editor;
+  return editor.currentSelectionGeneration+':'+(this.hostV1?this.observeSelection():JSON.stringify(editor.selection));
  }
- private async execute(e:Envelope,input:unknown,selection?:string):Promise<Reply>{
+ private async execute(e:Envelope,input:unknown,source:RequestSource):Promise<Reply>{
   this.allowed(e.method);
   let op:Operation|undefined,id=e.idempotencyKey;
   const open=e.method==='openDocument';
@@ -193,7 +201,7 @@ export class AIService {
    op={fingerprint,binding:e.binding!,kind,stage:'pending'};this.operations.set(id!,op);
   }else need(id===undefined,'INVALID_REQUEST','이 명령에는 멱등성 키를 사용하지 않습니다.');
   try{
-   return {ok:true,result:await this.route(e,input,op,selection)};
+   return {ok:true,result:await this.route(e,input,source,op)};
   }catch(x){
    const reply=fail(x);
    if(op){if(op.stage!=='cancelled')op.stage='failed';op.reply=reply}
@@ -278,7 +286,7 @@ export class AIService {
    return this.commitOperation(op,{state:this.state(),...this.refresh()});
   }finally{if(detached&&detached!==this.engine.a.doc)detached.free();}
  }
- private async route(e:Envelope,input:unknown,op?:Operation,selection?:string):Promise<unknown>{
+ private async route(e:Envelope,input:unknown,source:RequestSource,op?:Operation):Promise<unknown>{
   const method=e.method;
   if(local.includes(method)){
    need(exact(input,[]),'INVALID_REQUEST','이 명령에는 인자가 없습니다.');
@@ -294,13 +302,18 @@ export class AIService {
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
   const writing=['commitPreparedDocument','applyProposal','undo','redo'].includes(method);
-  this.ready(b,writing);
+  const {version,selection}=source;
+  const checkSource=()=>{
+   this.ready(b,writing);
+   need(version.current(this.engine.a),'STALE_DOCUMENT','작업 도중 문서가 바뀌었습니다.','recapture');
+  };
+  checkSource();
   const fields=(r:string[],o:string[]=[]):Record<string,unknown>=>{need(exact(input,r,o),'INVALID_REQUEST','허용된 명령 인자만 보내세요.');return input as Record<string,unknown>};
   const id=(v:unknown):string=>{need(isId(v),'INVALID_REQUEST','올바른 핸들이 필요합니다.');return v as string};
   const h=this.engine;
   const find=<T extends Target>(map:Map<string,T>,key:unknown):T=>{
    const t=map.get(id(key));need(t&&t.expiresAt>this.clock(),'PREVIEW_EXPIRED','미리보기가 만료됐습니다.','recapture');
-   need(sameBinding(t!.binding,b),'STALE_DOCUMENT','문서 또는 버전이 바뀌었습니다.','recapture');return t!;
+   need(t!.version.current(h.a)&&sameBinding(t!.binding,b),'STALE_DOCUMENT','문서 또는 버전이 바뀌었습니다.','recapture');return t!;
   };
   // For writes with approval, validate the immutable preview before contacting policy.
   if(method==='commitPreparedDocument'||method==='applyProposal'){
@@ -308,7 +321,7 @@ export class AIService {
    const d=method==='applyProposal'?find(this.proposals,p.proposalId):find(this.drafts,p.candidateId);
    const proof=this.approval(p.approval,d,method==='applyProposal'?'edit':'create');
    await this.auth(method,b,{approval:proof,operation:{id:e.idempotencyKey!,kind:method,phase:'authorize-write'},...('destination'in d?{destination:d.destination}:{} )});
-   this.ensureLive(op);this.ready(b,true);this.approval(proof,d,proof.kind);
+   this.ensureLive(op);checkSource();this.approval(proof,d,proof.kind);
    if('bytes'in d){
     need(d.replaceDirty||!this.state().dirty,'UNSAVED_CHANGES','저장되지 않은 문서 교체는 따로 승인해야 합니다.');
     this.adopt(d.bytes,d.destination,true);this.clearHandles();this.exports.clear();
@@ -336,12 +349,12 @@ export class AIService {
     t.binding.hostVersion===b.hostVersion&&p.sha256===t.sha256&&isId(p.hostVersion)&&p.hostVersion!==b.hostVersion&&typeof p.proof==='string'&&p.proof.length>0&&p.proof.length<=2048,
     'SAVE_CONFLICT','현재 내보내기와 서버 저장 확인이 다릅니다.');
    await this.auth(method,b,{receipt:{exportId:p.exportId as string,binding:t!.binding,sha256:t!.sha256,newVersion:p.hostVersion as string,proof:p.proof as string}});
-   this.ready(b);await h.route('completeSave',{saveId:t!.saveId,success:true,sha256:t!.sha256,version:p.hostVersion});
+   checkSource();await h.route('completeSave',{saveId:t!.saveId,success:true,sha256:t!.sha256,version:p.hostVersion});
    this.exports.delete(p.exportId as string);void h.route('releaseExport',{saveId:t!.saveId});
    return {state:this.state(),savedRevision:t!.binding.mutationRevision,...this.refresh()};
   }
   if(method==='openDocument')return this.openDocument(input,b,e,op);
-  await this.auth(method,b);this.ready(b,writing);this.prune();
+  await this.auth(method,b);checkSource();this.prune();
   switch(method){
    case 'getLayoutReport':fields([]);return {pageCount:h.a.pageCount,overflow:null,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
    case 'prepareDocument':{
@@ -373,7 +386,7 @@ export class AIService {
      ?reportBudget.longMarkdownLayoutMs:reportBudget.layoutMs;
     const deadline=performance.now()+layoutMs;
     const checkpoint=()=>{
-     this.ready(b);
+     checkSource();
      need(performance.now()<deadline,'TIMEOUT','보고서 조판 작업 시간을 넘었습니다. 원문을 보존했습니다.');
     };
     let out;
@@ -386,8 +399,8 @@ export class AIService {
      throw new AIError('INVALID_SPEC','페이지와 표가 안전하게 배치되지 않아 문서를 만들지 못했습니다. 원문을 보존했습니다.');
     }
     need(out.bytes.byteLength<=limits.fileBytes,'CONTENT_LIMIT_EXCEEDED','생성된 문서 크기 한도입니다.');
-    const bytesHash=await sha256(out.bytes);this.ready(b);
-    const d:Draft={id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
+    const bytesHash=await sha256(out.bytes);checkSource();
+    const d:Draft={version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
      bytes:out.bytes,destination:p.destination as NewBinding,replaceDirty:p.replaceDirty===true};
     const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
     const blocks=out.locations.map(v=>{
@@ -397,23 +410,26 @@ export class AIService {
      return {kind:v.kind,grid:{rowCount,colCount,cells}};
     });
     const gridPreview=blocks.some(v=>v.grid!==undefined)?[blocks]:[];
-    d.digest=await digest([d.id,b,bytesHash,d.destination,d.replaceDirty,d.expiresAt,...(this.hostV1?[layout,markdownWarnings,...gridPreview]:[])]);this.ready(b);
+    d.digest=await digest([d.id,b,bytesHash,d.destination,d.replaceDirty,d.expiresAt,...(this.hostV1?[layout,markdownWarnings,...gridPreview]:[])]);checkSource();
     this.drafts.set(d.id,d);
     return {candidateId:d.id,previewDigest:d.digest,expiresAt:d.expiresAt,bytesHash,layout,...(this.hostV1?{warnings:markdownWarnings}:{}),
      blocks,destination:d.destination,replaceDirty:d.replaceDirty};
    }
    case 'captureSelection':{
-    fields([]);need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');need(this.captures.size<16,'BUSY','선택 핸들 한도입니다.');
+    fields([]);
+    const checkSelection=()=>need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');
+    checkSelection();
+    need(this.captures.size<16,'BUSY','선택 핸들 한도입니다.');
     const c=await captureRange(h,this.native,this.clock());
     let details;
     try{
-     this.ready(b);
+     checkSource();
+     checkSelection();
      if(this.hostV1){
-      need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');
       details={selectionRevision:this.selectionRevision,start:c.start,end:c.end,targetId:c.targetId,sourceSha256:c.sourceHash,formatDigest:c.formatDigest};
      }
     }catch(e){this.native.release(c.rangeId);throw e}
-    this.captures.set(c.id,{...c,binding:b});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
+    this.captures.set(c.id,{...c,binding:b,version});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
    }
    case 'readSelection':case 'releaseSelection':case 'previewEdits':{
     const p=method==='previewEdits'?fields(['selectionSnapshotId',this.hostV1?'targetId':'rangeId','replacement']):fields(['selectionSnapshotId'],method==='readSelection'?['context']:[]);
@@ -430,11 +446,11 @@ export class AIService {
      if(e instanceof AiNativeError&&map[e.code]&&e.code!=='PRESERVATION_FAILED')throw e;
      throw new AIError('UNSUPPORTED_SELECTION','분리 문서에서 조판과 보존을 확인하지 못했습니다.');
     }
-    const prop:Proposal={id:crypto.randomUUID(),binding:b,digest:'',expiresAt:Math.min(c!.expiresAt,this.clock()+limits.proposalMs),intent,captureId:key};
+    const prop:Proposal={version,id:crypto.randomUUID(),binding:b,digest:'',expiresAt:Math.min(c!.expiresAt,this.clock()+limits.proposalMs),intent,captureId:key};
     const evidence={targetId:intent.targetId,sourceSha256:intent.sourceHash,formatDigest:intent.formatDigest};
     if(this.hostV1)need(intent.rangeId===c!.rangeId&&intent.targetId===c!.targetId&&intent.sourceHash===c!.sourceHash&&intent.formatDigest===c!.formatDigest,
      'SOURCE_MISMATCH','미리보기의 선택 증거가 다릅니다.');
-    prop.digest=await digest([prop.id,b,c!.rangeId,intent.before,replacement,intent.layout,prop.expiresAt,...(this.hostV1?[evidence]:[])]);this.ready(b);
+    prop.digest=await digest([prop.id,b,c!.rangeId,intent.before,replacement,intent.layout,prop.expiresAt,...(this.hostV1?[evidence]:[])]);checkSource();
     this.proposals.set(prop.id,prop);
     return {proposalId:prop.id,previewDigest:prop.digest,expiresAt:prop.expiresAt,rangeId:c!.rangeId,before:intent.before,after:replacement,layout:intent.layout,
      ...(this.hostV1?evidence:{})};

@@ -1,3 +1,4 @@
+import { CSS_DPI, huToPixels } from "./layout-units.js";
 import type {RhwpAdapter} from './adapter.js';
 import {copy,nested,type Selection} from './model.js';
 export function prepareEqualCells(a:RhwpAdapter,s:Selection,axis:'width'|'height'){
@@ -16,8 +17,7 @@ export function prepareEqualCells(a:RhwpAdapter,s:Selection,axis:'width'|'height
   const merged=all.some(c=>c.rowSpan!==1||c.colSpan!==1);
   if(multiplePages||all.length!==frames.length||merged||selected.length!==groups.length*others.size){
     const bounds={axis,anchor:anchor.cellIdx,focus:focus.cellIdx};
-    type Plan={ok:boolean;changed:boolean;sizes:number[];indices:number[]};
-    const run=(operation:'planPartialEqual'|'partialEqual')=>a.call<Plan>(
+    const run=(operation:'planPartialEqual'|'partialEqual')=>a.call(
       'resizeTableCells',p.sec,p.para,p.control,JSON.stringify({operation,...bounds}),
     );
     const plan=run('planPartialEqual');
@@ -62,7 +62,7 @@ export function prepareEqualCells(a:RhwpAdapter,s:Selection,axis:'width'|'height
     const after=a.cells(p);if(after.length!==all.length)throw Error('크기 변경 후 정확한 표 배치를 확인할 수 없습니다.');
     // A content floor that prevents equal visible heights is a refusal, not a
     // silent stored-only success or a relaxed layout preservation assertion.
-    for(const g of groups){const boxes=after.filter(c=>(axis==='width'?c.col:c.row)===g);const visible=axis==='width'?boxes[0]?.w:boxes[0]?.h;const expected=target*96/7200;
+    for(const g of groups){const boxes=after.filter(c=>(axis==='width'?c.col:c.row)===g);const visible=axis==='width'?boxes[0]?.w:boxes[0]?.h;const expected=huToPixels(target, CSS_DPI);
       if(!Number.isFinite(visible)||Math.round(visible!*10)!==Math.round(expected*10)||boxes.some(c=>Math.round((axis==='width'?c.w:c.h)*10)!==Math.round(visible!*10)))throw Error('내용 하한 또는 배치 제한으로 화면 크기를 같게 할 수 없습니다. 변경을 취소했습니다.');}
     return copy(s);
   };

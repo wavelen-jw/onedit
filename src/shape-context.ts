@@ -1,3 +1,5 @@
+import { HU_PER_CSS_PX } from "./layout-units.js";
+import { sameSelection } from "./selection-identity.js";
 import { contextMenuAnchor } from "./context-menu-placement.js";
 import type {Interaction} from "./interaction.js";
 import {selectedBodyTextbox,shapeCatalog} from "./shapes.js";
@@ -15,7 +17,7 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
   const menu=mountDrawingObjectMenu(doc,editor,"textbox",{...actions,
     validate:()=>{if(!selected())throw Error("글상자 한 개를 선택하세요.");},
   });
-  function boxes(page:number, layout=editor.adapter.call("getPageControlLayout",page).controls??[], rectangles=false){
+  function boxes(page:number, layout=editor.adapter.readModel("getPageControlLayout",page).controls??[], rectangles=false){
     const rows=shapeCatalog(editor.adapter);
     return layout.flatMap((b:any)=>{
       const r=rows.find(r=>r.target.sec===b.secIdx&&r.target.para===b.paraIdx&&r.target.control===b.controlIdx);
@@ -26,7 +28,7 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
       if(b.type!=="shape"||JSON.stringify(b.stableIndex)!==JSON.stringify([b.secIdx,b.paraIdx,b.controlIdx])||
           b.cellPath?.length||b.path?.length||b.headerFooter||b.noteRef||p.rotationAngle||p.horzFlip||p.vertFlip||
           ![b.x,b.y,b.w,b.h].every(Number.isFinite)||b.w<=0||b.h<=0||
-          Math.abs(b.w-p.width/75)>.11||Math.abs(b.h-p.height/75)>.11)return [];
+          Math.abs(b.w-p.width/HU_PER_CSS_PX)>.11||Math.abs(b.h-p.height/HU_PER_CSS_PX)>.11)return [];
       return [{...b,target:r.target,page,rectangle}];
     });
   }
@@ -35,7 +37,7 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
     if(e.type==='pointerdown')lastPointer={page,documentId:editor.adapter.documentId,revision:editor.adapter.revision,x:e.clientX,y:e.clientY,time:e.timeStamp};
     try{const client=controlClientPoint(page,e,lastPointer,editor.adapter.documentId,editor.adapter.revision),xy=controlPoint(page,client.x,client.y),pageIndex=Number(page.dataset.page);
       const inside=(b:any)=>xy.x>=b.x&&xy.x<=b.x+b.w&&xy.y>=b.y&&xy.y<=b.y+b.h;
-      const layout=editor.adapter.call("getPageControlLayout",pageIndex).controls??[];
+      const layout=editor.adapter.readModel("getPageControlLayout",pageIndex).controls??[];
       const hit=boxes(pageIndex,layout,selectionOnly&&e.isTrusted).filter((b:any)=>inside(b)||onControlOutline(page,b,client.x,client.y));
       if(!hit.length||layout.some((c:any)=>inside(c)&&!hit.every((b:any)=>paintedAboveDrawing(b,c))&&!hit.some((b:any)=>c.type==="shape"&&
         c.secIdx===b.secIdx&&c.paraIdx===b.paraIdx&&c.controlIdx===b.controlIdx&&!c.cellPath?.length&&!c.path?.length&&!c.headerFooter&&!c.noteRef)))return;
@@ -50,7 +52,7 @@ export function mountShapeContext(doc:Document,editor:Interaction,actions:{busy:
       // The outline selects the drawing. Its interior belongs to the native text hit.
       if(!b.rectangle && e.button===0 && e.type!=="contextmenu" && !onControlOutline(page,b,client.x,client.y))return;
       e.preventDefault();e.stopImmediatePropagation();if(actions.busy())return;const t=b.target;editor.adapter.assertEditable({kind:"body",sec:t.sec,para:t.para,offset:0});
-      const next={kind:"object"as const,focus:{kind:"body"as const,sec:t.sec,para:t.para,offset:0},control:t.control};if(JSON.stringify(next)!==JSON.stringify(editor.selection)){editor.selection=next;actions.selectionChanged();}if(selectionOnly)actions.focus();else if(properties){if(onControlOutline(page,b,client.x,client.y))menu.openProperties();else actions.focus();}else menu.openAt(e.clientX,e.clientY);
+      const next={kind:"object"as const,focus:{kind:"body"as const,sec:t.sec,para:t.para,offset:0},control:t.control};if(!sameSelection(next, editor.selection)){editor.finishSelection(next);actions.selectionChanged();}if(selectionOnly)actions.focus();else if(properties){if(onControlOutline(page,b,client.x,client.y))menu.openProperties();else actions.focus();}else menu.openAt(e.clientX,e.clientY);
     }catch(e2){e.preventDefault();e.stopImmediatePropagation();menu.close();actions.error(e2);}};
   const pointer=(e:PointerEvent)=>{if(e.button===0&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey)context(e,false,true);};
   const doubleClick=(e:MouseEvent)=>{if(e.button===0&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey)context(e,true);};

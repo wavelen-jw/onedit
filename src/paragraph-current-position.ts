@@ -1,11 +1,12 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type { RhwpAdapter, NavigationRect } from './adapter.js';
-import { paraIndex, samePosition, type Position, type Selection } from './model.js';
+import { cellPath, paraIndex, samePosition, type Position, type Selection } from './model.js';
 
 // Hancom quick hanging indent: keep the first line and align subsequent lines
 // to the current caret. Geometry is read from Core, never DOM/client pixels.
 export function exactParagraphPosition(a: RhwpAdapter, p: Position) {
   let list = 0, para = p.para;
-  if (p.kind === 'body') for (let sec = 0; sec < p.sec; sec++) para += a.doc.getParagraphCount(sec);
+  if (p.kind === 'body') para += sectionParagraphStart(a, p.sec);
   else { list = a.list(p).listId; para = paraIndex(p); }
   const raw = a.call('getParaShapeSet', list, para);
   if (![raw.LeftMargin, raw.Indentation].every(Number.isSafeInteger))
@@ -28,7 +29,19 @@ export function prepareCurrentPosition(a: RhwpAdapter, s: Selection, caret: Navi
   if (!Number.isFinite(dpi) || dpi <= 0 || first.pageIndex !== caret.pageIndex || !Number.isFinite(caret.x))
     throw Error('같은 쪽의 문단 시작·현재 커서 좌표를 확인할 수 없습니다.');
   // Existing ParaShape values are 200 IR units/pt; Core coordinates use its DPI.
-  const advance = Math.round((caret.x - first.x) * 14400 / dpi);
+  let advance = Math.round((caret.x - first.x) * 14400 / dpi);
+  // On the first visual line, use the actual glyphs of the same owner.
+  // For continuation lines, X is relative to the line, not the whole prefix.
+  if (advance > 0 && first.y === caret.y && typeof a.doc.getQuickIndentAdvance === 'function') {
+    const offsets = p.kind === 'cell' ? cellPath(p).flatMap(c =>
+      [c.controlIndex, c.cellIndex, c.cellParaIndex]) : [];
+    const prefix = Array.from(a.text(p)).slice(0, a.textOffset(p)).join('');
+    if (prefix) {
+      const hu = a.call('getQuickIndentAdvance', first.pageIndex, p.sec, p.para,
+        Uint32Array.from(offsets), prefix);
+      if (Number.isSafeInteger(hu) && hu > 0) advance = hu * 2;
+    }
+  }
   const firstLeft = original.left + Math.max(original.indent, 0);
   const left = firstLeft + Math.min(advance, 0), indent = -advance;
   if (![left, indent].every(Number.isSafeInteger) || left < 0 || left > 200000 || indent < -40000 || indent > 200000)

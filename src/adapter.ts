@@ -1,4 +1,7 @@
+import { pixelsToHu } from "./layout-units.js";
+import { checkModelAddress, checkModelRead, controlRequiresReadOnly, isModelRead, type CellBorders, type CoreModelReads } from "./core-model-reads.js";
 import { coreCommandPolicy } from "./core-command-policy.js";
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
 import { coreRuntimeDispatchEpoch, coreRuntimeScreenInputEpoch } from "./core-runtime.js";
 import { isB338OwnerTrialDigest } from "./b338-focused-owner-trial.js";
@@ -14,8 +17,11 @@ import { localBodyRequest } from "./local-body-edit.js";
 import * as positions from "./adapter-position.js";
 import { projectSemantic } from "./adapter-semantic.js";
 import { exportCheckedCoreHwpx } from "./adapter-save.js";
-import { result, invokeCore, type CoreLayoutResults } from "./adapter-core.js";
-import { widthPreviewReads, type WidthEvent, type WidthMethod } from "./width-preview-reads.js";
+import { result, invokeCore, type CoreLayoutResults, type CoreReply } from "./adapter-core.js";
+import { widthPreviewReads, type WidthEvent } from "./width-preview-reads.js";
+import { cellPathEntries } from "./core-wire.js";
+import type { CoreCursor, CoreHit } from "./core-owner-reads.js";
+import { checkInsertedOwner } from "./core-edit-replies.js";
 import {UnsupportedTableOperation} from './table-capability.js';
 import { cellTableAnchors } from "./search-object-safety.js";
 import {fragmentClipboardObjects} from './object-clipboard.js';
@@ -37,6 +43,7 @@ import {
   cellPath,
   nested,
   sameContainer,
+  sameTable,
   samePosition,
 } from "./model.js";
 type RootCell=Extract<Position,{kind:"cell"}>;
@@ -49,7 +56,7 @@ type CellInsertResult = {
 type DisplayGridRead=(p:RootCell)=>CellBox[];
 type TableDisplayOwner={close:()=>void;validate:(p:Position)=>void;check:(p:Position)=>void;cells?:DisplayGridRead};
 type FocusedGrid={target:ParagraphTarget; reference:SelectionReference; generation:number; view:string;
-  grid:readonly CellBox[]; history:Readonly<{undoStack:readonly unknown[];redoStack:readonly unknown[]}>};
+  grid:readonly CellBox[]; history:Pick<import("./history.js").History,"undoDepth"|"redoDepth"|"undoTop"|"redoTop">};
 export { result } from "./adapter-core.js";
 export type BodyLayoutControl = {list:number;para:number;ctrlId:string;ctrlCh?:number};
 export type BodyLine = { lineIndex: number; lineCount: number; charStart: number; charEnd: number };
@@ -135,7 +142,7 @@ export class RhwpAdapter {
    * cache. Keep the existing pending-layout completion before the same query. */
   readOwnerModelFresh() {
     if (this.pendingLocalBody) this.completeLocalBodyFlow();
-    return result(invokeCore(this.doc, 'getCursorModel', []));
+    return checkModelRead("getCursorModel", result<unknown>(invokeCore(this.doc, 'getCursorModel', [])));
   }
   private menuSelectionContext?: ReturnType<typeof selectionContextScope>;
   /** @internal Only the two menu display readers are in this non-yielding scope. */
@@ -216,7 +223,7 @@ export class RhwpAdapter {
       ()=>fence()&&ownerCurrent(),
       (method,args)=>invokeCore(doc,method,args),
       result,
-      <T>(method:WidthMethod,...args:number[])=>this.call<T>(method,...args),
+      (method,...args)=>this.call(method,...args),
       observe,
     );
   }
@@ -260,8 +267,8 @@ export class RhwpAdapter {
     const capture=():FocusedStamp|undefined=>valid()?{
       doc,documentId:this.documentId,reference,safe:true,revision:this.revision,readEpoch:this.updateReadEpoch,
       selectionGeneration:generation,viewAndFont:JSON.stringify([view,this.localBodyEnvironment?.()]),dpi:this.updateReadDpi,
-      selectionKey:key,targetId:target.targetId,undoTop:history.undoStack.at(-1),redoTop:history.redoStack.at(-1),
-      undoDepth:history.undoStack.length,redoDepth:history.redoStack.length
+      selectionKey:key,targetId:target.targetId,undoTop:history.undoTop,redoTop:history.redoTop,
+      undoDepth:history.undoDepth,redoDepth:history.redoDepth
     }:undefined;
     this.focusedReading=active;
     let known;
@@ -275,7 +282,7 @@ export class RhwpAdapter {
       check:(x:Position)=>valid()?this.checkEditable(x,false,false,owner):this.assertEditable(x),
       // Only bypass the duplicate structure list() read. Current bbox is
       // always read by the old geometry getter; no cached geometry is used.
-      cells:(x:RootCell)=>owner(x)?this.call("getTableCellBboxes",x.sec,x.para,x.control):this.cells(x),
+      cells:(x:RootCell)=>owner(x)?this.readModel("getTableCellBboxes",x.sec,x.para,x.control):this.cells(x),
     };
   }
   /** @internal Source-only adapter seam. No default verified port exists. */
@@ -481,7 +488,7 @@ export class RhwpAdapter {
     if (this.pendingLocalBody !== this.doc) { this.pendingLocalBody = undefined; return; }
     this.viewQueries?.clear();
     this.invalidateUpdateReads();
-    const completed = result(this.doc.flushDeferredPagination());
+    const completed = result<{ok:boolean;status:string}>(this.doc.flushDeferredPagination());
     if (completed.ok !== true || !["complete", "fallback"].includes(completed.status))
       throw Error("Local BODY pagination completion was not established");
     this.pendingLocalBody = undefined;
@@ -517,7 +524,7 @@ export class RhwpAdapter {
     if (this.transientEdit || candidate === this.doc)
       throw Error("현재 문서를 교체할 수 없습니다.");
     result(candidate.getDocumentInfo());
-    const locked = result<any[]>(candidate.getControls()).some(c => c.props?.Lock);
+    const locked = controlRequiresReadOnly(checkModelRead("getControls", result<unknown>(candidate.getControls())));
     return {
       doc: candidate,
       documentLocked: locked,
@@ -554,20 +561,36 @@ export class RhwpAdapter {
       this.viewQueryUnits+packet.raw.length<=65536){
       queries.set(key,packet.raw);this.viewQueryUnits+=packet.raw.length;this.viewCursorMemoEpoch=epoch;
     }
+    // The immutable memo admits only the exact native schema. On a miss it
+    // can also return an uncached parse, which still needs a structural check.
+    if (immutable && !packet.admitted) checkModelRead("getCursorModel", packet.value);
     return packet.value;
   }
   /** @internal Only adapter-position's read-only structural lookups. */
   readCursorModelForLookup(): CursorModelView {
     if(!coreRuntimeOwnsCursorMemo(this.doc)||this.pendingLocalBody||this.transientEdit)
-      return this.call("getCursorModel");
+      return this.readModel("getCursorModel");
     return this.readCursorMemo(this.doc,true);
   }
   readLayout<Method extends keyof CoreLayoutResults>(
     method: Method, ...args: Parameters<HwpDocument[Method]>
   ): CoreLayoutResults[Method] {
-    return this.call<CoreLayoutResults[Method]>(method, ...args);
+    return this.call(method, ...args);
   }
-  call<T = any>(method: keyof HwpDocument, ...args: any[]): T {
+  readModel<K extends keyof CoreModelReads>(method: K, ...args: Parameters<HwpDocument[K]>): CoreModelReads[K] {
+    return this.call(method, ...args);
+  }
+  call<M extends keyof HwpDocument>(method:M, ...args:Parameters<HwpDocument[M]>):CoreReply<M> {
+    // Width previews and object readers also dispatch dynamic method names.
+    // Validate at this boundary for native results and cached JSON alike.
+    const model = isModelRead(method);
+    if (model) checkModelAddress(method, args);
+    const value = this.dispatchCore<CoreReply<M>>(method, args);
+    if (model) checkModelRead(method, value);
+    else checkInsertedOwner(method, value);
+    return value;
+  }
+  private dispatchCore<T>(method: keyof HwpDocument, args:unknown[]):T {
     const policy = coreCommandPolicy(method);
     if (!policy.keepUpdateReads) this.invalidateUpdateReads();
     if (policy.pendingLayout === "restore") {
@@ -629,7 +652,7 @@ export class RhwpAdapter {
   /** Effective border read from the already admitted W802e click grid.
    * Pure native table properties; no generic dispatcher whitelist change. */
   readClickedTableGuideBorders(p:RootCell,cell:number) {
-    return result<Record<string,{type:number}>>(this.doc.getCellProperties(p.sec,p.para,p.control,cell));
+    return checkModelRead("getCellProperties", result(this.doc.getCellProperties(p.sec,p.para,p.control,cell)));
   }
   captureParagraph(p: Position): ParagraphTarget {
     return positions.captureParagraph.call(this, p);
@@ -755,15 +778,14 @@ export class RhwpAdapter {
     return positions.length.call(this, p);
   }
   terminalFloatingTable(p: Extract<Position, {kind: "body"}>): number | undefined {
-    const anchors = this.call<number[]>("getControlTextPositions", p.sec, p.para);
+    const anchors = this.readModel("getControlTextPositions", p.sec, p.para);
     const control = anchors.length - 1;
     if (control < 0 || anchors[control] !== this.textOffset(p)) return;
-    let globalPara = p.para;
-    for (let sec = 0; sec < p.sec; sec++) globalPara += this.count({...p, sec});
-    const owner = this.call<{list:number; para:number; controlIndex:number; ctrlId:string}[]>("getControls")
+    const globalPara = bodyParagraphIndex(this,p);
+    const owner = this.readModel("getControls")
       .find(item => item.list === 0 && item.para === globalPara && item.controlIndex === control);
     if (owner?.ctrlId === "tbl" &&
-        this.call("getTableProperties", p.sec, p.para, control).treatAsChar === false)
+        this.readModel("getTableProperties", p.sec, p.para, control).treatAsChar === false)
       return control;
   }
   count(p: Position) {
@@ -788,7 +810,7 @@ export class RhwpAdapter {
   inline(
     p: Position,
   ): { controlIndex: number; offset: number; boxes: CellBox[] }[] {
-    return this.call("getBodyInlineTables", p.sec, p.para);
+    return this.readModel("getBodyInlineTables", p.sec, p.para);
   }
   // Body text positions omit inline control slots. Resolve pictures using the
   // existing control identity/positions and verify the slot against Core's
@@ -797,13 +819,12 @@ export class RhwpAdapter {
     if (p.kind !== "body") return [];
     const end = this.length(p), textEnd = this.textOffset(p, end);
     if (end === textEnd) return [];
-    let globalPara = p.para;
-    for (let sec = 0; sec < p.sec; sec++) globalPara += this.readStructural('getParagraphCount',sec);
-    const controls = this.call<any[]>("getControls")
+    const globalPara = bodyParagraphIndex(this,p);
+    const controls = this.readModel("getControls")
       .filter(c => c.list === 0 && c.para === globalPara);
     const pictures = controls.filter(c => c.ctrlId === "gso" && c.userDesc === "그림" && c.props?.TreatAsChar === 1);
     if (!pictures.length) return [];
-    const positions = this.call<number[]>("getControlTextPositions", p.sec, p.para);
+    const positions = this.readModel("getControlTextPositions", p.sec, p.para);
     return pictures.map(c => {
       const props = this.call("getPictureProperties", p.sec, p.para, c.controlIndex);
       if (!props.treatAsChar)
@@ -835,7 +856,9 @@ export class RhwpAdapter {
   }
   /** Synchronous ephemeral display identity, never cached or used by a command. */
   displayPathIdentity(p:Position):{ok:boolean;expectedTargetId?:string;kind?:string} {
-    return result(invokeCore(this.doc,"getClipboardTarget",[p.sec,p.para,JSON.stringify(p.kind==="cell"?cellPath(p):[])]));
+    const args = [p.sec,p.para,JSON.stringify(p.kind==="cell"?cellPath(p):[])];
+    checkModelAddress("getClipboardTarget",args);
+    return checkModelRead("getClipboardTarget",result(invokeCore(this.doc,"getClipboardTarget",args)));
   }
   charProps(p: Position): Props {
     return this.charPropsAtTextOffset(p, this.textOffset(p));
@@ -885,7 +908,7 @@ export class RhwpAdapter {
     if (typeof this.doc.getNumberingList !== "function" || typeof this.doc.getBulletList !== "function" ||
         typeof this.doc.ensureDefaultNumbering !== "function" || typeof this.doc.ensureDefaultBullet !== "function")
       throw Error("NOT_SUPPORTED: 문단 번호·글머리표 조회/기본 정의 API가 없습니다.");
-    const numbers = this.call<ListCatalog["numbers"]>("getNumberingList"), bullets = this.call<ListCatalog["bullets"]>("getBulletList");
+    const numbers = this.call("getNumberingList"), bullets = this.call("getBulletList");
     for (const rows of [numbers, bullets]) {
       if (!Array.isArray(rows) || rows.some(d => !Number.isSafeInteger(d?.id) || d.id < 1 || d.id > 65535) ||
           new Set(rows.map(d => d.id)).size !== rows.length) throw Error("번호 정의 조회 실패");
@@ -904,7 +927,7 @@ export class RhwpAdapter {
     if (p.textbox || p.offset !== 0 || this.length(p) !== 0) return false;
     // An object-only cell paragraph can also have zero text length.
     const owner = this.list(p).listId;
-    return !this.call<{list: number; para: number}[]>("getControls")
+    return !this.readModel("getControls")
       .some(control => control.list === owner && control.para === p.cellPara);
   }
   *characterFormatSpans(p: Position, end: number) {
@@ -1094,10 +1117,10 @@ export class RhwpAdapter {
           JSON.stringify(patch),
         );
   }
-  cellProps(p: Position): any {
+  cellProps(p: Position) {
     if (p.kind !== "cell" || nested(p))
       throw Error("Core API 미지원: 중첩 셀 속성 변경");
-    return this.call("getCellOwnProperties", p.sec, p.para, p.control, p.cell);
+    return this.readModel("getCellOwnProperties", p.sec, p.para, p.control, p.cell);
   }
   get cellZonePathAvailable() {
     return typeof this.doc.getCellZonePropertiesByPath === "function" &&
@@ -1107,18 +1130,40 @@ export class RhwpAdapter {
     return typeof this.doc.getCellOwnPropertiesByPath === "function" &&
       typeof this.doc.setCellAppearanceByPath === "function";
   }
-  cellAppearanceProps(p: Position): any {
+  cellAppearanceProps(p: Position) {
     if (p.kind === "cell" && nested(p)) {
       if (!this.nestedCellAppearanceAvailable) throw Error("중첩 셀의 테두리·배경을 바꿀 수 없습니다.");
-      return this.call("getCellOwnPropertiesByPath", p.sec, p.para, this.path(p));
+      return this.readModel("getCellOwnPropertiesByPath", p.sec, p.para, this.path(p));
     }
     return this.cellProps(p);
+  }
+  validateCellBox(p: Extract<Position,{kind:"cell"}>, props: Props, current = this.cellProps(p)) {
+    // Automatic rows store only their minimum (zero or the table padding).
+    // Use the unfragmented layout box for admission, never as a stored height.
+    const enabled = props.applyInnerMargin ?? current.applyInnerMargin;
+    const vertical = Number(props.paddingTop ?? current.paddingTop) +
+      Number(props.paddingBottom ?? current.paddingBottom);
+    if (enabled && vertical >= current.height && !nested(p)) {
+      const table = this.readModel("getTableProperties", p.sec, p.para, p.control);
+      if (current.height === 0 || current.height === table.paddingTop + table.paddingBottom) {
+        const grid = this.cells(p);
+        const boxes = grid.filter(c => c.cellIdx === p.cell);
+        const box = boxes[0];
+        if (boxes.length === 1 && box.rowSpan === 1 && box.colSpan === 1 &&
+            grid.every(c => c.pageIndex === box.pageIndex)) {
+          const height = Math.floor(pixelsToHu(box.h, this.presentationDpi()));
+          if (Number.isSafeInteger(height) && height > current.height)
+            return validateCellLayout({...current, height}, props);
+        }
+      }
+    }
+    validateCellLayout(current, props);
   }
   cellFormat(p: Position, props: Props, preserveNeighborBorders = false) {
     if (p.kind !== "cell" || nested(p) && (!preserveNeighborBorders || hasCellLayout(props)))
       throw Error("Core API 미지원: 중첩 셀 속성 변경");
     const current = this.cellAppearanceProps(p);
-    if (hasCellLayout(props)) validateCellLayout(current, props);
+    if (hasCellLayout(props)) this.validateCellBox(p, props, current);
     // Clone the existing border-fill in Core; don't reconstruct unrelated fill/diagonal fields.
     const patch: any = { borderFillId: current.borderFillId };
     if (preserveNeighborBorders) patch.preserveNeighborBorders = true;
@@ -1136,7 +1181,7 @@ export class RhwpAdapter {
         /^border(Left|Right|Top|Bottom)\.(type|width|color)$/.test(key)
       ) {
         const [side, field] = key.split(".");
-        patch[side] ??= { ...current[side] };
+        patch[side] ??= { ...current[side as keyof CellBorders] };
         patch[side][field] = value;
       } else if ((cellLayoutKeys as readonly string[]).includes(key)) patch[key] = value;
       else throw Error(`미지원 셀 서식: ${key}`);
@@ -1190,7 +1235,7 @@ export class RhwpAdapter {
       this.assertEditable(from);
       const path = cellPath(from);
       for (const [index, owner] of path.entries()) {
-        const props = this.call("getCellPropertiesByPath", from.sec, from.para,
+        const props = this.readModel("getCellPropertiesByPath", from.sec, from.para,
           JSON.stringify(path.slice(0, index + 1)), owner.cellIndex);
         if (props.cellProtect !== false || props.fieldName !== "")
           throw Error("보호된 셀 또는 양식 셀은 바꿀 수 없습니다.");
@@ -1294,8 +1339,8 @@ export class RhwpAdapter {
             undefined,
           );
     return {
-      ...withPara(p, r.cellParaIdx ?? r.paraIdx ?? paraIndex(p) + 1),
-      offset: 0,
+      ...withPara(p, "cellParaIndex" in r ? r.cellParaIndex : r.paraIdx),
+      offset: r.charOffset,
     };
   }
   remove(a: Position, b: Position, forwardCaretDelete = false) {
@@ -1354,8 +1399,8 @@ export class RhwpAdapter {
   // offsets cannot be assumed to share that domain. Keep established hit/rect.
   hasBodyLayoutObject(p: Position, controls?: readonly BodyLayoutControl[]): boolean {
     if(p.kind !== "body") return false;
-    const para=p.para+Array.from({length:p.sec},(_,s)=>this.readStructural('getParagraphCount',s)).reduce((x,y)=>x+y,0);
-    return (controls ?? this.call<BodyLayoutControl[]>("getControls")).some(c=>c.list===0&&c.para===para&&(c.ctrlId==="gso"||c.ctrlId==="tbl"||c.ctrlCh===11));
+    const para=bodyParagraphIndex(this,p);
+    return (controls ?? this.readModel("getControls")).some(c=>c.list===0&&c.para===para&&(c.ctrlId==="gso"||c.ctrlId==="tbl"||c.ctrlCh===11));
   }
   // Consume existing Core visual-line APIs; never change logical document offsets.
   bodyLine(p: Position): BodyLine {
@@ -1377,7 +1422,7 @@ export class RhwpAdapter {
   bodyLineEdge(p: Position, line: BodyLine, atEnd: boolean) {
     if (p.kind !== "body") throw Error("본문 줄 탐색 대상이 아닙니다.");
     const max = 0xffffffff;
-    const rect = this.navigationRect(this.call("getCursorRectOnLine", p.sec, p.para,
+    const rect = this.navigationRect(this.readModel("getCursorRectOnLine", p.sec, p.para,
       line.lineIndex, atEnd, max, max, max, max));
     const position = { ...p, offset: this.logical(p, atEnd ? line.charEnd : line.charStart) };
     this.validate(position);
@@ -1399,11 +1444,11 @@ export class RhwpAdapter {
     this.validate(position);
     return { position, rect: this.navigationRect(raw), preferredX: raw.preferredX };
   }
-  rect(p: Position): any {
+  rect(p: Position): CoreCursor {
     const display = this.currentCellInsertDisplay(p);
     if (display) return display.update.cursor;
     if (nested(p))
-      return this.call(
+      return this.readModel(
         "getCursorRectByPath",
         p.sec,
         p.para,
@@ -1411,8 +1456,8 @@ export class RhwpAdapter {
         p.offset,
       );
     return p.kind === "body"
-      ? this.call("getCursorRect", p.sec, p.para, p.offset)
-      : this.call(
+      ? this.readModel("getCursorRect", p.sec, p.para, p.offset)
+      : this.readModel(
           "getCursorRectInCell",
           p.sec,
           p.para,
@@ -1422,17 +1467,27 @@ export class RhwpAdapter {
           p.offset,
         );
   }
-  cells(
-    p: Extract<
-      Position,
-      {
-        kind: "cell";
-      }
-    >,
-    start?: "owner-page",
-  ): CellBox[] {
+  /** Validate both endpoints and obtain their shared table in one synchronous
+   * read. Only the owner lookup for the very same path is redundant. Never
+   * keep an owner or a painted grid for a later command or across a write. */
+  selectionCells(s: Extract<Selection,{kind:"cells"|"table"}>):CellBox[] {
+    const focus = {...s.focus,cellPara:0,offset:0};
+    this.validate(focus);
+    if (s.kind === "cells") {
+      const anchor = {...s.anchor,cellPara:0,offset:0};
+      positions.validate.call(this,anchor,true,false,p=>samePosition(p,focus));
+      if (!sameTable(anchor,focus))
+        throw Error("부모·자식 또는 서로 다른 표의 셀 선택은 지원하지 않습니다.");
+    }
+    if (focus.textbox) throw Error("글상자에는 표 셀이 없습니다.");
+    return this.readCellGrid(s.focus);
+  }
+  cells(p: RootCell, start?: "owner-page"): CellBox[] {
     if(p.textbox) throw Error("글상자에는 표 셀이 없습니다.");
     this.list({ ...p, cellPara: 0, offset: 0 });
+    return this.readCellGrid(p,start);
+  }
+  private readCellGrid(p: RootCell, start?: "owner-page"): CellBox[] {
     if (!nested(p)) {
       if (start === "owner-page") {
         // Pagination includes both the paragraph and its table fragments.
@@ -1440,14 +1495,14 @@ export class RhwpAdapter {
         try {
           const {ok,page} = this.call("getPageOfPosition", p.sec, p.para);
           if (ok && Number.isSafeInteger(page) && page > 0) {
-            const boxes = this.call<CellBox[]>("getTableCellBboxes", p.sec, p.para, p.control, page);
+            const boxes = this.readModel("getTableCellBboxes", p.sec, p.para, p.control, page);
             if (boxes.length && boxes[0].pageIndex === page) return boxes;
           }
         } catch { /* Keep the ordinary lookup when the hint is unavailable. */ }
       }
-      return this.call("getTableCellBboxes", p.sec, p.para, p.control);
+      return this.readModel("getTableCellBboxes", p.sec, p.para, p.control);
     }
-    const boxes = this.call<CellBox[]>("getTableCellBboxesByPath", p.sec, p.para, this.path(p));
+    const boxes = this.readModel("getTableCellBboxesByPath", p.sec, p.para, this.path(p));
     // 9aab may paint the last row of a complete 2×2 child on the following
     // physical page. Its bbox cellIdx is local to each fragment, while the
     // document path and hit-test own the original model indices.
@@ -1472,7 +1527,7 @@ export class RhwpAdapter {
         const cellIdx = b.row * 2 + b.col;
         const position = {...p,cell:cellIdx,cellPara:0,offset:0};
         const path = this.path(position);
-        const model = this.call("getCellInfoByPath", p.sec, p.para, path);
+        const model = this.readModel("getCellInfoByPath", p.sec, p.para, path);
         if (model.row !== b.row || model.col !== b.col || model.rowSpan !== 1 || model.colSpan !== 1)
           return boxes;
         const caret = this.rect(position);
@@ -1480,13 +1535,14 @@ export class RhwpAdapter {
             caret.x < b.x || caret.x >= b.x + b.w || caret.y < b.y ||
             caret.y + caret.height > b.y + b.h + .2)
           return boxes;
-        const hit = this.call("hitTest", b.pageIndex, caret.x + Math.min(1,(b.x+b.w-caret.x)/2), caret.y + caret.height/2);
+        const hit = this.readModel("hitTest", b.pageIndex, caret.x + Math.min(1,(b.x+b.w-caret.x)/2), caret.y + caret.height/2);
+        const chain = hit.cellPath;
         if (hit.isTextBox || hit.sectionIndex !== p.sec || hit.parentParaIndex !== p.para ||
             hit.cursorRect?.pageIndex !== b.pageIndex ||
-            !Array.isArray(hit.cellPath) || hit.cellPath.length !== 2 ||
+            !cellPathEntries(chain) || chain.length !== 2 ||
             !JSON.parse(path).every((h:{controlIndex:number;cellIndex:number;cellParaIndex:number},i:number)=>
-              h.controlIndex===hit.cellPath[i].controlIndex && h.cellIndex===hit.cellPath[i].cellIndex &&
-              h.cellParaIndex===hit.cellPath[i].cellParaIndex)) return boxes;
+              h.controlIndex===chain[i].controlIndex && h.cellIndex===chain[i].cellIndex &&
+              h.cellParaIndex===chain[i].cellParaIndex)) return boxes;
         result.push({...b,cellIdx});
       }
       return result;
@@ -1556,10 +1612,10 @@ export class RhwpAdapter {
     };
   }
   hit(page: number, x: number, y: number): Position {
-    return this.hitPosition(page, x, this.call("hitTest", page, x, y));
+    return this.hitPosition(page, x, this.readModel("hitTest", page, x, y));
   }
   paperBodyAnchor(page: number, x: number, y: number): Extract<Position, {kind: "body"}> {
-    const hit = this.call("hitTest", page, x, y);
+    const hit = this.readModel("hitTest", page, x, y);
     const position = this.hitPosition(page, x, hit);
     const anchor = {kind:"body", sec:position.sec, para:position.para, offset:0} as const;
     this.assertEditable(anchor);
@@ -1584,7 +1640,7 @@ export class RhwpAdapter {
     return this.rect(position).pageIndex === page || this.cellRunOwnsBoundary(run, position, page);
   }
   private matchingCursorHit(page: number, x: number, y: number, expected: Position, run: Run) {
-    const raw = this.call("hitTest", page, x, y);
+    const raw = this.readModel("hitTest", page, x, y);
     if (raw.cursorRect?.pageIndex === page && !raw.isTextBox &&
         raw.innerControlIdx === undefined && samePosition(this.hitPosition(page, x, raw), expected) &&
         this.cellRunOwnsBoundary(run, expected, page))
@@ -1632,13 +1688,13 @@ export class RhwpAdapter {
     return hit ? this.navigationRect(hit) : matching[0];
   }
   hitWithRect(page: number, x: number, y: number, needTableWitness=false) {
-    const r = this.call("hitTest", page, x, y);
+    const r = this.readModel("hitTest", page, x, y);
     const position = this.hitPosition(page, x, r);
     const nestedRepeatedHeader = r.nestedRepeatedHeader === true &&
       position.kind === "cell" && position.offset === 0;
     // Use the original native hit's structured table text address, not the
     // converted position alone (which can also describe a textbox/object).
-    const hop=Array.isArray(r.cellPath)&&r.cellPath.length===1 ? r.cellPath[0] : undefined;
+    const hop=cellPathEntries(r.cellPath)&&r.cellPath.length===1 ? r.cellPath[0] : undefined;
     const tableWitness=!!hop&&!nestedRepeatedHeader&&position.kind==="cell"&&!nested(position)&&r.isTextBox!==true&&
       r.innerControlIdx===undefined&&r.cursorRect?.pageIndex===page&&
       r.sectionIndex===position.sec&&r.parentParaIndex===position.para&&r.charOffset===position.offset&&
@@ -1657,7 +1713,7 @@ export class RhwpAdapter {
       // A repeated frame is painted on this page, but owns no editable text.
       // Classify it before any pointer path can select the original header.
       repeatedHeader = readSplitTableRowEdge(this, position, page, position.cell)?.role === "repeatedHeader";
-      if (!repeatedHeader && this.runs(page).some(run => run.y === r.cursorRect.y &&
+      if (!repeatedHeader && this.runs(page).some(run => run.y === r.cursorRect?.y &&
           this.cellRunOwnsBoundary(run, position, page))) {
         rect = this.navigationRect(r.cursorRect);
       }
@@ -1700,7 +1756,7 @@ export class RhwpAdapter {
       !position.textbox && !repeatedHeader && !nestedRepeatedHeader && r.innerControlIdx === undefined &&
       r.cursorRect?.pageIndex === page && r.charOffset === position.offset &&
       r.sectionIndex === position.sec && r.parentParaIndex === position.para &&
-      Array.isArray(r.cellPath) && r.cellPath.length && samePosition(
+      cellPathEntries(r.cellPath) && r.cellPath.length && samePosition(
         this.fromPath(r.sectionIndex, r.parentParaIndex, r.cellPath, r.charOffset), position,
       ) ? r.cursorRect : undefined;
     // A shared scalar can be both the end of a wrapped line and the start
@@ -1715,17 +1771,17 @@ export class RhwpAdapter {
     return {position,rect,line,repeatedHeader,nestedRepeatedHeader,tableWitness:needTableWitness&&tableWitness,
       rootTableHitPage:tableWitness?page:undefined,nativeCellCaret,cellCaret};
   }
-  private hitPosition(page: number, x: number, r: any): Position {
+  private hitPosition(page: number, x: number, r: CoreHit): Position {
     // Resolve no-text-run cell object hits through their exact owned control.
     // Legacy hits carry tuple paths/logical offsets; the current Core carries
     // structured paths/scalar offsets. Neither may become a body address.
     if (r.innerControlIdx !== undefined) {
-      const structured = Number.isSafeInteger(r.parentParaIndex) && r.parentParaIndex >= 0;
-      const path = Array.isArray(r.cellPath) ? r.cellPath.map((p: any) => structured && p && !Array.isArray(p)
+      const structured = r.parentParaIndex!==undefined;
+      const path = Array.isArray(r.cellPath) ? r.cellPath.map(p => !Array.isArray(p)
         ? [p.controlIndex, p.cellIndex, p.cellParaIndex] : p) : [];
       if (!Number.isSafeInteger(r.innerControlIdx) || r.innerControlIdx < 0 ||
-          !path.length || path.some((p: any) =>
-            !Array.isArray(p) || p.length !== 3 || p.some((n: any) => !Number.isSafeInteger(n) || n < 0)))
+          !path.length || path.some(p =>
+            !Array.isArray(p) || p.length !== 3 || p.some(n => !Number.isSafeInteger(n) || n < 0)))
         throw Error("셀 개체의 소유 경로가 유효하지 않습니다.");
       if (structured && (r.controlIndex !== path[0][0] || r.cellIndex !== path[0][1] ||
           r.cellParaIndex !== path[0][2] || r.paragraphIndex !== path[path.length - 1][2]))
@@ -1738,7 +1794,7 @@ export class RhwpAdapter {
       this.validate(row.focus);
       return { ...row.focus };
     }
-    if ((r.cellPath?.length ?? 0) > 1)
+    if (r.parentParaIndex!==undefined && cellPathEntries(r.cellPath) && r.cellPath.length > 1)
       return this.fromPath(
         r.sectionIndex,
         r.parentParaIndex,
@@ -1750,13 +1806,14 @@ export class RhwpAdapter {
       // layout marker does. Converting that end as text counts the object twice.
       // Require the exact current marker and owned inline slot; other hits keep
       // the scalar conversion and normal validation below.
-      if (r.cursorRect?.pageIndex === page &&
+      const hitRect = r.cursorRect;
+      if (hitRect?.pageIndex === page &&
           this.doc.getParagraphLength(r.sectionIndex, r.paragraphIndex) === 0) {
         const markers = this.runs(page).filter(run => run.cellIdx === undefined &&
           !run.cellPath?.length && run.secIdx === r.sectionIndex &&
           run.paraIdx === r.paragraphIndex && run.text === "" &&
-          run.charStart === r.charOffset && run.x === r.cursorRect.x &&
-          run.y === r.cursorRect.y && run.h === r.cursorRect.height);
+          run.charStart === r.charOffset && run.x === hitRect.x &&
+          run.y === hitRect.y && run.h === hitRect.height);
         const owner: Position = { kind: "body", sec: r.sectionIndex,
           para: r.paragraphIndex, offset: 0 };
         if (markers.length === 1 &&
@@ -1783,19 +1840,19 @@ export class RhwpAdapter {
           r.charOffset
         )
           continue;
-        const after = this.call(
+        const after = this.readModel(
           "getCursorRect",
           p.sec,
           p.para,
           table.offset + 1,
         );
-        const before = this.call("getCursorRect", p.sec, p.para, table.offset);
+        const before = this.readModel("getCursorRect", p.sec, p.para, table.offset);
         if (r.charOffset > 0 && r.charOffset < this.doc.getParagraphLength(p.sec, p.para) &&
             (before.pageIndex !== after.pageIndex || before.y !== after.y)) {
           // Existing hit geometry encodes the side of this shared scalar.
           // Match complete current rectangles; never infer affinity from x alone.
-          const matches = (rect: any) => r.cursorRect && rect.pageIndex === page &&
-            ["pageIndex", "x", "y", "height"].every(key => rect[key] === r.cursorRect[key]);
+          const matches = (rect: CoreCursor) => hitRect && rect.pageIndex === page &&
+            rect.pageIndex===hitRect.pageIndex && rect.x===hitRect.x && rect.y===hitRect.y && rect.height===hitRect.height;
           const beforeHit = matches(before), afterHit = matches(after);
           if (beforeHit === afterHit) throw Error("인라인 표 경계의 현재 클릭 위치를 확정할 수 없습니다.");
           p.offset = table.offset + (afterHit ? 1 : 0);
@@ -1816,6 +1873,8 @@ export class RhwpAdapter {
       }
       return p;
     }
+    if (r.parentParaIndex===undefined || r.controlIndex===undefined || r.cellParaIndex===undefined)
+      throw Error("클릭한 셀의 문단 위치를 확인할 수 없습니다.");
     return {
       kind: "cell",
       sec: r.sectionIndex,
@@ -1859,16 +1918,16 @@ export class RhwpAdapter {
     if (this.scope !== "edit" || this.documentLocked)
       throw Error("읽기 전용 문서입니다.");
     if(p.kind==="cell" && p.textbox){
-      const props=this.call("getShapeProperties",p.sec,p.para,p.control);
-      const host=p.para+Array.from({length:p.sec},(_,sec)=>this.readStructural("getParagraphCount",sec)).reduce((a,b)=>a+b,0);
-      const control=this.call<any[]>("getControls").find(c=>c.list===0&&c.para===host&&c.controlIndex===p.control);
+      const props=this.readModel("getShapeProperties",p.sec,p.para,p.control);
+      const host=bodyParagraphIndex(this,p);
+      const control=this.readModel("getControls").find(c=>c.list===0&&c.para===host&&c.controlIndex===p.control);
       if(!Object.hasOwn(props,"tbVerticalAlign")||props.rotationAngle||props.horzFlip||props.vertFlip||
           props.sizeProtect||!Object.hasOwn(props,"roundRate")||!control||control.props?.Lock) throw Error("편집할 수 있는 일반 글상자를 선택하세요.");
       return;
     }
     if (
       p.kind === "cell" &&
-      this.call(
+      this.readModel(
         "getCellOwnProperties",
         p.sec,
         p.para,

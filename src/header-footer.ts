@@ -1,3 +1,4 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { RhwpAdapter } from './adapter.js';
 import { copy, type Selection } from './model.js';
@@ -62,8 +63,8 @@ export function headerFooterEditReason(a:RhwpAdapter,s:Selection,v:HeaderFooterV
     if(s.kind!=='caret')throw Error('머리말·꼬리말을 편집할 구역에 커서를 놓으세요.');
     a.assertEditable(s.focus);valid(a,v.target);
     a.assertEditable(headerFooterHost(s,v));
-    const globalPara=v.owner&&Array.from({length:v.target.section},(_,sec)=>a.doc.getParagraphCount(sec)).reduce((x,y)=>x+y,0)+v.owner.para;
-    const c=v.owner&&a.call<any[]>('getControls').find(c=>c.list===0&&c.para===globalPara&&c.controlIndex===v.owner!.control);
+    const globalPara=v.owner&&bodyParagraphIndex(a, {sec: v.target.section, para: v.owner.para});
+    const c=v.owner&&a.readModel('getControls').find(c=>c.list===0&&c.para===globalPara&&c.controlIndex===v.owner!.control);
     if(v.exists&&(!c||c.ctrlId!==(v.target.isHeader?'head':'foot')))throw Error('머리말·꼬리말의 실제 소유 컨트롤이 일치하지 않습니다.');
     if(c?.props?.Lock)throw Error('보호된 머리말·꼬리말은 편집할 수 없습니다.');
     return '';

@@ -1,6 +1,7 @@
 import {captureParentTableCut} from './parent-table-cut.js';
 import {captureCellBlockObjectCut} from './cell-block-cut.js';
 import {wholeInlineCellBlock,tableCaptureRefusal,UnsupportedTableOperation} from './table-capability.js';
+import type { ClipboardRead } from "./menu-read.js";
 import type { Interaction } from "./interaction.js";
 import { nested, ordered, paraIndex } from "./model.js";
 import { sameFormatTarget } from "./integration/a-format-input-guard.js";
@@ -9,7 +10,7 @@ import { selectsCellParagraphTable } from './cell-paragraph-table.js';
 
 // Capability presence is not a Studio bridge or an OS permission grant.
 export function clipboardSupport(
-  editor: Interaction,
+  editor: ClipboardRead,
   action: "copy" | "cut" | "paste",
 ) {
   const s = editor.selection;

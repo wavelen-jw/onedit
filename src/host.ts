@@ -93,9 +93,9 @@ export class NextHostAdapter {
             p.kind === "body" &&
             (a.inline(p).length ||
               a
-                .call("getCursorModel")
+                .readModel("getCursorModel")
                 .lists.some(
-                  (l: any) =>
+                  (l) =>
                     l.isCell &&
                     l.hostListId === 0 &&
                     l.sectionIndex === p.sec &&
@@ -124,7 +124,7 @@ export class NextHostAdapter {
           if (seen.has(key)) throw Error("중복 편집 대상입니다.");
           seen.add(key);
         }
-        this.editor.selection = this.editor.history.transact(
+        this.editor.finishSelection(this.editor.history.transact(
           "host-exact-text-edits",
           this.editor.selection,
           () => {
@@ -144,7 +144,7 @@ export class NextHostAdapter {
             }
             return { kind: "caret", focus };
           },
-        );
+        ));
         return this.state();
       }
       default:

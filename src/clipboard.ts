@@ -2,6 +2,7 @@ import { shapeRuns, restoreShapeRuns } from "./char-shape-runs.js";
 import {wholeInlineCellBlock,tableCaptureRefusal,UnsupportedTableOperation} from './table-capability.js';
 import { fragmentForDocument, siblingDocument } from "./core-runtime.js";
 import { type Position, type Selection, nested, ordered, sameContainer } from "./model.js";
+import { pasteStop } from "./core-command-errors.js";
 import { RhwpAdapter } from "./adapter.js";
 import { selectedFragmentObject, captureFragmentObject } from './object-clipboard.js';
 import {tableFragmentHTML} from './clipboard-table-html.js';
@@ -97,13 +98,13 @@ function fragmentExternalHTML(a:RhwpAdapter,bytes:Uint8Array){
   const source=siblingDocument(a.doc,bytes);
   try{
     if(source.getSectionCount()!==1)throw Error('외부 HTML로 내보낼 fragment 구역을 확인할 수 없습니다.');
-    const view=new RhwpAdapter(source),controls=view.call<any[]>('getControls').filter(c=>c.list===0&&['tbl','gso','eqed'].includes(c.ctrlId));
+    const view=new RhwpAdapter(source),controls=view.readModel('getControls').filter(c=>c.list===0&&['tbl','gso','eqed'].includes(c.ctrlId));
     const tables=tableFragmentHTML(view);
     if(tables!==undefined){const text=JSON.parse(source.getTextFileUnicode());if(typeof text!=='string')throw Error('fragment 텍스트 반환 형식이 다릅니다.');return{text,html:tables,tableOnly:true,hasPictureParagraph:false};}
     let html='';
     let hasPictureParagraph=false;
     for(let para=0;para<source.getParagraphCount(0);para++){
-      const p={kind:'body' as const,sec:0,para,offset:0},content=view.text(p),positions=view.call<number[]>('getControlTextPositions',0,para);let start=0;
+      const p={kind:'body' as const,sec:0,para,offset:0},content=view.text(p),positions=view.readModel('getControlTextPositions',0,para);let start=0;
       const paragraphControls=controls.filter(c=>c.para===para);
       for(const control of paragraphControls){
         const offset=positions[control.controlIndex];
@@ -275,7 +276,7 @@ export class StructuredClipboard {
       if (to.offset !== a.length(to)) request.endOffset = to.offset;
     } else {
       const t = a.captureParagraph(p);
-      const table = a.call(
+      const table = a.readModel(
         "getTableStructureByPath",
         t.sectionIndex,
         t.parentParaIndex,
@@ -362,10 +363,11 @@ export class StructuredClipboard {
       );
       // This exact Core capability code is a bounded admission refusal, not a
       // parse/resource/save failure. The caller's History still rolls back.
-      if(r.ok===false&&r.reason==='렌더링 오류: unsupported-body-oversized-inline-table')
-        throw new UnsupportedTableOperation('clipboard-body-oversized-table','현재 본문 쪽 높이를 넘는 인라인 표 붙여넣기는 아직 지원하지 않습니다.');
-      if(r.ok===false&&r.reason==='렌더링 오류: fragment-exceeds-owner-width')
-        throw new UnsupportedTableOperation('clipboard-owner-width','붙일 표가 현재 대상의 가용 너비를 넘습니다. 원문 크기는 변경하지 않습니다.');
+      const stop = pasteStop(r);
+      if (stop === 'clipboard-body-oversized-table')
+        throw new UnsupportedTableOperation(stop,'현재 본문 쪽 높이를 넘는 인라인 표 붙여넣기는 아직 지원하지 않습니다.');
+      if (stop === 'clipboard-owner-width')
+        throw new UnsupportedTableOperation(stop,'붙일 표가 현재 대상의 가용 너비를 넘습니다. 원문 크기는 변경하지 않습니다.');
       if (inlineBody && r.ok && Number.isSafeInteger(r.paraIdx) && Number.isSafeInteger(r.bodyLogicalOffset)) {
         const position = { ...p, para: r.paraIdx, offset: r.bodyLogicalOffset };
         a.validate(position);

@@ -1,7 +1,7 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { setViewAttribute } from "./view-menu-presentation.js";
 import { hasOpenDialog } from "./dialog-support.js";
-import { bindModalNavigation, closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import {menuControlDemanded} from './menu-lifetime.js';
 import type { Interaction } from './interaction.js';
 import { formatInputGuard, sameFormatTarget } from './integration/a-format-input-guard.js';
@@ -59,7 +59,7 @@ export function mountPageNumber(doc: Document, editor: Interaction, actions: {
       kind.value = [4, 5, 6].includes(target.state.position ?? 0) ? String(target.state.position) : '5';
       guard.open();
       doc.querySelectorAll('#main-menu details[open]').forEach(d => d.removeAttribute('open'));
-      showEditorDialog(dialog); sync(); kind.focus();
+      showDocumentEditingDialog(dialog); sync(); kind.focus();
     } catch (error) { actions.error(error); }
   };
   const close = () => { guard.close(); captured = undefined; target = undefined; closeEditorDialog(dialog); };

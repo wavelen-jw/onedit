@@ -1,3 +1,4 @@
+import { huPerPixel } from "./layout-units.js";
 import type {RhwpAdapter} from './adapter.js';
 import type {Position} from './model.js';
 import {UnsupportedTableOperation} from './table-capability.js';
@@ -9,7 +10,7 @@ import {UnsupportedTableOperation} from './table-capability.js';
 // No stale DOM, guessed clip order, tolerance or alternative resize API is used.
 export function exactCellFrames(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,selected:number[]) {
   if(!a.heightCandidateIdentified)return;
-  const boxes=a.call('getTableCellBboxes',p.sec,p.para,p.control,0) as {cellIdx:number;pageIndex:number;x:number;y:number;w:number;h:number}[];
+  const boxes=a.readModel('getTableCellBboxes',p.sec,p.para,p.control,0) as {cellIdx:number;pageIndex:number;x:number;y:number;w:number;h:number}[];
   const chosen=selected.map(cell=>boxes.filter(b=>b.cellIdx===cell));
   // Native repeated/split cells use measured row sums, not a fragment frame.
   // Retain the old strict stored-HU check where that exact base is unavailable.
@@ -31,11 +32,11 @@ export function exactCellFrames(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,
     // parent/child clips cannot establish an owner, even if their heights match.
     const matching=clips.get(b.pageIndex)!.filter(r=>r.every((v,n)=>Number(v.toFixed(1))===bounds[n]));
     if(matching.length!==1)return;
-    const base=Math.round(matching[0][3]*(7200/dpi));
+    const base=Math.round(matching[0][3]*(huPerPixel(dpi)));
     if(!Number.isSafeInteger(base)||base<0||base>2147483647)return;
     result.set(selected[i],{box:b,rect:matching[0],hu:base});
   }
-  return {cells:result,units:7200/dpi};
+  return {cells:result,units:huPerPixel(dpi)};
 }
 
 export function resizeHeightBases(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,selected:number[]):Map<number,number>|undefined {
@@ -64,7 +65,7 @@ export function resizeTableFrame(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>
     row.cells.push(cell);
   }
   if(rows.size!==grid.rows||[...rows.values()].some(r=>r.cells.length!==grid.cols))return;
-  const source=a.call('getTableProperties',p.sec,p.para,p.control).tableHeight;
+  const source=a.readModel('getTableProperties',p.sec,p.para,p.control).tableHeight;
   if(!Number.isSafeInteger(source)||source<0)return;
   const declared=[...rows.values()].reduce((sum,r)=>sum+Math.max(...r.cells.map(c=>grid.sizes[c][1])),0);
   const left=Math.min(...cells.map(f=>f.rect[0])),top=Math.min(...cells.map(f=>f.rect[1]));

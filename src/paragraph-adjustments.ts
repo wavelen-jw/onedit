@@ -1,3 +1,4 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type { RhwpAdapter } from './adapter.js';
 import { nested, paraIndex, type Position, type Props, type Command } from './model.js';
 import type { FormatState } from './formatting.js';
@@ -43,7 +44,7 @@ export function paragraphAdjustmentRaw(a: RhwpAdapter, p: Position): Props {
   if (nested(p)) throw Error('중첩 셀의 상대 여백 조절은 미검증입니다. 기존 문단 모양을 사용하세요.');
   let list = 0, para = p.para;
   if (p.kind === 'body') {
-    for (let sec = 0; sec < p.sec; sec++) para += a.doc.getParagraphCount(sec);
+    para += sectionParagraphStart(a, p.sec);
   } else { list = a.list(p).listId; para = paraIndex(p); }
   return a.call('getParaShapeSet', list, para);
 }

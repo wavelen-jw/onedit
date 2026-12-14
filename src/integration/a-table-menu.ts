@@ -1,4 +1,6 @@
-import { rowColumnItems } from "../table-menu-items.js";
+import { sameSelectionReference } from "../selection-identity.js";
+import { rowColumnItems, directTableEdit, directTableOperations, tableDraftAction } from "../table-menu-items.js";
+import { planTableDraft, directTableReason } from "../table-command-access.js";
 import { sameFormatTarget } from "./a-format-input-guard.js";
 import {activeWorkset, activeMenuDemand} from "../active-workset.js";
 import type {Position} from "../model.js";
@@ -7,6 +9,7 @@ import {tablePreviewLiteOptIn,phase3LiteOptIn} from "../selection-context-lite.j
 import { cellDialogFor, cellDialogMode, type CellDialogMode } from "../cell-dialog-command.js";
 import {localResizeCommand} from '../cell-local-resize.js';
 import {selectedTableObject} from '../table-object-command.js';
+import {tableObjectAccess} from '../table-capability.js';
 import {prepareEqualCells} from '../cell-equal.js';
 import type { Interaction, WidthPreviewAdmission } from "../interaction.js";
 import { nested, type Command } from "../model.js";
@@ -38,22 +41,13 @@ export const tableItems: Item[] = [
   { id: "object", label: "표 객체 선택" },
   { id: "previous", label: "이전 셀" },
   { id: "next", label: "다음 셀", key: "Tab" },
-  ...(
-    [
-      "merge",
-      "split",
-      "row-add",
-      "row-delete",
-      "col-add",
-      "col-delete",
-    ] as const
-  ).map(
+  ...directTableOperations.map(
     (operation, n): Item => ({
       id: operation,
       label: operation === "merge" ? "선택 셀 병합" :
         operation === "split" ? "셀 나누기" : rowColumnItems[operation].label,
       key: n === 0 ? "M (F5 블록)" : undefined,
-      command: { type: "table-edit", operation },
+      command: directTableEdit(operation),
     }),
   ),
   {
@@ -92,7 +86,7 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   let base = "";
   let block='하나의 셀 범위는 일반 셀 블록에서 사용하세요.';
   let columns='F5로 셀 블록을 먼저 선택하세요.';
-  let rowColumnRangeReason = "";
+  let multiple = false;
   let rows = 'F5로 셀 블록을 먼저 선택하세요.';
   try {
     editor.adapter.validate(editor.selection.focus);
@@ -104,8 +98,7 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   }
   if (!base && editor.selection.kind === 'cells') try {
     const selected = editor.cells().map(cell => cell.cellIdx);
-    if (selected.length > 1)
-      rowColumnRangeReason = "줄/칸을 추가하거나 지우려면 셀 하나를 선택하세요.";
+    multiple = selected.length > 1;
     cellRowBlock(editor.adapter.cells(editor.selection.focus), selected);
     rows = '';
   } catch (error) { rows = String(error); }
@@ -116,36 +109,25 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
   // Hidden menu projection must not prepare two full-table mutations on every
   // editing paint. Opening/clicking and the actual Command still check fully.
   const equalReasons=new Map<string,string>();if(inspectEqual)for(const axis of ['width','height']as const)try{prepareEqualCells(editor.adapter,editor.selection,axis);}catch(error){equalReasons.set('equal-'+axis,String(error));}
-  let splitDraftReason = "", addTrackReason = "", deleteTrackReason = "";
-  const nestedFocus = nested(editor.selection.focus);
   let ordinaryGrid: ReturnType<Interaction["adapter"]["cells"]> | undefined;
-  if(!base)try{
-    const p=editor.selection.focus;
-    if(p.kind!=='cell')throw Error('표의 셀을 선택하세요.');
-    const cells=editor.adapter.cells(p);
-    if(!nestedFocus && cells.every(c=>c.rowSpan===1&&c.colSpan===1)) ordinaryGrid=cells;
-    try {
-      editor.tableSplitDraftTarget(editor.selection,cells);
-    } catch(error) { splitDraftReason=editorFeedbackText(error); }
-    const trackReason = (adding: boolean) => {
-      try {
-        editor.tableTrackDraftProfile(adding, editor.selection, cells);
-        return "";
-      } catch (error) { return editorFeedbackText(error); }
-    };
-    if (!nestedFocus) {
-      addTrackReason = trackReason(true);
-      deleteTrackReason = trackReason(false);
-    }
-  }catch(error){
-    splitDraftReason=addTrackReason=deleteTrackReason=editorFeedbackText(error);
-  }
+  let draftInput: Parameters<typeof planTableDraft>[2];
+  let draftError = "";
+  if (!base) try {
+    const p = editor.selection.focus;
+    if (p.kind !== "cell") throw Error("표의 셀을 선택하세요.");
+    const grid = editor.adapter.cells(p);
+    if (!nested(editor.selection.focus) && grid.every(c => c.rowSpan === 1 && c.colSpan === 1))
+      ordinaryGrid = grid;
+    draftInput = {grid, multiple};
+  } catch (error) { draftError = editorFeedbackText(error); }
   const dialogReason = (id: string) => {
-    if (id === "split-dialog") return splitDraftReason;
-    if (id !== "add-dialog" && id !== "delete-dialog") return "";
-    if (!nestedFocus) return id === "add-dialog" ? addTrackReason : deleteTrackReason;
-    return editor.nestedTrackDraftOptions(id === "add-dialog" ? "add" : "delete").length
-      ? "" : "중첩 표에서 줄이나 칸을 편집할 기준 셀 하나를 선택하세요.";
+    const mode = tableDraftAction(id);
+    if (!mode) return "";
+    if (!draftInput) return draftError || base;
+    try {
+      planTableDraft(editor, mode, draftInput);
+      return "";
+    } catch (error) { return editorFeedbackText(error); }
   };
   const objectReason=(transpose:boolean,pagination=false)=>{
     const batch=transpose && batchView ? (focus:Position)=>{
@@ -168,17 +150,24 @@ export function tableMenuState(editor: Interaction, busy = false, inspectEqual =
       return editorFeedbackText(e);
     }
   };
-  const read=(reason:Interaction["tableCommandReason"])=>new Map(
-    tableItems.map((item) => [
-      item.id,
-      omitCellDialogs && cellDialogMode(item.id) ? "" : item.unsupported
-        ? "현재 UI 연결 미지원"
-        : busy
-          ? "입력 처리 중"
-          : item.id==='range-size' ? tableRangeSizeReason(editor)
-          : item.id.startsWith('local-')?base||editor.localResizeReason(localResizeCommand(item.id.slice(6))!):item.id.startsWith('table-object-')||item.id==='table-transpose'?objectReason(item.id==='table-transpose',item.id==='table-object-pagination'):base || (Object.hasOwn(rowColumnItems, item.id) ? rowColumnRangeReason : "") || equalReasons.get(item.id) || dialogReason(item.id) || (item.id === 'select-rows' ? rows : item.id==='select-columns'?columns:'') || (item.id.startsWith('block-')?block:'') ||
-            (item.command ? reason(item.command) : ""),
-    ]),
+  const reasonFor = (item: Item, reason: Interaction["tableCommandReason"]) => {
+    const {id, command} = item;
+    if (omitCellDialogs && cellDialogMode(id)) return "";
+    if (item.unsupported) return "현재 UI 연결 미지원";
+    if (busy) return "입력 처리 중";
+    if (id === "range-size") return tableRangeSizeReason(editor);
+    if (id.startsWith("local-")) return base || editor.localResizeReason(localResizeCommand(id.slice(6))!);
+    if (id.startsWith("table-object-") || id === "table-transpose")
+      return objectReason(id === "table-transpose", id === "table-object-pagination");
+    if (base) return base;
+    if (id === "object") return tableObjectAccess(editor.adapter,editor.selection.focus).reason;
+    if (command?.type === "table-edit") return directTableReason(editor, command, busy, {multiple, reason});
+    return equalReasons.get(id) || dialogReason(id) ||
+      (id === "select-rows" ? rows : id === "select-columns" ? columns : "") ||
+      (id.startsWith("block-") ? block : "") || (command ? reason(command) : "");
+  };
+  const read = (reason: Interaction["tableCommandReason"]) => new Map(
+    tableItems.map(item => [item.id, reasonFor(item, reason)]),
   );
   return !busy && !base && ordinaryGrid && previewView
     ? editor.withTableMenuPreview(ordinaryGrid,previewView,read,phase3,undefined,widthInputs)
@@ -254,7 +243,7 @@ export function mountTableMenu(
       if (
         target &&
         (!sameFormatTarget(target, now) ||
-          activeMenuDemandIsScoped() && JSON.stringify(target.paths) !== JSON.stringify(now.paths))
+          activeMenuDemandIsScoped() && !sameSelectionReference(target.paths, now.paths))
       ) {
         root.open = false;
         feedback("문서·리비전·선택이 변경되었습니다. 메뉴를 다시 여세요.");

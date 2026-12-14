@@ -5,8 +5,8 @@ export type ShapeRun = { startOffset: number; endOffset: number; charShapeId: nu
 
 export function shapeRuns(a: RhwpAdapter, p: Position, from: number, to: number): ShapeRun[] {
   return p.kind === "body"
-    ? a.call("getCharShapeRuns", p.sec, p.para, from, to)
-    : a.call("getCharShapeRunsInCellByPath", p.sec, p.para, a.path(p), from, to);
+    ? a.readModel("getCharShapeRuns", p.sec, p.para, from, to)
+    : a.readModel("getCharShapeRunsInCellByPath", p.sec, p.para, a.path(p), from, to);
 }
 
 export function restoreShapeRuns(a: RhwpAdapter, p: Position, runs: ShapeRun[]) {

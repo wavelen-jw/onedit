@@ -7,10 +7,13 @@ import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
 import { isCheckedExternalSibling, siblingDocument } from "./core-runtime.js";
 import { verifySavedHwpxMetadata, verifySavedHwpxBytes } from "./saved-hwpx-verification.js";
 import { RhwpAdapter, UnsupportedTableOwner } from "./adapter.js";
+import { controlRequiresReadOnly } from "./core-model-reads.js";
 import { finishResponsiveWork } from "./responsive-work.js";
 import { exportDocumentHwpx } from "./adapter-save.js";
+import { captureDocumentVersion, type DocumentVersion } from "./document-version.js";
 import { projectSemanticParts } from "./adapter-semantic.js";
 import { Interaction } from "./interaction.js";
+import { readTextboxCaret } from "./textbox-caret.js";
 import { start } from "./model.js";
 import { replaceEditorDocument } from "./editor-document-replacement.js";
 import { connectFileMenu } from "./file-menu-adapter.js";
@@ -42,6 +45,7 @@ type UI = {
   confirm: (message: string) => boolean;
   chooseUnsaved?: (message: string) => Promise<UnsavedChoice>;
   keepWorkingCopy?: () => Promise<boolean>;
+  deferAutomaticCheckpoint?: () => (() => void) | undefined;
   prepareDiscard?: () => () => void;
   prompt: (message: string, name: string) => string | null;
   copyDownloaded?: () => void;
@@ -77,7 +81,7 @@ export class FileLifecycle {
   saving = false;
   private sequence = 0;
   private request: Download | null = null;
-  private exported: Uint8Array | null = null;
+  private exported: { bytes: Uint8Array; version: DocumentVersion } | null = null;
   private restrictedOriginal: { documentId: string; bytes: Uint8Array } | null = null;
   private continuation: {
     requestId: string;
@@ -95,8 +99,18 @@ export class FileLifecycle {
   ) {
     connectFileMenu(this);
   }
+  // Opening a textbox changes the saved editing location, not document content.
+  // Keep it out of the content undo stack and guard late download confirmations.
+  private locationChange?: object;
+  private downloadLocation?: object;
+  enteredTextbox() {
+    if (this.ui.standalone && this.adapter.scope === "edit") this.locationChange = {};
+  }
+  get locationChangedAfterDownload() {
+    return !!this.locationChange && this.locationChange !== this.downloadLocation;
+  }
   get dirty() {
-    return this.adapter.revision !== this.adapter.savedRevision;
+    return !!this.locationChange || this.adapter.revision !== this.adapter.savedRevision;
   }
   get pending(): Download | null {
     return this.request?.status === "awaiting-file"
@@ -164,16 +178,13 @@ export class FileLifecycle {
       if (!this.ui.standalone || this.continuation) return false;
       await beforeDecision?.();
       if (this.dirty) {
-        const { documentId, revision } = this.adapter;
+        const { documentId, revision, current } = captureDocumentVersion(this.adapter);
         const choice = this.ui.chooseUnsaved
           ? await this.ui.chooseUnsaved(message)
           : this.ui.confirm(message)
             ? "continue"
             : "cancel";
-        if (
-          documentId !== this.adapter.documentId ||
-          revision !== this.adapter.revision
-        )
+        if (!current())
           throw Error(
             "경고를 여는 동안 문서가 변경되었습니다. 다시 선택하세요.",
           );
@@ -194,8 +205,7 @@ export class FileLifecycle {
         }
         if (choice === "keep") {
           if (!await this.ui.keepWorkingCopy?.()) return false;
-          return documentId === this.adapter.documentId && revision === this.adapter.revision
-            ? action() : false;
+          return current() ? action() : false;
         }
         if (choice !== "continue") return false;
         const discard = this.ui.prepareDiscard?.();
@@ -207,7 +217,7 @@ export class FileLifecycle {
     }, onError);
   }
   private classifyReplacement(next: RhwpAdapter) {
-    const info = next.call<{ hwpxHasTrackedChanges?: boolean; hwpxUnreadableSection?: number }>("getDocumentInfo");
+    const info = next.call("getDocumentInfo");
     if (info.hwpxUnreadableSection) {
       next.viewerOnlyReason = `${info.hwpxUnreadableSection}번 구역을 읽지 못했습니다. 읽을 수 있는 내용만 표시합니다`;
       next.scope = "readonly";
@@ -218,7 +228,7 @@ export class FileLifecycle {
       next.scope = "readonly";
       return;
     }
-    next.documentLocked = next.call<any[]>("getControls").some(c => c.props?.Lock);
+    next.documentLocked = controlRequiresReadOnly(next.readModel("getControls"));
     next.scope = next.documentLocked ? "readonly" : "edit";
   }
   private enterViewerOnly(next: RhwpAdapter, error: unknown) {
@@ -271,6 +281,7 @@ export class FileLifecycle {
   }
   private adoptCandidate(next: RhwpAdapter, name: string, unsaved = false, prepareCommands?:()=>void, localOpen = false, originalBytes?: Uint8Array) {
     const files = {
+      locationChange: this.locationChange,
       filename: this.filename,
       request: this.request,
       exported: this.exported,
@@ -283,6 +294,7 @@ export class FileLifecycle {
       replaceEditorDocument(this.editor, next, {
         unsaved,
         initialize: () => {
+          this.locationChange = undefined;
           this.filename = name;
           this.request = null;
           this.exported = null;
@@ -384,20 +396,21 @@ export class FileLifecycle {
   private openLocal(file: SavedFile, recovered?: () => void) {
     let bytes: Uint8Array;
     let candidate: RhwpAdapter | undefined;
+    let caret: Awaited<ReturnType<typeof readTextboxCaret>>;
     const release = () => {
       const next = candidate;
       candidate = undefined;
       next?.doc.free();
     };
     const prepare = async () => {
-      const { documentId, revision } = this.adapter;
+      const { current } = captureDocumentVersion(this.adapter);
       if (!bytes) {
         if (file.size > 30 * 1024 * 1024)
           throw Error("PoC 파일 크기 제한은 30 MB입니다.");
         bytes = new Uint8Array(await file.arrayBuffer());
         if (bytes.length > 30 * 1024 * 1024)
           throw Error("PoC 파일 크기 제한은 30 MB입니다.");
-        if (documentId !== this.adapter.documentId || revision !== this.adapter.revision)
+        if (!current())
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
       }
@@ -405,14 +418,15 @@ export class FileLifecycle {
       try { candidate = new RhwpAdapter(doc); }
       catch (error) { doc.free(); throw error; }
       await this.ui.loadOpenFonts?.(candidate);
-      if (documentId !== this.adapter.documentId || revision !== this.adapter.revision)
+      if (!current())
         throw Error("글꼴을 준비하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
       this.ui.prepareDisplay?.(candidate, true);
       // Reject malformed structure before asking about the old document.
       await this.validateLocalReplacement(candidate);
+      if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes);
       if (recovered && candidate.scope !== "edit")
         throw Error("이 복구본을 편집 가능한 문서로 열 수 없습니다.");
-      if (documentId !== this.adapter.documentId || revision !== this.adapter.revision)
+      if (!current())
         throw Error("문서를 검사하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
     };
     return this.transition(
@@ -422,7 +436,8 @@ export class FileLifecycle {
           if (!candidate) await prepare();
           const next = candidate!;
           candidate = undefined; // adoptCandidate now owns the handle, including rollback.
-          this.adoptCandidate(next, file.name, !!recovered, undefined, true, bytes);
+          const initial = caret;
+          this.adoptCandidate(next, file.name, !!recovered, initial ? () => this.editor.point(initial) : undefined, true, bytes);
           recordDiagnosticCommand("open", "ok");
           recovered?.();
           return true;
@@ -513,17 +528,18 @@ export class FileLifecycle {
     return this.ui.standalone && r?.documentId === this.adapter.documentId && r.status === "failed" &&
       r.failure !== undefined && r.failure !== "export";
   }
+  private suggestedHwpxName() {
+    try { return hwpxName(this.filename); }
+    catch { return "새 문서.hwpx"; }
+  }
   exportCopy() {
     if (!this.ui.standalone || this.continuation) return Promise.resolve(false);
     return this.run(async () => {
-      const {doc, documentId, revision} = this.adapter;
-      const current = () => this.adapter.doc === doc && this.adapter.documentId === documentId &&
-        this.adapter.revision === revision;
-      let name: string;
-      try { name = hwpxName(this.filename); } catch { name = "새 문서.hwpx"; }
+      const {documentId, current} = captureDocumentVersion(this.adapter);
+      const name = this.suggestedHwpxName();
       const original = this.restrictedOriginal;
       const bytes = original?.documentId === documentId
-        ? original.bytes : (await exportDocumentHwpx(this.adapter, current)).bytes;
+        ? original.bytes : (await exportDocumentHwpx(this.adapter, current, this.ui.standalone ? this.editor.selection?.focus : undefined)).bytes;
       if (!current()) throw Error("문서가 바뀌었습니다. 사본을 다시 내려받으세요.");
       this.ui.download(bytes, name, `${documentId}:copy:${++this.sequence}`);
       this.ui.copyDownloaded?.();
@@ -542,10 +558,7 @@ export class FileLifecycle {
       return this.prepareSave(false);
     });
   }
-  private async prepareSave(as: boolean) {
-    if (this.canDownloadOriginal)
-      throw Error(this.originalSaveRestriction);
-    if (as && !this.ui.standalone) return false;
+  private beginDownload(allowRename: boolean) {
     // Every accepted attempt supersedes the old token, including prompt cancel
     // and export/dispatch failure. Never fall back to a previous download.
     const sequence = ++this.sequence;
@@ -558,25 +571,34 @@ export class FileLifecycle {
       documentId: this.adapter.documentId,
       revision: this.adapter.revision,
       status: "preparing",
-      allowRename: as,
+      allowRename,
     };
     this.request = this.ui.standalone ? request : null;
     this.exported = null;
     this.saving = true;
+    return request;
+  }
+  private async prepareSave(as: boolean) {
+    if (this.canDownloadOriginal)
+      throw Error(this.originalSaveRestriction);
+    if (as && !this.ui.standalone) return false;
+    const request = this.beginDownload(as);
+    const version = captureDocumentVersion(this.adapter);
     let phase: "export" | "download" = "export";
     try {
-      let name: string;
-      try { name = hwpxName(this.filename); }
-      catch { name = "새 문서.hwpx"; }
+      const name = this.suggestedHwpxName();
       const current = () => this.request === (this.ui.standalone ? request : null) &&
-        request.documentId === this.adapter.documentId && request.revision === this.adapter.revision &&
-        (request.status === "preparing" || request.status === "awaiting-file");
+        request.status === "preparing" && version.current() && !this.adapter.transientEdit;
       if (!current())
         throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
-      const { bytes, documentId, revision } = await exportDocumentHwpx(this.adapter, current);
-      Object.assign(request, { filename: name, documentId, revision });
+      this.downloadLocation = this.locationChange;
+      const { bytes, documentId, revision } = await exportDocumentHwpx(this.adapter, current,
+        this.ui.standalone ? this.editor.selection?.focus : undefined);
+      if (!current() || request.documentId !== documentId || request.revision !== revision)
+        throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
+      request.filename = name;
       // Keep a private copy of the checked export, independent of the transport.
-      this.exported = this.ui.standalone ? new Uint8Array(bytes) : null;
+      this.exported = this.ui.standalone ? {bytes: new Uint8Array(bytes), version} : null;
       request.status = "awaiting-file";
       phase = "download";
       this.ui.download(bytes, name, request.requestId);
@@ -587,6 +609,7 @@ export class FileLifecycle {
       this.ui.change(false);
       return true;
     } catch (error) {
+      if (request.status === "canceled" || (this.ui.standalone && this.request !== request)) return false;
       request.status = "failed";
       freezeDiagnosticFor(error, "SAVE_FAILED", "file-lifecycle", "save");
       this.exported = null;
@@ -620,19 +643,25 @@ export class FileLifecycle {
     }
     return true;
   }
-  async confirmDownloaded(requestId?: string, file?: SavedFile) {
-    const pending = this.request,
-      exported = this.exported;
+  /** Keep the original request and its checked bytes together across file I/O.
+   * A later edit is valid here, but can never be acknowledged by this token. */
+  private pendingConfirmation(requestId?: string) {
+    const pending = this.request, exported = this.exported;
+    if (!pending || !exported || pending.requestId !== requestId) return;
     const current = () =>
       this.ui.standalone &&
       !this.busy &&
-      this.request === pending &&
-      pending?.requestId === requestId &&
-      pending?.status === "awaiting-file" &&
-      pending.documentId === this.adapter.documentId &&
-      pending.revision <= this.adapter.revision &&
+      this.request === pending && this.exported === exported &&
+      pending.requestId === requestId && pending.status === "awaiting-file" &&
+      pending.documentId === exported.version.documentId && pending.revision === exported.version.revision &&
+      exported.version.coversExport(this.adapter) &&
       pending.revision >= this.adapter.savedRevision;
-    if (!pending || !exported || !file || !current()) return false;
+    return current() ? { pending, exported: exported.bytes, current } : undefined;
+  }
+  async confirmDownloaded(requestId?: string, file?: SavedFile) {
+    const confirmation = this.pendingConfirmation(requestId);
+    if (!confirmation || !file) return false;
+    const {pending, exported, current} = confirmation;
     const selectedName = file.name;
     try {
       // Chrome's Save As can change the filename. The request and exact export
@@ -672,6 +701,7 @@ export class FileLifecycle {
   private commitFileConfirmation(pending: Download, selectedName: string) {
     // An edit after the export remains dirty; acknowledgment covers that export only.
     this.adapter.savedRevision = pending.revision;
+    if (this.locationChange === this.downloadLocation) this.locationChange = undefined;
     this.filename = selectedName;
     pending.confirmedFilename = selectedName;
     pending.status = "completed";

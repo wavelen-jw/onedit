@@ -1,3 +1,4 @@
+import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type {RhwpAdapter} from './adapter.js';
 import {copy,type Selection} from './model.js';
 export function prepareParagraphMove(a:RhwpAdapter,s:Selection,direction:-1|1){
@@ -6,8 +7,8 @@ export function prepareParagraphMove(a:RhwpAdapter,s:Selection,direction:-1|1){
   let first=Math.min(anchor.para,p.para),last=Math.max(anchor.para,p.para);const end=anchor.para>p.para?anchor:p;
   if(last>first&&end.offset===0)last--;
   const count=a.doc.getParagraphCount(p.sec);if(direction<0&&first===0||direction>0&&last===count-1)return;
-  const lo=direction<0?first-1:first,hi=direction<0?last:last+1;let root=0;for(let sec=0;sec<p.sec;sec++)root+=a.doc.getParagraphCount(sec);
-  const catalog=a.call<any[]>('getControls');
+  const lo=direction<0?first-1:first,hi=direction<0?last:last+1;const root = sectionParagraphStart(a, p.sec);
+  const catalog=a.readModel('getControls');
   if(catalog.some(c=>!['tbl','gso','secd','cold','head','foot'].includes(c.ctrlId)))throw Error('필드·책갈피 등 문단 식별자 참조 가능성이 있는 문서는 이동하지 않습니다. 기존 원문·선택을 유지합니다.');
   const controls=catalog.filter(c=>c.list===0&&c.para>=root+lo&&c.para<=root+hi);
   if(controls.length||lo===0)throw Error('개체·필드·구역 시작을 포함한 문단 이동은 별도 Core 보존 계약이 필요합니다. 현재 문단을 유지합니다.');

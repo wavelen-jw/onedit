@@ -1,10 +1,10 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import type { RhwpAdapter } from './adapter.js';
-import { bodyPageBounds, type BodyPageInfo } from './body-corner-guides.js';
+import { bodyPageBounds } from './body-corner-guides.js';
 import type { Position } from './model.js';
 import { UnsupportedTableOperation } from './table-capability.js';
 
 type Cell = Extract<Position, {kind:'cell'}>;
-type Fragment = {type:string;secIdx:number;paraIdx:number;controlIdx:number;x:number;y:number;w:number;h:number;cells?:{row:number;col:number}[]};
 
 export class InlineTableRecoveryRequired extends Error {
   constructor(readonly apply: () => void) {
@@ -21,11 +21,11 @@ function verifyFragments(a: RhwpAdapter, owner: Cell, expected: ReadonlySet<stri
   let last: {page:number;y:number} | undefined;
   const bands: {part:number;page:number;top:number;bottom:number}[] = [];
   for (let page = 0; page < a.pageCount; page++) {
-    const {controls} = a.call<{controls:Fragment[]}>('getPageControlLayout', page);
+    const {controls} = a.readModel('getPageControlLayout', page);
     const fragments = controls.filter(c => c.type === 'table' && c.secIdx === owner.sec &&
       c.paraIdx === owner.para && c.controlIdx === owner.control);
     if (!fragments.length && !surrounding.length) continue;
-    const paper = bodyPageBounds(a.call<BodyPageInfo>('getPageInfo', page));
+    const paper = bodyPageBounds(a.call('getPageInfo', page));
     if (!paper || fragments.some(c => ![c.x,c.y,c.w,c.h].every(Number.isFinite) || c.w <= 0 || c.h <= 0 ||
         c.x < paper.left - .2 || c.y < paper.top - .2 ||
         c.x + c.w > paper.right + .2 || c.y + c.h > paper.bottom + .2))
@@ -67,13 +67,13 @@ export function prepareInlineTableRecovery(a: RhwpAdapter, owner: Cell) {
   const prefix = offset > 0;
   const suffix = offset < text.length;
   if (offset > text.length || a.length(host) !== text.length + 1) return;
-  const global = owner.para + Array.from({length:owner.sec}, (_,sec) => a.doc.getParagraphCount(sec)).reduce((x,y) => x+y,0);
-  const controls = a.call<{list:number;para:number;controlIndex:number;ctrlId:string;props?:{Lock?:number;SizeProtect?:number}}[]>('getControls')
+  const global = bodyParagraphIndex(a, owner);
+  const controls = a.readModel('getControls')
     .filter(c => c.list === 0 && c.para === global);
   const table = controls.find(c => c.controlIndex === owner.control);
   if (!table || table.props?.Lock || table.props?.SizeProtect ||
       controls.some(c => c !== table && !['secd','cold'].includes(c.ctrlId))) return;
-  const properties = a.call('getTableProperties', owner.sec, owner.para, owner.control);
+  const properties = a.readModel('getTableProperties', owner.sec, owner.para, owner.control);
   if (properties.hasCaption || properties.allowOverlap || properties.sizeProtect) return;
   a.assertEditable(host);
   const cells = a.cells(owner);
@@ -98,7 +98,7 @@ export function prepareInlineTableRecovery(a: RhwpAdapter, owner: Cell) {
 
   return {unchanged:false, recover() {
     if (a.doc !== doc || a.revision !== revision ||
-        JSON.stringify(a.call('getTableProperties', owner.sec, owner.para, owner.control)) !== JSON.stringify(properties))
+        JSON.stringify(a.readModel('getTableProperties', owner.sec, owner.para, owner.control)) !== JSON.stringify(properties))
       throw new UnsupportedTableOperation('resize-track-stalePlan','표 배치가 바뀌었습니다.');
     if (suffix && a.call('splitParagraph', host.sec, host.para, offset + 1, undefined).paraIdx !== host.para + 1)
       throw changedLayout();
@@ -109,10 +109,10 @@ export function prepareInlineTableRecovery(a: RhwpAdapter, owner: Cell) {
     if (a.text(anchor) !== '' || moved.length !== 1 || moved[0].offset !== 0)
       throw changedLayout();
     const target = {...owner,para:targetPara,control:moved[0].controlIndex};
-    if (JSON.stringify(a.call('getTableProperties', target.sec, target.para, target.control)) !== JSON.stringify(properties))
+    if (JSON.stringify(a.readModel('getTableProperties', target.sec, target.para, target.control)) !== JSON.stringify(properties))
       throw changedLayout();
     a.call('setTableProperties', target.sec, target.para, target.control, JSON.stringify(change));
-    const savedProperties = a.call('getTableProperties', target.sec, target.para, target.control);
+    const savedProperties = a.readModel('getTableProperties', target.sec, target.para, target.control);
     if (JSON.stringify(savedProperties) !== JSON.stringify({...properties,...change})) throw changedLayout();
 
     const after = a.semantic();
@@ -134,7 +134,7 @@ export function prepareInlineTableRecovery(a: RhwpAdapter, owner: Cell) {
     if (suffix) surrounding.push({para:targetPara+1,text:text.slice(offset).join(''),beforeTable:false});
     verifyFragments(a, target, expected, surrounding);
     a.withCheckedReopen(reopened => {
-      const reopenedInline = reopened.call<{list:number;para:number;ctrlId:string;controlIndex:number}[]>('getControls')
+      const reopenedInline = reopened.readModel('getControls')
         .filter(c => c.list === 0 && c.para === global + bodyOffset && c.ctrlId === 'tbl');
       if (reopenedInline.length !== 1) throw changedLayout();
       verifyFragments(reopened, {...target,control:reopenedInline[0].controlIndex}, expected, surrounding);

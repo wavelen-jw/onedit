@@ -3,7 +3,7 @@ type Anchor={page:number;x:number;y:number;screenX:number;screenY:number};
 /** Layout only: actual page boxes and editor width decide each wrapping row. */
 export function mountAutoPageLayout(pages:HTMLElement,viewport:HTMLElement){
   let signature='',remembered:Anchor|undefined;
-  let boxInputs='', pageGeometryChanged=true;
+  let boxInputs='', pageGeometryChanged=true, widestSheet=0;
   const pageStyles=new WeakMap<HTMLElement,{inline:string|null;pending:boolean;layout:string}>();
   // Pending fixed-size ink changes visibility, not page packing. Compare inline
   // layout inputs before asking the browser for computed style/geometry.
@@ -39,16 +39,18 @@ export function mountAutoPageLayout(pages:HTMLElement,viewport:HTMLElement){
     const s=scale(),vp=getComputedStyle(viewport),box=getComputedStyle(pages);
     const n=(v:string)=>parseFloat(v)||0;
     const available=(viewport.clientWidth-n(vp.paddingLeft)-n(vp.paddingRight))/s-n(box.paddingLeft)-n(box.paddingRight);
-    const inputs=JSON.stringify([available,s,box.paddingLeft,box.paddingRight]);
+    const gap=n(box.columnGap);
+    const inputs=JSON.stringify([available,s,gap,box.paddingLeft,box.paddingRight]);
     if(!pageGeometryChanged && boxInputs===inputs)return false;
     const all=list();for(const page of all)updatePageStyle(page);
     const widths=all.map(p=>n(p.style.width)),heights=all.map(p=>n(p.style.height));
     boxInputs=inputs;pageGeometryChanged=false;
-    const key=JSON.stringify([available,s,widths,heights,box.paddingLeft,box.paddingRight]);if(key===signature)return false;
+    const key=JSON.stringify([available,s,gap,widths,heights,box.paddingLeft,box.paddingRight]);if(key===signature)return false;
     const before=keep??remembered??anchor();signature=key;
     // An oversized page may overflow by itself; it must not enlarge the
     // wrapping width used by the other, smaller pages in this document.
-    const limit=Math.max(available,1),gap=24;
+    const limit=Math.max(available,1);
+    widestSheet=widths.reduce((max,w)=>Math.max(max,w),0);
     let row=0,packed=0;
     for(const width of widths){if(row&&row+gap+width>limit+.01){packed=Math.max(packed,row);row=0;}row=row?row+gap+width:width;}
     packed=Math.max(packed,row,1);const width=(Math.min(packed,limit)+n(box.paddingLeft)+n(box.paddingRight))+'px';if(pages.style.width!==width)pages.style.width=width;
@@ -78,5 +80,5 @@ export function mountAutoPageLayout(pages:HTMLElement,viewport:HTMLElement){
   }
   const observer=new MutationObserver(records=>{readPageChanges(records);if(pageGeometryChanged)refresh();});
   observer.observe(pages,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','data-render-pending']});
-  return{anchor,refresh,dispose(){observer.disconnect();viewport.removeEventListener('scroll',note);}};
+  return{anchor,refresh,widestSheet:()=>widestSheet,dispose(){observer.disconnect();viewport.removeEventListener('scroll',note);}};
 }

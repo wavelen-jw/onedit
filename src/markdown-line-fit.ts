@@ -45,16 +45,16 @@ export function fitShortLastLine(editor:Interaction,p:Position,detached=false){
   }
   const before=copy(editor.selection),typing=copy(editor.typing),end={...p,offset:a.length(p)},noFit=Symbol('no-fit');let spacing=0;
   try{
-    editor.selection=editor.history.transact('import-short-last-line',before,()=>{
+    editor.retarget(editor.history.transact('import-short-last-line',before,()=>{
       for(let amount=1;amount<=10;amount++){
-        editor.selection={kind:'text',anchor:{...p,offset:0},focus:end};
+        editor.retarget({kind:'text',anchor:{...p,offset:0},focus:end});
         editor.execute({type:'char',props:{spacings:Array(7).fill(-amount)}},editor.capture());
         if(a.text(p)!==text)throw Error('자간 조정 중 문단 내용이 변경되었습니다.');
         const next=lines();if(next?.length===targetLines){spacing=-amount;return before;}
       }
       throw noFit;
-    });
+    }));
     return {admitted:true,spacing,reason:targetLines===1?'native-single-line':'native-line-reduction',linesBefore:beforeLines.length,linesAfter:targetLines};
-  }catch(error){editor.selection=before;if(error!==noFit)throw error;return skipped('ten-percent-insufficient');}
-  finally{editor.typing=typing;}
+  }catch(error){editor.retarget(before);if(error!==noFit)throw error;return skipped('ten-percent-insufficient');}
+  finally{editor.setTypingFormat(typing);}
 }

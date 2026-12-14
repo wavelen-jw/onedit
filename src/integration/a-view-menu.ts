@@ -1,3 +1,5 @@
+import {clampZoom, type ZoomMode} from "../paper-fit.js";
+import {createPaperFit} from "./paper-fit.js";
 import { sequenceHint } from "../editor-key-sequence.js";
 import { editorFeedbackText } from "../editor-feedback-text.js";
 import {firstPageBelow, activeMenuDemand} from '../active-workset.js';
@@ -38,18 +40,20 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   busy: () => boolean, changed: () => void, revealSelection?: () => void,
   markers?: {read: (id: ViewMarker) => boolean | undefined; toggle: (id: ViewMarker) => void; error: (error: unknown) => void},
   ruler?: {refresh: () => void; state: () => {shown: boolean; reason: string}; toggle: () => void},
-  guides?:{read:()=>{mode:TableGuideMode;reason:string};set:(mode:TableGuideMode)=>void}) {
+  guides?:{read:()=>{mode:TableGuideMode;reason:string};set:(mode:TableGuideMode)=>void},
+  selectionPage?: () => number | undefined) {
   const panel = root.querySelector<HTMLElement>("[data-view-panel]")!;
-  let scale = 1, mode = "custom";
+  let scale = 1, mode: ZoomMode = "custom";
   let appliedZoom: string | undefined;
   const publishZoom = () => {
     pages.style.setProperty("zoom", String(scale));
     // CSSOM can serialize zoom at lower precision than the calculated scale.
     appliedZoom = pages.style.getPropertyValue("zoom");
   };
-  let beforeTouchWidth: { scale: number; mode: string } | undefined;
+  let beforeTouchWidth: { scale: number; mode: ZoomMode } | undefined;
   const layout=mountAutoPageLayout(pages,viewport);
   const pageList = () => Array.from(pages.getElementsByClassName("page")) as HTMLElement[];
+  const fit = createPaperFit(pages, viewport, layout.widestSheet, selectionPage);
   const current = () => {
     const top = viewport.getBoundingClientRect().top + viewport.clientTop + 24;
     return firstPageBelow(pages, top)?.index ?? 0;
@@ -58,68 +62,31 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.dataset.viewAction = action;
     b.onclick = () => { if (!busy()) { callback(); refresh(); changed(); } }; panel.append(b); return b;
   };
-  const go = (index: number) => {
+  const go = (index: number, navigation = true) => {
     const list = pageList(); if (!Number.isInteger(index) || index < 0 || index >= list.length) return false;
-    const fitted = mode === "custom" ? undefined : fittedScale(index);
+    if (navigation) fit.navigate(list[index]);
+    const fitted = mode === "custom" ? undefined : fit.measure(mode, index, scale);
     if (fitted !== undefined && fitted !== scale) {
       scale = fitted;
       publishZoom();
       layout.refresh();
     }
     viewport.scrollTop = Math.max(0, viewport.scrollTop + list[index].getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop - 20);
-    revealFit(index);
+    fit.reveal(mode, index);
     return true;
   };
-  const fittedScale = (index: number) => {
-    const page = pages.getElementsByClassName("page").item(index) as HTMLElement | null;
-    if (!page) return;
-    const width = parseFloat(page.style.width);
-    let ratio: number;
-    if (mode === "width") {
-      const horizontalPadding = (element: HTMLElement) => {
-        const { paddingLeft, paddingRight } = getComputedStyle(element);
-        return parseFloat(paddingLeft) + parseFloat(paddingRight);
-      };
-      ratio = (viewport.clientWidth - horizontalPadding(viewport)) / (width + horizontalPadding(pages));
-    } else {
-      const height = parseFloat(page.style.height);
-      ratio = Math.min((viewport.clientWidth - 60) / width, (viewport.clientHeight - 40) / height);
-    }
-    return Number.isFinite(ratio) && ratio > 0 ? Math.min(3, Math.max(.25, ratio)) : scale;
-  };
-  const revealFit = (index: number) => {
-    if (mode === "custom") return;
-    const page = pages.getElementsByClassName("page").item(index);
-    if (!page) return;
-    const frame = page.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
-    const scrollDelta = (start: number, size: number, limit: number) => {
-      if (size > limit) return 0;
-      if (start < 0) return Math.floor(start);
-      return Math.ceil(Math.max(0, start + size - limit));
-    };
-    // Fitting replaces the previous horizontal anchor. When the row fits,
-    // show the whole row centered, including when other rows overflow.
-    const row = pages.getBoundingClientRect();
-    const dx = row.width <= viewport.clientWidth && frame.width <= viewport.clientWidth
-      ? row.left - bounds.left - viewport.clientLeft + (row.width - viewport.clientWidth) / 2
-      : scrollDelta(frame.left - bounds.left - viewport.clientLeft, frame.width, viewport.clientWidth);
-    if (dx) viewport.scrollLeft += dx;
-    if (mode === "page") {
-      const dy = scrollDelta(frame.top - bounds.top - viewport.clientTop, frame.height, viewport.clientHeight);
-      if (dy) viewport.scrollTop += dy;
-    }
-  };
-  const zoom = (value: number, newMode = "custom") => {
+  const zoom = (value: number, newMode: ZoomMode = "custom") => {
     beforeTouchWidth = undefined;
-    const keep=layout.anchor(),index = current(); mode = newMode; scale = Math.min(3, Math.max(.25, value));
+    const keep = layout.anchor(); mode = newMode; scale = clampZoom(value);
+    const index = fit.start(mode, keep?.page) ?? current();
     viewport.dataset.viewMode = mode;
     if (mode !== "custom") {
-      const fitted = fittedScale(index);
+      const fitted = fit.measure(mode, index, scale);
       if (fitted !== undefined) { scale = fitted; publishZoom(); }
     } else publishZoom();
     layout.refresh(keep);
-    if (!keep || mode === "page") go(index);
-    else revealFit(index);
+    if (!keep || mode === "page") go(index, false);
+    else fit.reveal(mode, index);
   };
   // Han/word 2024 View: buttons and Shift+Num +/- change by five percent.
   const stepZoom = (direction: -1 | 1) => zoom(scale + direction * .05);
@@ -208,14 +175,14 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     const count = pages.children.length;
     let index = current();
     if (mode !== "custom") {
-      const fitted = fittedScale(index);
+      const fitted = fit.measure(mode, index, scale);
       if (fitted !== undefined && (fitted !== scale || pages.style.getPropertyValue("zoom") !== appliedZoom)) {
         // Preserve the old anchor before writing the new zoom. A stable fit
         // needs neither the anchor scan nor a second visible-page lookup.
         const before = scale, keep = layout.anchor();
         scale = fitted;
         publishZoom();
-        if (scale !== before) {layout.refresh(keep);if(!keep)go(index);else if(mode==="width")revealFit(index);}
+        if (scale !== before) {layout.refresh(keep);if(!keep)go(index, false);else if(mode==="width")fit.reveal(mode, index);}
         index = current();
       }
     }
@@ -292,7 +259,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   const toggleTouchWidth = () => {
     if (busy() || !pageList().length) return;
     if (mode === 'width') {
-      const previous = beforeTouchWidth ?? {scale:1,mode:'custom'};
+      const previous = beforeTouchWidth ?? {scale:1,mode:"custom" as const};
       zoom(previous.scale,previous.mode);
     } else {
       const previous = {scale,mode}; zoom(scale,'width'); beforeTouchWidth = previous;

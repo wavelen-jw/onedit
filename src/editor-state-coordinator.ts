@@ -1,3 +1,4 @@
+import type { SelectionRead } from "./menu-read.js";
 import type { Interaction } from "./interaction.js";
 import type { WidthEvent } from "./width-preview-reads.js";
 import { OwnerProjection } from "./owner-projection.js";
@@ -12,7 +13,7 @@ type Receipt = {owners:OwnerProjection; current:()=>boolean; proof:Proof};
 type Frame = {reading:boolean; retired:boolean; receipt?:Receipt; used?:Set<Consumer>; changedApply:boolean};
 type Ledger = {width:(WidthEvent&{scope:number})[];entries:number; captures:number; fallbacks:number; cohorts:Consumer[][]; changedApply: {proof?:Proof; consumers:Consumer[]; live:boolean}[]; consumers:Partial<Record<Consumer,number>>};
 const counters=():Ledger=>({width:[],entries:0,captures:0,fallbacks:0,cohorts:[],changedApply:[],consumers:{}});
-const coordinators=new WeakMap<Interaction,EditorStateCoordinator>();
+const coordinators=new WeakMap<SelectionRead,EditorStateCoordinator>();
 
 /** One read-only structural publication. No geometry, format value, native
  * document, positive permission or executable ticket crosses the callback. */
@@ -129,7 +130,7 @@ export function publishEditorDisplay<T>(editor:Interaction,run:()=>T,changedAppl
   const c=coordinators.get(editor);
   return c?c.publish(run,changedApply):run();
 }
-export function readEditorDisplay<T>(editor:Interaction,consumer:Consumer,read:Reader<T>,legacy:()=>T=()=>read()):T {
+export function readEditorDisplay<T>(editor:SelectionRead,consumer:Consumer,read:Reader<T>,legacy:()=>T=()=>read()):T {
   const c=coordinators.get(editor);
   return c?c.read(consumer,read,legacy):legacy();
 }

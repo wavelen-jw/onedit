@@ -55,7 +55,7 @@ export function mountObjectClipboard(host:HTMLElement,editor:Interaction,actions
         throw Error('개체 선택 상태가 변경되었습니다. 목록을 다시 여세요.');
     }
     if(row.locked||row.kind==='차트')throw Error('현재 복사 지원 범위 밖의 개체입니다.');
-    editor.selection={kind:'object',focus:row.focus,control:row.control};
+    editor.finishSelection({kind:'object',focus:row.focus,control:row.control});
     actions.changed();
     // ON's outside-focus owner closes disclosures; keep the select focused
     // until the user actually presses Copy or closes the menu.

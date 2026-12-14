@@ -1,3 +1,4 @@
+import { HU_PER_CSS_PX } from "./layout-units.js";
 import { lineSpacingMode } from "./line-spacing.js";
 import { cellPaddingKeys } from "./cell-layout.js";
 import { normalizeUnderlineChange } from "./line-position.js";
@@ -285,7 +286,7 @@ export function matches(
       const rawScale = Number(raw.spacingUnitScale ?? 1);
       const inputScale = Number(props.spacingUnitScale ?? rawScale);
       if (units !== undefined) return units * inputScale === Number(value) * rawScale;
-      return Math.abs((Number(raw[key]) * 75) / rawScale - Number(value) / inputScale) < 4;
+      return Math.abs((Number(raw[key]) * HU_PER_CSS_PX) / rawScale - Number(value) / inputScale) < 4;
     }
     if (key === "indent" || key === "marginLeft" || key === "marginRight") {
       const units = exactParagraphMetric(raw, key);

@@ -1,6 +1,8 @@
+import {withSelectionRollback} from "./selection-rollback.js";
+import { pixelsPerHu } from "./layout-units.js";
 import {bodyVisualLines,type BodyVisualLine} from "./body-visual-lines.js";
 import type {Interaction} from './interaction.js';
-import {cellPath,copy,nested,samePosition,type CellPathEntry,type Position,type Selection} from './model.js';
+import {cellPath,copy,nested,samePosition,type Position,type Selection} from './model.js';
 import {fragmentClipboardObjects,selectedCutObject} from './object-clipboard.js';
 import {captureParentTableCut} from './parent-table-cut.js';
 import {isCurrentPointerTarget,sameFormatTarget} from './integration/a-format-input-guard.js';
@@ -10,6 +12,7 @@ import {siblingDocument} from './core-runtime.js';
 import type {ClipboardData} from './clipboard.js';
 import {registerPageChrome} from './page-layers.js';
 import {bodyPageBounds} from './body-corner-guides.js';
+import {tableObjectAccess} from './table-capability.js';
 
 type Box={page:number;x:number;y:number;w:number;h:number};
 type Item={id:string;name:'표'|'중첩 표'|'그림'|'글상자';selection:Selection;inline:boolean;boxes:Box[]};
@@ -19,7 +22,7 @@ const key=(s:Selection)=>s.kind==='table'?tableKey(s.focus):s.kind==='object'?JS
 // Geometry comes from existing owner-bound cell boxes and exact layout indices.
 // A page fragment never becomes an independent table or a truncated selection.
 export function handleObjects(editor:Interaction):Item[]{
-  const a=editor.adapter,model=a.call<any>('getCursorModel'),items:Item[]=[],seen=new Set<string>();
+  const a=editor.adapter,model=a.readModel('getCursorModel'),items:Item[]=[],seen=new Set<string>();
   for(const l of model.lists.filter((l:any)=>l.isCell&&l.row!==undefined&&l.cellIndex===0)){
     try{
       const p=a.listPosition(l,model.lists);if(p.kind!=='cell')continue;
@@ -31,15 +34,12 @@ export function handleObjects(editor:Interaction):Item[]{
 }
 
 function tableHandleObject(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,scoped?:ReadonlyArray<Readonly<ReturnType<RhwpAdapter["cells"]>[number]>>):Item|undefined{
+  const {inline,reason}=tableObjectAccess(a,p);
+  if(reason)return;
   const cells=scoped??a.cells(p),boxes:Box[]=[];
   for(const page of new Set(cells.map(c=>c.pageIndex))){const cs=cells.filter(c=>c.pageIndex===page);
     const x=Math.min(...cs.map(c=>c.x)),y=Math.min(...cs.map(c=>c.y));
     boxes.push({page,x,y,w:Math.max(...cs.map(c=>c.x+c.w))-x,h:Math.max(...cs.map(c=>c.y+c.h))-y});}
-  const inline = !nested(p) && (
-    typeof a.doc.getBodyInlineTableOffsets === 'function'
-      ? a.call<{controlIndex: number}[]>('getBodyInlineTableOffsets', p.sec, p.para)
-      : a.inline(p)
-  ).some(table => table.controlIndex === p.control);
   if(boxes.length&&boxes.every(b=>[b.x,b.y,b.w,b.h].every(Number.isFinite)&&b.w>0&&b.h>0))
     return{id:tableKey(p),name:nested(p)?'중첩 표':'표',selection:{kind:'table',focus:p},inline,boxes};
 }
@@ -51,7 +51,7 @@ function drawingHandleObjects(editor:Interaction,selected?:string):Item[]{
     r.focus.kind==='body'&&Object.hasOwn(r.props,'roundRate')&&Object.hasOwn(r.props,'tbVerticalAlign');
   try{drawings=fragmentClipboardObjects(a).filter(r=>(r.kind==='그림'||textbox(r))&&
     (selected===undefined||key({kind:'object',focus:r.focus,control:r.control})===selected));}catch(error){console.debug('rhwp:drawing-handle-owner',error);}
-  const layouts=drawings.length?Array.from({length:a.pageCount},(_,page)=>({page,controls:a.call('getPageControlLayout',page).controls??[]})):[];
+  const layouts=drawings.length?Array.from({length:a.pageCount},(_,page)=>({page,controls:a.readModel('getPageControlLayout',page).controls??[]})):[];
   for(const r of drawings){
     const isTextbox=textbox(r);
     const s:Selection={kind:'object',focus:r.focus,control:r.control},id=key(s),boxes:Box[]=[];
@@ -116,7 +116,7 @@ function insertion(editor:Interaction,item:Item,page:number,x:number,y:number,li
     .sort((a,b)=>distance(a)-distance(b)||Math.abs((a.top+a.bottom)/2-y)-Math.abs((b.top+b.bottom)/2-y))[0];
   let edge=line?.start;
   if(!edge&&!lines.length){
-    const {sec,para}=a.call<{sec:number;para:number}>('getFloatingDropAnchor',page);
+    const {sec,para}=a.call('getFloatingDropAnchor',page);
     const position={kind:'body' as const,sec,para,offset:0};
     a.validate(position);
     const rect=a.rect(position);
@@ -134,20 +134,19 @@ function insertion(editor:Interaction,item:Item,page:number,x:number,y:number,li
 
 // Reuse immutable capture, exact existing Cut/Delete and Paste Commands. Nothing
 // writes the OS clipboard. The outer existing History owns one rollback/Undo.
-function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:ClipboardData){
-  const original=copy(editor.selection),typing=copy(editor.typing),block=editor.block,x=editor.preferredX;
-  try{
-    editor.selection=copy(item.selection);
+export function relocateInlineObject(editor:Interaction,item:Item,to:Destination['position'],wire:ClipboardData){
+  withSelectionRollback(editor, ({selection:original}) => {
+    editor.retarget(copy(item.selection));
     const captured=editor.capture();
     if(!wire.structured)throw Error('자체 완결 개체 캡처를 확인할 수 없습니다.');
     const source=item.selection.kind==='object'?selectedCutObject(editor.adapter,item.selection):undefined;
     const parent=item.selection.kind==='table'?captureParentTableCut(editor.adapter,item.selection):undefined;
     const toRef=editor.adapter.captureSelection({kind:'caret',focus:to});
-    editor.selection=editor.history.atomic('move-inline-object',original,()=>{
+    editor.finishSelection(editor.history.atomic('move-inline-object',original,()=>{
       editor.execute(source?{type:'cut-object',source}:{type:'delete',backward:false},parent?{...captured,parentTableCut:parent}:captured);
       const resolved=editor.adapter.resolveSelection(toRef);
       if(resolved.kind!=='caret'||resolved.focus.kind!=='body')throw Error('이동할 본문 위치가 변경되었습니다.');
-      editor.selection=resolved;
+      editor.retarget(resolved);
       const nestedWire=editor.clipboard.isNested(wire.html??'',wire.structured);
       if(nestedWire&&resolved.focus.offset!==0&&resolved.focus.offset!==editor.adapter.length(resolved.focus))
         editor.execute({type:'break'},editor.capture());
@@ -159,10 +158,10 @@ function relocate(editor:Interaction,item:Item,to:Destination['position'],wire:C
       const inserted=handleObjects(editor).filter(i=>i.name===item.name&&i.selection.focus.sec===end.sec&&i.selection.focus.para>=resolved.focus.para&&i.selection.focus.para<=end.para&&
         (item.selection.kind==='table'?i.selection.kind==='table'&&!nested(i.selection.focus):i.selection.kind==='object'&&i.selection.focus.kind==='body'));
       if(inserted.length!==1||inserted[0].inline!==item.inline)throw Error('이동한 개체 한 개와 기존 배치를 재식별할 수 없어 원문을 복원합니다.');
-      editor.selection=copy(inserted[0].selection);
+      editor.retarget(copy(inserted[0].selection));
       editor.adapter.exportChecked();return editor.selection;
-    });
-  }catch(error){editor.selection=original;editor.typing=typing;editor.block=block;editor.preferredX=x;throw error;}
+    }));
+  });
 }
 
 type NestedDrop = {
@@ -193,7 +192,7 @@ function nestedDrop(editor:Interaction,item:Item,page:number,x:number,y:number,d
     const host={kind:'cell' as const,sec:source.sec,para:source.para,
       control:owner.controlIndex,cell:owner.cellIndex,cellPara:owner.cellParaIndex,
       ancestors:ancestors.slice(0,-1),offset:0};
-    const anchor=a.call<number[]>('getControlTextPositions',host.sec,host.para,JSON.stringify(ancestors))[source.control];
+    const anchor=a.readModel('getControlTextPositions',host.sec,host.para,JSON.stringify(ancestors))[source.control];
     if(anchor===undefined)throw Error('원래 표의 셀 안 위치를 확인할 수 없습니다.');
     return {position:{...host,offset:a.logical(host,Math.min(anchor,a.textOffset(host,a.length(host))))},dx,dy};
   }
@@ -208,9 +207,9 @@ function moveNested(editor:Interaction,item:Item,drop:NestedDrop){
   const original=copy(editor.selection);
   editor.history.endTypingRun();
   let moved=false;
-  editor.selection=editor.history.transact('move-nested-table', original,()=>{
-    const pxPerUnit=a.presentationDpi()/7200;
-    const result=a.call<{moved:false}|{moved:true;controlIndex:number;path:CellPathEntry[]}>('moveNestedTable',
+  const next=editor.history.transact('move-nested-table', original,()=>{
+    const pxPerUnit=pixelsPerHu(a.presentationDpi());
+    const result=a.call('moveNestedTable',
       source.sec,source.para,JSON.stringify(cellPath(source)),
       target.sec,target.para,JSON.stringify(cellPath(target)),a.textOffset(target),
       Math.round(drop.dx/pxPerUnit),Math.round(drop.dy/pxPerUnit));
@@ -221,10 +220,8 @@ function moveNested(editor:Interaction,item:Item,drop:NestedDrop){
     a.validate(focus);
     a.exportChecked();
     return {kind:'table',focus};
-  },()=>!moved,undefined,true);
-  if(!moved)return;
-  editor.block=false;
-  editor.preferredX=undefined;
+  },{ unchanged: ()=>!moved, nativeVerifiedNoop: true });
+  if(moved)editor.finishSelection(next);
 }
 
 function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
@@ -235,7 +232,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
   const properties=table?'getTableProperties':item.name==='글상자'?'getShapeProperties':'getPictureProperties';
   a.assertEditable(p);
   a.assertEditable(drop.target);
-  const pxPerUnit=a.presentationDpi()/7200;
+  const pxPerUnit=pixelsPerHu(a.presentationDpi());
   const position=(size:{w:number;h:number})=>({
     x:Math.round(fitEdge(drop.x,drop.width,size.w)/pxPerUnit),
     y:Math.round((drop.fragmentTop??fitEdge(drop.y,drop.height,size.h))/pxPerUnit),
@@ -251,10 +248,10 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
   const before=moveProperties(p,index);
   const original=copy(editor.selection);
   editor.history.endTypingRun();
-  editor.selection=editor.history.atomic('move-floating-object',original,()=>{
+  editor.finishSelection(editor.history.atomic('move-floating-object',original,()=>{
     const {sec,para}=drop.target;
     let {x,y}=initial;
-    const {controlIndex}=a.call<{controlIndex:number}>('placeFloatingBodyObject',
+    const {controlIndex}=a.call('placeFloatingBodyObject',
       p.sec,p.para,index,sec,para,x,y);
     const id=JSON.stringify([sec,para,controlIndex]);
     const tableStart={kind:'cell' as const,sec,para,control:controlIndex,cell:0,cellPara:0,offset:0};
@@ -262,7 +259,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
       // Moving a spanning table repaginates the body. The destination
       // paragraph keeps its identity even when its physical page changes.
       const page=drop.fragmentTop===undefined?drop.page:a.rect(tableStart).pageIndex;
-      const controls=a.call('getPageControlLayout',page).controls??[];
+      const controls=a.readModel('getPageControlLayout',page).controls??[];
       const matches=controls.filter((c:any)=>JSON.stringify(c.stableIndex)===id&&c.type===layoutType);
       if(matches.length!==1)throw Error('놓은 쪽에서 개체를 찾을 수 없어 이동을 취소했습니다.');
       return matches[0];
@@ -298,8 +295,7 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
     a.validate(selection.focus);
     a.exportChecked();
     return selection;
-  });
-  editor.block=false;editor.preferredX=undefined;
+  }));
 }
 
 export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged:()=>void;focus:()=>void;properties:()=>void|string;context:(kind:Item['name'],x:number,y:number)=>void;error:(e:unknown)=>void}){
@@ -420,7 +416,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       registerPageChrome(page,button);page.append(button);mountedParts.push({page,node:button});
     }
   }
-  function choose(item:Item){editor.adapter.validate(item.selection.focus);editor.selection=copy(item.selection);editor.block=false;editor.preferredX=undefined;actions.selectionChanged();sync();actions.focus();}
+  function choose(item:Item){editor.adapter.validate(item.selection.focus);editor.finishSelection(copy(item.selection));actions.selectionChanged();sync();actions.focus();}
   function resolveGrip(item: Item) {
     const a = editor.adapter;
     const reference = a.captureSelection(item.selection);
@@ -502,7 +498,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
         const x=point.x-d.grab.x,y=point.y-d.grab.y;
         const a=editor.adapter,source=d.item.selection.focus;
         const ownerPage=d.firstFragmentPage??d.box.page;
-        const {sec,para}=index===ownerPage ? source : a.call<{sec:number;para:number}>('getFloatingDropAnchor',index);
+        const {sec,para}=index===ownerPage ? source : a.call('getFloatingDropAnchor',index);
         const target={kind:'body' as const,sec,para,offset:0};
         a.assertEditable(target);
         const fittedTop=fitEdge(y,height,d.box.h);
@@ -588,7 +584,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
       preview(e,d);if(d.reason){drag=undefined;clearPreview();status.hidden=false;status.textContent=d.reason;return;}
       drag=undefined;clearPreview();
       if(d.nestedDrop)moveNested(editor,d.item,d.nestedDrop);
-      else if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocate(editor,d.item,d.to.position,d.wire);}
+      else if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocateInlineObject(editor,d.item,d.to.position,d.wire);}
       else if(d.floating)moveFloating(editor,d.item,d.floating,d.box);
       signature='';actions.changed();sync();actions.focus();
     }catch(error){drag=undefined;clearPreview();actions.error(error);actions.focus();}

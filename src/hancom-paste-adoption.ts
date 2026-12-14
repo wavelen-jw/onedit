@@ -43,9 +43,7 @@ export function adoptPreparedHancomPaste(
 
     const expected = paste.expectedLink;
     if (expected) {
-      const { links } = candidate.call<{
-        links: { uri: string; text: string; start: number; end: number; zOrder?: number }[];
-      }>("getHyperlinkContext", JSON.stringify({ section: 0, para: expected.paragraph, cellPath: [] }));
+      const { links } = candidate.call("getHyperlinkContext", JSON.stringify({ section: 0, para: expected.paragraph, cellPath: [] }));
       const match = links.length === 1 && links[0];
       if (!match || match.uri !== expected.uri || match.text !== expected.label ||
           match.start !== expected.start || match.end !== expected.end)
@@ -60,7 +58,7 @@ export function adoptPreparedHancomPaste(
     focus.offset = candidate.length(focus);
     candidate.validate(focus);
     assertDestination();
-    editor.selection = editor.history.adoptPreparedPaste(prepared, destination, { kind: "caret", focus });
+    editor.finishSelection(editor.history.adoptPreparedPaste(prepared, destination, { kind: "caret", focus }));
     adopted = true;
   } finally {
     if (!adopted) prepared.free();

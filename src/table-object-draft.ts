@@ -54,11 +54,14 @@ export function mountTableObjectDraft(doc:Document,editor:Interaction,actions:{b
     placement.onchange = sync;
     sync();
   }
-  else{note.textContent='선택한 표 전체에 적용합니다. 단색 배경을 선택하면 기존 무늬가 바뀝니다.';
+  else{note.textContent=raw.cellSpacing > 0
+    ? '표 개체에만 적용합니다. 각 셀의 테두리와 배경은 유지됩니다.'
+    : '셀 간격이 없을 때는 셀 테두리/배경에서 선을 바꿀 수 있습니다. 채우기는 표 배경에만 적용됩니다.';
    for(const [k,label]of [['line','테두리'],['background','채우기']]as const){const b=doc.createElement('button');b.type='button';b.textContent=label;b.dataset.tableObjectTab=k;b.onclick=()=>tab(k);tabs.append(b);const page=doc.createElement('section');pages.set(k,page);body.append(page);}
    for(const f of cellAppearanceFields()){const label=doc.createElement('label'),span=doc.createElement('span');span.textContent=f.label.replace(/^셀 /,'');label.append(span);let control:HTMLInputElement|HTMLSelectElement;
     if(f.options){const c=doc.createElement('select');c.add(new Option('변경 안 함',''));for(const [v,t]of f.options)c.add(new Option(t,v));control=c;}
     else{const c=doc.createElement('input');c.type='text';c.placeholder='변경 안 함';c.pattern='#[0-9a-fA-F]{6}';control=c;}
+    control.disabled=f.name!=='background' && !(raw.cellSpacing > 0);
     control.name=f.name;values.set(f.name,control);label.append(control);
     if(f.name==='background'){const custom=doc.createElement('input');custom.type='text';custom.pattern='#[0-9a-fA-F]{6}';custom.placeholder='직접 입력 #RRGGBB';custom.setAttribute('aria-label','표 개체 배경 사용자 색');custom.oninput=()=>{if(/^#[\da-f]{6}$/i.test(custom.value)){const c=control as HTMLSelectElement;if(![...c.options].some(o=>o.value===custom.value))c.add(new Option(custom.value,custom.value));c.value=custom.value;}};control.onchange=()=>custom.value='';label.append(custom);}
     pages.get(f.name==='background'?'background':'line')!.append(label);

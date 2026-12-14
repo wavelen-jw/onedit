@@ -1,9 +1,9 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { bindModalNavigation, closeEditorDialog, closeForDialogAction, focusEditorAfterPopup, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import {analyzeMarkdown,decodeMarkdownFile,markdownLimits,type MarkdownPlan} from './markdown-import.js';
 import type {FileLifecycle} from './file-lifecycle.js';
 import type {NextHostAdapter} from './host.js';
-import {sameFormatTarget} from './integration/a-format-input-guard.js';
+import {formatInputGuard,sameFormatTarget} from './integration/a-format-input-guard.js';
 import type {Interaction} from './interaction.js';
 
 /** One draft dialog for text and files; the existing generator/lifecycle owns adoption. */
@@ -13,7 +13,6 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
   queueMicrotask(()=>doc.querySelector('#file-menu [data-file-entry="o"]')?.after(button));
   const open=doc.querySelector<HTMLInputElement>('#open');
   if(open){const sync=()=>{button.disabled=open.disabled;};sync();new MutationObserver(sync).observe(open,{attributes:true,attributeFilter:['disabled']});}
-  const inputFocus=()=>doc.getElementById('input')?.focus({preventScroll:true});
   let parkedSource: string | undefined;
   const show=(captured=host.editor.capture())=>{
     if(button.disabled||files.transitionBlockReason||doc.querySelector('dialog[open]')||!sameFormatTarget(captured,host.editor.capture()))return;
@@ -29,18 +28,23 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
     const cancel=doc.createElement('button');cancel.type='button';cancel.id='markdown-cancel';cancel.textContent='취소';
     const submit=doc.createElement('button');submit.type='submit';submit.id='markdown-import-apply';submit.className='primary';submit.textContent='가져오기';
     const confirm=doc.createElement('button');confirm.type='button';confirm.id='markdown-confirm-literals';confirm.textContent='원문 표기를 유지하여 가져오기';confirm.hidden=true;
+    footer.append(attach,cancel,submit);form.append(title,label,source,picker,status,confirm,footer);dialog.append(form);
+    const guard = formatInputGuard(form);
+    bindModalNavigation(form, dialog);
     let busy=false,choice:{source:string;plan:MarkdownPlan}|undefined;
     const message=(s:string)=>{status.textContent=s;status.hidden=!s;};
     const lock=(value:boolean)=>{busy=value;source.disabled=attach.disabled=submit.disabled=cancel.disabled=confirm.disabled=value;};
     const create=async(text:string,plan:MarkdownPlan)=>{
-      if(busy)return;lock(true);message('');
+      if(busy || !guard.ready())return;
+      let currentReturn: (()=>boolean) | undefined;
+      lock(true);message('');
       try{
         if(!current())throw Error('문서가 변경되었습니다. 다시 가져오세요.');
         // Confirmation and the live Undo entry use the same analyzed plan.
         await files.openMarkdownCommands({...plan, ready: true}, context, () => {
           host.binding = null;
           parkedSource = undefined;
-          closeEditorDialog(dialog, false);
+          currentReturn = closeForDialogAction(dialog);
         }, error => message(editorFeedbackText(error)));
         if (files.state().transition && dialog.open) {
           // Download confirmation lives outside the modal. Keep the draft
@@ -51,7 +55,7 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
       }catch(error){if(dialog.open)message(editorFeedbackText(error));else files.ui.error(error);}
       finally{
         if(dialog.open){lock(false);source.focus();}
-        else if(!doc.querySelector('dialog[open]')&&!files.busy)inputFocus();
+        else if(currentReturn?.() && !files.busy)focusEditorAfterPopup(doc);
       }
     };
     const select=(text:string)=>{
@@ -69,7 +73,7 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
       }catch(error){message(editorFeedbackText(error));}
     };
     source.addEventListener('input',()=>{choice=undefined;confirm.hidden=true;message('');});
-    form.onsubmit=e=>{e.preventDefault();select(source.value);};
+    form.onsubmit=e=>{e.preventDefault();if(guard.ready())select(source.value);};
     attach.onclick=()=>{if(!busy)picker.click();};
     picker.oncancel=()=>{if(!busy&&dialog.open)source.focus();};
     const acceptFile=async(file:File|undefined)=>{if(!file||busy)return;lock(true);
@@ -84,12 +88,11 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
     dialog.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
     dialog.addEventListener('drop',e=>{const files=e.dataTransfer?.files;if(!files?.length)return;e.preventDefault();if(busy)return;if(files.length!==1){message('마크다운 파일을 하나만 선택하세요.');return;}void acceptFile(files[0]);});
     confirm.onclick=()=>{if(choice&&source.value===choice.source)void create(choice.source,choice.plan);};
-    cancel.onclick=()=>{parkedSource=undefined;closeEditorDialog(dialog);};
-    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();else parkedSource=undefined;});
-    form.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing&&!busy){e.preventDefault();parkedSource=undefined;closeEditorDialog(dialog);}});
-    dialog.addEventListener('close',()=>{dialog.remove();if(!busy&&current()&&!files.busy&&!doc.querySelector('dialog[open]'))inputFocus();});
-    footer.append(attach,cancel,submit);form.append(title,label,source,picker,status,confirm,footer);dialog.append(form);doc.body.append(dialog);
-    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));showEditorDialog(dialog);source.focus();
+    guard.bindCancel(cancel,()=>{parkedSource=undefined;closeEditorDialog(dialog);},()=>!busy);
+    dialog.addEventListener('close',()=>{guard.dispose();dialog.remove();},{once:true});
+    doc.body.append(dialog);
+    guard.open();
+    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));showDocumentEditingDialog(dialog);source.focus();
   };
   button.onclick=()=>show();doc.addEventListener('rhwp:markdown-import',event=>{const e=event as CustomEvent<ReturnType<Interaction['capture']>>;if(e.detail)show(e.detail);});
 }

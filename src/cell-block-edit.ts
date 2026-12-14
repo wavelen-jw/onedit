@@ -174,7 +174,7 @@ export function prepareCellBlockEdit(a: RhwpAdapter, focus: CellPosition, grid: 
     }
     for (const row of rows.values()) {
       const after = a.cellAppearanceProps(row.p);
-      const kept = {...row.before}, observed = {...after};
+      const kept:Partial<typeof after> = {...row.before}, observed:Partial<typeof after> = {...after};
       if (row.changes.size || row.fill !== undefined) {
         delete kept.borderFillId; delete observed.borderFillId;
       }

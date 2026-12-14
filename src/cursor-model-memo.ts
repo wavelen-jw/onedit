@@ -216,12 +216,12 @@ const uint = (v:unknown) => typeof v==="number" && Number.isSafeInteger(v) && v>
 const rootKeys=["paraCount","topPos","endPara","endPos"];
 const rowKeys=["listId","isCell","hostListId","sectionIndex","hostPara","controlIndex","cellIndex","paraCount"];
 const gridKeys=["row","col","rowSpan","colSpan","cellCount"];
-function valid(v:any) {
-  const record=(r:any, keys:string[])=>r!==null&&typeof r==="object"&&!Array.isArray(r)&&
+function valid(v:unknown):v is CursorModelView {
+  const record=(r:unknown, keys:string[]):r is Record<string,unknown> =>r!==null&&typeof r==="object"&&!Array.isArray(r)&&
     Object.keys(r).length===keys.length&&keys.every(k=>Object.hasOwn(r,k));
   return record(v,["listCount","root","lists"]) && uint(v.listCount) &&
-    record(v.root,rootKeys) && rootKeys.every(k=>uint(v.root[k])) && Array.isArray(v.lists) &&
-    v.lists.every((r:any)=>r && record(r,Object.hasOwn(r,"row")?rowKeys.concat(gridKeys):rowKeys) &&
+    record(v.root,rootKeys) && Object.values(v.root).every(uint) && Array.isArray(v.lists) &&
+    v.lists.every((r:unknown)=>r && record(r,Object.hasOwn(r,"row")?rowKeys.concat(gridKeys):rowKeys) &&
       Object.entries(r).every(([k,x])=>k==="isCell"?typeof x==="boolean":uint(x)));
 }
 function freeze(v:any) {
@@ -264,7 +264,7 @@ export function readCursorModelMemo(doc:HwpDocument, key:()=>Key|undefined, immu
     if(s.read!==read||read.retired||s.epoch!==epoch||s.depth||s.closed||!now||!same(now,stamp)||read.current&&!read.current()){
       reason(s,"late");throw Error("Cursor model changed during synchronous acquisition.");
     }
-    if(raw.length>cursorMemoRawUnits||v?.lists?.length>cursorMemoRows){reason(s,"capacity");return pack(raw,v);}
+    if(raw.length>cursorMemoRawUnits||(v && typeof v==="object" && "lists" in v && Array.isArray(v.lists) && v.lists.length>cursorMemoRows)){reason(s,"capacity");return pack(raw,v);}
     if(!valid(v)){reason(s,"shape");return pack(raw,v);}
     const old=retained?.deref();
     if(old&&old!==s&&old.entry){old.entry=undefined;old.next="first";}

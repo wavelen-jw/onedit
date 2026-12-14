@@ -1,5 +1,6 @@
+import { huToMm, mmToHu } from "./layout-units.js";
 import { editorFeedbackText } from './editor-feedback-text.js';
-import { bindEditorDialogFormSubmit, closeEditorDialog, keepDialogFieldFocus, showEditorDialog } from "./editor-popup-focus.js";
+import { bindEditorDialogFormSubmit, closeEditorDialog, keepDialogFieldFocus, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type {Interaction} from './interaction.js';
 import {sameFormatTarget,formatInputGuard} from './integration/a-format-input-guard.js';
 import type {PaperChange} from './shortcut-supported2.js';
@@ -14,7 +15,7 @@ const marginPresets = new Map<string, readonly number[]>([
   ['좁게', [10, 10, 10, 10, 0, 0]],
   ['넓게', [35, 35, 40, 40, 0, 0]],
 ]);
-const mm=(hu:number)=>(hu*25.4/7200).toFixed(1),hu=(mm:number)=>Math.round(mm*7200/25.4);
+const mm=(hu:number)=>huToMm(hu).toFixed(1),hu=(mm:number)=>Math.round(mmToHu(mm));
 export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>boolean;inFlight:()=>boolean;changed:()=>void;focus:()=>void;error:(e:unknown)=>void}){
   const dialog=doc.createElement('dialog');dialog.id='paper-dialog';dialog.className='manager-dialog ui2-common-dialog web-paper-dialog';dialog.setAttribute('aria-label','편집 용지');
   const form=doc.createElement('form');form.dataset.ui2Draft='';form.innerHTML='<h2>편집 용지</h2><div class="paper-content"></div><output role="status"></output><footer class="dialog-actions"><button type="button" data-paper-cancel>취소</button><button type="submit" class="primary" data-paper-apply>확인</button></footer>';
@@ -110,8 +111,8 @@ export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>
     if (dialog.open) return; // An old queued close does not own the reopened draft.
     guard.close();target=undefined;
   });
-  return{show(){if(actions.blocked()||dialog.open)return;target=editor.capture();original=editor.adapter.call('getPageDef',target.selection.focus.sec);for(const key of fields.keys())if(!Number.isSafeInteger(original[key]))throw Error('용지 원값 미조회');landscape=original.landscape;setDimensions(original.width,original.height);for(const[key,input]of fields){if(!['width','height'].includes(key))input.value=mm(original[key]);input.title="바꾸지 않으면 기존 값이 유지됩니다.";}
+  return{show(){if(actions.blocked()||dialog.open)return;target=editor.capture();original=editor.adapter.readModel('getPageDef',target.selection.focus.sec);for(const key of fields.keys())if(!Number.isSafeInteger(original[key]))throw Error('용지 원값 미조회');landscape=original.landscape;setDimensions(original.width,original.height);for(const[key,input]of fields){if(!['width','height'].includes(key))input.value=mm(original[key]);input.title="바꾸지 않으면 기존 값이 유지됩니다.";}
     syncMarginPreset();
     const reason=paperNewSectionReason(editor.adapter,target.selection);future.disabled=!!reason;note.textContent=reason;
-    preset.value=paperPresets.find(([,w,h])=>Math.abs(w-original.width)<=3&&Math.abs(h-original.height)<=3)?.[0]??'custom';direction.forEach(i=>i.checked=(i.value==='true')===landscape);bindings.forEach(i=>i.checked=Number(i.value)===original.binding);scope.value='current';status.textContent='바꾼 항목만 한 번 적용합니다.';doc.querySelectorAll('#main-menu details[open]').forEach(e=>e.removeAttribute('open'));guard.open();showEditorDialog(dialog);preset.focus();},dispose(){disposePaperApplyFocus?.();disposePaperCancelFocus?.();guard.close();dialog.remove();}};
+    preset.value=paperPresets.find(([,w,h])=>Math.abs(w-original.width)<=3&&Math.abs(h-original.height)<=3)?.[0]??'custom';direction.forEach(i=>i.checked=(i.value==='true')===landscape);bindings.forEach(i=>i.checked=Number(i.value)===original.binding);scope.value='current';status.textContent='바꾼 항목만 한 번 적용합니다.';doc.querySelectorAll('#main-menu details[open]').forEach(e=>e.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);preset.focus();},dispose(){disposePaperApplyFocus?.();disposePaperCancelFocus?.();guard.close();dialog.remove();}};
 }

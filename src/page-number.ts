@@ -8,7 +8,7 @@ export type PageNumberChange = { position: FooterPosition | 0 } | { removeBody: 
 export type PageNumberState = { position: number | null; owners: number[]; bodyOffsets: number[] };
 
 export function readPageNumbers(a: RhwpAdapter, sec: number, para: number) {
-  return a.call<PageNumberState>("getEditorPageNumbers", sec, para);
+  return a.call("getEditorPageNumbers", sec, para);
 }
 
 export function pageNumberTarget(a: RhwpAdapter, s: Selection) {

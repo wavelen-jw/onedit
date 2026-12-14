@@ -1,3 +1,4 @@
+import { HU_PER_CSS_PX } from "./layout-units.js";
 import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import type { RhwpAdapter } from './adapter.js';
 import { copy, ordered, sameContainer, paraIndex, withPara, type Selection } from './model.js';
@@ -10,8 +11,8 @@ export function pictureInitialSize(
   file: Pick<PictureFile, 'naturalWidth' | 'naturalHeight'>,
   frame?: {width: number; height: number},
 ) {
-  const sourceWidth = frame?.width ?? file.naturalWidth * 75;
-  const sourceHeight = frame?.height ?? file.naturalHeight * 75;
+  const sourceWidth = frame?.width ?? file.naturalWidth * HU_PER_CSS_PX;
+  const sourceHeight = frame?.height ?? file.naturalHeight * HU_PER_CSS_PX;
   const scale = Math.max(100 / Math.min(sourceWidth, sourceHeight), Math.min(1, 72000 / Math.max(sourceWidth, sourceHeight)));
   const width = Math.round(sourceWidth * scale);
   const height = Math.round(sourceHeight * scale);
@@ -62,7 +63,7 @@ export async function decodePictureBytes(
 }
 export function pictureCatalog(a:RhwpAdapter) {
  const body=bodyParagraphOwners(a);
-  return (a.call('getControls') as any[]).filter(c=>c.list===0&&c.ctrlId==='gso').flatMap(c=>{
+  return (a.readModel('getControls') as any[]).filter(c=>c.list===0&&c.ctrlId==='gso').flatMap(c=>{
     const p=body[c.para];if(!p)return [];
     try {const props=a.call('getPictureProperties',p.sec,p.para,c.controlIndex);return [{...p,control:c.controlIndex,props,locked:!!c.props?.Lock}];}catch{return [];}
   });
@@ -73,7 +74,7 @@ export function selectedPicture(a:RhwpAdapter,s:Selection) {
     const row=inlineCellPicture(a,s.focus);
     if(row&&row.control===s.control){
       const p=row.props;
-      const info=a.call('getCellInfo',s.focus.sec,s.focus.para,s.focus.control,s.focus.cell);
+      const info=a.readModel('getCellInfo',s.focus.sec,s.focus.para,s.focus.control,s.focus.cell);
       if(info.rowSpan!==1||info.colSpan!==1)throw Error('병합 셀 그림의 속성 변경은 이 입구에서 지원하지 않습니다. 원본을 유지합니다.');
       if(p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||p.hasCaption)
         throw Error('회전·자르기·캡션 셀 그림의 속성 변경은 미검증입니다. 원본을 유지합니다.');
@@ -103,12 +104,12 @@ export type PictureLayoutBox = {page:number;x:number;y:number;w:number;h:number;
 // input/reveal anchor. A picture selection is not a text caret in its empty owner.
 export function pictureLayoutBoxes(a:RhwpAdapter,page:number):PictureLayoutBox[] {
   const catalog=pictureCatalog(a);
-  return (a.call('getPageControlLayout',page).controls??[]).flatMap((c:any)=>{
+  return (a.readModel('getPageControlLayout',page).controls??[]).flatMap((c)=>{
     const row=catalog.find(r=>r.sec===c.secIdx&&r.para===c.paraIdx&&r.control===c.controlIdx),p=row?.props;
     if(!Array.isArray(c.stableIndex)||c.stableIndex.length!==3||c.stableIndex.some((v:number,i:number)=>v!==[c.secIdx,c.paraIdx,c.controlIdx][i]))return [];
     if(c.type!=='image'||!p||!pictureCanvasPlacement(p).supported||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||c.cellPath?.length||c.path?.length||c.headerFooter||c.noteRef||c.missing)return [];
     if(!p.treatAsChar&&c.wrap!==({Square:'square',TopAndBottom:'topAndBottom',BehindText:'behindText',InFrontOfText:'inFrontOfText'} as Record<string,string>)[p.textWrap])return [];
-    if(![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0||Math.abs(c.w-p.width/75)>.11||Math.abs(c.h-p.height/75)>.11)return [];
+    if(![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0||Math.abs(c.w-p.width/HU_PER_CSS_PX)>.11||Math.abs(c.h-p.height/HU_PER_CSS_PX)>.11)return [];
     return [{page,x:c.x,y:c.y,w:c.w,h:c.h,sec:row.sec,para:row.para,control:row.control,click:pictureCanvasPlacement(p).click}];
   });
 }
@@ -151,13 +152,21 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
     if(!['inline','Square','TopAndBottom','BehindText','InFrontOfText'].includes(placement))throw Error('지원하지 않는 그림 배치입니다.');
     // Interaction owns one snapshot transaction around both operations. All
     // byte/size/target checks above complete before deleting selected text.
-    return ()=>{erase?.();const cell=p.kind==='cell',r=a.call('insertPicture',p.sec,p.para,a.textOffset(p),cell?a.path(p):'[]',f.bytes,cell?change.width:f.naturalWidth*75,cell?change.height:f.naturalHeight*75,f.naturalWidth,f.naturalHeight,f.extension,'');
+    return ()=>{erase?.();const cell=p.kind==='cell',r=a.call('insertPicture',p.sec,p.para,a.textOffset(p),cell?a.path(p):'[]',f.bytes,cell?change.width:f.naturalWidth*HU_PER_CSS_PX,cell?change.height:f.naturalHeight*HU_PER_CSS_PX,f.naturalWidth,f.naturalHeight,f.extension,'');
       // Core's documented cell path inserts a floating sibling of the host
       // table at that exact cell's paper position. Keep that actual object owner
       // and placement instead of converting it to a body-inline picture.
       const next:Selection={kind:'object',focus:{kind:'body',sec:p.sec,para:r.paraIdx,offset:0},control:r.controlIdx};
-      if(!cell)a.call('setPictureProperties',p.sec,r.paraIdx,r.controlIdx,JSON.stringify({width:change.width,height:change.height,treatAsChar:placement==='inline',...(placement==='inline'?{}:{textWrap:placement})}));
-      const after=selectedPicture(a,next).props;if(after.width!==change.width||after.height!==change.height||after.treatAsChar!==(cell?false:placement==='inline'))throw Error('삽입 그림 속성 재조회 실패');
+      // Hancom stores the wrap to restore when an inline picture is floated.
+      // Set it once at insertion. Existing pictures keep their own wrap.
+      const textWrap=placement==='inline'?'TopAndBottom':placement;
+      if(!cell)a.call('setPictureProperties',p.sec,r.paraIdx,r.controlIdx,JSON.stringify({
+        width:change.width,height:change.height,treatAsChar:placement==='inline',textWrap,
+      }));
+      const after=selectedPicture(a,next).props;
+      if(after.width!==change.width||after.height!==change.height||
+         after.treatAsChar!==(cell?false:placement==='inline')||(!cell&&after.textWrap!==textWrap))
+        throw Error('삽입 그림 속성 재조회 실패');
       // A mixed text/table host can expose a Core control-offset round-trip
       // failure. Verify before committing this cell transaction; do not leave
       // deleted text or an unsavable picture when the existing Core rejects it.
@@ -211,7 +220,7 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
       const props=selectedPicture(a,s).props;
       const painted=pictureLayoutBoxes(a,box.page).find(b=>b.sec===r.sec&&b.para===r.para&&b.control===r.control);
       if(Object.entries(next).some(([key,value])=>props[key]!==value)||!painted
-        ||Math.abs(painted.x-box.x-dx/75)>.11||Math.abs(painted.y-box.y-dy/75)>.11)
+        ||Math.abs(painted.x-box.x-dx/HU_PER_CSS_PX)>.11||Math.abs(painted.y-box.y-dy/HU_PER_CSS_PX)>.11)
         throw Error('그림의 표시 위치가 요청과 달라 원래 크기와 위치를 복원했습니다.');
       return copy(s);
     };

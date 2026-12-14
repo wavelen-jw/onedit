@@ -182,16 +182,20 @@ const footprint = (
 ) => JSON.stringify([c.row, c.col, c.rowSpan, c.colSpan]);
 
 function nativeCells(a: RhwpAdapter, p: CellPosition): NativeCell[] {
-  return a
-    .call("getCursorModel")
-    .lists.filter(
-      (l: any) =>
+  const cells = a.readModel("getCursorModel").lists.filter(
+      (l) =>
         l.isCell &&
         l.hostListId === 0 &&
         l.sectionIndex === p.sec &&
         l.hostPara === p.para &&
         l.controlIndex === p.control,
     );
+  return cells.map(l => {
+    const {row, col, rowSpan, colSpan} = l;
+    requireGrid(row !== undefined && col !== undefined && rowSpan !== undefined && colSpan !== undefined,
+      "INVALID_GRID", "MISSING_CELL_FOOTPRINT");
+    return {...l, row, col, rowSpan, colSpan};
+  });
 }
 function assertTiling(
   native: NativeCell[],
@@ -244,7 +248,7 @@ export function constructFreshMergedGrid(
     cellPara: 0,
     offset: 0,
   });
-  const controls = a.call("getControls");
+  const controls = a.readModel("getControls");
   requireGrid(
     initial.every(
       (c) =>

@@ -37,11 +37,11 @@ export function ownedWordRange(a: RhwpAdapter, p: Position, afterObjectGlyph = f
   const pos = uniqueStop(text);
   if (pos === undefined)
     throw Error('필드·개체와 같은 글자 경계의 낱말 선택은 아직 지원하지 않습니다. 기존 선택을 유지합니다.');
-  const starts = a.call<number[]>('getWordStarts', list, para);
+  const starts = a.call('getWordStarts', list, para);
   if (!orderedWordBoundaries(starts) ||
       (afterObjectGlyph && starts.some(start => !stops.includes(start))))
     throw Error('낱말 시작을 조회할 수 없습니다.');
-  const from = starts.findLast(n => n <= pos), to = a.call<number | null>('getWordEnd', list, para, pos);
+  const from = starts.findLast(n => n <= pos), to = a.call('getWordEnd', list, para, pos);
   if (from === undefined || !Number.isSafeInteger(to) || to! < pos || from > pos || !stops.includes(from) || !stops.includes(to!))
     throw Error('지원되는 정확한 낱말 끝점을 확인할 수 없습니다. 기존 선택을 유지합니다.');
   const begin = scalar(from), end = scalar(to!);

@@ -1,3 +1,5 @@
+import { HU_PER_CSS_PX } from "./layout-units.js";
+import { sameSelection } from "./selection-identity.js";
 import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { contextMenuAnchor } from "./context-menu-placement.js";
 import type { Interaction } from "./interaction.js";
@@ -8,7 +10,7 @@ import { tableContextKey } from "./table-context.js";
 import { bodyContextAppShortcut } from "./body-context.js";
 import { mountDrawingObjectMenu, type ObjectEditActions, type ObjectMenuCommand } from "./object-context-menu.js";
 import { controlPoint, onControlOutline,controlClientPoint,type ControlPointer } from "./object-hit-point.js";
-import type { CellPathEntry, Selection } from "./model.js";
+import type { Selection } from "./model.js";
 import { cellPictureSelectionBoxes, selectedCellPicture } from "./inline-cell-picture.js";
 
 import { selectedCellPictureForRemoval } from "./object-clipboard.js";
@@ -26,13 +28,14 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
   const menu=mountDrawingObjectMenu(doc,editor,"picture",{...actions,validate});
   const cellHit = (page: HTMLElement, x: number, y: number) => {
     if(!page.querySelector(":scope > svg"))return; // Existing IME/resize surface restores SVG before hit testing.
-    const point=controlPoint(page,x,y), controls=editor.adapter.call("getPageControlLayout",Number(page.dataset.page)).controls??[];
+    const point=controlPoint(page,x,y), controls=editor.adapter.readModel("getPageControlLayout",Number(page.dataset.page)).controls??[];
     const contains=(c:any)=>[c.x,c.y,c.w,c.h].every(Number.isFinite)&&point.x>=c.x&&point.x<=c.x+c.w&&point.y>=c.y&&point.y<=c.y+c.h;
     const hits=controls.filter((c:any)=>c.type==="image"&&c.cellPath?.length&&!c.headerFooter&&
       (contains(c)||onControlOutline(page,c,x,y)));
     if(hits.length!==1)return;
-    const box=hits[0],s=box.stableIndex,path:CellPathEntry[]=box.cellPath;
+    const box=hits[0],s=box.stableIndex,path=box.cellPath;
     const root=box.parentParaIdx??box.paraIdx;
+    if(!path?.length || root===undefined || box.secIdx===undefined || box.controlIdx===undefined)return;
     const address=[box.secIdx,root,...path.flatMap(h=>[h.controlIndex,h.cellIndex,h.cellParaIndex]),box.controlIdx];
     if(!Array.isArray(s)||s.length!==address.length||
       address.some((v,i)=>!Number.isSafeInteger(v)||v<0||v!==s[i]))return;
@@ -41,7 +44,7 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     if(!row)return;
     const p=row.props;
     if((!p.treatAsChar&&box.wrap==="behindText")||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||
-      Math.abs(box.w-p.width/75)>.11||Math.abs(box.h-p.height/75)>.11)return;
+      Math.abs(box.w-p.width/HU_PER_CSS_PX)>.11||Math.abs(box.h-p.height/HU_PER_CSS_PX)>.11)return;
     // Core represents a nested table node with a placeholder (0,0) cell
     // address followed by its control index. Normalize that table address
     // before comparing with the image's actual ancestor tables.
@@ -70,7 +73,7 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
       e.preventDefault(); e.stopImmediatePropagation(); if (actions.busy()) return;
       if(!cell)selectedPicture(editor.adapter, next);
       editor.adapter.assertEditable(next.focus);
-      if (JSON.stringify(next) !== JSON.stringify(editor.selection)) { editor.selection = next; (cell?actions.selectionChanged??actions.changed:actions.changed)(); }
+      if (!sameSelection(next, editor.selection)) { editor.finishSelection(next); (cell?actions.selectionChanged??actions.changed:actions.changed)(); }
       // Native's eight stream units are not eight Unicode scalar characters.
       // Reuse the accepted whole-cell-picture object block at the exact edge.
       if(properties&&cell?.outline)actions.focus();
@@ -85,7 +88,7 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     lastPointer={page,documentId:editor.adapter.documentId,revision:editor.adapter.revision,x:e.clientX,y:e.clientY,time:e.timeStamp};
     try{const hit=cellHit(page,e.clientX,e.clientY);if(!hit||hit.outline)return;
       e.preventDefault();e.stopImmediatePropagation();if(actions.busy())return;
-      editor.adapter.assertEditable(hit.selection.focus);editor.selection=hit.selection;(actions.selectionChanged??actions.changed)();actions.focus();
+      editor.adapter.assertEditable(hit.selection.focus);editor.finishSelection(hit.selection);(actions.selectionChanged??actions.changed)();actions.focus();
     }catch(error){e.preventDefault();e.stopImmediatePropagation();actions.error(error);}
   };
   const key = (e: KeyboardEvent) => {

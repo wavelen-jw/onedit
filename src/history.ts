@@ -1,8 +1,34 @@
-import { type Selection, type SelectionReference, copy } from "./model.js";
+import { sameSelection } from "./selection-identity.js";
+import { type Selection, type SelectionReference, copy, samePosition } from "./model.js";
 import { RhwpAdapter } from "./adapter.js";
 import { wasCreatedBlank } from "./core-runtime.js";
+import { restoreDormantMargins, type MarginUndo } from "./cell-margin-draft.js";
 type NativeDocument = RhwpAdapter["doc"];
+type Transaction = string | {label: "cell"; dormantMargins: MarginUndo};
+export type TransactionOptions = {
+  unchanged?: () => boolean;
+  /** Committed undo target. A verified no-op still returns the live selection. */
+  undoSelection?: Selection;
+  redoSelection?: Selection | ((next: Selection) => Selection);
+  /** Only an atomic native refusal that certifies it did not write. */
+  nativeVerifiedNoop?: boolean;
+  plainCellAppend?: boolean;
+};
+export type EditOutcome = Readonly<{
+  status: "applied" | "unchanged" | "refused" | "failed";
+  rollback: "none" | "restored" | "failed";
+  nested: boolean;
+  code?: string;
+}>;
+type Attempt = {status: EditOutcome["status"]; rollback: EditOutcome["rollback"]; nested: boolean};
+export class HistoryRestoreError extends AggregateError {
+  constructor(cause: unknown, failure: unknown) {
+    super([cause, failure], "편집 취소 중 원래 문서를 복원하지 못했습니다.", {cause: failure});
+  }
+}
+type EntryKey = Readonly<{label:string}>;
 type Entry = {
+  dormantMargins?: MarginUndo;
   // The snapshot is the destination state of this stack entry. Successful
   // travel swaps it with the current state for the opposite stack.
   state: { kind: "snapshot"; doc: NativeDocument; id: number } | { kind: "document"; doc: NativeDocument };
@@ -10,9 +36,26 @@ type Entry = {
   selectionAfter: Selection;
   referenceBefore: SelectionReference;
   referenceAfter: SelectionReference;
-  label: string;
+  key: EntryKey;
 };
 export class History {
+  private lastAttempt?: EditOutcome;
+  get lastTransaction() { return this.lastAttempt; }
+  private undoStack: Entry[] = [];
+  private redoStack: Entry[] = [];
+  get undoDepth() { return this.undoStack.length; }
+  get redoDepth() { return this.redoStack.length; }
+  // A key follows an entry across travel but holds no native resources.
+  get undoTop() { return this.undoStack.at(-1)?.key; }
+  get redoTop() { return this.redoStack.at(-1)?.key; }
+  /** Synchronous/awaited readers must also detect a top replacement at the
+   * same depth, a round trip and a whole-document stack swap. */
+  checkpoint() {
+    const undo = this.undoStack, redo = this.redoStack, travel = this.travelGeneration;
+    const u = this.undoTop, r = this.redoTop, ud = this.undoDepth, rd = this.redoDepth;
+    return () => undo === this.undoStack && redo === this.redoStack && travel === this.travelGeneration &&
+      u === this.undoTop && r === this.redoTop && ud === this.undoDepth && rd === this.redoDepth;
+  }
   private grouped = false;
   private completedTravels = 0;
   get travelGeneration() { return this.completedTravels; }
@@ -27,10 +70,10 @@ export class History {
     this.typingRun = undefined;
     if (!current || this.undoStack.length !== undoCount + 1 || before.selection.kind !== 'caret' ||
         current.selectionAfter.kind !== 'caret' || before.documentId !== this.adapter.documentId ||
-        JSON.stringify({...before.selection.focus,offset:0}) !== JSON.stringify({...current.selectionAfter.focus,offset:0})) return;
+        !samePosition({...before.selection.focus,offset:0}, {...current.selectionAfter.focus,offset:0})) return;
     if (prior && prior.documentId === before.documentId && prior.revision === before.revision &&
         this.undoStack.at(-2) === prior.entry &&
-        JSON.stringify(prior.entry.selectionAfter) === JSON.stringify(before.selection)) {
+        sameSelection(prior.entry.selectionAfter, before.selection)) {
       if(current.state.kind!=="snapshot"||current.state.doc!==this.adapter.doc) return;
       current.state.doc.discardSnapshot(current.state.id);
       this.undoStack.pop();
@@ -39,8 +82,6 @@ export class History {
       this.typingRun = {...prior,revision:this.adapter.revision};
     } else this.typingRun = {entry:current,documentId:this.adapter.documentId,revision:this.adapter.revision};
   }
-  undoStack: Entry[] = [];
-  redoStack: Entry[] = [];
   private readonly maxEntries: number;
   constructor(readonly adapter: RhwpAdapter, private readonly transient = false) {
     const capacity = adapter.doc.snapshotCapacity();
@@ -79,7 +120,7 @@ export class History {
       a.invalidateUpdateReads();
       const referenceAfter=a.captureSelection(after);
       this.undoStack.push({state:{kind:"document",doc:current},selectionBefore:copy(before),
-        selectionAfter:copy(after),referenceBefore,referenceAfter,label:"paste"});
+        selectionAfter:copy(after),referenceBefore,referenceAfter,key:Object.freeze({label:"paste"})});
     } catch(error) {
       a.doc=current;
       a.invalidateUpdateReads();
@@ -158,15 +199,34 @@ export class History {
     this.undoStack = [];
     this.redoStack = [];
   }
-  transact(
-    label: string,
+  transact(command: Transaction, selection: Selection, run: () => Selection, options: TransactionOptions = {}): Selection {
+    const attempt: Attempt = {status:"refused", rollback:"none", nested:this.grouped};
+    try {
+      const next = this.applyTransaction(command, selection, run, options, attempt);
+      attempt.status = attempt.status === "unchanged" ? "unchanged" : "applied";
+      return next;
+    } finally {
+      // An outer compound action publishes its own outcome after its children.
+      this.lastAttempt = Object.freeze(attempt);
+    }
+  }
+  private restore(attempt: Attempt, restore: () => void, cause?: unknown) {
+    try {
+      restore();
+      attempt.rollback = "restored";
+    } catch (failure) {
+      attempt.rollback = "failed";
+      throw new HistoryRestoreError(cause, failure);
+    }
+  }
+  private applyTransaction(
+    command: Transaction,
     selection: Selection,
     run: () => Selection,
-    unchanged?: () => boolean,
-    redoSelection?: Selection | ((next: Selection) => Selection),
-    nativeVerifiedNoop = false,
-    plainCellAppend = false,
+    {unchanged, undoSelection = selection, redoSelection, nativeVerifiedNoop, plainCellAppend}: TransactionOptions,
+    attempt: Attempt,
   ): Selection {
+    const label = typeof command === "string" ? command : command.label;
     this.admit();
     if (this.adapter.scope !== "edit" || this.adapter.documentLocked)
       throw Error("읽기 전용 문서입니다.");
@@ -177,15 +237,18 @@ export class History {
     if (this.grouped) {
       if (nativeVerifiedNoop) throw Error("중첩 속성 작업을 묶어서 실행할 수 없습니다.");
       const before = this.adapter.doc.saveSnapshot();
+      attempt.status = "failed";
       try {
         const next = run();
         if (unchanged?.()) {
-          this.adapter.call("restoreSnapshot", before);
+          this.restore(attempt, () => this.adapter.call("restoreSnapshot", before));
+          attempt.status = "unchanged";
           return copy(selection);
         }
         return next;
       } catch (error) {
-        this.adapter.call("restoreSnapshot", before);
+        if (attempt.rollback === "none")
+          this.restore(attempt, () => this.adapter.call("restoreSnapshot", before), error);
         throw error;
       } finally { this.adapter.doc.discardSnapshot(before); }
     }
@@ -195,32 +258,37 @@ export class History {
     if (plainCellAppend && !this.transient && previous && selection.kind === 'caret' &&
         p.kind === 'cell' && !p.ancestors?.length && previous.documentId === this.adapter.documentId &&
         previous.revision === this.adapter.revision && previous.entry === this.undoStack.at(-1) &&
-        !this.redoStack.length && JSON.stringify(previous.entry.selectionAfter) === JSON.stringify(selection) &&
+        !this.redoStack.length && sameSelection(previous.entry.selectionAfter, selection) &&
         typeof doc.beginCellTypingRollback === 'function' &&
         doc.beginCellTypingRollback(p.sec, p.para, p.control, p.cell)) {
+      attempt.status = "failed";
       try {
         const next = run();
         const reference = this.adapter.captureSelection(next);
-        previous.entry.selectionAfter = copy(next);
+        const selectionAfter = copy(next);
+        doc.finishCellTypingRollback(false);
+        previous.entry.selectionAfter = selectionAfter;
         previous.entry.referenceAfter = reference;
         previous.revision = ++this.adapter.revision;
-        doc.finishCellTypingRollback(false);
         return next;
       } catch (error) {
         this.adapter.invalidateUpdateReads();
-        doc.finishCellTypingRollback(true);
+        this.restore(attempt, () => doc.finishCellTypingRollback(true), error);
         throw error;
       }
     }
-    const referenceBefore = this.adapter.captureSelection(selection);
+    const referenceBefore = this.adapter.captureSelection(undoSelection);
     const before = this.adapter.doc.saveSnapshot();
+    attempt.status = "failed";
     try {
       const next = run();
       // Optional verified no-op: retain redo, revision and original selection.
       // Restore the snapshot as Core may have refreshed transient layout caches.
       if (unchanged?.()) {
-        if (!nativeVerifiedNoop) this.adapter.call("restoreSnapshot", before);
+        if (!nativeVerifiedNoop)
+          this.restore(attempt, () => this.adapter.call("restoreSnapshot", before));
         this.adapter.doc.discardSnapshot(before);
+        attempt.status = "unchanged";
         return copy(selection);
       }
       // The immediate UI selection can differ from the selection restored by Redo.
@@ -230,18 +298,20 @@ export class History {
       this.redoStack = [];
       this.undoStack.push({
         state: {kind:"snapshot",doc:this.adapter.doc,id:before},
-        selectionBefore: copy(selection),
+        selectionBefore: copy(undoSelection),
         selectionAfter: copy(restored),
         referenceBefore,
         referenceAfter,
-        label,
+        key: Object.freeze({label}),
+        dormantMargins: typeof command === "string" ? undefined : command.dormantMargins,
       });
       this.trim();
       this.adapter.revision++;
       return next;
     } catch (e) {
       try {
-        this.adapter.call("restoreSnapshot", before);
+        if (attempt.rollback === "none")
+          this.restore(attempt, () => this.adapter.call("restoreSnapshot", before), e);
       } finally {
         this.adapter.doc.discardSnapshot(before);
       }
@@ -290,6 +360,8 @@ export class History {
     let selection: Selection;
     try {
       this.adapter.call("restoreSnapshot", e.state.id, !this.transient);
+      if (!redo && !this.transient && e.dormantMargins)
+        restoreDormantMargins(this.adapter, e.dormantMargins);
       selection = this.adapter.resolveSelection(
         redo ? e.referenceAfter : e.referenceBefore,
       );

@@ -1,4 +1,6 @@
 import type { Command } from "./model.js";
+import type { FormatState } from "./formatting.js";
+import { toggleUnderline } from "./line-position.js";
 
 type CharacterStyle = "bold" | "italic" | "underline" | "strikethrough"
   | "superscript" | "subscript" | "normal" | "char-normal";
@@ -37,4 +39,26 @@ export function characterStyleCommand(style: CharacterStyle): Command {
 export function characterStyleShortcut(letter: string): Command | undefined {
   const style = shortcutStyles.get(letter);
   return style && characterStyleCommand(style);
+}
+
+// Both the UI and native command aliases must read the intent's own target.
+// Read lazily so an explicit reset still works without querying mixed state.
+export function resolveCharacterAlias(
+  command: Extract<Command, {type: "toggle-char" | "underline" | "script"}>,
+  read: () => FormatState,
+): Extract<Command, {type: "char"}> {
+  switch (command.type) {
+    case "toggle-char":
+      return {type: "char", props: {[command.property]: read()[command.property] !== true}};
+    case "underline":
+      return {type: "char", props: toggleUnderline(read().underline === true)};
+    case "script": {
+      const {mode} = command;
+      const enabled = mode !== "normal" && read()[mode] !== true;
+      return {type: "char", props: {
+        superscript: mode === "superscript" && enabled,
+        subscript: mode === "subscript" && enabled,
+      }};
+    }
+  }
 }

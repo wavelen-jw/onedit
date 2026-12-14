@@ -81,7 +81,7 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
   // described as a confirmed save; errors/stale requests keep the original notice.
   const sync = () => {
     const state = files.state();
-    const pendingCurrent=!!state.pending&&state.pending.documentId===files.adapter.documentId&&state.pending.revision===files.adapter.revision;
+    const pendingCurrent=!files.locationChangedAfterDownload&&!!state.pending&&state.pending.documentId===files.adapter.documentId&&state.pending.revision===files.adapter.revision;
     const failure = state.request?.status === "failed" ? state.request.failure : undefined;
     const label = state.saving ? "저장 중" : state.busy ? "파일 처리 중"
       : failure ? "저장 실패"
@@ -90,7 +90,12 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     if (saved.textContent !== label) saved.textContent = label;
     saved.dataset.state = state.busy ? "busy" : failure ? "error"
       : pendingCurrent ? "pending" : state.dirty ? "dirty" : "clean";
-    saved.title = state.notice || label;
+    const earlierDownload = saved.dataset.state === "dirty" && state.request &&
+      state.request.documentId === files.adapter.documentId && (state.request.revision < files.adapter.revision || files.locationChangedAfterDownload) &&
+      (state.request.status === "awaiting-file" || state.request.status === "completed");
+    saved.title = earlierDownload
+      ? "다운로드 요청 이후 변경 사항은 파일에 포함되지 않았습니다. 다시 저장하세요."
+      : state.notice || label;
   };
   const observer = new MutationObserver(sync);
   const notice = doc.getElementById("file-status"); if (notice) observer.observe(notice, {subtree:true,childList:true,characterData:true});

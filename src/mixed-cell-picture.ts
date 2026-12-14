@@ -8,7 +8,7 @@ export function mixedCellPictures(a: RhwpAdapter, from: Position, to: Position) 
   if (from.kind !== 'cell' || to.kind !== 'cell' || !sameContainer(from, to) ||
       from.cellPara !== to.cellPara || from.offset >= to.offset) return [];
   const list = a.list(from).listId;
-  const controls = a.call<any[]>('getControls').filter(c => c.list === list && c.para === from.cellPara);
+  const controls = a.readModel('getControls').filter(c => c.list === list && c.para === from.cellPara);
   if (!controls.some(c => c.ctrlId === 'gso' && c.userDesc === '그림' && c.props?.TreatAsChar === 1)) return [];
   return fragmentClipboardObjects(a).filter(row => row.kind === '그림' && row.props.treatAsChar &&
     row.focus.kind === 'cell' && sameContainer(from, row.focus) && row.focus.cellPara === from.cellPara &&
@@ -19,7 +19,7 @@ export function assertMixedCellPictureRange(a: RhwpAdapter, from: Position, to: 
   if (from.kind !== 'cell' || to.kind !== 'cell' || !sameContainer(from, to) ||
       from.cellPara !== to.cellPara || from.offset >= to.offset) return;
   const list = a.list(from).listId;
-  const controls = a.call<any[]>('getControls').filter(c => c.list === list && c.para === from.cellPara);
+  const controls = a.readModel('getControls').filter(c => c.list === list && c.para === from.cellPara);
   if (!controls.some(c => c.ctrlId === 'gso' && c.userDesc === '그림' && c.props?.TreatAsChar === 1)) return;
   // Inspect the owner before filtering by anchor. With several controls the
   // existing stream-position getter can undercount a later picture's scalar
@@ -55,7 +55,7 @@ function pictureBoxes(a: RhwpAdapter, rows: ReturnType<typeof mixedCellPictures>
   const keys = rows.map(row => JSON.stringify([row.sec,row.para,
     ...JSON.parse(row.path).flatMap((p:any) => [p.controlIndex,p.cellIndex,p.cellParaIndex]),row.control]));
   const boxes = [];
-  for(let page=0;page<a.pageCount;page++) for(const c of a.call('getPageControlLayout',page).controls ?? []) {
+  for(let page=0;page<a.pageCount;page++) for(const c of a.readModel('getPageControlLayout',page).controls ?? []) {
     if(c.type !== 'image' || !keys.includes(JSON.stringify(c.stableIndex))) continue;
     if(![c.x,c.y,c.w,c.h].every(Number.isFinite) || c.w<=0 || c.h<=0)
       throw Error('선택 그림의 표시 범위를 확인할 수 없습니다.');

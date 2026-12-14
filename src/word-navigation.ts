@@ -10,7 +10,7 @@ export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1, sto
   if (p.kind === 'cell') return cellWordPosition(a,p,direction);
   if (p.kind !== 'body') throw Error('단어 이동은 본문 텍스트에서 사용하세요. 셀·개체 선택은 유지됩니다.');
   const para = bodyWordParagraph(a, p);
-  const controls = a.call<any[]>('getControls').filter(c => c.list === 0 && c.para === para);
+  const controls = a.readModel('getControls').filter(c => c.list === 0 && c.para === para);
   if (controls.some(c => !['secd','cold','head','foot'].includes(c.ctrlId)))
     throw Error('필드·표·그림 등 개체가 있는 문단의 정확한 단어 이동 경계는 아직 연결되지 않았습니다. 기존 선택을 유지합니다.');
   const chars = [...a.text(p)], offset = a.textOffset(p);
@@ -20,7 +20,7 @@ export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1, sto
   // Do not let a new consumer silently bypass the known missing word start.
   f3WordRange(a, p);
   const {stops, scalar, uniqueStop} = wordStream(a, 0, para, chars.length);
-  const starts = a.call<number[]>('getWordStarts', 0, para);
+  const starts = a.call('getWordStarts', 0, para);
   if (!orderedWordBoundaries(starts) || !starts.length || starts.some(n => !stops.includes(n)))
     throw Error('본문 단어의 캐럿 경계를 조회할 수 없습니다. 기존 선택을 유지합니다.');
   const origin = uniqueStop(offset);
@@ -51,11 +51,11 @@ export function wordPosition(a: RhwpAdapter, p: Position, direction: -1 | 1, sto
 // Its text offsets are scalars; stream units still come only from Core queries.
 function cellWordPosition(a: RhwpAdapter, p: Extract<Position,{kind:'cell'}>, direction: -1 | 1): Position {
   const list = a.list(p).listId, para = p.cellPara, chars = [...a.text(p)];
-  if (a.call<any[]>('getControls').some(c => c.list === list && c.para === para))
+  if (a.readModel('getControls').some(c => c.list === list && c.para === para))
     throw Error('셀 개체·필드 경계의 단어 이동은 아직 연결되지 않았습니다. 기존 선택을 유지합니다.');
   if (!chars.length) return {...p};
   const {stops, scalar: indexAt} = wordStream(a, list, para, chars.length);
-  const starts = a.call<number[]>('getWordStarts', list, para);
+  const starts = a.call('getWordStarts', list, para);
   if (!orderedWordBoundaries(starts) || !starts.length || stops.length !== chars.length + 1 ||
       starts.some(n => !stops.includes(n)))
     throw Error('셀의 정확한 단어·캐럿 경계를 조회할 수 없습니다.');
@@ -70,7 +70,7 @@ function cellWordPosition(a: RhwpAdapter, p: Extract<Position,{kind:'cell'}>, di
     throw Error('셀 문단의 단어 처음·끝이 현재 소유 문단과 일치하지 않습니다.');
   if (p.offset < chars.length && !/\s/u.test(chars[p.offset])) {
     const begin = scalar(starts.findLast(n => n <= origin)!);
-    const end = a.call<number|null>('getWordEnd',list,para,origin);
+    const end = a.call('getWordEnd',list,para,origin);
     if (!Number.isSafeInteger(end) || !stops.includes(end!) || begin > p.offset || scalar(end!) <= p.offset || chars.slice(begin,scalar(end!)).some(ch => /\s/u.test(ch)))
       throw Error('Core 셀 단어 시작 경계가 누락되었습니다. 기존 선택을 유지합니다.');
   }

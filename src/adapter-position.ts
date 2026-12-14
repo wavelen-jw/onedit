@@ -30,17 +30,17 @@ export function fromPath(this: RhwpAdapter, sec: number, para: number, path: imp
 export function captureParagraph(this: RhwpAdapter, p: Position): ParagraphTarget {
     this.validate(p);
     if (p.kind !== "cell") throw Error("셀 문단 경로가 필요합니다.");
-    return this.call("captureCellParagraphPath", p.sec, p.para, this.path(p))
+    return this.readModel("captureCellParagraphPath", p.sec, p.para, this.path(p))
       .target;
   }
 
 export function resolveParagraph(this: RhwpAdapter, target: ParagraphTarget): ParagraphTarget {
-    const resolved = this.call(
+    const resolved = this.readModel(
       "resolveCellParagraphPath",
       target.targetId,
     ).target;
     // Validate the identity at the Core-returned path, never at a guessed index.
-    const checked = this.call(
+    const checked = this.readModel(
       "validateCellParagraphPath",
       resolved.sectionIndex,
       resolved.parentParaIndex,
@@ -58,7 +58,7 @@ export function clipboardTarget(this: RhwpAdapter, p: Position) {
         ? this.resolveParagraph(this.captureParagraph(p))
         : null;
     const path = target?.path ?? [];
-    const result = this.call(
+    const result = this.readModel(
       "getClipboardTarget",
       p.sec,
       p.para,
@@ -74,7 +74,7 @@ export function clipboardTarget(this: RhwpAdapter, p: Position) {
   }
 
 export function clipboardInsertedPosition(this: RhwpAdapter, t: ParagraphTarget): Position {
-    const live = this.call(
+    const live = this.readModel(
       "getClipboardTarget",
       t.sectionIndex,
       t.parentParaIndex,
@@ -287,10 +287,7 @@ export function assertTextOnly(this: RhwpAdapter, p: Position, endPara = paraInd
 export function floatingCellTable(this: RhwpAdapter, p: Position) {
   if (p.kind !== "cell" || p.textbox || nested(p)) return;
   const list = this.list(p).listId;
-  const controls = this.call<{
-    list: number; para: number; ctrlId: string; pos: number; controlIndex: number;
-    props?: { TreatAsChar?: number; Lock?: number };
-  }[]>("getControls").filter(c => c.list === list && c.para === p.cellPara);
+  const controls = this.readModel("getControls").filter(c => c.list === list && c.para === p.cellPara);
   if (controls.length !== 1) return;
   const [table] = controls;
   if (table.ctrlId !== "tbl" || table.props?.TreatAsChar !== 0 ||

@@ -1,3 +1,6 @@
+import {withSelectionRollback} from "./selection-rollback.js";
+import { pixelsToHu } from "./layout-units.js";
+import { bodyParagraphIndex, sectionParagraphStart } from "./body-paragraph-owners.js";
 import { activeWorkset } from "./active-workset.js";
 import {reportBlockPresets,slashReportRoles,reportBlockFormat} from './report-block-presets.js';
 import type { Interaction } from "./interaction.js";
@@ -33,12 +36,12 @@ export function assertSlashStart(editor: Interaction) {
       (a.text(p)!==""&&!reportPrefix(a.text(p))) || a.hasBodyLayoutObject(p))
     throw Error("빈 문단 또는 기존 기본블록의 문단 시작에서 사용하세요.");
   a.assertEditable(p); a.assertTextOnly(p);
-  const controls = a.call<any[]>("getControls");
+  const controls = a.readModel("getControls");
   if (p.kind === "cell") {
     const list = a.list(p).listId;
     if (controls.some(c => c.list === list && c.para === p.cellPara)) throw Error("개체가 있는 셀입니다.");
   } else {
-    const para = p.para + Array.from({ length: p.sec }, (_, sec) => a.doc.getParagraphCount(sec)).reduce((a, b) => a + b, 0);
+    const para = bodyParagraphIndex(a, p);
     if (controls.some(c => c.list === 0 && c.para === para && !["secd", "cold"].includes(c.ctrlId))) throw Error("개체가 있는 문단입니다.");
   }
 }
@@ -57,21 +60,17 @@ export function slashRange(editor: Interaction, target: ReturnType<Interaction["
   return { kind: "text", anchor: { ...p, offset: 0 }, focus: copy(p) };
 }
 export function executeSlash(editor: Interaction, target: ReturnType<Interaction["capture"]>, text: string, command: Command) {
-  const range = slashRange(editor, target, text), selection = copy(editor.selection),
-    typing = copy(editor.typing), block = editor.block, preferredX = editor.preferredX;
-  try {
+  const range = slashRange(editor, target, text);
+  withSelectionRollback(editor, ({selection}) => {
     // No document prefix exists for a UI-only search. The existing Command
     // owns its one transaction/no-op/typing contract; do not add a dummy Undo.
     if(range.kind==="caret"){editor.execute(command,target);return;}
-    editor.selection = editor.history.atomic("slash-insert", selection, () => {
+    editor.retarget(editor.history.atomic("slash-insert", selection, () => {
       editor.execute({ type: "delete", backward: false }, { documentId: target.documentId, revision: target.revision, selection: range });
       editor.execute(command, editor.capture());
       return editor.selection;
-    });
-  } catch (error) {
-    editor.selection = selection; editor.typing = typing; editor.block = block; editor.preferredX = preferredX;
-    throw error;
-  }
+    }));
+  });
 }
 export function slashCommandMatches(row: SearchCommand, command: Command) {
   return row.insertion === "table" ? command.type === "insert-table"
@@ -87,9 +86,9 @@ export function formatEmptyCommandParagraph(editor:Interaction,character:import(
   const a=editor.adapter,p=editor.selection.focus,before=copy(editor.selection);
   if(before.kind!=='caret'||p.offset!==0||a.text(p)!=='')throw Error('빈 문단의 글자 서식 대상이 아닙니다.');
   a.validate(p);a.assertEditable(p);a.assertTextOnly(p);
-  let list=0,index=p.para;if(p.kind==='body')for(let sec=0;sec<p.sec;sec++)index+=a.doc.getParagraphCount(sec);else{list=a.list(p).listId;index=p.cellPara;}
+  let list=0,index=p.para;if(p.kind==='body')index += sectionParagraphStart(a, p.sec);else{list=a.list(p).listId;index=p.cellPara;}
   const original=JSON.stringify(a.call('getCharShapeSet',list,index,0));
-  editor.selection=editor.history.transact('empty-character',before,()=>{a.format(p,0,character);return before;},()=>JSON.stringify(a.call('getCharShapeSet',list,index,0))===original);
+  editor.retarget(editor.history.transact('empty-character',before,()=>{a.format(p,0,character);return before;},{ unchanged: ()=>JSON.stringify(a.call('getCharShapeSet',list,index,0))===original }));
   editor.execute({type:'char',props:character},editor.capture());
 }
 /** @internal Synchronous command steps; shared by the normal slash transaction
@@ -113,7 +112,7 @@ export function alignReportPrefix(editor:Interaction,marker:string){
   const a=editor.adapter,p=editor.selection.focus,start={...p,offset:0};
   if(!a.text(start).startsWith(marker))throw Error('기본블록 접두부가 변경되었습니다.');
   const end={...start,offset:a.logical(start,[...marker].length)},left=a.rect(start),right=a.rect(end);
-  const hu=Math.round((right.x-left.x)*7200/a.doc.getDpi());
+  const hu=Math.round(pixelsToHu(right.x - left.x, a.doc.getDpi()));
   if(left.pageIndex!==right.pageIndex||left.y!==right.y||!Number.isSafeInteger(hu)||hu<=0||hu>20000)throw Error('기본블록 기호의 현재 줄 폭을 확인할 수 없습니다.');
   editor.execute({type:'paragraph',props:toCoreParagraph({indent:-hu/100})},editor.capture());
 }
@@ -126,20 +125,20 @@ export function executeSlashBlock(editor:Interaction,target:ReturnType<Interacti
   assertSlashStart(editor);
   const index=Number(id.slice("literal-".length)),role=id==='text'?'text':slashReportRoles[index];
   const spec=role&&reportBlockPresets[role];if(!spec)throw Error("알 수 없는 기본 블록입니다.");
-  const before=copy(editor.selection),typing=copy(editor.typing),block=editor.block,preferredX=editor.preferredX,a=editor.adapter,p=range.focus;
+  const a=editor.adapter,p=range.focus;
   const {character,paragraph}=reportBlockFormat(role);
-  try{
+  withSelectionRollback(editor, ({selection:before,typing}) => {
     const prefix=reportPrefix(a.text(p));
     if(prefix){
-      editor.selection=editor.history.atomic("report-block-reapply",before,()=>{
+      editor.retarget(editor.history.atomic("report-block-reapply",before,()=>{
         // Explicit preset application owns the whole paragraph, including the
         // subtitle text after its marker. Do not leave the old Batang run there.
         {
           const length=a.length(p);
-          editor.selection={kind:"text",anchor:{...p,offset:0},focus:{...p,offset:length}};
+          editor.retarget({kind:"text",anchor:{...p,offset:0},focus:{...p,offset:length}});
           editor.execute({type:"char",props:character},editor.capture());
         }
-        editor.selection={kind:"text",anchor:{...p,offset:0},focus:{...p,offset:prefix.length}};
+        editor.retarget({kind:"text",anchor:{...p,offset:0},focus:{...p,offset:prefix.length}});
         editor.execute({type:"delete",backward:false},editor.capture());
         editor.execute({type:"paragraph",props:paragraph},editor.capture());
         if(spec.text){
@@ -150,12 +149,12 @@ export function executeSlashBlock(editor:Interaction,target:ReturnType<Interacti
           alignReportPrefix(editor,reportBlockFormat(role).prefix);
         }
         return editor.selection;
-      });
-      editor.typing={...typing,...character};editor.block=false;editor.preferredX=undefined;return;
+      }));
+      editor.continueTyping({...typing,...character});return;
     }
-    editor.selection=editor.history.atomic('slash-block',before,()=>{
+    editor.retarget(editor.history.atomic('slash-block',before,()=>{
       executeReportBlockSteps(editor,role);return editor.selection;
-    });
-    editor.typing={...typing,...character};editor.block=false;editor.preferredX=undefined;
-  }catch(e){editor.selection=before;editor.typing=typing;editor.block=block;editor.preferredX=preferredX;throw e;}
+    }));
+    editor.continueTyping({...typing,...character});
+  });
 }

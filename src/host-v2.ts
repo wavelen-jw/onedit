@@ -1,6 +1,8 @@
+import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { composeMarkdownHwpx } from "./markdown-compose.js";
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
 import { exportDocumentHwpx } from "./adapter-save.js";
+import { captureDocumentVersion, type DocumentVersion } from "./document-version.js";
 import { RhwpAdapter } from "./adapter.js";
 import { siblingDocument } from "./core-runtime.js";
 import { type Position, type Selection, copy, paraIndex } from "./model.js";
@@ -69,8 +71,7 @@ type Segment = {
   format?: Record<string, any>;
 };
 type Capture = {
-  documentId: string;
-  revision: number;
+  source: DocumentVersion;
   selection: Selection;
   segments: Segment[];
 };
@@ -79,8 +80,7 @@ type Proposal = {
   edits: { segmentId: string; replacement: string }[];
 };
 type SaveTicket = {
-  documentId: string;
-  revision: number;
+  source: DocumentVersion;
   workingCopyId: string;
   sha256: string;
   sequence: number;
@@ -111,8 +111,8 @@ export class ExternalHost {
       instanceId: this.instanceId,
       transientEdit: transient(this.a),
       selection: copy(this.editor.selection),
-      canUndo: this.editor.history.undoStack.length > 0,
-      canRedo: this.editor.history.redoStack.length > 0,
+      canUndo: this.editor.history.undoDepth > 0,
+      canRedo: this.editor.history.redoDepth > 0,
     };
   }
   capabilities() {
@@ -152,18 +152,16 @@ export class ExternalHost {
       "문서 또는 변경 버전이 달라졌습니다. 다시 읽고 검토하세요.",
     );
   }
-  private captureCurrent(c: Capture) {
-    this.current({ documentId: c.documentId, expectedRevision: c.revision });
+  private requireSource(source: DocumentVersion) {
+    this.ready();
+    requireHost(source.current(this.a), "REVISION_CONFLICT", "문서 또는 변경 버전이 달라졌습니다. 다시 읽고 검토하세요.");
   }
   private pruneHandles() {
     for (const [id, c] of this.captures)
-      if (c.documentId !== this.a.documentId || c.revision !== this.a.revision)
+      if (!c.source.current(this.a))
         this.captures.delete(id);
     for (const [id, p] of this.proposals)
-      if (
-        p.capture.documentId !== this.a.documentId ||
-        p.capture.revision !== this.a.revision
-      )
+      if (!p.capture.source.current(this.a))
         this.proposals.delete(id);
   }
   private plainReason(p: Position): string | undefined {
@@ -172,13 +170,10 @@ export class ExternalHost {
     const list = p.kind === "body" ? 0 : a.list(p).listId;
     // Include every control, including invisible fields. Table ownership and
     // object anchors are not inferred from string length or painted boxes.
-    let controlPara = paraIndex(p);
-    if (p.kind === "body")
-      for (let sec = 0; sec < p.sec; sec++)
-        controlPara += a.doc.getParagraphCount(sec);
+    const controlPara = p.kind === "body" ? bodyParagraphIndex(a, p) : paraIndex(p);
     if (
       a
-        .call<any[]>("getControls")
+        .readModel("getControls")
         .some(
           (c) =>
             c.list === list &&
@@ -187,7 +182,7 @@ export class ExternalHost {
         )
     )
       return "PARAGRAPH_HAS_CONTROL";
-    const model = a.call("getCursorModel");
+    const model = a.readModel("getCursorModel");
     if (
       model.lists.some(
         (l: any) =>
@@ -267,17 +262,14 @@ export class ExternalHost {
         "선택 문맥이 너무 큽니다. 범위를 줄여 주세요.",
       );
     }
-    const capture = {
-      documentId: this.a.documentId,
-      revision: this.a.revision,
-      selection,
-      segments,
-    };
+    const source = captureDocumentVersion(this.a);
     const selectionToken = uuid();
-    this.captures.set(selectionToken, capture);
+    this.captures.set(selectionToken, {source, selection, segments});
     return {
       selectionToken,
-      ...copy(capture),
+      documentId: source.documentId,
+      revision: source.revision,
+      ...copy({selection, segments}),
       omissions,
       context: p.includeDocument ? this.readDocument(p) : undefined,
     };
@@ -285,8 +277,8 @@ export class ExternalHost {
   readDocument(p: any) {
     this.current(p);
     const projection = this.a.semantic(),
-      model = this.a.call("getCursorModel"),
-      controls = this.a.call<any[]>("getControls");
+      model = this.a.readModel("getCursorModel"),
+      controls = this.a.readModel("getControls");
     return {
       documentId: this.a.documentId,
       revision: this.a.revision,
@@ -321,7 +313,7 @@ export class ExternalHost {
       "STALE_SELECTION",
       "선택 핸들이 없거나 문서가 변경되었습니다.",
     );
-    this.captureCurrent(capture);
+    this.requireSource(capture.source);
     requireHost(
       Array.isArray(p.edits) &&
         p.edits.length > 0 &&
@@ -365,11 +357,12 @@ export class ExternalHost {
       "보관 가능한 수정안 범위를 넘었습니다.",
     );
     const proposalId = uuid();
-    this.proposals.set(proposalId, { capture: copy(capture), edits });
+    // Capture stays private. A caller can never mutate the retained segments.
+    this.proposals.set(proposalId, { capture, edits });
     return {
       proposalId,
-      documentId: capture.documentId,
-      revision: capture.revision,
+      documentId: capture.source.documentId,
+      revision: capture.source.revision,
       changes: edits.map((e: any) => ({
         segmentId: e.segmentId,
         before: capture.segments.find((s) => s.id === e.segmentId)!.text,
@@ -392,7 +385,7 @@ export class ExternalHost {
       "STALE_PROPOSAL",
       "수정안 핸들이 없거나 만료되었습니다.",
     );
-    this.captureCurrent(proposal.capture);
+    this.requireSource(proposal.capture.source);
     const a = this.a;
     const edits = proposal.edits.map((e) => ({
       ...e,
@@ -417,7 +410,7 @@ export class ExternalHost {
       end: number;
       replacement: string;
     }[] = [];
-    this.editor.selection = this.editor.history.transact(
+    this.editor.finishSelection(this.editor.history.transact(
       "host-reviewed-proposal",
       this.editor.selection,
       () => {
@@ -475,7 +468,7 @@ export class ExternalHost {
         a.exportChecked();
         return { kind: "caret", focus };
       },
-    );
+    ));
     return { applied: true, historyEntries: 1, state: this.state() };
   }
   private cleanLifecycle(p: any) {
@@ -556,7 +549,7 @@ export class ExternalHost {
         let state;
         try {
           probe.call("getDocumentInfo");
-          probe.call("getControls");
+          probe.readModel("getControls");
           probe.semantic();
           probe.rect({ kind: "body", sec: 0, para: 0, offset: 0 });
           this.cleanLifecycle(p);
@@ -579,6 +572,9 @@ export class ExternalHost {
         requireHost(this.a.scope === "edit", "READ_ONLY", "읽기 전용 문맥에서 문서를 생성할 수 없습니다.");
         requireHost(p.approved === true, "APPROVAL_REQUIRED", "미리보기와 제한을 확인한 뒤 생성하세요.");
         if (method === "createMarkdownDocument") this.cleanLifecycle(p);
+        const source = captureDocumentVersion(this.a);
+        const binding = copy(this.host.binding);
+        const destination = method === "createMarkdownDocument" ? copy(p.binding) : undefined;
         let out;
         try { out = composeMarkdownHwpx(this.editor, p); }
         catch (error) {
@@ -587,11 +583,14 @@ export class ExternalHost {
         }
         const digest = await sha256(out.bytes);
         // Hashing yields: a user may edit or switch documents while we await.
+        this.requireSource(source);
+        requireHost(equal(binding, this.host.binding), "REVISION_CONFLICT", "연결된 작업본이 변경되었습니다.");
         this.current(p);
         requireHost(this.a.scope === "edit", "READ_ONLY", "문서 권한이 변경되었습니다.");
         if (method === "generateMarkdown") return {bytes:out.bytes,sha256:digest,plan:out.plan,locations:out.locations};
         this.cleanLifecycle(p);
-        this.host.route("openHwpx", {bytes:out.bytes,binding:p.binding});
+        requireHost(equal(destination, p.binding), "REVISION_CONFLICT", "새 문서의 대상이 변경되었습니다.");
+        this.host.route("openHwpx", {bytes:out.bytes,binding:destination});
         this.a.savedRevision = -1;
         this.captures.clear(); this.proposals.clear(); this.saves.clear(); this.acknowledgedSequence = 0;
         return {state:this.state(),sha256:digest,plan:out.plan,locations:out.locations};
@@ -652,10 +651,10 @@ export class ExternalHost {
           "SAVE_LIMIT",
           "저장 결과를 확인한 뒤 다시 내보내세요.",
         );
-        const binding = copy(this.host.binding), native = this.a.doc;
+        const binding = copy(this.host.binding), source = captureDocumentVersion(this.a);
         const sequence = ++this.sequence;
         const checkBinding = () => requireHost(
-          this.a.doc === native && equal(this.host.binding, binding),
+          source.sameDocument(this.a) && equal(this.host.binding, binding),
           "REVISION_CONFLICT",
           "문서 또는 작업본이 달라졌습니다. 다시 내보내세요.",
         );
@@ -672,8 +671,7 @@ export class ExternalHost {
           checkBinding();
           const saveId = uuid();
           this.saves.set(saveId, {
-            documentId: out.documentId,
-            revision: out.revision,
+            source,
             workingCopyId: binding.workingCopyId,
             sha256: sha,
             sequence,
@@ -689,7 +687,7 @@ export class ExternalHost {
         const ticket = this.saves.get(p.saveId);
         requireHost(
           ticket &&
-            ticket.documentId === this.a.documentId &&
+            ticket.source.coversExport(this.a) &&
             ticket.workingCopyId === this.host.binding?.workingCopyId,
           "STALE_SAVE",
           "현재 문서의 내보내기 티켓이 아닙니다.",
@@ -726,20 +724,20 @@ export class ExternalHost {
           this.acknowledgedSequence = ticket.sequence;
           this.a.savedRevision = Math.max(
             this.a.savedRevision,
-            ticket.revision,
+            ticket.source.revision,
           );
           this.host.binding!.baseVersion = p.version;
         }
         return {
           status: ticket.status,
-          savedRevision: ticket.revision,
+          savedRevision: ticket.source.revision,
           state: this.state(),
         };
       }
       case "releaseExport": {
         const ticket = this.saves.get(p.saveId);
         requireHost(
-          ticket && ticket.documentId === this.a.documentId,
+          ticket && ticket.source.documentId === this.a.documentId,
           "STALE_SAVE",
           "현재 문서의 내보내기 티켓이 아닙니다.",
         );

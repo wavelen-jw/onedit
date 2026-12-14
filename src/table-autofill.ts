@@ -9,7 +9,7 @@ import {repeatAutofillPlan} from './table-autofill-repeat.js';
 // Numeric writes preserve cell properties; unlike rich repetition, no nested
 // property setter or guessed outer-cell address is needed.
 function seriesCell(a:RhwpAdapter,p:Position){
- return nested(p)&&p.kind==='cell'?a.call('getCellPropertiesByPath',p.sec,p.para,a.path(p),p.cell):a.cellProps(p);
+ return nested(p)&&p.kind==='cell'?a.readModel('getCellPropertiesByPath',p.sec,p.para,a.path(p),p.cell):a.cellProps(p);
 }
 export function autofillPlan(a:RhwpAdapter,s:Selection,repeat=false){
  if(repeat)return repeatAutofillPlan(a,s);
@@ -38,7 +38,7 @@ export function autofillPlan(a:RhwpAdapter,s:Selection,repeat=false){
   // Do not admit newly supported literal cells by looking at their visible
   // text alone. Existing objects/fields remain outside this series scope.
   const lists=new Set(entries.map(e=>a.list(e.p).listId));
-  if(a.call<any[]>('getControls').some(c=>lists.has(c.list))||entries.some(e=>e.cell.fieldName||e.cell.editableInForm))
+  if(a.readModel('getControls').some(c=>lists.has(c.list))||entries.some(e=>e.cell.fieldName||e.cell.editableInForm))
    throw Error('개체·필드·양식이 있는 셀은 숫자 앞뒤 문자·기존 내용 대체에서 보존합니다.');
  }
  const places=Math.max(...seeds.map(x=>x.places)),scale=10n**BigInt(places),limit=BigInt(Number.MAX_SAFE_INTEGER),values=seeds.map(x=>BigInt(x.text.replace('.',''))*10n**BigInt(places-x.places));

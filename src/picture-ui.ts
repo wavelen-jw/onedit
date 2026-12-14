@@ -1,7 +1,7 @@
 import { bindObjectSizeRatio, objectPointsToHu } from "./object-size-inputs.js";
 import { popupForm } from "./popup-form.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import { activeWorkset, activeMenuDemand } from "./active-workset.js";
 import type { Command } from "./model.js";
 import type { Interaction } from './interaction.js';
@@ -86,7 +86,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
       form.replaceChildren(title,file,widthRow,heightRow,ratioRow,placementRow,descriptionRow,message,note,ok,remove,cancel);
       layout=mountHancomObjectDialog(form,'picture',selectedPicture(editor.adapter,editor.selection).props,{title,width,height,ratio,placement,file,description,message,note,ok,cancel,remove,readOnlyReason:cellPicture?cellPictureSizeNote:undefined});
     }else{resetInsert();message.textContent='';}
-    guard.open();showEditorDialog(dialog);if(layout)layout.focus();else pick.focus();
+    guard.open();showDocumentEditingDialog(dialog);if(layout)layout.focus();else pick.focus();
   }catch(e){actions.error(e);}};
   file.onchange=async()=>{const f=file.files?.[0];const own=++generation;draft=undefined;reading=!!f;ok.disabled=mode==='insert'||reading;message.dataset.error='false';message.textContent=f?'그림 읽는 중…':'';
     if(mode==='insert'){fileName.textContent=f?.name??'선택한 그림 없음';preview.hidden=true;width.value=height.value='';width.disabled=height.disabled=ratio.disabled=true;pick.textContent='그림 선택…';}
@@ -117,7 +117,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
   guard.bindCancel(cancel, () => closeEditorDialog(dialog));
   dialog.addEventListener('close',()=>{if(dialog.open)return;generation++;draft=undefined;target=undefined;reading=false;guard.close();sync();});
   dialog.addEventListener('keydown', event => wrapDialogTab(event, dialog));
-  insert.onclick=()=>show('insert');properties.onclick=()=>show('edit');list.onchange=()=>{try{if(actions.busy())throw Error('현재 작업을 마친 후 선택하세요.');const [sec,para,control]=list.value.split(':').map(Number);const next={kind:'object' as const,focus:{kind:'body' as const,sec,para,offset:0},control};selectedPicture(editor.adapter,next);editor.selection=next;actions.changed();actions.focus();}catch(e){actions.error(e);sync();}};
+  insert.onclick=()=>show('insert');properties.onclick=()=>show('edit');list.onchange=()=>{try{if(actions.busy())throw Error('현재 작업을 마친 후 선택하세요.');const [sec,para,control]=list.value.split(':').map(Number);const next={kind:'object' as const,focus:{kind:'body' as const,sec,para,offset:0},control};selectedPicture(editor.adapter,next);editor.finishSelection(next);actions.changed();actions.focus();}catch(e){actions.error(e);sync();}};
   menu.addEventListener("rhwp:menu-opening",()=>{menu.dataset.activeWorksetDemand="true";try{sync();}finally{delete menu.dataset.activeWorksetDemand;}});
   sync();return {sync,showInsert:()=>show('insert'),showProperties:()=>show('edit'),get open(){return dialog.open;}};
 }

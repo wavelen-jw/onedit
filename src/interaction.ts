@@ -1,126 +1,75 @@
+import {applyTextEdit} from "./text-edit-command.js";
+import {applyTableInsertion} from "./table-insert-command.js";
+import {applyTableStructure} from "./table-structure-command.js";
+import {applyCellResize, redistribution, resizeCells, tryNativeTrackResize} from "./table-resize-command.js";
+import {routeCommand, type RoutedCommand} from "./command-route.js";
+import {executePreparedPasteCommand} from "./paste-command.js";
+import { HU_PER_CSS_PX } from "./layout-units.js";
+import { sameSelection } from "./selection-identity.js";
+import { nativeStop } from "./core-command-errors.js";
 import { prepareClickedTable, type ClickedTableTarget } from "./clicked-table-target.js";
-import { htmlCellPaddingHu, htmlTableFrame, placeHtmlTable, type HtmlTablePlacement } from "./html-table-width.js";
 import { cursorModelMemoEnabled, withFreshCursorModel } from "./cursor-model-memo.js";
 import {PassiveOwnerBatchRetired} from "./passive-owner-batch.js";
 import {ordinaryPreviewGrid} from "./selection-context-lite.js";
-import type { WidthEvent, WidthLookup, WidthMethod, WidthSite } from "./width-preview-reads.js";
+import type { WidthEvent, WidthLookup, WidthMethod, WidthArgs, WidthSite } from "./width-preview-reads.js";
 import { ordinaryF5Grid, type F5Epoch } from "./f5-render-transaction.js";
+import type { EditingState } from "./selection-rollback.js";
 import { cellPresentationScope } from "./cell-presentation-scope.js";
 import {releaseScreenSelection} from './screen-selection-projection.js';
 import {OwnerProjection,ownerLists} from './owner-projection.js';
-import {insertCellTable} from './cell-table-insert.js';
-import {cellBlockTableInsertion,planBodySelectionToTable,planTableInsertionBeforeObject} from './table-insert-target.js';
+import {planBodySelectionToTable, planTableInsertionBeforeObject} from './table-insert-target.js';
 import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
 import type {Command as DiagnosticCommand} from './diagnostics/recorder.js';
 import {prepareMergedGridResize,type MergedGridResizePlan} from './merged-grid-resize.js';
-import {coreRuntimeHasCapability,coreRuntimeIdentity,siblingDocument,wasCreatedBlank} from './core-runtime.js';
-import {resizeHeightBases,resizeTableFrame,validateResizeTableFrame,partialHeightFloor,canonicalPartialHeightFloor,draggedHeightFloor,checkedReopenFrame} from './resize-height-bases.js';
-import {prepareNativeTrackResize} from './table-track-resize.js';
-import {InlineTableRecoveryRequired} from './inline-table-recovery.js';
-import {prepareParentTableCut,type ParentTableCut} from './parent-table-cut.js';
-import {prepareCellBlockObjectCut,type CellBlockObjectCut} from './cell-block-cut.js';
-import {UnsupportedTableOperation,tableCaptureRefusal} from './table-capability.js';
-import {assertLocalResizeProof} from './cell-local-resize.js';
+import { coreRuntimeHasCapability } from './core-runtime.js';
+import {prepareResizeVerification} from "./resize-verification.js";
+import {prepareInsertedTrackBorders} from "./inserted-track-borders.js";
+import {UnsupportedTableOperation,tableCaptureRefusal,isResizeStop,requireSelectableTable} from './table-capability.js';
+import {assertLocalResizeProof,localBoundaryCommand} from './cell-local-resize.js';
 import {crossSectionTextSegments,prepareBodyTableDelete,prepareBodyObjectLineEnd,prepareCrossSectionDelete,prepareWholeBodyDelete,wholeBodySection} from './body-selection.js';
 import {assertCellTableRemovable,cellParagraphTableBoxes,prepareCellParagraphTableEdit,prepareInlineCellTableRemoval,selectsCellParagraphTable} from './cell-paragraph-table.js';
 import {inlineCellTableAt,inlineCellTableByControl} from './search-object-safety.js';
-import { prepareTextboxEdit } from "./textbox-edit.js";
-import {prepareTableObject} from './table-object-command.js';
-import {prepareRemainingEdit,prepareTablePartEdit} from './remaining-shortcut-commands.js';
-import { externalTextFormat, externalCoreHTML, hancomTextDocumentModel, hasHancomClipboardMetadata, normalizeHancomClipboardText } from "./external-text-format.js";
-import { PasteFormatUnavailable } from "./paste-format-fallback.js";
-import { pasteClipboardMarkdown } from "./clipboard-markdown.js";
-import {preparePaper,columnPosition,firstBodyPosition} from './shortcut-supported2.js';
-import {objectFrame,prepareCanvasGroup} from './object-group-selection.js';
-import {prepareUngroup} from './object-ungroup.js';
-import {prepareEqualCells} from './cell-equal.js';
-import {prepareParagraphMove} from './paragraph-move.js';
+import {columnPosition, firstBodyPosition} from './shortcut-supported2.js';
+import {objectFrame} from './object-group-selection.js';
 import { cellBorderPlan, type CellBorderDraft } from "./cell-border-plan.js";
-import { cellPhysicalBorderKey } from "./cell-block-scope.js";
-import { prepareCellBlockEdit, prepareCellZoneEdit } from "./cell-block-edit.js";
+import { cellBlock, cellPhysicalBorderKey, selectedBlockCells, uniqueCells } from "./cell-block-scope.js";
+import {commitDirectFormat, type DirectFormat} from "./direct-format-commit.js";
 import { paragraphPosition } from './paragraph-navigation.js';
 import { f3WordRange } from './f3-word-range.js';
 import { cellRowBlock } from './cell-row-block.js';
 import { exactParagraphPosition, prepareCurrentPosition } from './paragraph-current-position.js';
-import { lowerPairGrid } from './table-boundary-grid.js';
 import type { SelectionBox } from "./selection-display.js";
 import { bodyPageBounds } from "./body-corner-guides.js";
 import { stylesUnavailable } from "./style-availability.js";
-import { cellLayoutKeys, cellLayoutHold, hasCellLayout, validateCellLayout } from "./cell-layout.js";
-import { prepareShapeSize, prepareTextboxInsert } from "./shapes.js";
-import { prepareHeaderFooter } from "./header-footer.js";
-import { preparePageNumber } from "./page-number.js";
-import { preparePageBreak } from "./page-break.js";
-import { prepareColumnBreak } from "./column-break.js";
-import { prepareColumnDefinitionBreak } from "./column-definition-break.js";
-import { prepareColumns } from "./columns.js";
-import { preparePicture, pictureCatalog, pictureSelectionRect } from "./pictures.js";
-import { bodyClipboardObjects, prepareBodyRectangleRemoval, prepareObjectCut, selectedCellPictureForRemoval } from './object-clipboard.js';
+import { cellLayoutHold, hasCellLayout } from "./cell-layout.js";
+import {pictureSelectionRect} from "./pictures.js";
+import {bodyClipboardObjects} from './object-clipboard.js';
 import { assertMixedCellPictureRange, mixedCellPictureBoxes, ownsMixedCellPictureHit } from './mixed-cell-picture.js';
 import { inlineCellPicture, inlineCellPictureBoxes, cellPictureSelectionBoxes, crossesPicture } from './inline-cell-picture.js';
 import { prepareParagraphAdjustment, paragraphAdjustmentRaw, type ParagraphAdjustment } from "./paragraph-adjustments.js";
 import { numberRestartReason, validateNumberRestart } from "./numbering-restart.js";
 import { prepareStyleMutation } from "./style-definitions.js";
-import { normalizeUnderlineChange, mergeUnderlineTyping, toggleUnderline } from "./line-position.js";
-import { prepareControlKey,prepareControlOffset } from "./control-shortcuts.js";
-import { wordAcrossPosition, paragraphStepPlan, textSelection } from "./shortcut-batch.js";
+import { normalizeUnderlineChange, mergeUnderlineTyping } from "./line-position.js";
+import { resolveCharacterAlias } from "./character-style-commands.js";
+import {prepareControlKey} from "./control-shortcuts.js";
+import { adjacentBodyControl } from "./control-order.js";
+import { wordAcrossPosition, paragraphStepPlan, textSelection, outlineStyle } from "./shortcut-batch.js";
 import { cellColumnBlock } from "./cell-row-block.js";
 import { defaultBulletCharacter, listPlan } from "./paragraph-lists.js";
 import { outlineSection } from "./section-outline.js";
 import { relativeCharacterPatch, relativeTyping } from "./character-increments.js";
-import { clipboardSupport } from "./clipboard-ui-state.js";
-import { editNestedTable, assertNestedRowDeletion } from "./nested-table-structure.js";
-import {
-  type FormatKind,
-  type FormatState,
-  displayed,
-  mixed,
-  matches,
-  keepWithNextHold,
-  bodyBorderHold,
-  lineProtectionBodyUnsupported,
-  validateParagraphDelta,
-  toCoreCharacter,
-    toCoreParagraph,
-} from "./formatting.js";
-import { nestedTablePastePosition, StructuredClipboard } from "./clipboard.js";
+import {assertNestedRowDeletion} from "./nested-table-structure.js";
+import {type FormatKind, type FormatState, displayed, mixed, matches, keepWithNextHold, bodyBorderHold, lineProtectionBodyUnsupported, validateParagraphDelta} from "./formatting.js";
+import { StructuredClipboard } from "./clipboard.js";
 import { RhwpAdapter, type BodyLine, type NavigationRect } from "./adapter.js";
-import { History } from "./history.js";
+import { History, HistoryRestoreError, type EditOutcome } from "./history.js";
+import {formatHistorySelection, historySelection} from "./history-selection.js";
 import { prepareCharacterDelta } from "./character-count-delta.js";
 import { applyStyleAt, observeStyle, styleAt } from "./style-observation.js";
-import {
-  type Selection,
-  type Position,
-  type Command,
-  type Props,
-  type Box,
-  type Run,
-  type SelectionReference,
-  type ParagraphTarget,
-  copy,
-  start,
-  ordered,
-  crossSectionBounds,
-  isTextRangeFormatCommand,
-  sameContainer,
-  samePosition,
-  paraIndex,
-  withPara,
-  sameTable,
-  cellPath,
-  nested,
-} from "./model.js";
-type ExecutionCapture = {
-  documentId: string;
-  revision: number;
-  selection: Selection;
-  paths?: SelectionReference;
-  paragraphTargets?: ParagraphTarget[];
-  cellBlockCut?: CellBlockObjectCut;
-  parentTableCut?: ParentTableCut;
-  // Drag operation targets may differ from the actual pointerdown selection.
-  resizeSelectionBefore?: Selection;
-};
+import {type Selection, type Position, type Command, type Props, type Run, type SelectionReference, type ParagraphTarget, copy, start, ordered, crossSectionBounds, isTextRangeFormatCommand, sameContainer, samePosition, paraIndex, withPara, sameTable, cellPath, nested} from "./model.js";
+import type {ExecutionCapture, PreparedEdit} from "./prepared-edit.js";
+import {preparePageObjectEdit} from "./page-object-edit.js";
+import {prepareTargetEdit} from "./target-edit.js";
 export type WidthPreviewAdmission = (position: Position, resolved: ParagraphTarget|undefined, grid:readonly import("./model.js").CellBox[])=>WidthLookup|undefined;
 // Exact Core reviewed for survivor identity in flat floating 2×1 row delete.
 
@@ -163,7 +112,7 @@ export class Interaction {
     // for validation, the sorted logical owners and the selection overlay.
     let boxes!: ReturnType<Interaction["cellBoxes"]>;
     this.validateSelection(s, () => { boxes = this.cellBoxes(s); });
-    return {boxes, cells: this.uniqueCells(boxes)};
+    return {boxes, cells: uniqueCells(boxes)};
   }
   /** Display-only. Command capture, targets(), cells() and rectangles() keep
    * their original authority. No prepared result survives this callback. */
@@ -256,7 +205,7 @@ export class Interaction {
       current:()=>a.doc===doc&&a.documentId===docId&&this.reference===ref&&
         this.selectionGeneration===generation&&this.selection===s&&samePosition(s.focus,position)};
   }
-  set selection(value: Selection) { this.setSelection(value); }
+  private set selection(value: Selection) { this.setSelection(value); }
   private setSelection(value: Selection, clickReference?:SelectionReference) {
     this.selectionGeneration++;
     this.trackHit=undefined;
@@ -291,15 +240,14 @@ export class Interaction {
     const target=endpoint.target,ownerId=target.targetId,focus={...s.focus},gen=this.selectionGeneration;
     const stamp=JSON.stringify(target),read=a.tablePreviewFence(),native=a.cursorOwnerReadWitness();
     const doc=a.doc,id=a.documentId,rev=a.revision;
-    const u=h.undoStack.at(-1),r=h.redoStack.at(-1),un=h.undoStack.length,rn=h.redoStack.length;
+    const currentHistory=h.checkpoint();
     let open=true;
     const sameOwner=()=>this.adapter===a&&a.doc===doc&&a.documentId===id&&a.revision===rev&&
       native?.()!==false&&
       this.selection===s&&s.kind===kind&&samePosition(s.focus,focus)&&this.reference===ref&&ref.documentId===id&&
       ref.focus===endpoint&&endpoint.target===target&&endpoint.offset===focus.offset&&JSON.stringify(target)===stamp&&
       this.selectionGeneration===gen&&!this.selectionError&&a.scope==="edit"&&!a.documentLocked&&!a.viewerOnlyReason&&
-      !a.transientEdit&&!a.hasPendingLocalBodyFlow()&&this.history===h&&h.undoStack.at(-1)===u&&h.redoStack.at(-1)===r&&
-      h.undoStack.length===un&&h.redoStack.length===rn;
+      !a.transientEdit&&!a.hasPendingLocalBodyFlow()&&this.history===h&&currentHistory();
     const current=()=>open=open&&read()&&sameOwner();
     const matches=(p:Position,resolved:ParagraphTarget|undefined)=>{
       const hop=resolved?.path?.[0];
@@ -330,8 +278,12 @@ export class Interaction {
       Object.assign(s, this.adapter.resolveSelection(this.reference,observeFocus));
   }
   readonly clipboard = new StructuredClipboard();
-  block = false;
-  preferredX: number | undefined;
+  private extending = false;
+  private columnGoal: number | undefined;
+  get block() { return this.extending; }
+  private set block(value: boolean) { this.extending = value; }
+  get preferredX() { return this.columnGoal; }
+  private set preferredX(value: number | undefined) { this.columnGoal = value; }
   private tabRow?: { selection: Selection; row: number };
   private visualCaret?: { documentId: string; revision: number; generation: number;
     focus: Position; rect: NavigationRect; line?: BodyLine };
@@ -467,10 +419,42 @@ export class Interaction {
     this.selectionCaretOrigin={...identity,anchor:copy(start.position),rect:start.rect,line:origin?a.bodyLine(origin.position):line};
     this.rememberVisualCaret(end.rect, line);
   }
-  typing: Props = {};
-  history: History;
-  constructor(readonly adapter: RhwpAdapter) {
-    this.history = new History(adapter);
+  private typingProps: Props = {};
+  get typing() { return this.typingProps; }
+  private set typing(value: Props) { this.typingProps = value; }
+  readonly history: History;
+  constructor(readonly adapter: RhwpAdapter, mode: "normal" | "composition" = "normal") {
+    this.history = new History(adapter, mode === "composition");
+  }
+  // A command can temporarily address several owners. Only its final edit or
+  // a user focus change ends extension and clears the horizontal caret goal.
+  // All paths still publish through the live reference/generation boundary.
+  retarget(value: Selection) {
+    this.setSelection(value);
+  }
+  finishSelection(value: Selection, typing: Props = {}) {
+    this.pointSelection(value, undefined, typing);
+    this.block = false;
+  }
+  continueTyping(typing: Props) {
+    this.block = false;
+    this.preferredX = undefined;
+    this.typing = typing;
+  }
+  setTypingFormat(typing: Props) { this.typing = typing; }
+  endExtension() {
+    this.resetBlockSequence();
+    this.block = false;
+  }
+  captureEditingState(): EditingState {
+    return {selection: copy(this.selection), typing: copy(this.typing),
+      block: this.block, preferredX: this.preferredX};
+  }
+  restoreEditingState(state: EditingState) {
+    this.setSelection(state.selection);
+    this.typing = state.typing;
+    this.block = state.block;
+    this.preferredX = state.preferredX;
   }
   /** @internal An isolated Markdown draft gets its own selection and History. */
   createDraftEditor(adapter: RhwpAdapter) {
@@ -483,11 +467,7 @@ export class Interaction {
     this.preferredX = undefined;
   }
   reset() {
-    this.visualCaret = undefined;
-    this.selection = { kind: "caret", focus: start() };
-    this.block = false;
-    this.typing = {};
-    this.preferredX = undefined;
+    this.finishSelection({ kind: "caret", focus: start() });
   }
   /** @internal Replacement rollback preserves the original references. The
    * selection setter must run before block/typing/preferredX are restored. */
@@ -498,7 +478,7 @@ export class Interaction {
       typing: this.typing,
       preferredX: this.preferredX,
     };
-    return () => { Object.assign(this, state); };
+    return () => { this.restoreEditingState(state); };
   }
   private pointerOrigin?: {documentId:string;revision:number;page:number;x:number;y:number;focus:Position;selection:string;nativeCellCaret?:NavigationRect};
   private clickScope?:{page:number;view:()=>boolean;entry:number;attempted:boolean;
@@ -613,8 +593,8 @@ export class Interaction {
         if(nearest)cell={...origin,cell:nearest.cellIdx,cellPara:0,offset:0};
       }
       if(cell&&sameTable(origin,cell)&&(cell.cell!==origin.cell||hit.repeatedHeader)){
-        const candidate:Selection={kind:'cells',phase:2,anchor:{...origin,cellPara:0,offset:0},focus:{...cell,cellPara:0,offset:0}};
-        this.validateSelection(candidate);this.selection=candidate;this.visualCaret=undefined;this.typing={};this.preferredX=undefined;this.block=false;
+        const candidate=cellBlock(origin,cell,2);
+        this.validateSelection(candidate);this.finishSelection(candidate);
         this.pointerOrigin=cellDrag?{...cellDrag,selection:JSON.stringify(candidate)}:undefined;return;
       }
       if(this.selection.kind==='cells'&&cell&&sameTable(origin,cell)){
@@ -623,7 +603,7 @@ export class Interaction {
         const candidate:Selection=cellDrag&&sameContainer(origin,p)
           ? samePosition(origin,p)?{kind:'caret',focus:copy(origin)}
             :{kind:'text',anchor:copy(origin),focus:copy(p)}
-          :{kind:'cells',phase:2,anchor:copy(origin),focus:{...cell,cellPara:0,offset:0}};
+          :cellBlock(origin,cell,2);
         this.validateSelection(candidate);this.selection=candidate;this.visualCaret=undefined;
         this.pointerOrigin=cellDrag?{...cellDrag,selection:JSON.stringify(candidate)}:undefined;return;
       }
@@ -702,59 +682,28 @@ export class Interaction {
     }
     this.block = false;
   }
-  private pointSelection(selection:Selection,reference?:SelectionReference) {
+  private pointSelection(selection:Selection,reference?:SelectionReference,typing: Props = {}) {
     this.pointerOrigin=undefined;
     this.allSelectionOrigin=undefined;
     this.visualCaret=undefined;
     this.setSelection(selection,reference);
     this.preferredX=undefined;
-    this.typing={};
+    this.typing=typing;
   }
   cells(s: Selection = this.selection) {
     this.resolveCurrent(s);
     // A paginated cell has several paint boxes but is one mutation target.
-    return this.uniqueCells(this.cellBoxes(s));
+    return uniqueCells(this.cellBoxes(s));
   }
   hasMultipleSelectedCells(s: Selection = this.selection) {
     return s.kind === "cells" && this.cells(s).length > 1;
   }
-  private uniqueCells(boxes: ReturnType<Interaction["cellBoxes"]>) {
-    return [...new Map(boxes.map(c => [c.cellIdx, c])).values()].sort((a,b) => a.row-b.row || a.col-b.col);
-  }
   private cellBoxes(s: Selection = this.selection,
     observeFullGrid?: (grid: ReturnType<RhwpAdapter["cells"]>) => void) {
     if (s.kind !== "cells" && s.kind !== "table") return [];
-    this.adapter.validate({ ...s.focus, cellPara: 0, offset: 0 });
-    if (s.kind === "cells") {
-      this.adapter.validate({ ...s.anchor, cellPara: 0, offset: 0 });
-      if (!sameTable(s.anchor, s.focus))
-        throw Error(
-          "부모·자식 또는 서로 다른 표의 셀 선택은 지원하지 않습니다.",
-        );
-    }
-    const all = this.adapter.cells(s.focus);
+    const all = this.adapter.selectionCells(s);
     observeFullGrid?.(all);
-    if (s.kind === "table" || s.phase === 3) return all;
-    const a = all.find((c) => c.cellIdx === s.anchor.cell)!;
-    const b = all.find((c) => c.cellIdx === s.focus.cell)!;
-    if (!a || !b) throw Error("셀 선택이 만료되었습니다.");
-    let r0 = Math.min(a.row, b.row),
-      r1 = Math.max(a.row + a.rowSpan - 1, b.row + b.rowSpan - 1),
-      c0 = Math.min(a.col, b.col),
-      c1 = Math.max(a.col + a.colSpan - 1, b.col + b.colSpan - 1);
-    // Close the rectangle over real merged spans; never invent cells or split
-    // a merged owner just because its anchor was not an original endpoint.
-    for(let changed=true;changed;){changed=false;for(const c of all)if(c.row<=r1&&c.row+c.rowSpan>r0&&c.col<=c1&&c.col+c.colSpan>c0){
-      const next=[Math.min(r0,c.row),Math.max(r1,c.row+c.rowSpan-1),Math.min(c0,c.col),Math.max(c1,c.col+c.colSpan-1)];
-      if(next.some((n,i)=>n!==[r0,r1,c0,c1][i])){[r0,r1,c0,c1]=next;changed=true;}
-    }}
-    return all.filter(
-      (c) =>
-        c.row <= r1 &&
-        c.row + c.rowSpan > r0 &&
-        c.col <= c1 &&
-        c.col + c.colSpan > c0,
-    );
+    return selectedBlockCells(all, s);
   }
   targets(s: Selection = this.selection): {
     p: Position;
@@ -835,7 +784,7 @@ export class Interaction {
         return {...p, offset:0};
     }
     if (s.kind !== "table" || p.kind !== "cell" || nested(p)) return;
-    const {treatAsChar} = this.adapter.call("getTableProperties", p.sec, p.para, p.control);
+    const {treatAsChar} = this.adapter.readModel("getTableProperties", p.sec, p.para, p.control);
     if (treatAsChar) return {kind:"body", sec:p.sec, para:p.para, offset:0};
   }
   formatSelectionTargets(s: Selection = this.selection): ReturnType<Interaction["targets"]> {
@@ -896,8 +845,8 @@ export class Interaction {
       // WASM/JSON crossing per selected character. Commands keep their path.
       const runs: { startOffset: number; endOffset: number; charShapeId: number }[] =
         t.p.kind === "body"
-          ? a.call("getCharShapeRuns", t.p.sec, t.p.para, from, end)
-          : a.call("getCharShapeRunsInCellByPath", t.p.sec, t.p.para, a.path(t.p), from, end);
+          ? a.readModel("getCharShapeRuns", t.p.sec, t.p.para, from, end)
+          : a.readModel("getCharShapeRunsInCellByPath", t.p.sec, t.p.para, a.path(t.p), from, end);
       let next = from;
       const samples = runs.map(run => {
         if (run.startOffset !== next || !Number.isSafeInteger(run.endOffset) ||
@@ -1096,10 +1045,10 @@ export class Interaction {
             let last: number | undefined;
             const selected = this.cellBoxes(s, grid => {
               try {
-                if (ordinaryF5Grid(s, grid)) last = this.uniqueCells(grid).at(-1)?.cellIdx;
+                if (ordinaryF5Grid(s, grid)) last = uniqueCells(grid).at(-1)?.cellIdx;
               } catch { /* An unknown grid still runs the original validation and read. */ }
             });
-            this.uniqueCells(selected);
+            uniqueCells(selected);
             validated = true;
             // Only a scalar survives the original validation's return. Never
             // let geometry or permissions follow the new selection generation.
@@ -1114,14 +1063,9 @@ export class Interaction {
         if (!validated) this.cells(s);
       });
     } else this.validateSelection(s);
-    if (s.kind !== "cells" || s.phase === 3)
-      this.selection = {
-        kind: "cells",
-        anchor: copy(s.focus),
-        focus: copy(s.focus),
-        phase: 1,
-      };
-    else if (s.phase === 1)
+    if (s.kind !== "cells" || s.phase === 3) {
+      this.finishSelection(cellBlock(s.focus,s.focus,1));
+    } else if (s.phase === 1)
       this.selection = {
         ...s,
         phase: 2,
@@ -1139,8 +1083,10 @@ export class Interaction {
         focus: { ...s.focus, cell: last.cellIdx, cellPara: 0, offset: 0 },
       };
     }
-    if(trackHit&&this.selection.kind==="cells"&&this.selection.phase!==3&&
-        samePosition(trackHit.focus,this.selection.focus))this.trackHit=trackHit;
+    if(trackHit && this.selection.kind==="cells" && this.selection.phase!==3 &&
+        samePosition(trackHit.focus,s.focus) && sameTable(s.focus,this.selection.focus) &&
+        s.focus.cell===this.selection.focus.cell)
+      this.trackHit={...trackHit,focus:copy(this.selection.focus)};
     this.block = false;
   }
   extendCells() {
@@ -1154,13 +1100,13 @@ export class Interaction {
     const s=this.selection;
     if(s.focus.kind!=='cell'||!['caret','text','cells'].includes(s.kind))throw Error('표 안의 현재 셀을 먼저 선택하세요.');
     this.validateSelection(s);
-    const candidate:Selection={kind:'cells',phase:2,anchor:copy(s.focus),focus:copy(s.focus)};
-    this.validateSelection(candidate);this.resetBlockSequence();this.selection=candidate;this.block=false;this.preferredX=undefined;
+    const candidate=cellBlock(s.focus,s.focus,2);
+    this.validateSelection(candidate);this.finishSelection(candidate);
   }
   selectedDeleteTracks(): {row?:number;col?:number} {
     const s=this.selection;
     if(s.kind!=='cells'||nested(s.focus))return {};
-    const chosen=this.cells(s), all=this.uniqueCells(this.adapter.cells(s.focus));
+    const chosen=this.cells(s), all=uniqueCells(this.adapter.cells(s.focus));
     const dim=this.adapter.readLayout('getTableDimensions',s.focus.sec,s.focus.para,s.focus.control);
     const rows=dim.rowCount,cols=dim.colCount;
     if(!Number.isSafeInteger(rows)||!Number.isSafeInteger(cols)||rows<1||cols<1||!chosen.length||
@@ -1202,19 +1148,14 @@ export class Interaction {
   nextBodyObject(backward=false) {
     this.validateSelection(this.selection);const s=this.selection;
     if(s.kind!=='table'&&(s.kind!=='object'||s.focus.kind!=='body')||nested(s.focus))throw Error('본문 개체를 선택한 상태에서 사용하세요.');
-    const a=this.adapter,positions:{sec:number;para:number}[]=[];
-    for(let sec=0;sec<a.doc.getSectionCount();sec++)for(let para=0;para<a.doc.getParagraphCount(sec);para++)positions.push({sec,para});
-    const rows=a.call<any[]>('getObjectCycle').sort((a,b)=>a.page-b.page||a.z-b.z||a.para-b.para||a.controlIndex-b.controlIndex);
-    const current=positions.findIndex(p=>p.sec===s.focus.sec&&p.para===s.focus.para),control=s.kind==='table'?s.focus.control:s.control;
-    const at=rows.findIndex(r=>r.para===current&&r.controlIndex===control);
-    if(at<0)throw Error('현재 본문 개체의 소유 경로를 확인할 수 없습니다.');
-    const row=rows[(at+(backward?-1:1)+rows.length)%rows.length],owner=positions[row.para];
-    if(!owner)throw Error('다음 개체의 본문 소유자가 없습니다.');
-    const source=a.call<any[]>('getObjects').find(r=>r.para===row.para&&r.controlIndex===row.controlIndex);
+    const a=this.adapter,control=s.kind==='table'?s.focus.control:s.control;
+    const {row,owner}=adjacentBodyControl(a,s.focus,control,backward);
+    const source=a.readModel('getObjects')
+      .find(r=>r.para===row.para&&r.controlIndex===row.controlIndex);
     let next:Selection;
     if(source?.kind==='table')next={kind:'table',focus:{kind:'cell',...owner,control:row.controlIndex,cell:0,cellPara:0,offset:0}};
     else {const object=bodyClipboardObjects(a).find(r=>r.sec===owner.sec&&r.para===owner.para&&r.control===row.controlIndex);if(!object)throw Error('다음 개체의 기존 선택 계약을 확인할 수 없습니다.');next={kind:'object',control:row.controlIndex,focus:{kind:'body',...owner,offset:object.anchor}};}
-    this.validateSelection(next);this.selection=next;this.block=false;this.typing={};this.preferredX=undefined;
+    this.validateSelection(next);this.finishSelection(next);
   }
   moveCellNeighbour(key:string) {
     this.validateSelection(this.selection);
@@ -1247,7 +1188,10 @@ export class Interaction {
   }
   selectTable() {
     const p = this.selection.focus;
-    if (p.kind === "cell" && !p.textbox) this.selection = { kind: "table", focus: copy(p) };
+    if (p.kind === "cell" && !p.textbox) {
+      requireSelectableTable(this.adapter,p);
+      this.selection = { kind: "table", focus: copy(p) };
+    }
   }
   private unpaintedBodyCaret(error:unknown,p:Position){
     return p.kind==='body'&&String(error).includes(`커서 위치를 찾을 수 없습니다: sec=${p.sec}, para=${p.para}, offset=${p.offset}`);
@@ -1355,12 +1299,7 @@ export class Interaction {
   private undoObserved(redo: boolean) {
     this.visualCaret = undefined;
     const s = this.history.travel(redo);
-    if (s) {
-      this.selection = s;
-      this.typing = {};
-      this.block = false;
-      this.preferredX = undefined;
-    }
+    if (s) this.finishSelection(s);
   }
   documentBoundary(end: boolean, extend = false) {
     this.validateSelection(this.selection);
@@ -1380,13 +1319,18 @@ export class Interaction {
       if (!sameContainer(anchor, target) && typeof a.doc.deleteBodySectionRange !== "function")
         throw Error("다른 구역까지의 본문 선택은 지원하지 않습니다. 기존 선택을 유지합니다.");
     }
-    const table = end && !extend ? a.terminalFloatingTable(target) : undefined;
-    if (table === undefined) this.point(target, extend);
-    else {
-      a.validate(target);
-      this.pointSelection({kind: "caret", focus: target, afterBodyTable: table});
-    }
+    if (end && !extend) this.pointAtParagraphEnd(target);
+    else this.point(target, extend);
     this.block = false;
+  }
+  // A floating table takes no text offset. Keep its trailing side when
+  // navigation lands on the paragraph end, including an empty host line.
+  private pointAtParagraphEnd(target: Extract<Position, {kind:"body"}>, rect?: NavigationRect) {
+    const table = this.adapter.terminalFloatingTable(target);
+    if (table === undefined) return this.pointWithVisualCaret(target, rect);
+    this.adapter.validate(target);
+    this.pointSelection({kind:"caret",focus:target,afterBodyTable:table});
+    if (rect) this.rememberVisualCaret(rect);
   }
   screenBoundary(end: boolean, bounds: {page:number; top:number; bottom:number}[]) {
     const s = this.selection;
@@ -1412,7 +1356,7 @@ export class Interaction {
     ));
     for (const {page, runs} of end ? visible.reverse() : visible) {
       const eligible = runs.filter(run => this.adapter.visualRunCaret(run, page, 0));
-      if (eligible.length && this.pointAtScreenLine(eligible, x, page)) return;
+      if (eligible.length && this.pointAtScreenLine(eligible, x, page, "boundary")) return;
     }
   }
   screenPage(targetY: number, screenX: number,
@@ -1503,7 +1447,7 @@ export class Interaction {
     }
     if (best) this.pointAtScreenLine(best.runs,this.preferredX ?? cursor.x,best.page);
   }
-  private pointAtScreenLine(line: readonly Run[], x: number, page?: number) {
+  private pointAtScreenLine(line: readonly Run[], x: number, page?: number, mode: "boundary" | "nearest" = "nearest") {
     let closest: {run: Run; index: number} | undefined;
     let distance = Infinity;
     for (const run of line) {
@@ -1521,7 +1465,10 @@ export class Interaction {
       ? {position: this.adapter.position(run, run.charStart + index)}
       : this.adapter.visualRunCaret(run, page, index);
     if (!target) return false;
-    this.pointWithVisualCaret(target.position, target.rect);
+    const p = target.position;
+    if (mode === "boundary" && p.kind === "body" && p.offset === 0 && !run.text && this.adapter.length(p) === 0)
+      this.pointAtParagraphEnd(p, target.rect);
+    else this.pointWithVisualCaret(p, target.rect);
     this.preferredX = x;
     this.block = false;
     return true;
@@ -1783,7 +1730,7 @@ export class Interaction {
                 if (!hostTablesAbove.has(tableFrame)) {
                   // Enter a table from its separate trailing host line, not from a
                   // provisional marker sharing the table's leading edge.
-                  const boxes = a.call<{pageIndex: number; y: number; h: number}[]>(
+                  const boxes = a.readModel(
                     "getTableCellBboxes", p.sec, p.para, r.controlIdx, line.page,
                   ).filter((box) => box.pageIndex === line.page);
                   hostTablesAbove.set(tableFrame, boxes.length > 0 &&
@@ -2344,116 +2291,15 @@ export class Interaction {
       if (![1, 2, 3].includes(s.phase))
         throw Error("잘못된 셀 선택 단계입니다.");
       validateCells();
-    } else if (s.kind === "table") validateCells();
+    } else if (s.kind === "table") {
+      requireSelectableTable(a,s.focus);
+      validateCells();
+    }
     else if(s.kind==="objects"){
       if(s.members.length<2||s.members.some(t=>!objectFrame(a,t)))throw Error("여러 개체의 선택 위치가 변경되었습니다.");
     } else if (s.kind !== "caret" && s.kind !== "object")
       throw Error("잘못된 선택 종류입니다.");
     });
-  }
-  // Existing resizeTableCells batch contract; no new Core entry point. Only a
-  // complete ordinary track and its immediate neighbor may compensate each other.
-  private redistribution(command: Extract<Command, {type: "resize"}>, s: Selection) {
-    const p = s.focus, axis = command.redistribute;
-    if (p.kind !== "cell" || nested(p) || !axis || s.kind !== "cells")
-      throw new UnsupportedTableOperation("resize-boundary", "일반 표 내부 경계만 재분배할 수 있습니다.");
-    const a = this.adapter, all = a.cells(p);
-    let selected = this.cells(s);
-    if(command.trackBoundary){
-      if(command.cellOnly)throw Error('서로 다른 셀 크기 조절 요청입니다.');
-      const focus=all.find(c=>c.cellIdx===p.cell),axisKey=axis==='x'?'col':'row';
-      if(!focus||selected.some(c=>c[axisKey]!==focus[axisKey]))throw new UnsupportedTableOperation('resize-boundary', '크기 고정 조절은 하나의 행·열에서 실행하세요.');
-      // Native Alt moves the complete shared boundary, even when F5 selected
-      // just one cell. Keep the original Selection/History owner unchanged.
-      selected=all.filter(c=>c[axisKey]===focus[axisKey]);
-    }
-    const independentRowWidth=!!command.cellOnly&&axis==='x'&&a.heightCandidateIdentified&&all.length>0&&all.every(c=>c.rowSpan===1&&c.colSpan===1);
-    if(command.cellOnly&&!independentRowWidth&&(selected.length!==1||selected[0].cellIdx!==p.cell||all.some(c=>c.rowSpan!==1||c.colSpan!==1)||new Set(all.map(c=>axis==='x'?c.row:c.col)).size!==1))
-      throw new UnsupportedTableOperation('local-resize-scope','일반 표의 세로·병합·중첩 부분 경계 조절은 아직 지원하지 않습니다.');
-    if(independentRowWidth){
-      const grid=a.readLayout('getTableDimensions',p.sec,p.para,p.control),width=a.call('getTableProperties',p.sec,p.para,p.control).tableWidth;
-      if(all.length!==grid.rowCount*grid.colCount||!Number.isSafeInteger(width)||width<=0||Array.from({length:grid.rowCount},(_,row)=>all.filter(c=>c.row===row).reduce((sum,c)=>sum+a.cellProps({...p,cell:c.cellIdx}).width,0)).some(sum=>sum!==width))
-        throw new UnsupportedTableOperation('local-width-closed-row','각 행의 선언 너비가 정확히 닫힌 일반 표에서만 부분 가로 경계를 조절합니다.');
-    }
-    const partial = axis === "x" && lowerPairGrid(all);
-    const index = axis === "x" ? "col" : "row", cross = axis === "x" ? "row" : "col";
-    const delta = axis === "x" ? command.width : command.height;
-    if (!Number.isSafeInteger(delta) || (axis === "x" ? command.height : command.width) !== 0 ||
-        !all.length || all.some(c => c.rowSpan !== 1 || (!partial && c.colSpan !== 1) || c.pageIndex !== all[0].pageIndex) ||
-        new Set(all.map(c => c.cellIdx)).size !== all.length || !selected.length ||
-        new Set(selected.map(c => c[index])).size !== 1 ||
-        (axis === "y" && !a.heightCandidateIdentified))
-      throw new UnsupportedTableOperation("resize-boundary", "병합·분할·미확인 표의 내부 경계 재분배는 보류합니다.");
-    const track = selected[0][index], first = independentRowWidth?selected:all.filter(c => c[index] === track && (!partial || c.row === 1)),
-      second = all.filter(c => c[index] === track + 1 && (!partial || c.row === 1) && (!independentRowWidth||selected.some(t=>t.row===c.row)));
-    if(command.trackBoundary&&!second.length)return{p,axis,updates:[]};
-    if ((partial && track !== 0) || first.length !== selected.length || first.some(c => !selected.some(t => t.cellIdx === c.cellIdx)) ||
-        !second.length || first.length !== second.length ||
-        first.some(c => !second.some(t => t[cross] === c[cross])))
-      throw new UnsupportedTableOperation("resize-boundary", "인접한 전체 행·열의 대응을 확인할 수 없습니다.");
-    const updates = [...first, ...second].map(c => {
-      // This is a whole-cell permission check. The focused character offset
-      // belongs to p only; another cell can contain fewer characters/paragraphs.
-      const target = {...p, cell:c.cellIdx, cellPara:0, offset:0}; a.assertEditable(target);
-      if (a.call("getCellTextDirection",p.sec,p.para,p.control,c.cellIdx) !== 0)
-        throw new UnsupportedTableOperation("resize-boundary", "세로쓰기 경계 조절 미지원");
-      const props = a.call("getCellProperties",p.sec,p.para,p.control,c.cellIdx);
-      const signed = c[index] === track ? delta : -delta;
-      // CellBox is rounded to 0.1 CSS px. Only use a declared row height
-      // that agrees within that serialization precision; expanded rows need
-      // an exact public measurement before compensating an adjacent row.
-      if (axis === "y" && Math.abs(c.h * 75 - props.height) >= 4)
-        throw new UnsupportedTableOperation("resize-boundary", "표시 높이와 선언 높이가 다른 행의 재분배는 보류합니다.");
-      const base = axis === "x" ? props.width : props.height;
-      const expected = base + signed;
-      if (!Number.isSafeInteger(expected) || expected < 200 || expected > 2147483647)
-        throw new UnsupportedTableOperation("resize-boundary", "인접 셀의 기존 최소 크기를 침범하는 재분배입니다.");
-      return {cellIdx:c.cellIdx,widthDelta:axis === "x" ? signed : 0,
-        heightDelta:axis === "y" ? signed : 0,...(command.cellOnly?{localResize:true}:{}),expected};
-    });
-    return {p, axis, updates};
-  }
-
-  // Whole horizontal table resize follows the existing native track contract:
-  // change each selected column in every ordinary row, not only the focused
-  // column. The existing key delta is retained; native 283HU is NOT substituted.
-  private resizeCells(command:Extract<Command,{type:"resize"}>,s:Selection,displayCells?:RhwpAdapter["cells"]){
-    const p=s.focus;if(p.kind!=="cell")throw Error("표의 셀을 먼저 선택하세요.");
-    const a=this.adapter,all=displayCells?displayCells(p):a.cells(p);
-    // Native Ctrl vertical resize owns the complete selected rows. A cell
-    // block must not leave siblings or another selected row behind.
-    if(command.height!==0&&!command.redistribute&&(s.kind==='cells'||s.kind==='table')){
-      const rows=new Set(this.cells(s).map(c=>c.row));
-      if(rows.size)return all.filter(c=>rows.has(c.row));
-    }
-    if(!command.trackBoundary||command.redistribute)return s.kind==="cells"||s.kind==="table"?this.cells(s):all.filter(c=>c.cellIdx===p.cell);
-    const grid=a.readLayout("getTableDimensions",p.sec,p.para,p.control),focus=all.find(c=>c.cellIdx===p.cell);
-    if(!focus)throw new UnsupportedTableOperation('resize-whole-width','전체 너비 조절의 현재 셀을 확인할 수 없습니다.');
-    const columns=new Set((s.kind==='cells'||s.kind==='table'?this.cells(s):[focus]).map(c=>c.col));
-    const ordinary=all.every(c=>c.rowSpan===1&&c.colSpan===1)&&all.length===grid.rowCount*grid.colCount;
-    // A focused first-column track can cross a horizontal merge without
-    // inventing a partial rectangular cell selection. Prove a complete grid,
-    // one changed cell per row and equal exact source row/outer widths first.
-    // Other merged tracks, vertical spans, split/duplicate frames stay held.
-    const mergedFirstColumn=()=>{
-      if(!a.widthContentFrameIdentified||columns.size!==1||!columns.has(0)||all.length!==grid.cellCount||all.some(c=>c.row<0||c.row>=grid.rowCount))return false;
-      const t=a.call('getTableProperties',p.sec,p.para,p.control);
-      if(!t.treatAsChar||t.hasCaption||t.cellSpacing!==0||t.textWrap!=='TopAndBottom'||!Number.isSafeInteger(t.tableWidth)||t.tableWidth<=0)return false;
-      for(let row=0;row<grid.rowCount;row++){
-        const cells=all.filter(c=>c.row===row).sort((a,b)=>a.col-b.col);let col=0,width=0;
-        if(cells.filter(c=>c.col===0).length!==1)return false;
-        for(const c of cells){
-          if(c.rowSpan!==1||!Number.isSafeInteger(c.colSpan)||c.colSpan<1||c.col!==col)return false;
-          col+=c.colSpan;const w=a.cellProps({...p,cell:c.cellIdx}).width;
-          if(!Number.isSafeInteger(w)||w<=0)return false;width+=w;
-        }
-        if(col!==grid.colCount||width!==t.tableWidth)return false;
-      }
-      return true;
-    };
-    if(nested(p)||command.height!==0||!focus||new Set(all.map(c=>c.cellIdx)).size!==all.length||(!ordinary&&!mergedFirstColumn()))
-      throw new UnsupportedTableOperation("resize-whole-width","병합·중첩 또는 불완전한 표의 전체 너비 조절은 아직 지원하지 않습니다.");
-    return all.filter(c=>columns.has(c.col));
   }
 
   tableTrackDraftProfile(adding: boolean, s = this.selection, grid?: ReturnType<RhwpAdapter["cells"]>): "ordinary" | "merged" {
@@ -2493,7 +2339,7 @@ export class Interaction {
       throw Error("나눌 셀에 커서를 두거나 셀 블록을 선택하세요.");
     this.validateSelection(s);
     const a = this.adapter, cells = grid ?? a.cells(p);
-    const selected = s.kind === "cells" ? this.cells(s) : this.uniqueCells(cells.filter(c => c.cellIdx === p.cell));
+    const selected = s.kind === "cells" ? this.cells(s) : uniqueCells(cells.filter(c => c.cellIdx === p.cell));
     if (!selected.length) throw Error("나눌 셀의 정확한 위치를 확인할 수 없습니다.");
     for (const cell of selected) a.assertEditable({ ...p, cell: cell.cellIdx, cellPara: 0, offset: 0 });
     if (cells.every(c => c.rowSpan === 1 && c.colSpan === 1)) return { focus: p, selected, merged: undefined };
@@ -2515,7 +2361,7 @@ export class Interaction {
       if (p.kind !== "cell" || nested(p)) throw Error("일반 셀의 안 여백·세로 정렬만 지원합니다.");
       const selected = s.kind === "cells" || s.kind === "table" ? this.cells(s) : this.adapter.cells(p).filter(c => c.cellIdx === p.cell);
       if (selected.some(c => c.rowSpan !== 1 || c.colSpan !== 1)) throw Error(cellLayoutHold);
-      for (const c of selected) validateCellLayout(this.adapter.cellProps({ ...p, cell: c.cellIdx }), command.props);
+      for (const c of selected) this.adapter.validateCellBox({ ...p, cell: c.cellIdx }, command.props);
     }
     if (command.type === "char") normalizeUnderlineChange(command.props);
     if (
@@ -2610,7 +2456,7 @@ export class Interaction {
     if (command.type === "resize" && command.cellOnly && !command.redistribute)
       throw Error("현재 셀 조절 축이 없습니다.");
     if (command.type === "resize" && command.redistribute) {
-      this.redistribution(command, s);
+      redistribution(this, command, s);
       return;
     }
     if (command.type === "resize") {
@@ -2623,7 +2469,7 @@ export class Interaction {
       observeResizeGrid?.(p,all);
       const merged=all.some(c=>c.rowSpan>1||c.colSpan>1)?prepareMergedGridResize(this.adapter,s,command,this.cells(s)):undefined;
       if(merged)return merged;
-      const selected = this.resizeCells(command,s,displayCells);
+      const selected = resizeCells(this, command,s,displayCells);
       if (command.width !== 0 && selected.some((c) => c.colSpan > 1) &&
           !(command.trackBoundary && this.adapter.widthContentFrameIdentified))
         throw new UnsupportedTableOperation("resize-scope",
@@ -2641,12 +2487,12 @@ export class Interaction {
       // Fixed shrink never raises an undersized stored height to the content floor.
       // Admit only this pure negative-height path; other mismatched-frame edits
       // retain their guard and the existing exact size/no-op History check.
-      if(command.height!==0&&!(command.width===0&&command.height<0&&this.adapter.heightCandidateIdentified)&&selected.some(c=>c.colSpan>1&&Math.abs(c.h*75-this.adapter.cellProps({...p,cell:c.cellIdx}).height)>=4))
+      if(command.height!==0&&!(command.width===0&&command.height<0&&this.adapter.heightCandidateIdentified)&&selected.some(c=>c.colSpan>1&&Math.abs(c.h*HU_PER_CSS_PX-this.adapter.cellProps({...p,cell:c.cellIdx}).height)>=4))
         throw new UnsupportedTableOperation('resize-merged-height-frame','선언 높이와 표시 높이가 다른 병합 셀의 높이 조절은 보류합니다.');
       if (command.width > 0) {
         // Only the documented single-column, horizontal inline body frame is
         // provable here. Unknown layouts remain blocked; never clamp geometry.
-        const a = this.adapter, readWidth=widthInputs?.(p,resolved,all)??a.call.bind(a),
+        const a = this.adapter, readWidth:WidthLookup=widthInputs?.(p,resolved,all)??((method,...args)=>a.call(method,...args)),
           page = readWidth("getPageDef", p.sec),
           cols = a.call("getColumnDef", p.sec);
         const table = readWidth("getTableProperties", p.sec, p.para, p.control);
@@ -2778,9 +2624,20 @@ export class Interaction {
   paragraphStepPlan(type:'list-level'|'line-spacing-step',direction:-1|1,s=this.selection,owners?:OwnerProjection,prepared?:ReturnType<Interaction["targets"]>, checkEditable?:(p:Position)=>void) {
     this.validateSelection(s);return paragraphStepPlan(this.adapter,this.formatTargets('paragraph',s,owners?.isCurrent(this.adapter)?prepared:undefined),type,direction,checkEditable);
   }
+  hasLocalResizeEdge(command: Extract<Command,{type:'resize'}>):boolean {
+    const s=this.selection;
+    if(!command.cellOnly||s.kind!=='cells'||s.focus.kind!=='cell'||nested(s.focus))return false;
+    if(localBoundaryCommand(this,command,s))return true;
+    // Legacy compensation cannot cross a sheet or a merged track. Do not
+    // request an asynchronous source proof if no local mutation is possible.
+    const boxes=this.adapter.cells(s.focus);
+    if(boxes.some(box=>box.pageIndex!==boxes[0].pageIndex))return false;
+    try{return redistribution(this, command,s).updates.length>0;}
+    catch(error){if(isResizeStop(error))return false;throw error;}
+  }
   localResizeReason(command: Extract<Command,{type:'resize'}>): string {
-    try { this.validateSelection(this.selection);this.redistribution(command,this.selection);return ''; }
-    catch(error){return String(error);}
+    try { this.validateSelection(this.selection);this.hasLocalResizeEdge(command);return ''; }
+    catch(error){return isResizeStop(error)?'':String(error);}
   }
   private widthPreviewSequence=0;
   /** Wrap only the existing synchronous passive writer. The same exact
@@ -2797,11 +2654,11 @@ export class Interaction {
     try{return run(site=>(p,resolved,grid)=>{
       if(p.kind!=="cell"||!scope.valid()||!owner.matches(p,resolved)||!ordinaryPreviewGrid(grid,p.cell))return;
       const read=scope.by(site);
-      return <U>(method:WidthMethod,...args:number[]):U=>{
+      return <K extends WidthMethod>(method:K,...args:WidthArgs<K>)=>{
         const same=method==="getPageDef" ? args.length===1&&args[0]===p.sec :
           args.length===(method==="getCellProperties"?4:3)&&args[0]===p.sec&&args[1]===p.para&&args[2]===p.control&&
           (method!=="getCellProperties"||grid.some(c=>c.cellIdx===args[3]));
-        return same?read<U>(method,...args):a.call<U>(method,...args);
+        return same?read(method,...args):a.call(method,...args);
       };
     });}
     finally{scope.close();owner.retire();}
@@ -2818,11 +2675,10 @@ export class Interaction {
     const view=currentView();
     if(view===undefined) return read(legacy);
     const ref=this.reference, generation=this.selectionGeneration, stamp=JSON.stringify(s);
-    const undo=h.undoStack.at(-1),redo=h.redoStack.at(-1),ud=h.undoStack.length,rd=h.redoStack.length;
+    const currentHistory=h.checkpoint();
     const fence=a.tablePreviewFence();
     const live=()=>fence() && (!gridOwner||gridOwner.current()) && this.selection===s && this.reference===ref && this.selectionGeneration===generation &&
-      JSON.stringify(s)===stamp && this.history===h && h.undoStack.at(-1)===undo && h.redoStack.at(-1)===redo &&
-      h.undoStack.length===ud && h.redoStack.length===rd && currentView()===view;
+      JSON.stringify(s)===stamp && this.history===h && currentHistory() && currentView()===view;
     let receipt:ReturnType<RhwpAdapter["tablePreviewOwner"]>;
     let attempted=false,open=true;
     const provider=(p:Position,target?:ParagraphTarget)=>{
@@ -2920,7 +2776,7 @@ export class Interaction {
       return "";
     } catch (e) {
       if(!resolved)observeFocus?.();
-      return String(e);
+      return command.type==='resize'&&isResizeStop(e)?'':String(e);
     }
   }
   assertVisibleTextEdit(selection = this.selection) {
@@ -2936,29 +2792,52 @@ export class Interaction {
       const {pageIndex, x, y} = this.trailingCellCaretRect(selection) ?? a.rect(p);
       if (y < a.readLayout("getPageInfo", pageIndex).height) continue;
       try {
-        a.call("hitTest", pageIndex, x, y);
+        a.readModel("hitTest", pageIndex, x, y);
       } catch (error) {
         // wasm-bindgen may throw a string for a native render error.
-        const message = error instanceof Error ? error.message : error;
-        if (typeof message === "string" && message.endsWith("Click is outside the physical page"))
+        if (nativeStop("hitTest", error) === "outside-physical-page")
           throw new ClippedTextEdit();
         throw error;
       }
     }
   }
+  private completedCommand?: EditOutcome;
+  /** Observation only. No document, user text, or exception is retained here. */
+  get lastCommandOutcome() { return this.completedCommand; }
   execute(
     command: Command,
     captured?: ExecutionCapture,
   ) {
     const revision = this.adapter.revision;
+    const prior = this.history.lastTransaction;
     const trace = this.commandTrace(command);
     try {
       const doc=this.adapter.doc;
       const result = cursorModelMemoEnabled(doc) ? withFreshCursorModel(doc,()=>this.executeObserved(command,captured))
         : this.executeObserved(command,captured);
-      if (trace) recordDiagnosticCommand(trace, this.adapter.revision === revision ? "noop" : "ok");
+      const current = this.history.lastTransaction;
+      this.completedCommand = current && current !== prior ? current : {
+        status:this.adapter.revision === revision ? "unchanged" : "applied",
+        rollback:"none", nested:false,
+      };
+      if (trace) recordDiagnosticCommand(trace, this.completedCommand.status === "unchanged" ? "noop" : "ok");
       return result;
     } catch (error) {
+      const current = this.history.lastTransaction;
+      const receipt = current !== prior ? current : undefined;
+      const rollback = error instanceof HistoryRestoreError ? "failed" : receipt?.rollback ?? "none";
+      const stopped = command.type === "resize" && this.adapter.revision === revision &&
+        (!receipt || rollback === "restored" || receipt.status === "refused") && isResizeStop(error);
+      this.completedCommand = {
+        status:stopped ? "unchanged" : rollback !== "none" || this.adapter.revision !== revision ||
+          receipt?.status === "failed" ? "failed" : "refused",
+        rollback, nested:receipt?.nested ?? false,
+        ...(error instanceof UnsupportedTableOperation ? {code:error.code} : {}),
+      };
+      if(stopped){
+        if(trace)recordDiagnosticCommand(trace,'noop');
+        return;
+      }
       if (!(error instanceof ClippedTextEdit)) {
         if (error instanceof UnsupportedTableOperation && command.type === "resize") {
           recordDiagnosticCommand(this.resizeRefusalTrace(error.code), "fail");
@@ -2990,11 +2869,21 @@ export class Interaction {
       return "resize.reason.protected";
     return "resize.reason.unsupported";
   }
+  private tryNativeTrackResize(command: RoutedCommand<"resize">, s: Selection, a: RhwpAdapter): boolean {
+    const hit = this.trackHit;
+    const hitPage = hit?.doc === a.doc && hit.revision === a.revision && samePosition(hit.focus,s.focus)
+      ? hit.page : undefined;
+    return tryNativeTrackResize(
+      this, command, s, hitPage, () => this.cellBoxes(s), () => this.validateSelection(s),
+      next => { this.selection = next; this.preferredX = undefined; },
+    );
+  }
   private executeObserved(
     command: Command,
     captured?: ExecutionCapture,
   ) {
     const { a, s: initialSelection } = this.prepareCommandExecution(command, captured);
+    let route = routeCommand(command);
     // A spacing control is inserted at the active end of a text block in Hancom.
     // Keep the original selection for Undo and run ordinary insertion at that caret.
     const s: Selection = command.type === "insert" && command.insertAtFocus && initialSelection.kind === "text"
@@ -3005,10 +2894,11 @@ export class Interaction {
     }
     const crossSection = crossSectionBounds(s);
     const plainTextPaste = command.type === "paste" && command.text.length > 0 &&
-      !command.html && !command.structured && !command.markdown && !command.mixedPicture;
-    if (command.type === "convert-body-selection-to-table") {
+      !command.html && !command.structured && !command.markdown && !command.mixedPicture ? command : undefined;
+    if (route.kind === "convert") {
+      const {command} = route;
       this.validateSelection(s);
-      if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
+      if (captured && !sameSelection(captured.selection, this.selection))
         throw Error("표로 옮길 선택이 변경되었습니다.");
       const apply = planBodySelectionToTable(a, s, command.options);
       this.selection = this.history.transact(command.type, s, apply);
@@ -3022,7 +2912,7 @@ export class Interaction {
       const apply = prepareCrossSectionDelete(a, s);
       this.selection = this.history.transact(plainTextPaste ? "paste" : "delete-body-sections", s, () => {
         const insertion = apply();
-        return plainTextPaste ? this.apply(command, insertion) : insertion;
+        return plainTextPaste ? this.apply(plainTextPaste, insertion) : insertion;
       });
       this.block = false;
       this.typing = {};
@@ -3039,7 +2929,7 @@ export class Interaction {
         a.validate(focus);
         a.assertEditable(focus);
         this.selection = this.history.transact("paste", s, () =>
-          this.apply(command, {kind:"caret", focus}));
+          this.apply(plainTextPaste, {kind:"caret", focus}));
         this.block = false;
         this.typing = {};
         this.preferredX = undefined;
@@ -3048,7 +2938,7 @@ export class Interaction {
     }
     if (crossSection) {
       if (!isTextRangeFormatCommand(command.type)) this.assertSupportedSelection(s);
-      if (JSON.stringify(s) !== JSON.stringify(this.selection))
+      if (!sameSelection(s, this.selection))
         throw Error("서식을 적용할 구역 간 선택이 변경되었습니다.");
     }
     // An empty insertion at an exact caret has no edit or History effect.
@@ -3062,15 +2952,28 @@ export class Interaction {
     // A direct track shortcut preserves a text range or a multi-cell block.
     if (command.type === "table-edit" && command.fromTableKey &&
         (s.kind === "text" || this.hasMultipleSelectedCells(s))) return;
-    if (this.executePreparedTargetCommand(command, s, a, captured)) return;
-    command = this.lowerExecutionAlias(command, s, a);
+    if (route.kind === "target") {
+      this.executePreparedTargetCommand(route.command, s, a, captured);
+      return;
+    }
+    if (route.kind === "alias") {
+      command = this.lowerExecutionAlias(route.command, s, a);
+      route = {kind:"direct", command};
+    }
     if(s.kind==='caret'&&s.tableContinuation!==undefined&&(command.type==='delete'||command.type==='delete-word')){
       this.validateSelection(s);
       return;
     }
     if (["insert", "delete", "break", "paste", "delete-word", "delete-current-line", "delete-line-end"].includes(command.type))
       this.assertVisibleTextEdit(s);
-    if (this.executePageObjectCommand(command, s, a, captured)) return;
+    // A captured Cut is a proof for one specific deletion. Even an
+    // incorrectly paired command must pass the original refusal checks.
+    if (route.kind === "page-object" || (route.kind === "delete" && (captured?.parentTableCut ||
+        captured?.cellBlockCut || s.kind === "object" && s.focus.kind === "cell"))) {
+      this.assertLiveTarget(s, captured);
+      this.commitPreparedEdit(s, preparePageObjectEdit(this, route.command, s, captured));
+      return;
+    }
     this.validateSelection(s);
     if (selectsCellParagraphTable(s)) {
       if (command.type === 'insert' || command.type === 'delete' || command.type === 'delete-word') {
@@ -3105,9 +3008,13 @@ export class Interaction {
     } else if ((command.type === 'break' || (command.type === 'insert' && command.text)) && this.hasFloatingBodyTable(s)) {
       if (this.executeBodyBlockEdit(s, a, command)) return;
     } else if (!crossSection) this.assertSupportedSelection(s);
-    if (this.executeCurrentPositionCommand(command, s, a, captured)) return;
-    if (command.type === 'section-outline') {
-      if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
+    if (route.kind === "position") {
+      this.executeCurrentPositionCommand(s, a, captured);
+      return;
+    }
+    if (route.kind === "outline") {
+      const {command} = route;
+      if (captured && !sameSelection(captured.selection, this.selection))
         throw Error('개요 번호 모양의 선택이 바뀌었습니다. 다시 여세요.');
       const section = outlineSection(s);
       const { style, start, all } = command;
@@ -3116,62 +3023,47 @@ export class Interaction {
       if (typeof style !== 'string' || !/^(roman|[1-9]\d{0,4})$/.test(style) ||
           !Number.isSafeInteger(start) || start < 0 || start > 65535 || typeof all !== 'boolean')
         throw Error('개요 번호 모양, 시작 번호 또는 적용 범위를 확인하세요.');
+      // A local restart at a plain body caret also starts the outline on that paragraph.
+      // Other lists, ranges and document-wide definition changes keep their owners.
+      const begin = start > 0 && !all && s.kind === 'caret' && s.focus.kind === 'body'
+        && a.paraProps(s.focus).headType === 'None';
+      const original = begin ? observeStyle(a, s.focus) : undefined;
+      const first = original?.paragraphMatchesDefault && !original.differingCharacterRuns
+        ? outlineStyle(a.call('getStyleList'), 0) : undefined;
+      const shape = first && a.call('getStyleDetail', first.id).paraProps;
+      const useStyle = first && shape && shape.headType === 'Outline' && shape.paraLevel === 0 &&
+        shape.numberingId === 0 && shape.paraShapeId === first.paraShapeId;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact('section-outline', s, () => {
         const result = a.call('setSectionOutline', section, style, start, all);
         if (!Number.isSafeInteger(result.numberingId) || result.numberingId <= 0 ||
             a.call('getSectionDef', section).outlineNumberingId !== result.numberingId)
           throw Error('Core가 요청한 구역 개요 번호를 반영하지 않았습니다.');
+        if (begin) {
+          if (useStyle && first) applyStyleAt(a, s.focus, first.id);
+          else {
+            // Keep authored character runs and paragraph overrides when no default style fits.
+            const plan = listPlan(a.paraProps(s.focus), {mode:'Outline', definition:'default', level:0,
+              explicit:true}, a.paragraphListCatalog());
+            a.paragraph(s.focus, plan.props);
+          }
+          const actual = a.paraProps(s.focus);
+          if (actual.headType !== 'Outline' || actual.paraLevel !== 0 || actual.numberingId !== 0)
+            throw Error('현재 문단에 구역 개요 번호가 적용되지 않았습니다.');
+        }
         return a.resolveSelection(reference);
       });
+      if (useStyle) this.typing = {};
       this.preferredX = undefined;
       return;
     }
-    if ((["char-relative", "paragraph-list", "numbering-restart", "paragraph-relative"].includes(command.type) || (command.type === "char" && "underlineType" in command.props) || (command.type === "cell" && (hasCellLayout(command.props)||command.cellScope))) && captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
+    if ((["char-relative", "paragraph-list", "numbering-restart", "paragraph-relative"].includes(command.type) || (command.type === "char" && "underlineType" in command.props) || (command.type === "cell" && (hasCellLayout(command.props)||command.cellScope))) && captured && !sameSelection(captured.selection, this.selection))
       throw Error("문서·선택이 변경되었습니다. 다시 여세요.");
-    if (this.executeCopiedStyleCommand(command, s, a, captured)) return;
-    if(command.type==='resize'){
-      const generation=this.currentSelectionGeneration,live=copy(this.selection);
-      const outline=command.nativeEdge?.intent==='firstObjectOutline'?command.nativeEdge.owner:undefined;
-      const hit=this.trackHit;
-      const hitPage=hit?.doc===a.doc&&hit.revision===a.revision&&samePosition(hit.focus,s.focus)?hit.page:undefined;
-      const plan=prepareNativeTrackResize(a,s,command,()=>this.cellBoxes(s),hitPage);
-      if(plan){
-        if(plan.unchanged)return;
-        if('recover' in plan){
-          if(live.kind!=='cells' || live.anchor.kind!=='cell') throw Error('표 복구 대상을 확인하세요.');
-          const current = this.capture();
-          throw new InlineTableRecoveryRequired(() => {
-            if(this.adapter!==a || a.documentId!==current.documentId || a.revision!==current.revision || this.currentSelectionGeneration!==generation)
-              throw Error('문서나 표 선택이 바뀌었습니다. 표를 선택해 다시 실행하세요.');
-            this.selection=this.history.transact('recover-inline-table',live,()=>{
-              const target=plan.recover();
-              const focus={...live.focus,para:target.para,control:target.control};
-              const anchor={...live.anchor,para:target.para,control:target.control};
-              a.validate(focus);
-              a.validate(anchor);
-              return {...live,anchor,focus};
-            });
-            this.preferredX=undefined;
-          });
-        }
-        const reference=a.captureSelection(live);
-        this.selection=this.history.transact('resize-table-tracks',live,()=>{
-          if(this.currentSelectionGeneration!==generation||this.adapter!==a)throw Error('표 크기 조절 선택이 변경되었습니다.');
-          plan.apply();
-          if(outline){
-            const focus={...outline,cell:0,cellPara:0,offset:0};
-            a.validate(focus);
-            return {kind:'table',focus};
-          }
-          return a.resolveSelection(reference);
-        });
-        this.preferredX=undefined;
-        return;
-      }
-      if(command.nativeEdge||command.nativeTrackRequired)
-        throw new UnsupportedTableOperation('resize-track-unsupported','현재 표 경계나 선택 범위를 조절할 수 없습니다.');
+    if (route.kind === "style") {
+      this.executeCopiedStyleCommand(route.command, s, a, captured);
+      return;
     }
+    if (route.kind === "resize" && this.tryNativeTrackResize(route.command, s, a)) return;
     if (command.type === "paragraph" && nested(s.focus))
       validateParagraphDelta(command.props);
     if (nested(s.focus)) {
@@ -3189,18 +3081,21 @@ export class Interaction {
       ["delete", "insert", "paste", "break"].includes(command.type)
     )
       throw Error("Core API 미지원: 자식 표 전체 삭제·대체");
-    if (this.executePreparedPasteCommand(command, s, a, captured)) return;
+    if (route.kind === "paste" && executePreparedPasteCommand(this, route.command, s)) return;
     let emptyResize = false;
     const preflight = () => {
       const plan = this.validateCommand(command, s);
       if (command.type === "insert-table" && s.kind === "table") {
         if (!command.inline) throw Error("표 만들기에서 선택한 표의 앞에 삽입하세요.");
-        if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
+        if (captured && !sameSelection(captured.selection, this.selection))
           throw Error("새 표를 넣을 기준 표의 선택이 변경되었습니다.");
         planTableInsertionBeforeObject(a, s);
         return plan;
       }
-      if(command.type==='resize'&&command.trackBoundary&&command.redistribute&&!this.redistribution(command,s).updates.length){emptyResize=true;return plan;}
+      if(command.type==='resize'&&command.redistribute&&!redistribution(this, command,s).updates.length){
+        if(command.cellOnly)assertLocalResizeProof(this,command,true);
+        emptyResize=true;return plan;
+      }
       for (const t of crossSection ? this.formatSelectionTargets(s) : this.targets(s)) a.assertEditable(t.p);
       return plan;
     };
@@ -3208,7 +3103,10 @@ export class Interaction {
     // Existing Adapter invalidation and raw-value isolation remain unchanged.
     const mergedResize = command.type==='resize' ? a.withViewQueries(preflight) : preflight();
     if(emptyResize)return;
-    if (this.executeRelativeFormattingCommand(command, s, a, captured)) return;
+    if (route.kind === "relative") {
+      this.executeRelativeFormattingCommand(route.command, s, a, captured);
+      return;
+    }
     if (
       command.type === "delete" &&
       s.kind === "caret" &&
@@ -3235,15 +3133,16 @@ export class Interaction {
       }
       return;
     }
-    const typingCommand = this.prepareTypingCommand(command, s, a);
-    if (typingCommand === undefined) return;
-    command = typingCommand;
-    if (this.executeDirectFormatCommand(command, s, a, captured)) return;
-    if (this.executeParagraphBreakDelete(command, s, a)) return;
-    this.transactDefaultCommand(command, s, a, captured, mergedResize, initialSelection);
+    if (route.kind === "direct") {
+      const direct = this.prepareTypingCommand(route.command, s, a);
+      if (direct) this.executeDirectFormatCommand(direct, s, a, captured);
+      return;
+    }
+    if (route.kind === "delete" && this.executeParagraphBreakDelete(route.command, s, a)) return;
+    this.transactDefaultCommand(route.command, s, a, captured, mergedResize, initialSelection);
   }
-  private executeParagraphBreakDelete(command: Command, s: Selection, a: RhwpAdapter): boolean {
-    if (command.type !== "delete" || s.kind !== "caret" || s.focus.kind !== "body") return false;
+  private executeParagraphBreakDelete(command: RoutedCommand<"delete">, s: Selection, a: RhwpAdapter): boolean {
+    if (s.kind !== "caret" || s.focus.kind !== "body") return false;
     const p = s.focus;
     const atBoundary = command.backward
       ? p.offset === 0 && p.para > 0
@@ -3259,20 +3158,23 @@ export class Interaction {
     // Undo and Redo both restore the start of the paragraph that owns the break.
     const historyCaret: Selection = { kind: "caret", focus: target };
     this.selection = this.history.transact("delete", historyCaret, () => {
-      if (!a.call<{ changed: boolean }>(remove, target.sec, target.para).changed)
+      if (!a.call(remove, target.sec, target.para).changed)
         throw Error("나눔을 지우지 못했습니다.");
       return copy(s);
-    }, undefined, historyCaret);
+    }, { redoSelection: historyCaret });
     this.block = false;
     this.preferredX = undefined;
     return true;
   }
   private prepareCommandExecution(command: Command, captured?: ExecutionCapture): { a: RhwpAdapter; s: Selection } {
+    if ((captured?.cellBlockCut || captured?.parentTableCut) &&
+        (command.type !== "delete" || command.backward || (captured.cellBlockCut && captured.parentTableCut)))
+      throw Error("잘라낼 대상을 다른 명령에 사용할 수 없습니다.");
     const emptyInsert = command.type === "insert" && command.text === "";
     if (!emptyInsert) this.resetBlockSequence();
     this.assertStylePolicy(command);
     if (captured?.resizeSelectionBefore &&
-        (command.type !== "resize" || JSON.stringify(captured.resizeSelectionBefore) !== JSON.stringify(this.selection)))
+        (command.type !== "resize" || !sameSelection(captured.resizeSelectionBefore, this.selection)))
       throw Error("크기 조절 시작 선택이 변경되었습니다.");
     const a = this.adapter;
     if (
@@ -3283,7 +3185,7 @@ export class Interaction {
     if (
       command.type === "style" &&
       captured &&
-      JSON.stringify(captured.selection) !== JSON.stringify(this.selection)
+      !sameSelection(captured.selection, this.selection)
     )
       throw Error("스타일 선택 대상이 변경되었습니다. 다시 여세요.");
     const s = captured?.paths
@@ -3294,160 +3196,36 @@ export class Interaction {
       this.resetBlockSequence();
     return { a, s };
   }
-  private executePreparedTargetCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
-    if(command.type==='textbox-edit'){
-      this.validateSelection(s);
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('글상자 선택 대상이 변경되었습니다.');
-      const apply=prepareTextboxEdit(a,s,command.change);if(!apply)return true;
-      this.selection=this.history.transact('textbox-edit',s,apply);this.typing={};this.block=false;this.preferredX=undefined;return true;
-    }
-    if(command.type==='remaining-edit'){
-      this.validateSelection(s);if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('명령의 정확한 선택 대상이 변경되었습니다.');
-      if(command.change.kind==='table-part'){
-        const {undo,apply,redo}=prepareTablePartEdit(a,s,command.change.operation);
-        this.selection=this.history.transact('remaining-table-part',undo,apply,undefined,redo);
-      }else{
-        const apply=prepareRemainingEdit(a,s,command.change);if(!apply)return true;
-        this.selection=this.history.transact('remaining-'+command.change.kind,s,apply);
-      }
-      this.preferredX=undefined;this.block=false;return true;
-    }
-    if (command.type === 'paragraph-move') {
-      this.validateSelection(s);
-      if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
-        throw Error('이동할 문단 선택이 변경되었습니다.');
-      const plan = prepareParagraphMove(a, s, command.direction);
-      if (plan) {
-        this.selection = this.history.transact('paragraph-move', plan.undo, plan.apply, undefined, plan.redo);
-        this.preferredX = undefined;
-      }
-      return true;
-    }
-    if(command.type==='cell-equal'){
-      this.validateSelection(s);if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('같게 할 셀 선택이 변경되었습니다.');
-      const apply=prepareEqualCells(a,s,command.axis);if(!apply)return true;
-      this.selection=this.history.transact('cell-equal',s,apply);this.preferredX=undefined;return true;
-    }
-    if(command.type==='paper'){
-      this.validateSelection(s);
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('용지 대상 선택이 변경되었습니다.');
-      const apply=preparePaper(a,s,command.change);if(!apply)return true;
-      this.selection=this.history.transact('paper',s,apply);this.preferredX=undefined;return true;
-    }
-    if(command.type==='table-split') {
-      const {focus: p, selected, merged: mergedSplit}=this.tableSplitDraftTarget(s);
-      const child = nested(p);
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('나눌 셀 선택이 변경되었습니다.');
-      if(![command.rows,command.cols].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=16)||typeof command.equalHeight!=='boolean')throw Error('나눌 줄·칸 수는 1~16 정수로 입력하세요.');
-      if(command.rows===1&&command.cols===1)return true;
-      const request=command;
-      const r0=Math.min(...selected.map(c=>c.row)),c0=Math.min(...selected.map(c=>c.col));
-      const r1=Math.max(...selected.map(c=>c.row+c.rowSpan))-1,c1=Math.max(...selected.map(c=>c.col+c.colSpan))-1;
-      const area=selected.reduce((sum,c)=>sum+c.rowSpan*c.colSpan,0);
-      if(area!==(r1-r0+1)*(c1-c0+1)||new Set(selected.map(c=>c.cellIdx)).size!==selected.length)throw Error('나눌 셀을 정확한 사각형으로 선택하세요.');
-      const dimensions = () => {
-        if (!child) return a.readLayout('getTableDimensions',p.sec,p.para,p.control);
-        const cells = a.cells(p);
-        return {rowCount: Math.max(...cells.map(c=>c.row+c.rowSpan)),
-                colCount: Math.max(...cells.map(c=>c.col+c.colSpan))};
-      };
-      const structuralSplit = child || (mergedSplit || request.rows > 1)
-        && coreRuntimeHasCapability(a.doc, "structural-table-frame");
-      const original=structuralSplit||mergedSplit?dimensions():undefined;
-      const undoSelection:Selection=s.kind==='cells'&&selected.length===1
-        ? {...s,anchor:{...s.anchor,cellPara:0,offset:0},focus:{...s.focus,cellPara:0,offset:0}}
-        : s;
-      this.selection=this.history.transact('table-split',undoSelection,()=>{
-        if (structuralSplit) {
-          editNestedTable(a, s, "split", selected.map(c=>c.cellIdx), undefined, request);
-        } else if (mergedSplit) {
-          const receipt = a.call("splitTableCellsInRangeEx", JSON.stringify({
-            sectionIdx: p.sec, parentParaIdx: p.para, controlIdx: p.control,
-            startRow: r0, startCol: c0,
-            endRow: selected.length === 1 ? r0 : r1, endCol: selected.length === 1 ? c0 : c1,
-            nRows: request.rows, mCols: request.cols, equalRowHeight: request.equalHeight,
-            checkedMergedCell: true,
-          }));
-          if (receipt.checkedMergedCell !== true) throw Error("병합 셀 나누기의 Core 검증을 확인할 수 없습니다.");
-        } else {
-          a.call('splitTableCellsInRange',p.sec,p.para,p.control,r0,c0,r1,c1,request.rows,request.cols,request.equalHeight);
-        }
-        const result=a.cells(p);
-        const resized=original?dimensions():undefined;
-        const rows=original&&resized?r1-r0+1+resized.rowCount-original.rowCount:(r1-r0+1)*request.rows;
-        const cols=original&&resized?c1-c0+1+resized.colCount-original.colCount:(c1-c0+1)*request.cols;
-        const bottom=r0+rows-1,right=c0+cols-1;
-        const pieces=result.filter(c=>c.row>=r0&&c.row<=bottom&&c.col>=c0&&c.col<=right);
-        const count=selected.length*request.rows*request.cols;
-        if(pieces.length!==count ||
-            pieces.some(c=>c.rowSpan<1||c.colSpan<1||c.row+c.rowSpan-1>bottom||c.col+c.colSpan-1>right) ||
-            pieces.reduce((sum,c)=>sum+c.rowSpan*c.colSpan,0)!==rows*cols)
-          throw Error('나뉜 셀의 블록을 확인할 수 없습니다.');
-        const previousFocus=selected.find(c=>c.cellIdx===p.cell);
-        // Preserve the active edge of a block. Splitting one cell in both axes activates its upper-right piece.
-        const useBottom=previousFocus?.row===r1&&r0!==r1;
-        const useRight=(previousFocus?.col===c1&&c0!==c1)||(selected.length===1&&request.rows>1&&request.cols>1);
-        const at=(row:number,col:number)=>pieces.find(c=>c.row<=row&&row<c.row+c.rowSpan&&c.col<=col&&col<c.col+c.colSpan);
-        if(s.kind==='caret'){
-          const movesToBlank=child&&request.rows>1;
-          const primary=movesToBlank
-            ? request.cols===1?at(bottom,c0):at(r0,right)
-            : at(r0,c0);
-          if(!primary)throw Error('나눈 셀의 정확한 대상 재조회 실패');
-          const focus={...p,cell:primary.cellIdx,...(movesToBlank?{cellPara:0,offset:0}:{})};
-          a.validate(focus);
-          return {kind:'caret',focus};
-        }
-        const focus=at(useBottom?bottom:r0,useRight?right:c0);
-        const anchor=at(useBottom?r0:bottom,useRight?c0:right);
-        if(!focus||!anchor)throw Error('나눈 셀의 정확한 대상 재조회 실패');
-        const position={...p,cellPara:0,offset:0};
-        return {kind:'cells',anchor:{...position,cell:anchor.cellIdx},focus:{...position,cell:focus.cellIdx},phase:2};
-      });this.preferredX=undefined;this.block=false;return true;
-    }
-    if(command.type==='table-object'){
-      if(s.kind==='objects')throw Error('표 한 개를 선택하세요.');
-      this.validateSelection(s);if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('표 개체 선택이 변경되었습니다.');
-      const apply=prepareTableObject(a,s,command.action,command.props);if(!apply)return true;
-      const before=a.doc.exportHwpx();
-      this.selection=this.history.transact('table-object',s,apply,()=>{const after=a.doc.exportHwpx();return before.length===after.length&&before.every((v,i)=>v===after[i]);});
-      this.preferredX=undefined;this.block=false;return true;
-    }
-    if(command.type==='object-group'){
-      this.validateSelection(s);
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('묶을 개체가 변경되었습니다.');
-      const apply=prepareCanvasGroup(a,s);
-      this.selection=this.history.transact('object-group',s,apply);this.preferredX=undefined;this.block=false;return true;
-    }
-    if(command.type==='object-ungroup'){
-      this.validateSelection(s);
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('묶음 개체 선택이 변경되었습니다.');
-      const apply=prepareUngroup(a,s);
-      this.selection=this.history.transact('object-ungroup',s,apply);this.preferredX=undefined;this.block=false;return true;
-    }
-    if(command.type==='control-offset'){
-      this.validateSelection(s);if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('개체 대상 선택이 변경되었습니다.');
-      const apply=prepareControlOffset(a,s,command.dx,command.dy);if(!apply)return true;
-      this.selection=this.history.transact('control-offset',s,apply);this.preferredX=undefined;return true;
-    }
-    if(command.type==='control-key'){
-      this.validateSelection(s);if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('개체 대상 선택이 변경되었습니다.');
-      const apply=prepareControlKey(a,s,command.action);if(!apply)return true;
-      this.selection=this.history.transact('control-key',s,apply);this.preferredX=undefined;return true;
-    }
+  private commitPreparedEdit(s: Selection, edit?: PreparedEdit) {
+    if (!edit) return;
+    const next = this.history.transact(edit.label, s, edit.apply, edit.restore);
+    if (this.history.lastTransaction?.status === "unchanged") return;
+    this.selection = next;
+    // Anchored page attributes leave the horizontal goal intact. Structural
+    // changes end block extension. Replacements reset typing as well.
+    if (edit.completion !== "anchor") this.preferredX = undefined;
+    if (edit.completion === "structure" || edit.completion === "replace") this.block = false;
+    if (edit.completion === "anchor" || edit.completion === "break" || edit.completion === "replace")
+      this.typing = {};
+  }
+  private assertLiveTarget(s: Selection, captured?: ExecutionCapture) {
+    this.validateSelection(s);
+    if (captured && (!sameSelection(captured.selection, this.selection) || !sameSelection(s, this.selection)))
+      throw Error("편집 대상 선택이 변경되었습니다. 다시 선택하세요.");
+  }
+  private executePreparedTargetCommand(command: RoutedCommand<"target">, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): void {
+    this.assertLiveTarget(s, captured);
     if(command.type==='delete-line-end'||command.type==='delete-current-line'||command.type==='delete-word') {
-      this.validateSelection(s);const text=textSelection(s),p=text.focus;
+      const text=textSelection(s),p=text.focus;
       if (command.type === 'delete-line-end') {
         const body = this.bodyObjectLineEnd(s);
         if (body) {
           const plan = body.plan;
-          if (!plan) return true;
+          if (!plan) return;
           if (plan.indices.length &&
               JSON.stringify(plan.indices) !== JSON.stringify(command.confirmedObjectIndices))
             throw Error('줄에 포함된 개체를 지우려면 확인이 필요합니다.');
-          this.selection = this.history.transact(command.type, s, plan.apply);
-          this.typing = {}; this.preferredX = undefined; this.block = false;
-          return true;
+          return this.commitPreparedEdit(s, {label:command.type, apply:plan.apply, completion:"replace"});
         }
       }
       let range:Selection=text;
@@ -3467,159 +3245,22 @@ export class Interaction {
           const v=this.currentVisualCaret(),line=v?.line??a.bodyLine(p);end=a.bodyLineEdge(p,line,true).position;
           if(command.type==='delete-current-line')start=a.bodyLineEdge(p,line,false).position;
         }a.validate(end);
-        if(samePosition(start,end))return true;
+        if(samePosition(start,end))return;
         range={kind:'text',anchor:start,focus:end};
       }
       for(const t of this.targets(range))a.assertEditable(t.p);
       this.validateCommand({type:'delete',backward:false},range);
-      this.selection=this.history.transact(command.type,s,()=>this.apply({type:'delete',backward:false},range));
-      this.typing={};this.preferredX=undefined;this.block=false;return true;
+      return this.commitPreparedEdit(s, {
+        label:command.type, apply:() => this.apply({type:"delete",backward:false},range), completion:"replace",
+      });
     }
-    return false;
+    this.commitPreparedEdit(s, prepareTargetEdit(this, command, s));
   }
-  private lowerExecutionAlias(command: Command, s: Selection, a: RhwpAdapter): Command {
-    // Preserve A's existing semantic aliases after resolving D's stable target.
-    // They still enter the same char plan and single History transaction.
-    if(command.type === "script") {
-      const mode=command.mode, enabled=mode!=="normal"&&this.formatState("char",s)[mode]!==true;
-      command={type:"char",props:{superscript:mode==="superscript"&&enabled,subscript:mode==="subscript"&&enabled}};
-    }
-    if(command.type === "toggle-char") {
-      a.assertEditable(s.focus);
-      command={type:"char",props:{[command.property]:this.formatState("char",s)[command.property]!==true}};
-    }
-    if(command.type === "underline") command={type:"char",props:toggleUnderline(this.formatState("char",s).underline === true)};
-    return command;
+  private lowerExecutionAlias(command: RoutedCommand<"alias">, s: Selection, a: RhwpAdapter): Extract<Command, {type:"char"}> {
+    if (command.type === "toggle-char") a.assertEditable(s.focus);
+    return resolveCharacterAlias(command, () => this.formatState("char", s));
   }
-  private executePageObjectCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
-    if (command.type === "columns") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("다단 적용 본문 선택이 변경되었습니다.");
-      const apply = prepareColumns(a, s, command.change);
-      if (!apply) return true;
-      this.selection = this.history.transact("columns", s, apply);
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "page-break") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("쪽 나누기 본문 선택이 변경되었습니다.");
-      const apply = preparePageBreak(a, s);
-      this.selection = this.history.transact("page-break", s, apply);
-      this.typing = {}; this.preferredX = undefined;
-      return true;
-    }
-    if (command.type === "column-definition-break") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("단 설정을 나눌 본문 선택이 변경되었습니다.");
-      const apply = prepareColumnDefinitionBreak(a, s);
-      this.selection = this.history.transact("column-definition-break", s, apply);
-      this.typing = {}; this.preferredX = undefined;
-      return true;
-    }
-    if (command.type === "column-break") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("단 나누기 본문 선택이 변경되었습니다.");
-      const apply = prepareColumnBreak(a, s);
-      this.selection = this.history.transact("column-break", s, apply);
-      this.typing = {}; this.preferredX = undefined;
-      return true;
-    }
-    if (command.type === "page-number") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("쪽 번호를 넣을 본문 선택이 변경되었습니다.");
-      const apply = preparePageNumber(a, s, command.change);
-      if (!apply) return true;
-      this.selection = this.history.transact("page-number", s, apply);
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "header-footer") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection)))
-        throw Error("머리말·꼬리말의 본문 선택이 변경되었습니다.");
-      const apply = prepareHeaderFooter(a, s, command.change);
-      if (!apply) return true;
-      this.selection = this.history.transact("header-footer", s, apply);
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "textbox-insert") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection))) throw Error("글상자 입력 위치가 변경되었습니다.");
-      const apply = prepareTextboxInsert(a, s, command.change);
-      this.selection = this.history.transact("textbox-insert", s, apply);
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "shape-size") {
-      this.validateSelection(s);
-      if (captured && (JSON.stringify(captured.selection) !== JSON.stringify(this.selection) || JSON.stringify(s) !== JSON.stringify(this.selection))) throw Error("개체 대상 선택이 변경되었습니다.");
-      const apply = prepareShapeSize(a, s, command.change);
-      if (!apply) return true;
-      this.selection = this.history.transact("shape-size", s, apply);
-      this.typing = {};
-      return true;
-    }
-    if(captured?.parentTableCut){
-      this.validateSelection(s);
-      if(command.type!=='delete'||command.backward||s.kind!=='table'||JSON.stringify(s)!==JSON.stringify(this.selection)||JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('잘라낼 부모표 선택이 변경되었습니다.');
-      const apply=prepareParentTableCut(a,s,captured.parentTableCut);
-      this.selection=this.history.transact('cut-parent-table',s,apply);
-      this.typing={};this.preferredX=undefined;this.block=false;return true;
-    }
-    if(captured?.cellBlockCut){
-      this.validateSelection(s);
-      if(command.type!=='delete'||command.backward||s.kind!=='cells'||
-         JSON.stringify(s)!==JSON.stringify(this.selection)||JSON.stringify(captured.selection)!==JSON.stringify(this.selection))
-        throw Error('잘라낼 셀 블록 선택이 변경되었습니다.');
-      const apply=prepareCellBlockObjectCut(a,s,captured.cellBlockCut,this.cells(s).map(c=>c.cellIdx));
-      this.selection=this.history.transact('delete',s,()=>apply(()=>this.clear(s)));
-      this.typing={};this.preferredX=undefined;this.block=false;return true;
-    }
-    if (command.type === 'cut-object') {
-      this.validateSelection(s);
-      if (!captured || JSON.stringify(s) !== JSON.stringify(this.selection) ||
-          JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
-        throw Error('잘라낼 개체 선택이 변경되었습니다.');
-      const apply = prepareObjectCut(a, s, command.source);
-      this.selection = this.history.transact('cut-object', s, apply);
-      this.typing = {}; this.preferredX = undefined; this.block = false;
-      return true;
-    }
-    if (s.kind === 'object' && s.focus.kind === 'cell' &&
-        (command.type === 'delete' || command.type === 'picture' && command.change.action === 'delete')) {
-      this.validateSelection(s);
-      if (captured && JSON.stringify(s) !== JSON.stringify(this.selection)) throw Error('셀 그림 선택이 변경되었습니다.');
-      const source = selectedCellPictureForRemoval(a,s);
-      const apply = prepareObjectCut(a,s,source);
-      this.selection = this.history.transact('picture',s,apply);
-      this.typing = {}; this.preferredX = undefined; this.block = false; return true;
-    }
-    if (command.type === "picture") {
-      this.validateSelection(s);
-      if(captured && JSON.stringify(s)!==JSON.stringify(this.selection))throw Error("그림 대상 선택이 변경되었습니다.");
-      let apply: (() => Selection) | undefined;
-      try {
-        apply=preparePicture(a,s,command.change);
-      } catch (pictureError) {
-        if (command.change.action !== 'delete' || s.kind !== 'object' || s.focus.kind !== 'body') throw pictureError;
-        try { apply=prepareBodyRectangleRemoval(a,s); } catch { throw pictureError; }
-        if (!apply) throw pictureError;
-        this.selection = this.history.transact('delete',s,apply);
-        this.typing = {}; this.preferredX = undefined; this.block = false;
-        return true;
-      }
-      if(!apply)return true;
-      this.selection=this.history.transact("picture",s,apply);this.typing={};return true;
-    }
-    return false;
-  }
+
   private executeBodyBlockEdit(s: Selection, a: RhwpAdapter, input?: Extract<Command, {type: 'insert' | 'break'}>): boolean {
     const whole = wholeBodySection(a, s);
     if (!whole && !this.hasFloatingBodyTable(s)) return false;
@@ -3636,39 +3277,35 @@ export class Interaction {
     this.preferredX = undefined;
     return true;
   }
-  private executeCurrentPositionCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
-    if (command.type === 'paragraph-current-position') {
-      if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
-        throw Error('현재 위치 맞추기의 선택이 변경되었습니다.');
-      const plan = prepareCurrentPosition(a, s, this.cursorRect());
-      if (plan.unchanged) return true;
-      const start = { ...plan.p, offset: 0 };
-      const keepFirstLineOrigin = plan.p.kind === 'cell' || plan.caret.y === plan.first.y;
-      const reference = a.captureSelection(s);
-      // Hancom keeps the Apply caret, but Undo/Redo return to this owner's
-      // text start. Keep body/cell/ancestor identity; native raw control-slot
-      // positions must not be used as Core logical offsets.
-      const historySelection: Selection = { kind: 'caret', focus: { ...plan.p, offset: 0 } };
-      this.selection = this.history.transact('paragraph-current-position', historySelection, () => {
-        a.paragraph(plan.p, plan.props, plan.p.kind === 'cell' ? a.captureParagraph(plan.p) : undefined);
-        const observed = exactParagraphPosition(a, plan.p);
-        if (observed.left !== plan.expected.left || observed.indent !== plan.expected.indent)
-          throw Error('Core가 현재 위치에 맞춘 문단 여백을 반영하지 않아 취소했습니다.');
-        if (keepFirstLineOrigin) {
-          // Wrapping may move words between lines. The paragraph's first
-          // line must keep its horizontal anchor, and the caret its text offset.
-          const after = a.navigationRect(a.rect(start));
-          if (after.pageIndex !== plan.first.pageIndex || after.x !== plan.first.x)
-            throw Error('Core 재조판에서 첫 줄의 기준 위치가 바뀌어 적용을 취소했습니다. 기존 문단·선택을 유지합니다.');
-        }
-        return a.resolveSelection(reference);
-      }, undefined, historySelection);
-      this.preferredX = undefined;
-      return true;
-    }
-    return false;
+  private executeCurrentPositionCommand(s: Selection, a: RhwpAdapter, captured?: ExecutionCapture) {
+    if (captured && !sameSelection(captured.selection, this.selection))
+      throw Error('현재 위치 맞추기의 선택이 변경되었습니다.');
+    const plan = prepareCurrentPosition(a, s, this.cursorRect());
+    if (plan.unchanged) return;
+    const start = { ...plan.p, offset: 0 };
+    const keepFirstLineOrigin = plan.p.kind === 'cell' || plan.caret.y === plan.first.y;
+    const reference = a.captureSelection(s);
+    // Hancom keeps the Apply caret, but Undo/Redo return to this owner's
+    // text start. Keep body/cell/ancestor identity; native raw control-slot
+    // positions must not be used as Core logical offsets.
+    const historySelection: Selection = { kind: 'caret', focus: { ...plan.p, offset: 0 } };
+    this.selection = this.history.transact('paragraph-current-position', historySelection, () => {
+      a.paragraph(plan.p, plan.props, plan.p.kind === 'cell' ? a.captureParagraph(plan.p) : undefined);
+      const observed = exactParagraphPosition(a, plan.p);
+      if (observed.left !== plan.expected.left || observed.indent !== plan.expected.indent)
+        throw Error('Core가 현재 위치에 맞춘 문단 여백을 반영하지 않아 취소했습니다.');
+      if (keepFirstLineOrigin) {
+        // Wrapping may move words between lines. The paragraph's first
+        // line must keep its horizontal anchor, and the caret its text offset.
+        const after = a.navigationRect(a.rect(start));
+        if (after.pageIndex !== plan.first.pageIndex || after.x !== plan.first.x)
+          throw Error('Core 재조판에서 첫 줄의 기준 위치가 바뀌어 적용을 취소했습니다. 기존 문단·선택을 유지합니다.');
+      }
+      return a.resolveSelection(reference);
+    }, { redoSelection: historySelection });
+    this.preferredX = undefined;
   }
-  private executeCopiedStyleCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
+  private executeCopiedStyleCommand(command: RoutedCommand<"style">, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): void {
     if (command.type === "format-copy") {
       const sample = command.sample;
       if (sample.documentId !== a.documentId || (sample.snapshot
@@ -3678,7 +3315,7 @@ export class Interaction {
           !["text", "cells"].includes(s.kind) || (nested(s.focus) && !sample.snapshot))
         throw Error("선택한 블록에 복사한 글자·문단 모양을 적용할 수 없습니다.");
       if (s.kind === "text" && samePosition(s.anchor, s.focus)) throw Error("모양을 적용할 대상 블록을 선택하세요.");
-      if (captured && JSON.stringify(s) !== JSON.stringify(this.selection)) throw Error("모양 적용 대상 선택이 변경되었습니다.");
+      if (captured && !sameSelection(s, this.selection)) throw Error("모양 적용 대상 선택이 변경되었습니다.");
       const needsCharacter = sample.mode === "char" || sample.mode === "both";
       const needsParagraph = sample.mode === "paragraph" || sample.mode === "both";
       const character = needsCharacter ? sample.character : undefined;
@@ -3762,7 +3399,7 @@ export class Interaction {
             : {cellIndex:last.cell, expectedTargetId:address(last).expectedTargetId};
           plans.push({ snapshot:native.cell, mode:"cell", request:JSON.stringify({target,start:0,end:0,cellBlockEnd}) });
         }
-        if (!plans.length) return true;
+        if (!plans.length) return;
         const live = this.selection, generation = this.currentSelectionGeneration;
         const id = a.documentId, revision = a.revision, reference = a.captureSelection(s);
         let unchanged = true;
@@ -3772,27 +3409,27 @@ export class Interaction {
               this.currentSelectionGeneration !== generation || a.transientEdit)
             throw Error("모양 적용 문서 또는 선택이 변경되었습니다.");
           for (const plan of plans) {
-            type ApplyReply = {status:string;reason?:string};
+            if (!native.transfer && !plan.snapshot) throw Error("복사한 원본 모양을 확인할 수 없습니다.");
             const reply = native.transfer
-              ? a.call<ApplyReply>("oneditPrivateApplyTextFormatTransferV1", native.transfer, JSON.stringify(plan.mode), plan.request)
-              : a.call<ApplyReply>("oneditPrivateApplyFormatSnapshotV1", plan.snapshot, plan.request);
+              ? a.call("oneditPrivateApplyTextFormatTransferV1", native.transfer, JSON.stringify(plan.mode), plan.request)
+              : a.call("oneditPrivateApplyFormatSnapshotV1", plan.snapshot!, plan.request);
             if (reply.status !== "applied" && reply.status !== "unchanged")
               throw Error(`복사한 모양을 적용할 수 없습니다 (${reply.reason ?? "unknown"}).`);
             unchanged &&= reply.status === "unchanged";
           }
           return unchanged ? s : a.resolveSelection(reference);
-        }, () => unchanged, redoSelection, true);
+        }, { unchanged: () => unchanged, redoSelection, nativeVerifiedNoop: true });
         if (!unchanged) {
           this.selection = next;
           this.typing = {}; this.preferredX = undefined;
         }
-        return true;
+        return;
       }
       const chars = charTargets.filter(t => this.formatSamples("char", t).some(v => v.charShapeId !== character!.charShapeId));
       const paras = paraTargets.filter(t => a.paraProps(t.p).paraShapeId !== paragraph!.paraShapeId);
       for (const t of chars) if (typeof a.doc[t.p.kind === "body" ? "setCharShapeId" : "setCharShapeIdInCell"] !== "function") throw Error("기존 글자 모양 참조 적용 API 미지원");
       for (const t of paras) if (typeof a.doc[t.p.kind === "body" ? "setParaShapeId" : "setCellParaShapeId"] !== "function") throw Error("기존 문단 모양 참조 적용 API 미지원");
-      if (!chars.length && !paras.length) return true;
+      if (!chars.length && !paras.length) return;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("format-copy", s, () => {
         for (const t of chars) {
@@ -3804,22 +3441,22 @@ export class Interaction {
           else a.call("setCellParaShapeId", t.p.sec, t.p.para, t.p.control, t.p.cell, t.p.cellPara, Number(paragraph!.paraShapeId));
         }
         return a.resolveSelection(reference);
-      }, undefined, redoSelection);
-      this.typing = {}; this.preferredX = undefined; return true;
+      }, { redoSelection });
+      this.typing = {}; this.preferredX = undefined; return;
     }
     if (command.type === "style-manage") {
-      if (captured && JSON.stringify(captured.selection) !== JSON.stringify(this.selection))
+      if (captured && !sameSelection(captured.selection, this.selection))
         throw Error("스타일 관리 대상 선택이 변경되었습니다.");
       a.assertEditable(s.focus);
       const mutate = prepareStyleMutation(a, command.request);
-      if (!mutate) return true;
+      if (!mutate) return;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("style-manage", s, () => {
         mutate();
         return a.resolveSelection(reference);
       });
       this.typing = {};
-      return true;
+      return;
     }
     if (command.type === "style") {
       if (command.resetDirect !== undefined && typeof command.resetDirect !== "boolean")
@@ -3841,7 +3478,7 @@ export class Interaction {
       });
       if (!needed.length) {
         if (resetDirect) this.typing = {};
-        return true;
+        return;
       }
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("style", s, () => {
@@ -3852,387 +3489,16 @@ export class Interaction {
       });
       this.typing = {};
       this.preferredX = undefined;
-      return true;
+      return;
     }
-    return false;
+    command satisfies never;
   }
-  private executePreparedPasteCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
-    const focus = s.focus;
-    if (command.type === "paste" && !command.cellPasteMode && !command.nativeHancomRange && focus.kind === "cell" &&
-        (s.kind === "caret" || s.kind === "cells" && s.phase !== 3 && !nested(s.focus) && this.cells(s).length === 1)) {
-      const wire = this.clipboard.singleCellBlockWire(command.html ?? "", command.structured);
-      if (wire) {
-        a.assertEditable(focus);
-        this.selection = this.history.transact("paste", s, () => ({
-          kind: "caret", focus: s.kind === "cells"
-            ? this.clipboard.overwriteCellContent(a, focus, wire)
-            : this.clipboard.pasteCell(a, focus, command.text, "", wire),
-        }));
-        this.preferredX = undefined;
-        this.typing = {};
-        return true;
-      }
-    }
-    if (command.type === "paste" && command.hancomMixedBody) {
-      if (s.kind !== "caret" && s.kind !== "text")
-        throw new PasteFormatUnavailable("한/글 본문 조각을 붙일 커서나 텍스트를 선택하세요.");
-      const [from, to] = s.kind === "text" ? ordered(s.anchor, s.focus) : [s.focus, s.focus];
-      if (from.kind !== "body" || to.kind !== "body" || !sameContainer(from, to))
-        throw new PasteFormatUnavailable("한/글 본문 조각은 같은 구역의 일반 본문에 붙이세요.");
-      a.validate(from);
-      a.validate(to);
-      for (let para = from.para; para <= to.para; para++) {
-        const p = para === from.para ? from : { ...from, para, offset: 0 };
-        a.assertEditable(p);
-        if (a.hasBodyLayoutObject(p))
-          throw new PasteFormatUnavailable("개체가 포함된 본문은 한/글 혼합 내용으로 바꿀 수 없습니다.");
-      }
-      a.assertTextOnly(from, to.para);
-    }
-    if (command.type === "paste" && command.cellPasteMode === "nested") {
-      const target = nestedTablePastePosition(s);
-      const wire = command.structured;
-      if (!target || !wire) throw Error("표를 넣을 셀 하나를 선택하세요.");
-      this.selection = this.history.transact("paste", s, () => ({
-        kind: "caret", focus: this.clipboard.pasteHancomRange(a, target, target, wire, true),
-      }));
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    const grid = command.type === "paste" && s.focus.kind === "cell" &&
-      (command.cellPasteMode ? command.structured :
-        command.nativeHancomRange && s.kind === "cells" ? command.structured :
-        !command.nativeHancomRange && this.clipboard.tableGridWire(command.html ?? "", command.structured));
-    if (grid && (s.kind === "caret" || s.kind === "cells" || s.kind === "table")) {
-      const selected = this.cells(s);
-      const cells = s.kind === "table" || s.kind === "cells" && (s.phase === 3 || selected.length > 1)
-        ? selected.map(c => c.cellIdx) : [];
-      let boundary: [number,number,number,number] | null = null;
-      if (s.kind === "cells" && cells.length && s.phase !== 3) {
-        const geometry = a.cells(s.focus);
-        const first = geometry.find(c => c.cellIdx === s.anchor.cell);
-        const last = geometry.find(c => c.cellIdx === s.focus.cell);
-        if (!first || !last) throw Error("붙여넣기 선택 경계를 확인할 수 없습니다.");
-        boundary = [Math.min(first.row, last.row), Math.min(first.col, last.col),
-          Math.max(first.row + first.rowSpan, last.row + last.rowSpan),
-          Math.max(first.col + first.colSpan, last.col + last.colSpan)];
-      }
-      const target = s.kind === "table" && selected.length ? {...s.focus, cell:selected[0].cellIdx} : s.focus;
-      if (target.kind !== "cell") throw Error("표에서 붙여넣을 셀을 선택하세요.");
-      this.selection = this.history.transact("paste", s, () => ({
-        kind: "caret", focus: this.clipboard.pasteGrid(a, target, cells, boundary, grid,
-          command.type === "paste" && command.cellPasteMode !== "nested" ? command.cellPasteMode : undefined),
-      }));
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "paste" && command.nativeHancomRange && command.structured &&
-        (s.focus.kind === "cell" || s.kind === "text" && s.anchor.para !== s.focus.para)) {
-      if (s.kind !== "caret" && s.kind !== "text")
-        throw Error("같은 표 셀 또는 같은 본문 구역의 텍스트를 선택하세요.");
-      const [from, to] = s.kind === "text" ? ordered(s.anchor, s.focus) : [s.focus, s.focus];
-      if (!sameContainer(from, to)) throw Error("서로 다른 편집 영역에 붙여넣을 수 없습니다.");
-      a.assertEditable(from);
-      a.assertEditable(to);
-      a.assertTextOnly(from, paraIndex(to));
-      const wire = command.structured;
-      this.selection = this.history.transact("paste", s, () => ({
-        kind: "caret", focus: this.clipboard.pasteHancomRange(a, from, to, wire),
-      }));
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "paste" && command.markdown) {
-      this.selection = pasteClipboardMarkdown(this, s, command.markdown);
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    if (
-      command.type === "paste" &&
-      !command.nativeHancomRange && this.clipboard.isNested(command.html ?? "", command.structured)
-    ) {
-      if (s.kind !== "caret")
-        throw new PasteFormatUnavailable(
-          "NOT_SUPPORTED: 이 형식은 선택 대체 없이 커서 위치에 붙일 수 있습니다.",
-        );
-      a.assertEditable(s.focus);
-      const { html = "", structured } = command;
-      this.selection = this.history.transact("paste", s, () => ({
-        kind: "caret",
-        focus: this.clipboard.pasteNested(a, s.focus, html, structured),
-      }));
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    if (command.type === "paste" && s.focus.kind === "cell" &&
-        (command.structured || this.clipboard.recognizes(command.html ?? ""))) {
-      if (s.kind !== "caret" && s.kind !== "text" && s.kind !== "cells")
-        throw new PasteFormatUnavailable("셀 안의 커서 또는 붙여넣을 글자나 셀을 선택하세요.");
-      const [from, to] = s.kind === "text" ? ordered(s.anchor, s.focus) : [s.focus, undefined];
-      const firstCell = s.kind === "cells" ? this.cells(s)[0] : undefined;
-      const destination = firstCell ? { ...s.focus, cell: firstCell.cellIdx, cellPara: 0, offset: 0 } : from;
-      a.assertEditable(destination);
-      const { text, html = "", structured } = command;
-      this.selection = this.history.transact("paste", s, () => {
-        if (s.kind === "cells") this.clear(s);
-        return {
-          kind: "caret",
-          focus: this.clipboard.pasteCell(a, destination, text, html, structured, {
-            replaceEnd: to, textOnly: s.kind === "cells",
-          }),
-        };
-      });
-      this.preferredX = undefined;
-      this.typing = {};
-      return true;
-    }
-    if (
-      command.type === "paste" &&
-      s.focus.kind === "cell" &&
-      (command.structured ||
-        this.clipboard.recognizes(command.html ?? "") ||
-        /<table[\s>]/i.test(command.html ?? ""))
-    )
-      throw new PasteFormatUnavailable(
-        "NOT_SUPPORTED: D Studio의 셀 구조화 붙여넣기 연결은 미지원입니다. 텍스트 붙여넣기는 지원합니다.",
-      );
-    if (command.type === "paste" && !command.structured) {
-      const picture = command.mixedPicture;
-      if (picture && s.focus.kind !== "body")
-        throw new PasteFormatUnavailable("본문과 그림이 포함된 한/글 내용은 일반 본문에 붙이세요.");
-      let frame: number | undefined;
-      const placements: (HtmlTablePlacement | undefined)[] = [];
-      const html = externalCoreHTML(command.html ?? "", command.text, picture, picture ? a.doc.getDpi() : undefined,
-        () => frame ??= htmlTableFrame(a, s.focus), placements);
-      if (html) {
-        const hancom = hasHancomClipboardMetadata(command.html ?? "");
-        const containsTable = /<table[\s>]/i.test(html);
-        // A click with sub-character pointer motion can leave a text range
-        // whose validated endpoints are identical. It replaces no content and
-        // owns the same exact insertion point as a caret. Keep the original
-        // selection for History/Undo; nonempty ranges keep their refusal.
-        const insertionOnly = s.kind === "caret" ||
-          s.kind === "text" && samePosition(s.anchor, s.focus);
-        const range = s.kind === "text" && !insertionOnly ? ordered(s.anchor, s.focus) : undefined;
-        const cellInline = s.focus.kind === "cell" && !hancom
-          ? /^\s*<p\b[^<>]*>([\s\S]*)<\/p>\s*$/i.exec(html)?.[1] : undefined;
-        const plainCellOwner = !!cellInline &&
-          !/<\/?(?:p|pre|div|ol|ul|li|blockquote|br|h[1-6]|img|table)\b/i.test(cellInline) &&
-          (insertionOnly || !!range && sameContainer(range[0], range[1]) && paraIndex(range[0]) === paraIndex(range[1]));
-        if (s.focus.kind === "cell" && !containsTable &&
-            (insertionOnly && s.focus.offset === a.length(s.focus) ||
-              hancom && !nested(s.focus) && (insertionOnly || range) ||
-              plainCellOwner)) {
-          // The existing path-aware HTML importer owns whitespace and definitions.
-          const p = range?.[0] ?? s.focus;
-          a.assertEditable(p); a.assertTextOnly(p, range && paraIndex(range[1]));
-          this.selection = this.history.transact("paste", s, () => {
-            if (range) a.remove(range[0], range[1]);
-            // The cell importer joins the first HTML paragraph to the host and
-            // retains the host shape. With no surviving prefix, Hancom instead
-            // gives ownership to the first source paragraph. Import it as a
-            // separate paragraph so its remapped definition is available here.
-            const useSourceShape = hancom && p.kind === "cell" && !nested(p) && p.offset === 0;
-            const r = a.call("pasteHtmlInCellByPath", p.sec, p.para, a.path(p), a.textOffset(p),
-              useSourceShape ? "<p></p>" + html : html);
-            if (!Number.isSafeInteger(r.cellParaIdx) || !Number.isSafeInteger(r.charOffset))
-              throw Error("외부 HTML 셀 붙여넣기 커서 결과를 확인할 수 없습니다.");
-            const next = { ...p, cellPara: r.cellParaIdx, offset: 0 };
-            if (useSourceShape) {
-              const first = { ...p, cellPara: p.cellPara + 1 };
-              if (next.cellPara < first.cellPara || a.length(p) !== 0)
-                throw Error("붙여넣은 첫 셀 문단의 시작 위치를 확인할 수 없습니다.");
-              const shape = a.paraProps(first).paraShapeId;
-              if (!Number.isSafeInteger(shape)) throw Error("붙여넣은 셀 문단 모양을 확인할 수 없습니다.");
-              a.remove(p, first);
-              a.call("setCellParaShapeId", p.sec, p.para, p.control, p.cell, p.cellPara, shape);
-              next.cellPara--;
-            }
-            next.offset = a.logical(next, r.charOffset);
-            a.validate(next); a.exportChecked();
-            return { kind: "caret", focus: next };
-          });
-          this.typing = {}; this.preferredX = undefined;
-          return true;
-        }
-        // Sanitize HTML and validate every ordinary body owner before mutation.
-        // Only the outer History transaction may delete and insert this range.
-        if (range) {
-          // Imported tables may replace a Hancom paste's plain-text range.
-          // Selections containing existing objects remain outside this path.
-          if (containsTable && !hancom)
-            throw new PasteFormatUnavailable("NOT_SUPPORTED: 표가 포함된 외부 HTML의 선택 대체는 별도 지원 범위입니다.");
-          const [from,to]=range;
-          if(from.kind!=="body"||to.kind!=="body"||from.sec!==to.sec)
-            throw new PasteFormatUnavailable("NOT_SUPPORTED: 외부 HTML 선택 대체는 같은 구역의 일반 본문에서 지원합니다.");
-          a.validate(from);a.validate(to);a.assertTextOnly(from,to.para);
-          for(let para=from.para;para<=to.para;para++){
-            const p={...from,para,offset:para===from.para?from.offset:0};a.assertEditable(p);
-            if(a.hasBodyLayoutObject(p))throw new PasteFormatUnavailable("NOT_SUPPORTED: 개체가 포함된 본문 선택의 외부 HTML 대체는 지원하지 않습니다.");
-          }
-        } else {
-          if (!insertionOnly || s.focus.kind !== "body" || a.hasBodyLayoutObject(s.focus))
-            throw new PasteFormatUnavailable("NOT_SUPPORTED: 외부 HTML 서식은 개체 없는 일반 본문 커서 또는 본문 선택에 붙여넣으세요.");
-          a.validate(s.focus);
-          if (s.focus.offset !== a.length(s.focus)) {
-            // Existing Core pasteHtml splits the text-only host at this exact
-            // scalar boundary and merges its preserved suffix into the final
-            // imported paragraph. No preliminary deletion or caret relocation.
-            // The native table importer keeps both sides of an ordinary text
-            // paragraph as separate owners when inserting a Hancom table.
-            if (containsTable && !hancom)
-              throw new PasteFormatUnavailable("NOT_SUPPORTED: 표가 포함된 외부 HTML은 문단 끝 커서에 붙여넣으세요.");
-            a.assertTextOnly(s.focus);
-          }
-        }
-        const target = range?.[0] ?? s.focus;
-        const pristine = s.kind === "caret" && target.kind === "body" && target.sec === 0 && target.para === 0 &&
-          target.offset === 0 && wasCreatedBlank(a.doc) && a.revision === 0 &&
-          !this.history.undoStack.length && !this.history.redoStack.length && a.length(target) === 0 &&
-          a.doc.getSectionCount() === 1 && a.doc.getParagraphCount(0) === 1;
-        const nativeModel = hancom && !picture && !containsTable && target.kind === "body" &&
-          (pristine || /[\r\n]$/.test(command.text)) && typeof a.doc.pasteHwpJson === "function"
-          ? hancomTextDocumentModel(command.html ?? "", command.text)
-          : undefined;
-        const terminalBreak = nativeModel?.bodyOnly && nativeModel.paragraphs.at(-1) === "";
-        if (nativeModel && target.kind === "body" && (pristine || terminalBreak)) {
-          a.assertEditable(target);
-          this.selection = this.history.transact("paste", s, () => {
-            if (nativeModel.bodyOnly) {
-              const source = siblingDocument(a.doc);
-              try {
-                const imported = JSON.parse(source.pasteHwpJson(0, 0, 0, nativeModel.wire));
-                const paragraphs = nativeModel.paragraphs;
-                if (!imported.ok || source.getSectionCount() !== 1 || source.getParagraphCount(0) !== paragraphs.length)
-                  throw Error("한/글 문단의 복사 범위를 확인할 수 없습니다.");
-                // The empty endpoint after a selected paragraph mark belongs
-                // to the receiver, including its paragraph and typing style.
-                const last = paragraphs.length - (terminalBreak ? 2 : 1);
-                const fragment = source.captureBodyClipboard(0, 0, 0, last, source.getLogicalLength(0, last));
-                try {
-                  if (range) a.remove(range[0], range[1]);
-                  const count = a.doc.getParagraphCount(target.sec);
-                  if (terminalBreak) a.split(target);
-                  const prefix = a.text(target);
-                  const method = prefix ? "pasteCapturedBodyRetainingOwner" : "pasteCapturedBody";
-                  const result = a.call(method, fragment, target.sec, target.para, target.offset);
-                  const end = { ...target, para: result.paraIdx, offset: result.bodyLogicalOffset };
-                  if (end.para !== target.para + last || end.offset !== a.length(end) ||
-                      a.doc.getParagraphCount(target.sec) !== count + paragraphs.length - 1 ||
-                      paragraphs.slice(0, last + 1).some((text, index) =>
-                        normalizeHancomClipboardText(a.text({ ...target, para: target.para + index })) !==
-                        normalizeHancomClipboardText((index === 0 ? prefix : "") + text)))
-                    throw Error("붙여넣은 문단과 클립보드 내용이 일치하지 않습니다.");
-                  const next = terminalBreak ? { ...end, para: end.para + 1, offset: 0 } : end;
-                  a.validate(next);
-                  a.exportChecked();
-                  return { kind: "caret", focus: next };
-                } finally { fragment.free(); }
-              } finally { source.free(); }
-            }
-            const r = a.call("pasteHwpJson", 0, 0, 0, nativeModel.wire);
-            if (r.ok !== true || r.paraIdx !== nativeModel.paragraphs.length - 1 ||
-                !Number.isSafeInteger(r.charOffset) || a.doc.getSectionCount() !== 1 ||
-                a.doc.getParagraphCount(0) !== nativeModel.paragraphs.length ||
-                nativeModel.paragraphs.some((expected, para) =>
-                  normalizeHancomClipboardText(a.text({ ...target, para })) !== normalizeHancomClipboardText(expected)))
-              throw Error("붙여넣은 한/글 본문과 클립보드 내용이 일치하지 않습니다.");
-            const next = { ...target, para: r.paraIdx };
-            next.offset = a.logical(next, r.charOffset);
-            if (next.offset !== a.length(next))
-              throw Error("붙여넣은 한/글 문서 끝의 커서 위치를 확인할 수 없습니다.");
-            a.validate(next);
-            a.exportChecked();
-            return { kind: "caret", focus: next };
-          });
-          this.typing = {};
-          this.preferredX = undefined;
-          return true;
-        }
-        a.assertEditable(s.focus);
-        this.selection = this.history.transact("paste", s, () => {
-          const p = range ? copy(range[0]) : s.focus;
-          if(range)a.remove(range[0],range[1]);
-          // At the start of a Hancom paragraph the incoming first paragraph
-          // owns the format. Keep the original text and runs as a suffix
-          // while Core imports the source paragraph shapes into the document.
-          const separateSuffix = hancom && !containsTable && !picture &&
-            p.offset === 0 && a.length(p) > 0;
-          if (separateSuffix) a.split(p);
-          const r = a.call("pasteHtml", p.sec, p.para, a.textOffset(p), html);
-          if (!Number.isSafeInteger(r.paraIdx) || !Number.isSafeInteger(r.charOffset))
-            throw Error("외부 HTML 붙여넣기 커서 결과를 확인할 수 없습니다.");
-          let trailingTable: number | undefined;
-          if (placements.some(Boolean)) {
-            let sectionStart = 0;
-            for (let sec=0; sec<p.sec; sec++) sectionStart += a.doc.getParagraphCount(sec);
-            const tables = a.call<{list:number;para:number;ctrlId:string;controlIndex:number}[]>("getControls")
-              .filter(c => c.list===0 && c.ctrlId==="tbl" && c.para>=sectionStart+p.para && c.para<=sectionStart+r.paraIdx)
-              .sort((x,y) => x.para-y.para || x.controlIndex-y.controlIndex);
-            const spacingByTable = new Map(command.responseSpacing?.map(entry => [entry.tableIndex, entry]));
-            if (tables.length===placements.length) tables.forEach((c,i) => {
-              const placement=placements[i], host={...p, para:c.para-sectionStart, offset:0};
-              if (!placement || a.call("getTableProperties",host.sec,host.para,c.controlIndex).tableWidth!==placement.width) return;
-              if (!placeHtmlTable(a,host,c.controlIndex,placement.repeatHeader)) return;
-              if (host.para===r.paraIdx) trailingTable=c.controlIndex;
-              const spacing = spacingByTable.get(i);
-              if (spacing) {
-                const props = toCoreParagraph({spacingBefore:spacing.beforePt});
-                a.paragraph(host, props);
-                for (const [index, text] of spacing.following.entries()) {
-                  const next = {...host, para:host.para + index + 1};
-                  if (next.para > r.paraIdx || a.text(next) !== text || a.inline(next).length) break;
-                  a.paragraph(next, props);
-                }
-              }
-            });
-          }
-          if (picture) {
-            const imported = pictureCatalog(a).filter(entry =>
-              entry.sec === p.sec && entry.para >= p.para && entry.para <= r.paraIdx);
-            const entry = imported[0];
-            if (imported.length !== 1 || !entry.props.treatAsChar ||
-                Math.abs(entry.props.width - picture.width) > 1 || Math.abs(entry.props.height - picture.height) > 1)
-              throw Error("붙여넣은 한/글 그림의 위치 또는 크기를 확인할 수 없습니다.");
-            const bytes = a.doc.getControlImageData(entry.sec, entry.para, "[]", entry.control);
-            if (bytes.length !== picture.file.bytes.length || !bytes.every((value, i) => value === picture.file.bytes[i]))
-              throw Error("붙여넣은 한/글 그림의 원본이 일치하지 않습니다.");
-          }
-          const next = { ...p, para: r.paraIdx, offset: 0 };
-          next.offset = a.logical(next, r.charOffset);
-          if (separateSuffix) {
-            if (next.offset !== a.length(next)) throw Error("붙여넣은 문단의 끝을 확인할 수 없습니다.");
-            a.remove(next, { ...next, para: next.para + 1, offset: 0 });
-          }
-          a.validate(next); a.exportChecked();
-          return { kind: "caret", focus: next, ...(trailingTable!==undefined ? {afterBodyTable:trailingTable} : {}) };
-        });
-        this.typing = {}; this.preferredX = undefined;
-        return true;
-      }
-    }
-    if (command.type === "paste" && !command.structured && externalTextFormat(command.html ?? "", command.text)) {
-      if(s.kind==="text"&&s.anchor.kind==="body"&&s.focus.kind==="body"&&s.anchor.sec===s.focus.sec){
-        const [from,to]=ordered(s.anchor,s.focus);a.validate(from);a.validate(to);a.assertTextOnly(from,to.para);
-        for(let para=from.para;para<=to.para;para++){const p={...from,para,offset:para===from.para?from.offset:0};a.assertEditable(p);if(a.hasBodyLayoutObject(p))throw new PasteFormatUnavailable("NOT_SUPPORTED: 개체가 포함된 선택의 외부 부분 서식 대체는 지원하지 않습니다.");}
-      }else{
-        if (s.kind !== "caret" || s.focus.kind !== "body" || s.focus.offset !== a.length(s.focus))
-          throw new PasteFormatUnavailable("NOT_SUPPORTED: 외부 부분 텍스트는 일반 본문 선택 또는 문단 끝에서 붙여넣으세요.");
-        a.assertTextOnly(s.focus);
-      }
-    }
-    return false;
-  }
-  private executeRelativeFormattingCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
+  private executeRelativeFormattingCommand(command: RoutedCommand<"relative">, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): void {
+    const cells = () => this.cells(s).map(c => c.cellIdx);
     if(command.type==='list-level'||command.type==='line-spacing-step') {
-      if(captured&&JSON.stringify(captured.selection)!==JSON.stringify(this.selection))throw Error('서식 증감 선택이 변경되었습니다.');
+      if(captured&&!sameSelection(captured.selection, this.selection))throw Error('서식 증감 선택이 변경되었습니다.');
       const plan=this.paragraphStepPlan(command.type,command.direction,s);
-      if(!plan.length)return true;
+      if(!plan.length)return;
       const reference=a.captureSelection(s);
       this.selection=this.history.transact(command.type,s,()=>{
         for (const t of plan) {
@@ -4248,14 +3514,14 @@ export class Interaction {
             if (!matches('paragraph', actual, key, value, t.props)) throw Error('Core 문단 증감 결과가 요청과 일치하지 않습니다.');
         }
         return a.resolveSelection(reference);
-      });
+      }, command.type === "line-spacing-step" ? formatHistorySelection("paragraph-relative", s, cells) : {});
       if (plan.some(t => 'styleId' in t)) this.typing = {};
       this.preferredX = undefined;
-      return true;
+      return;
     }
     if (command.type === "paragraph-relative") {
       const plan = this.paragraphAdjustmentPlan(command.change, s);
-      if (!plan.length) return true;
+      if (!plan.length) return;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("paragraph-relative", s, () => {
         for (const t of plan) {
@@ -4264,9 +3530,9 @@ export class Interaction {
             throw Error("Core 문단 여백 재조회가 요청과 일치하지 않습니다.");
         }
         return a.resolveSelection(reference);
-      });
+      }, formatHistorySelection("paragraph-relative", s, cells));
       this.preferredX = undefined;
-      return true;
+      return;
     }
     if (command.type === "char-relative") {
       const change = command.change;
@@ -4275,7 +3541,7 @@ export class Interaction {
         if (a.hasEmptyParagraphMark(s.focus))
           this.executeDirectFormatCommand({type:"char", props:{[change.metric]:typing[change.metric]}}, s, a);
         this.typing = typing;
-        return true;
+        return;
       }
       // Plan the entire selection before any setter: one out-of-range character
       // refuses the whole action, including earlier paragraphs and selected cells.
@@ -4290,21 +3556,21 @@ export class Interaction {
           else plan.push({ p, end, props });
         }
       }
-      if (!plan.length) return true;
+      if (!plan.length) return;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("char-relative", s, () => {
         for (const t of plan) a.format(t.p, t.end, t.props);
         return a.resolveSelection(reference);
-      });
+      }, formatHistorySelection("char-relative", s, cells));
       this.preferredX = undefined;
-      return true;
+      return;
     }
     if (command.type === "numbering-restart") {
       validateNumberRestart(command.change);
       const reason = numberRestartReason(this);
       if (reason) throw Error(reason);
       const { mode, start = 1 } = command.change, before = a.paraProps(s.focus);
-      if (mode === 2 && before.numberingRestartMode === 2 && before.numberingStartNum === start) return true;
+      if (mode === 2 && before.numberingRestartMode === 2 && before.numberingStartNum === start) return;
       let unchanged = false;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("numbering-restart", s, () => {
@@ -4319,9 +3585,9 @@ export class Interaction {
           : ![0, 1].includes(Number(observed.numberingRestartMode))))
           throw Error("Core 번호 재조회가 요청과 일치하지 않습니다.");
         return a.resolveSelection(reference);
-      }, () => unchanged);
+      }, { unchanged: () => unchanged });
       this.preferredX = undefined;
-      return true;
+      return;
     }
     if (command.type === "paragraph-list") {
       const request = command.list;
@@ -4340,7 +3606,7 @@ export class Interaction {
         const delta = deltas.find(d => samePosition(d.p, t.p));
         return { ...t, props: { ...delta?.props, ...list.props }, create: list.create };
       }).filter(t => t.create || Object.keys(t.props).length);
-      if (!plans.length) return true;
+      if (!plans.length) return;
       const reference = a.captureSelection(s);
       this.selection = this.history.transact("paragraph-list", s, () => {
         const ids = new Map<"Number" | "Bullet" | "custom", number>();
@@ -4372,11 +3638,11 @@ export class Interaction {
         return a.resolveSelection(reference);
       });
       this.preferredX = undefined;
-      return true;
+      return;
     }
-    return false;
+    command satisfies never;
   }
-  private prepareTypingCommand(command: Command, s: Selection, a: RhwpAdapter): Command | undefined {
+  private prepareTypingCommand(command: RoutedCommand<"direct">, s: Selection, a: RhwpAdapter) {
     if (command.type === "bold")
       command = {
         type: "char",
@@ -4392,962 +3658,80 @@ export class Interaction {
     }
     return command;
   }
-  private executeDirectFormatCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture): boolean {
-    if (
-      command.type === "char" ||
-      command.type === "paragraph" ||
-      command.type === "cell"
-    ) {
-      const kind = command.type;
-      if (kind === "paragraph" && captured?.paragraphTargets) {
-        const expected = captured.paragraphTargets.map(
-          (t) => a.resolveParagraph(t).targetId,
-        );
-        const current = this.formatTargets(kind, s)
-          .filter((t) => nested(t.p))
-          .map((t) => a.captureParagraph(t.p).targetId);
-        if (JSON.stringify(expected) !== JSON.stringify(current))
-          throw Error("대화상자 대상 문단 범위가 변경되었습니다.");
-      }
-      if (command.type === "cell" && command.cellScope) {
-        const p = s.focus;
-        const isBorder = (key: string) => key === "background" || cellPhysicalBorderKey.test(key);
-        if (p.kind !== "cell" || command.borders || command.cellScope === "block" && s.kind !== "cells")
-          throw Error("셀 테두리·배경의 적용 범위를 확인하세요.");
-        const selected = s.kind === "cells" || s.kind === "table" ? this.cells(s).map(cell => cell.cellIdx) : [p.cell];
-        const block = command.cellScope === "block";
-        if (block && Object.keys(command.props).some(key => !isBorder(key) || key.startsWith("borderInside")))
-          throw Error("하나의 셀처럼 적용에서는 바깥쪽 테두리와 단색 배경을 변경할 수 있습니다.");
-        const borderProps = Object.fromEntries(Object.entries(command.props).filter(([key]) => isBorder(key)));
-        const layoutProps = Object.entries(command.props).filter(([key]) => !isBorder(key));
-        const layout = command.cellScope === "physical" && layoutProps.length
-          ? this.formatPlan("cell", Object.fromEntries(layoutProps), s) : [];
-        const grid = a.cells(p);
-        const apply = block ? undefined : prepareCellBlockEdit(a, p, grid, selected, borderProps);
-        const applyZone = block ? prepareCellZoneEdit(a, p, grid, selected, command.props) : undefined;
-        if (apply || applyZone || layout.length) {
-          const reference = a.captureSelection(s);
-          this.selection = this.history.transact(kind, s, () => {
-            apply?.();
-            applyZone?.();
-            for (const target of layout) {
-              a.cellFormat(target.p, target.props);
-              const observed = a.cellProps(target.p);
-              if (cellLayoutKeys.some(key => key in target.props && observed[key] !== target.props[key]))
-                throw Error("셀 안 여백·세로 정렬 재조회가 요청과 일치하지 않습니다.");
-            }
-            return a.resolveSelection(reference);
-          });
-          this.preferredX = undefined;
-        }
-        return true;
-      }
-      const plan = this.formatPlan(kind, command.props, s, command.type === "cell" ? command.borders : undefined);
-      if (!plan.length) return true;
-      if (kind === "paragraph" && s.kind === "table") {
-        for (const target of plan)
-          if (target.p.kind === "body") a.assertEditable(target.p);
-      }
-      const selectionReference = a.captureSelection(s);
-      // Snapshots cover the entire multi-target command. Shared-edge changes outside
-      // the selection are rejected rather than silently widening the user's target.
-      const selected = new Set(
-        this.formatTargets(kind, s).map((t) =>
-          t.p.kind === "cell" ? t.p.cell : -1,
-        ),
-      );
-      const grid = kind === "cell" && s.focus.kind === "cell" ? a.cells(s.focus) : [];
-      const outside = grid.filter(c => !selected.has(c.cellIdx)).map(c => {
-        const p = { ...s.focus, cell: c.cellIdx } as Position;
-        return { p, props: a.cellProps(p) };
-      });
-      // Hancom's uninterrupted character Border/Fill trace keeps the forward
-      // single-body-paragraph block on apply/Undo, then restores its start
-      // caret on Redo. Scope this to an actual Border/Fill delta; ordinary
-      // character edits, reverse/cell/multi-paragraph selections stay intact.
-      const characterBorderRedo: Selection | undefined = kind === "char" &&
-        plan.some(t => Object.keys(t.props).some(key => key === "characterBackground" || /^charBorder(Left|Right|Top|Bottom)\./.test(key))) &&
-        s.kind === "text" && s.anchor.kind === "body" && s.focus.kind === "body" &&
-        s.anchor.sec === s.focus.sec && s.anchor.para === s.focus.para &&
-        s.anchor.offset < s.focus.offset
-        ? { kind: "caret", focus: copy(s.anchor) } : undefined;
-      this.selection = this.history.transact(kind, s, () => {
-        for (const t of plan) {
-          if (kind === "char") a.format(t.p, t.end, t.props);
-          else if (kind === "paragraph") {
-            const props = plan.length === 1 && t.p.kind === "body" && t.props.spacingBefore === 0
-              ? { ...t.props, _oneditSingleParagraphBeforeSpace: true } : t.props;
-            a.paragraph(t.p, props, t.paragraphTarget);
-          }
-          else a.cellFormat(t.p, t.props);
-          if (kind === "cell") {
-            const observed = a.cellProps(t.p);
-            if (cellLayoutKeys.some(k => k in t.props && observed[k] !== t.props[k])) throw Error("셀 안 여백·세로 정렬 재조회가 요청과 일치하지 않습니다.");
-          }
-        }
-        for (const t of outside)
-          if (JSON.stringify(a.cellProps(t.p)) !== JSON.stringify(t.props))
-            throw Error(
-              "셀별 테두리 변경이 선택 밖의 공유선을 바꾸므로 적용을 취소했습니다. 범위의 바깥선을 바꾸려면 ‘하나의 셀처럼’을 사용하세요.",
-            );
-        return a.resolveSelection(selectionReference);
-      }, undefined, characterBorderRedo);
-      this.preferredX = undefined;
-      return true;
+  private executeDirectFormatCommand(command: DirectFormat, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture) {
+    if (command.type === "paragraph" && captured?.paragraphTargets) {
+      const expected = captured.paragraphTargets.map(t => a.resolveParagraph(t).targetId);
+      const current = this.formatTargets("paragraph", s).filter(t => nested(t.p))
+        .map(t => a.captureParagraph(t.p).targetId);
+      if (JSON.stringify(expected) !== JSON.stringify(current))
+        throw Error("대화상자 대상 문단 범위가 변경되었습니다.");
     }
-    return false;
+    const next = commitDirectFormat({
+      adapter: a, history: this.history, selection: s,
+      plan: (props, borders) => this.formatPlan(command.type, props, s, borders),
+      selectedCells: () => {
+        if (s.kind === "cells" || s.kind === "table") return this.cells(s).map(c => c.cellIdx);
+        if (s.focus.kind !== "cell") throw Error("일반 표 셀을 선택하세요.");
+        return [s.focus.cell];
+      },
+    }, command);
+    if (next) {
+      this.selection = next;
+      this.preferredX = undefined;
+    }
   }
-  private transactDefaultCommand(command: Command, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture, mergedResize?:MergedGridResizePlan, initialSelection: Selection = s): void {
+  private transactDefaultCommand(command: RoutedCommand<"input" | "delete" | "table" | "resize" | "paste">, s: Selection, a: RhwpAdapter, captured?: ExecutionCapture, mergedResize?:MergedGridResizePlan, initialSelection: Selection = s): void {
+    const before = captured?.resizeSelectionBefore ?? initialSelection;
+    const restore = historySelection(a, command, s, initialSelection, captured?.resizeSelectionBefore);
     if(mergedResize){
-      this.selection=this.history.transact('resize',captured?.resizeSelectionBefore??s,()=>{mergedResize.apply();return copy(s);},()=>a.withViewQueries(()=>mergedResize.unchanged()),
-        captured?.resizeSelectionBefore?.kind==='caret'?captured.resizeSelectionBefore:undefined);
+      this.selection = this.history.transact("resize", before,
+        () => { mergedResize.apply(); return copy(s); },
+        { ...restore, unchanged: () => a.withViewQueries(() => mergedResize.unchanged()) });
       this.preferredX=undefined;return;
     }
-    // Core can report success at a content floor without resizing any cell.
-    // Inspect exact stored HU dimensions, never rounded layout boxes or the
-    // requested delta. If no cell changed size, History restores the WHOLE
-    // before snapshot: even incidental Core changes must not survive a no-op.
-    // A real resize uses the same atomic snapshot contract as other edits.
-    // Full loss/reopen/semantic validation remains in exportChecked at save;
-    // serializing/reopening the entire document twice is not a no-op query.
-    const resizeDimensions = () => {
-      const p = s.focus;
-      if (p.kind !== "cell") throw Error("크기 변경 대상 셀이 없습니다.");
-      const grid = a.readLayout("getTableDimensions", p.sec, p.para, p.control);
-      if (!Number.isSafeInteger(grid.cellCount) || grid.cellCount <= 0)
-        throw Error("크기 변경 대상 표 구성을 확인할 수 없습니다.");
-      const sizes = Array.from({ length: grid.cellCount }, (_, cell) => {
-        const { width, height } = a.call("getCellProperties", p.sec, p.para, p.control, cell);
-        if (![width, height].every(v => Number.isSafeInteger(v) && v >= 0))
-          throw Error("크기 변경 셀 치수를 확인할 수 없습니다.");
-        return [width, height];
-      });
-      return { rows: grid.rowCount, cols: grid.colCount, sizes };
-    };
-    const resizeBefore = command.type === "resize" ? resizeDimensions() : undefined;
-    const heightFrame=command.type==='resize'&&!command.redistribute&&command.height!==0&&s.focus.kind==='cell'&&resizeBefore
-      ? resizeTableFrame(a,s.focus,resizeBefore):undefined;
-    const heightBases=heightFrame?new Map([...heightFrame.cells].map(([cell,f])=>[cell,f.hu])):
-      command.type==='resize'&&!command.redistribute&&command.height!==0&&s.focus.kind==='cell'
-        ? resizeHeightBases(a,s.focus,this.resizeCells(command,s).map(c=>c.cellIdx)):undefined;
-    const multipleHeightRows=command.type==='resize'&&!command.redistribute&&command.height!==0&&
-      new Set(this.resizeCells(command,s).map(c=>c.row)).size>1;
-    const proportionalHeightRow=!!(heightFrame?.surplus&&command.type==='resize'&&command.width===0&&
-      !multipleHeightRows&&s.focus.kind==='cell'&&coreRuntimeHasCapability(a.doc,'proportional-float-height')&&
-      (()=>{
-        const props=a.call('getTableProperties',s.focus.sec,s.focus.para,s.focus.control);
-        return props.treatAsChar===false&&props.allowOverlap===false&&props.textWrap==='TopAndBottom'&&
-          props.vertRelTo==='Para'&&props.cellSpacing===0&&!props.hasCaption;
-      })());
-    // The pinned inverse authenticates complete ordinary compressed rows in
-    // Core. Its selected cellSz is an inverse, NOT the requested display HU.
-    // Keep exact non-target declarations and the existing whole-frame target
-    // validator; split/merged/whole-table or unauthenticated frames stay guarded.
-    // A native re-save can already close common.height over content minima.
-    // Authenticate that exact whole-frame envelope and the selected declarations;
-    // surplus alone does not prove compression. The pinned Core still verifies
-    // its own source-line/content inverse and every forward target frame.
-    const closedHeightRows=!!(heightFrame&&resizeBefore&&command.type==='resize'&&
-      heightFrame.surplus&&heightFrame.source===[...heightFrame.rows.values()].reduce((n,r)=>n+r.hu,0)&&
-      this.resizeCells(command,s).every(c=>heightFrame.cells.get(c.cellIdx)?.hu===resizeBefore.sizes[c.cellIdx][1]));
-    // An approved explicit envelope can contain fractional content-owned rows:
-    // sum(round(row HU)) is not its persisted round(sum(raw row HU)). Admit
-    // only the authenticated full plain grid, anchored selected declarations
-    // and exact integer outer envelope. Core still proves its stored-source
-    // policy/full forward vector; a failed proof rolls back this transaction.
-    const quantizedHeightRows=!!(heightFrame&&resizeBefore&&command.type==='resize'&&
-      a.quantizedHeightCandidateIdentified&&heightFrame.surplus&&
-      heightFrame.source===Math.round([...heightFrame.rows.values()].reduce((n,r)=>n+r.height,0)*heightFrame.units)&&
-      this.resizeCells(command,s).every(c=>heightFrame.cells.get(c.cellIdx)?.hu===resizeBefore.sizes[c.cellIdx][1])&&
-      [...heightFrame.cells].every(([cell,f])=>f.hu>=resizeBefore.sizes[cell][1]));
-    // The fixed content-minima runtime authenticates the intact source-line
-    // ladder internally even when common predates the actual row floors. Only
-    // an exact ordinary grid with anchored selected declarations can use it;
-    // the existing post-command full-vector/envelope/rollback proof still runs.
-    const naturalHeightRows=!!(heightFrame&&resizeBefore&&command.type==='resize'&&
-      a.naturalHeightCandidateIdentified&&
-      this.resizeCells(command,s).every(c=>heightFrame.cells.get(c.cellIdx)?.hu===resizeBefore.sizes[c.cellIdx][1])&&
-      [...heightFrame.cells].every(([cell,f])=>f.hu>=resizeBefore.sizes[cell][1]));
-    // Complete-table admission is separate from partial-row inverse policy.
-    // Authenticate this one runtime, every unique ordinary-grid cell, the
-    // existing persisted physical envelope and declared minima before calling
-    // Core. Its source-line/content/forward guards remain the final proof.
-    const wholeHeightRows=!!(multipleHeightRows&&heightFrame&&resizeBefore&&
-      command.type==='resize'&&!command.redistribute&&command.width===0&&
-      a.wholeHeightCandidateIdentified&&
-      new Set(this.resizeCells(command,s).map(c=>c.cellIdx)).size===heightFrame.cells.size&&
-      this.resizeCells(command,s).every(c=>heightFrame.cells.has(c.cellIdx))&&
-      heightFrame.source===Math.round([...heightFrame.rows.values()].reduce((sum,r)=>sum+r.height,0)*heightFrame.units)&&
-      [...heightFrame.cells].every(([cell,f])=>f.hu>=resizeBefore.sizes[cell][1]));
-    // Width reflow persists the complete content-owned envelope while keeping
-    // authored cell minima. Selected row minima therefore need not equal the
-    // visible HU. The fixed Core already certifies this proper-row inverse and
-    // all unselected rows; require the same exact full-grid source envelope.
-    // Post-command full-frame/request/non-target guards still run unchanged.
-    const contentOwnedHeightRows=!!(multipleHeightRows&&heightFrame&&resizeBefore&&
-      command.type==='resize'&&!command.redistribute&&command.width===0&&
-      a.wholeHeightCandidateIdentified&&
-      heightFrame.source===Math.round([...heightFrame.rows.values()].reduce((sum,r)=>sum+r.height,0)*heightFrame.units)&&
-      [...heightFrame.cells].every(([cell,f])=>f.hu>=resizeBefore.sizes[cell][1]));
-    const inverseHeightRows=!!(multipleHeightRows&&heightFrame&&resizeBefore&&
-      a.heightCandidateIdentified&&(!heightFrame.surplus||closedHeightRows||quantizedHeightRows||naturalHeightRows||contentOwnedHeightRows)&&command.type==='resize'&&command.width===0&&
-      new Set(this.resizeCells(command,s).map(c=>c.row)).size<heightFrame.rows.size&&
-      [...heightFrame.cells].some(([cell,f])=>f.hu!==resizeBefore.sizes[cell][1]));
-    const certifiedHeightRows=inverseHeightRows||wholeHeightRows;
-    if(multipleHeightRows&&!certifiedHeightRows&&(!heightFrame||!resizeBefore||
-      [...heightFrame.cells].some(([cell,f])=>f.hu!==resizeBefore.sizes[cell][1])))
-      throw new UnsupportedTableOperation('resize-multirow-frame','여러 행의 표시·저장 높이가 달라 동시 높이 조절을 보류합니다.');
-    const wholeWidthBefore=command.type==='resize'&&command.trackBoundary&&!command.redistribute&&s.focus.kind==='cell'
-      ? a.call('getTableProperties',s.focus.sec,s.focus.para,s.focus.control).tableWidth as number:undefined;
+    const checkResize = command.type === "resize"
+      ? prepareResizeVerification(a, s, command, () => resizeCells(this, command, s), !!captured?.resizeSelectionBefore)
+      : undefined;
     // Statistics are advisory; a failed observation must never stop a valid edit.
     let countDelta: ReturnType<typeof prepareCharacterDelta>;
     try { if (!a.transientEdit) countDelta = prepareCharacterDelta(a, command, s); } catch { /* Recount on the idle path. */ }
-    let undoSelection = captured?.resizeSelectionBefore ?? initialSelection;
-    let redoSelection: Selection | undefined = captured?.resizeSelectionBefore?.kind === "caret"
-      ? captured.resizeSelectionBefore : undefined;
-    if (command.type === "clear-cells" && s.kind === "cells") {
-      // Applying and undoing a clear preserve the block. Redo returns to the
-      // focused cell's first paragraph, including after clearing a multi-paragraph cell.
-      redoSelection = { kind: "caret", focus: { ...s.focus, cellPara: 0, offset: 0 } };
-    }
-    if (command.type === "insert" && command.typedReplacement && s.kind === "text" &&
-        s.anchor.kind === "body" && s.focus.kind === "body" && !samePosition(s.anchor, s.focus)) {
-      // Undo after typing over body text restores a caret at the ordered end.
-      undoSelection = { kind: "caret", focus: ordered(s.anchor, s.focus)[1] };
-    }
-    if (command.type === "table-edit" && s.focus.kind === "cell" &&
-        (s.kind === "caret" || s.kind === "cells" && s.phase === 1)) {
-      const restoreTableHistory = nested(s.focus)
-        ? command.operation.endsWith("-add")
-        : command.count !== undefined || command.fromTableTab || command.fromTableKey;
-      if (restoreTableHistory && (!nested(s.focus) && command.count !== undefined ||
-          a.cells(s.focus).every(cell => cell.rowSpan === 1 && cell.colSpan === 1))) {
-        undoSelection = { kind: "caret", focus: { ...s.focus, cellPara: 0, offset: 0 } };
-        if (command.operation.endsWith("-add")) {
-          redoSelection = { kind: "table", focus: { ...s.focus, cell: 0, cellPara: 0, offset: 0 } };
-        }
-      }
-    }
-    this.selection = this.history.transact(command.type, undoSelection, () => {
+    this.selection = this.history.transact(command.type, before, () => {
       const finishBorders = command.type === "table-edit" && (command.operation === "row-add" || command.operation === "col-add") &&
         s.focus.kind === "cell" && !nested(s.focus)
-        ? this.prepareInsertedTrackBorders(s.focus, s.kind === "cells" ? this.cells(s)[0]?.cellIdx : s.focus.cell, command.operation, command.count ?? 1, command.after ?? true) : undefined;
+        ? prepareInsertedTrackBorders(a, s.focus, s.kind === "cells" ? this.cells(s)[0]?.cellIdx : s.focus.cell, command.operation, command.count ?? 1, command.after ?? true) : undefined;
       const result = this.apply(command, s);
       finishBorders?.();
       return result;
     },
-      resizeBefore ? () => {
-        const after = resizeDimensions();
-        if (after.rows !== resizeBefore.rows || after.cols !== resizeBefore.cols ||
-            after.sizes.length !== resizeBefore.sizes.length)
-          throw Error("크기 변경 중 표 구성이 변경되어 취소했습니다.");
-        const unchanged=after.sizes.every(([w, h], cell) =>
-          w === resizeBefore.sizes[cell][0] && h === resizeBefore.sizes[cell][1]);
-        if(!unchanged&&command.type==='resize'&&!command.redistribute&&command.height!==0){
-          const focus=s.focus;if(focus.kind!=='cell')throw Error('높이 변경 대상 셀이 없습니다.');
-          const selected=new Set(this.resizeCells(command,s).map(c=>c.cellIdx));
-          let physical:ReturnType<typeof resizeTableFrame>;
-          if(certifiedHeightRows&&command.height<0&&heightFrame&&
-            after.sizes.every(([w,h],cell)=>w===resizeBefore.sizes[cell][0]&&
-              (selected.has(cell)?Number.isSafeInteger(h)&&h>=200&&h<=2147483647:h===resizeBefore.sizes[cell][1]))){
-            physical=resizeTableFrame(a,focus,after);
-            if(physical&&(partialHeightFloor(heightFrame,physical,selected,command.height)||
-              wholeHeightRows&&canonicalPartialHeightFloor(a,focus,heightFrame,physical,resizeBefore,after,selected,command.height))){
-              // Preserve the old atomic floor no-op outside the new certified
-              // explicit policy. Its valid partial step is a real single edit
-              // only when each selected declaration equals its physical HU.
-              const anchoredPartial=(quantizedHeightRows||naturalHeightRows)&&[...selected].every(cell=>
-                after.sizes[cell][1]===physical!.cells.get(cell)?.hu);
-              // New whole-table content clamps are valid partial edits only
-              // when unchanged physical rows keep every authored declaration,
-              // and moving rows persist their exact integer physical target.
-              // Literal geometry or the explicitly approved same-painter +
-              // checked cold-source certificate above remains mandatory.
-              const wholePartial=wholeHeightRows&&[...heightFrame.rows].every(([index,row])=>{
-                const next=physical!.rows.get(index)!;
-                return row.cells.every(cell=>after.sizes[cell][1]===
-                  (next.hu===row.hu?resizeBefore.sizes[cell][1]:next.hu));
-              });
-              if(wholeHeightRows&&!wholePartial)
-                throw Error('전체 표 하한 결과의 변경·보존 행 선언이 달라 원문을 복원했습니다.');
-              return !(wholePartial||anchoredPartial);
-            }
-          }
-          // Match the native visible-frame HU base. Shrink is additionally
-          // capped by cellSz so a stale minimum never grows on a negative key.
-          // Unavailable/ambiguous exact frames retain the old strict base.
-          const expected=(cell:number)=>{
-            const stored=resizeBefore.sizes[cell][1];
-            if(!selected.has(cell))return stored;
-            const target=(heightBases?.get(cell)??stored)+command.height;
-            return command.height<0?Math.min(target,stored):target;
-          };
-          // A partially floor-clamped negative step is a verified WHOLE no-op,
-          // not an exact shrink. Never retain a partial edit or clear old Redo.
-          if(!certifiedHeightRows&&command.height<0&&after.sizes.every(([w,h],cell)=>w===resizeBefore.sizes[cell][0]&&
-            (selected.has(cell)?h>=expected(cell)&&h<=resizeBefore.sizes[cell][1]:h===resizeBefore.sizes[cell][1]))&&
-            after.sizes.some(([,h],cell)=>selected.has(cell)&&h!==expected(cell))){
-            if(captured?.resizeSelectionBefore&&heightFrame){
-              physical??=resizeTableFrame(a,focus,after);
-              if(physical&&draggedHeightFloor(a,focus,heightFrame,physical,resizeBefore,after,selected,command.height))return false;
-            }
-            return true;
-          }
-          if(after.sizes.some(([w,h],cell)=>w!==resizeBefore.sizes[cell][0]||
-            ((certifiedHeightRows||proportionalHeightRow)&&selected.has(cell)
-              ? !Number.isSafeInteger(h)||h<200||h>2147483647||command.height<0&&h>resizeBefore.sizes[cell][1]
-              : h!==expected(cell))))
-            throw Error('Core 높이 변경 결과가 요청·비대상 치수와 달라 원문을 복원했습니다.');
-          if(heightFrame){
-            physical??=resizeTableFrame(a,focus,after);
-            if(!physical)throw Error('높이 변경 후 정확한 표 프레임을 확인할 수 없어 원문을 복원했습니다.');
-            // A matching declared envelope does not prove the layout kept the
-            // other rows. Check the physical result even for one ordinary row.
-            validateResizeTableFrame(heightFrame,physical,selected,command.height);
-            if(proportionalHeightRow&&!checkedReopenFrame(a,focus,physical,after))
-              throw new UnsupportedTableOperation('resize-frame-rollback','Floating inverse did not reproduce the exact saved frame');
-          }
-        }
-        if(!unchanged&&command.type==='resize'&&command.trackBoundary&&!command.redistribute){
-          const selected=new Set(this.resizeCells(command,s).map(c=>c.cellIdx));
-          // Width reflow changes the content frame in either direction, not
-          // authored cell-height minima. The fixed Core keeps every cellSz
-          // height exact; derived row growth must not become a stored floor.
-          // Requested widths/outer width and non-target declarations stay strict.
-          if(after.sizes.some(([w,h],cell)=>w!==resizeBefore.sizes[cell][0]+(selected.has(cell)?command.width:0)||
-            h!==resizeBefore.sizes[cell][1]))
-            throw Error('전체 표 너비 변경의 대상·비대상 치수가 달라 원문을 복원했습니다.');
-          const focus=s.focus;if(focus.kind!=='cell')throw Error('전체 표 너비 대상이 없습니다.');
-          const columns=new Set(this.resizeCells(command,s).map(c=>c.col)).size;
-          if(!Number.isSafeInteger(wholeWidthBefore)||a.call('getTableProperties',focus.sec,focus.para,focus.control).tableWidth!==wholeWidthBefore!+command.width*columns)
-            throw Error('전체 표 외곽 너비가 요청과 달라 원문을 복원했습니다.');
-        }
-        return unchanged;
-      } : undefined,
-      redoSelection,
-      false, command.type === 'insert' && command.nativeTypingAppend === true &&
+      {
+        ...restore,
+        unchanged: checkResize,
+        plainCellAppend: command.type === 'insert' && command.nativeTypingAppend === true &&
         !/[\x00-\x1f]/u.test(command.text) && !Object.keys(this.typing).length,
+      },
     );
     try { countDelta?.(this.selection); } catch { /* Recount on the idle path. */ }
     this.preferredX = undefined;
     if (this.selection.kind === "caret") this.block = false;
   }
-  private prepareInsertedTrackBorders(p: Extract<Position, { kind: "cell" }>, pivot: number | undefined, operation: "row-add" | "col-add", count: number, after: boolean) {
-    const a = this.adapter;
-    const cells = this.uniqueCells(a.cells(p));
-    const active = cells.find(cell => cell.cellIdx === pivot);
-    const rows = operation === "row-add";
-    const axis = rows ? "row" : "col";
-    const cross = rows ? "col" : "row";
-    if (!active || cells.some(cell => cell.rowSpan !== 1 || cell.colSpan !== 1)) return;
 
-    const start = active[axis];
-    const perimeter = !cells.some(cell => after ? cell[axis] > start : cell[axis] < start);
-    const leading = rows ? "borderTop" : "borderLeft";
-    const trailing = rows ? "borderBottom" : "borderRight";
-    const near = after ? leading : trailing;
-    const far = after ? trailing : leading;
-    // At the perimeter the outermost copy keeps the outside line. In the middle,
-    // new cells repeat the pivot's shared edge and its two transverse edges.
-    const insertionIndex = after ? start + 1 : start;
-    const first = perimeter ? (after ? start : start + 1) : insertionIndex;
-    const source = new Map(cells.filter(cell => cell[axis] === start).map(cell =>
-      [cell[cross], a.cellProps({...p, cell: cell.cellIdx})] as const));
-    return () => {
-      const updated = this.uniqueCells(a.cells(p));
-      if (!updated.some(cell => cell[axis] === start + count))
-        throw Error("추가된 마지막 줄/칸의 위치를 확인할 수 없습니다.");
-      let changed = 0;
-      for (const cell of updated) {
-        if (cell[axis] < first || cell[axis] >= first + count) continue;
-        const props = source.get(cell[cross]);
-        if (!props) continue;
-        const target = {...p, cell: cell.cellIdx, cellPara: 0, offset: 0};
-        let current = a.cellProps(target);
-        // Interior tracks contain new cells. Inherit the pivot's own border/fill
-        // definition before adjusting the shared edge; adjacent fills may differ.
-        if (!perimeter && current.borderFillId !== props.borderFillId) {
-          a.assertEditable(target);
-          a.call("setCellProperties", target.sec, target.para, target.control, target.cell,
-            JSON.stringify({borderFillId: props.borderFillId, preserveNeighborBorders: true}));
-          current = a.cellProps(target);
-          if (current.borderFillId !== props.borderFillId)
-            throw Error("Could not inherit the source cell appearance.");
-        }
-        const patch: Record<string, string | number> = {};
-        for (const side of perimeter ? [far] : ["borderLeft", "borderRight", "borderTop", "borderBottom"]) {
-          const wanted = props[perimeter ? near : side === near ? far : side];
-          for (const field of ["type", "width", "color"]) {
-            if (current[side][field] !== wanted[field]) patch[side + "." + field] = wanted[field];
-          }
-        }
-        if (Object.keys(patch).length) {
-          a.assertEditable(target);
-          a.cellFormat(target, patch, true);
-        }
-        changed++;
-      }
-      if (changed !== count * source.size) throw Error("줄/칸 추가 후 셀 경계를 확인할 수 없습니다.");
-    };
-  }
-
-  private apply(command: Command, s: Selection): Selection {
-    const a = this.adapter;
-    let p = copy(s.focus);
-    a.validate(p);
-    const collapse = (p: Position): Selection => ({ kind: "caret", focus: p });
-    if(s.kind==='caret'&&s.tableContinuation!==undefined&&
-        (command.type==='insert'||command.type==='paste'||command.type==='break')){
-      const slot=p.kind==='body'&&a.inline(p).find(t=>t.controlIndex===s.tableContinuation);
-      if(!slot||p.offset!==slot.offset+1||p.offset!==a.length(p))
-        throw Error('합쳐진 표 뒤의 문단 위치를 확인할 수 없습니다.');
-      p=a.split(p);
-      if(command.type==='break'&&!command.soft)return collapse(p);
+  private apply(
+    command: RoutedCommand<"input" | "delete" | "paste" | "table" | "resize">, s: Selection,
+  ): Selection {
+    const p = copy(s.focus);
+    this.adapter.validate(p);
+    switch (command.type) {
+      case "insert": case "break": case "paste": case "delete": case "clear-cells":
+        return applyTextEdit(this, command, s, p);
+      case "insert-table":
+        return applyTableInsertion(this.adapter, command, s, p);
+      case "table-edit": case "resize":
+        if (p.kind !== "cell" || p.textbox) throw Error("표의 셀을 먼저 선택하세요.");
+        return command.type === "table-edit"
+          ? applyTableStructure(this, command, s, p)
+          : applyCellResize(this, command, s, p, () => assertLocalResizeProof(this,command,true));
+      default: command satisfies never; throw Error("편집 명령을 확인할 수 없습니다.");
     }
-    const erase = () => {
-      if (s.kind === "text") {
-        const [from, to] = ordered(s.anchor, s.focus);
-        a.remove(from, to);
-        p = copy(from);
-      } else if (s.kind === "cells") {
-        // Resolve the validated destination BEFORE clearing its paragraph. The
-        // old block endpoint can no longer resolve once its text is removed.
-        const destination = {
-          ...s.focus,
-          cell: this.cells(s)[0].cellIdx,
-          cellPara: 0,
-          offset: 0,
-        };
-        this.clear(s);
-        p = destination;
-      } else if (s.kind === "table") {
-        const t = a
-          .inline(s.focus)
-          .find((t) => t.controlIndex === s.focus.control);
-        if (!t) throw Error("글자취급 표만 잘라낼 수 있습니다.");
-        p = {
-          kind: "body",
-          sec: s.focus.sec,
-          para: s.focus.para,
-          offset: t.offset,
-        };
-        a.remove(p, { ...p, offset: p.offset + 1 });
-      } else if (s.kind !== "caret")
-        throw Error("이 선택에 텍스트 편집을 적용할 수 없습니다.");
-    };
-    if (command.type === "insert" || command.type === "paste") {
-      const external = command.type === "paste" && !command.structured
-        ? externalTextFormat(command.html ?? "", command.text) : undefined;
-      // Core owns the insertion run. The toolbar's glyph-format query can
-      // describe the character to the right instead of this insertion point
-      // (also after leading section/column slots). Keep replacement/paste
-      // semantics unchanged; explicit typing still overrides Core below.
-      // With no surviving character in a paragraph, typed replacement inherits
-      // the last selected glyph. Keep Core's normal insertion affinity otherwise.
-      let replacementShape: number | undefined;
-      if (command.type === "insert" && s.kind === "text" && command.text && !/[\r\n]/.test(command.text)) {
-        const [from, to] = ordered(s.anchor, s.focus);
-        if (from.offset === 0 && to.offset > 0 && samePosition({...from, offset: to.offset}, to) &&
-            to.offset === a.length(to) && a.textOffset(to) === to.offset) {
-          const id = a.charProps({...to, offset: to.offset - 1}).charShapeId;
-          if (typeof id === "number") replacementShape = id;
-        }
-      }
-      const applyInputStyle = (start: Position, end: number) => {
-        if (replacementShape !== undefined) a.inheritCharacterShape(start, end, replacementShape);
-        if (Object.keys(this.typing).length) a.format(start, end, this.typing);
-      };
-      const afterBodyTable = s.kind === "caret" ? s.afterBodyTable : undefined;
-      const afterCellTable = s.kind === "caret" ? s.afterCellTable : undefined;
-      if (command.type === "insert" && command.insertAtFocus && command.text === "\u00ad") {
-        const end = a.insert(p, command.text, false,
-          p.kind === "cell" ? afterCellTable : afterBodyTable, "softHyphen");
-        applyInputStyle(p, end.offset);
-        return collapse(end);
-      }
-      if (s.kind === "text" && s.focus.kind === "cell" &&
-          (command.type === "insert" || !command.structured && !command.html)) {
-        const [from, to] = ordered(s.anchor, s.focus);
-        const local = a.tryReplaceCellTableText(from, to, command.text);
-        if (local) {
-          if (command.text) applyInputStyle(from, local.offset);
-          return collapse(local);
-        }
-      }
-      if (command.type === "insert" && (s.kind === "caret" || s.kind === "text") && afterBodyTable === undefined) {
-        const [from, to] = s.kind === "text" ? ordered(s.anchor, s.focus) : [p, p];
-        const local = a.tryReplaceLocalBody(from, to, command.text);
-        if (local) {
-          if (command.text) applyInputStyle(from, local.offset);
-          return collapse(local);
-        }
-      }
-      erase();
-      if (command.type === "paste" && (command.html || command.structured)) {
-        if (
-          command.structured ||
-          this.clipboard.recognizes(command.html ?? "") ||
-          /<table[\s>]/i.test(command.html ?? "")
-        )
-          return collapse(this.clipboard.paste(a, p, command.html ?? "", command.structured, s.kind==='caret', command.nativeHancomRange));
-        if (!command.text)
-          throw Error("외부 HTML은 텍스트 대체 데이터가 필요합니다.");
-      }
-      for (const [i, line] of command.text
-        .replace(/\r\n?/g, "\n")
-        .split("\n")
-        .entries()) {
-        if (i) p = a.split(p);
-        const from = copy(p);
-        if (i === 0 && line && p.kind === "body" && afterBodyTable !== undefined) {
-          const result = a.call("insertTextAfterBodyTable", p.sec, p.para, p.offset, afterBodyTable, line);
-          if (!result.ok || result.logicalOffset !== p.offset + Array.from(line).length)
-            throw Error("표 뒤에 글자를 넣은 위치를 확인할 수 없습니다.");
-          p = {...p, offset: result.logicalOffset};
-          a.validate(p);
-        } else {
-          p = a.insert(p, line, command.type === "insert" && s.kind === "caret" &&
-            i === 0 && line === command.text && !Object.keys(this.typing).length,
-            i === 0 ? afterCellTable : undefined);
-        }
-        if (line) applyInputStyle(from, p.offset);
-        if (external && line) a.format(from, p.offset, toCoreCharacter(external.props));
-      }
-      return collapse(p);
-    }
-    if (command.type === "break") {
-      if (command.soft && s.kind !== "caret" && s.kind !== "text")
-        throw Error("문단 내 줄바꿈은 글자 커서 또는 텍스트 선택에서 사용하세요.");
-      erase();
-      if (!command.soft) return collapse(a.split(p));
-      const from = copy(p);
-      p = a.insert(p, "\n");
-      if (Object.keys(this.typing).length) a.format(from, p.offset, this.typing);
-      return collapse(p);
-    }
-    if (command.type === "delete") {
-      // Only this ordinary, single BODY range is eligible. Structural/paste/
-      // cross-paragraph/cell commands keep the original Adapter operations.
-      if (s.kind === "text") {
-        const [from, to] = ordered(s.anchor, s.focus);
-        const local = a.tryReplaceLocalBody(from, to, "");
-        if (local) return collapse(local);
-      } else if (s.kind === "caret" && p.kind === "body") {
-        const from = command.backward ? { ...p, offset: p.offset - 1 } : p;
-        const to = command.backward ? p : { ...p, offset: p.offset + 1 };
-        if (from.offset >= 0 && to.offset <= a.length(p)) {
-          const local = a.tryReplaceLocalBody(from, to, "");
-          if (local) return collapse(local);
-        }
-      }
-      if (s.kind !== "caret") {
-        erase();
-        return collapse(p);
-      }
-      const next = copy(p);
-      if (command.backward) {
-        if (s.afterCellTable !== undefined)
-          throw Error("셀 안의 표를 지우려면 삭제를 확인하세요.");
-        if (p.offset > 0) {
-          p.offset--;
-          a.remove(p, next);
-        } else if (paraIndex(p) > 0) {
-          p = withPara(p, paraIndex(p) - 1);
-          p.offset = a.length(p);
-          a.remove(p, next);
-        }
-      } else if (p.offset < a.length(p)) {
-        next.offset++;
-        const afterTable = p.kind === "cell" && s.afterCellTable !== undefined
-          ? inlineCellTableAt(a, p) : undefined;
-        if (s.afterCellTable !== undefined && afterTable?.controlIndex !== s.afterCellTable)
-          throw Error("글자를 지울 셀 안의 표 뒤 위치가 변경되었습니다.");
-        a.remove(p, next, !afterTable);
-        if (afterTable) return {kind:"caret", focus:p, afterCellTable:afterTable.controlIndex};
-      } else if (paraIndex(p) + 1 < a.count(p)) {
-        const end = { ...withPara(p, paraIndex(p) + 1), offset: 0 };
-        a.remove(p, end);
-      }
-      return collapse(p);
-    }
-    if (command.type === "clear-cells") {
-      this.clear(s);
-      if (s.kind === "cells")
-        return {
-          ...copy(s),
-          anchor: { ...s.anchor, cellPara: 0, offset: 0 },
-          focus: { ...s.focus, cellPara: 0, offset: 0 },
-        };
-      if (s.kind === "table")
-        return { ...copy(s), focus: { ...s.focus, cellPara: 0, offset: 0 } };
-      return copy(s);
-    }
-    if (command.type === "insert-table") {
-      p = cellBlockTableInsertion(s) ?? p;
-      const useEmptyBodyHost = command.useEmptyBodyHost === true;
-      if (useEmptyBodyHost && (!command.inline || s.kind !== "caret" || p.kind !== "body" ||
-          p.offset !== 0 || a.text(p) !== "" || p.para !== a.count(p) - 1))
-        throw Error("생성할 표의 빈 본문 위치를 확인할 수 없습니다.");
-      const object = s.kind === "table" ? planTableInsertionBeforeObject(a, s) : undefined;
-      if (object) p = object.body;
-      const width = command.widthHu;
-      const tracks = command.htmlColumnWidthsHu;
-      if (tracks && (!useEmptyBodyHost || tracks.length !== command.cols ||
-          tracks.some(w => !Number.isSafeInteger(w) || w <= 2 * htmlCellPaddingHu) || tracks.reduce((sum,w)=>sum+w,0) !== width))
-        throw Error("표의 열 너비와 전체 너비가 일치하지 않습니다.");
-      if (width !== undefined && (!command.inline || p.kind !== "body" || !Number.isSafeInteger(width) || width <= 0))
-        throw Error("본문의 글자처럼 취급하는 표에 유효한 너비를 지정하세요.");
-      if(p.kind==='cell')return collapse(insertCellTable(a,p,command.rows,command.cols));
-      if (p.kind !== "body") throw Error("새 표는 본문에 삽입하세요.");
-      let host: Position = p;
-      let colWidths: number[] | undefined;
-      let frameWidth = 0;
-      if (command.inline) {
-        const sectionStart = Array.from({length:p.sec},
-          (_,sec) => a.readStructural("getParagraphCount",sec)).reduce((sum,count) => sum+count,0);
-        const controls = a.call<{list:number;para:number;ctrlId:string}[]>("getControls");
-        const hasObjectOrField = controls.some(c => c.list===0 && c.para===sectionStart+p.para && c.ctrlId!=="secd" && c.ctrlId!=="cold");
-        if (useEmptyBodyHost && hasObjectOrField)
-          throw Error("개체나 필드가 있는 문단에는 생성할 표를 넣을 수 없습니다.");
-        if (width !== undefined) {
-          const sectionEnd = sectionStart + a.readStructural("getParagraphCount",p.sec);
-          const columnDefinitions = controls.filter(c => c.list===0 && c.para>=sectionStart && c.para<sectionEnd && c.ctrlId==="cold");
-          const page = a.call("getPageDef",p.sec), columns = a.call("getColumnDef",p.sec);
-          const para = paragraphAdjustmentRaw(a,p);
-          const [left,right,indent] = [para.LeftMargin,para.RightMargin,para.Indentation];
-          if (columnDefinitions.length>1 || !columns.sameWidth || columns.columnType!==0 ||
-              !Number.isSafeInteger(columns.columnCount) || columns.columnCount<1 ||
-              ![page.width,page.marginLeft,page.marginRight,page.marginGutter,columns.spacing,left,right]
-                .every(value => typeof value==="number" && Number.isSafeInteger(value) && value>=0) ||
-              typeof indent!=="number" || !Number.isSafeInteger(indent) || typeof left!=="number" || typeof right!=="number")
-            throw Error("현재 단 또는 문단의 가용 너비를 확인할 수 없습니다. 기본 너비를 사용하세요.");
-          const textWidth = page.width-page.marginLeft-page.marginRight-page.marginGutter;
-          const columnWidth = Math.floor((textWidth-(columns.columnCount-1)*columns.spacing)/columns.columnCount);
-          frameWidth = columnWidth-Math.ceil((left+right+Math.max(0,indent))/2);
-          if (width>frameWidth || width<command.cols)
-            throw Error("지정한 표 너비가 현재 문단에 맞지 않습니다.");
-          const each = Math.floor(width/command.cols), remainder = width%command.cols;
-          colWidths = tracks ?? Array.from({length:command.cols},(_,i)=>each+(i<remainder?1:0));
-        }
-        if (object) {
-          host = object.makeHost();
-        } else if (!hasObjectOrField && !useEmptyBodyHost) {
-          // The table owns its own paragraph. Split at the caret to keep the
-          // text on each side, including the empty side at a paragraph edge.
-          host = a.split(p);
-          a.split(host);
-        }
-      }
-      const r = command.inline
-        ? a.call(
-            "createTableEx",
-            JSON.stringify({
-              sectionIdx: p.sec,
-              paraIdx: host.para,
-              charOffset: a.textOffset(host),
-              rowCount: command.rows,
-              colCount: command.cols,
-              treatAsChar: true,
-              colWidths,
-            }),
-          )
-        : a.call(
-            "createTable",
-            p.sec,
-            p.para,
-            p.offset,
-            command.rows,
-            command.cols,
-          );
-      if (colWidths) {
-        const table = a.call("getTableProperties",p.sec,r.paraIdx,r.controlIdx);
-        if (table.tableWidth!==width ||
-            ![table.outerLeft,table.outerRight].every(value=>Number.isSafeInteger(value)&&value>=0) ||
-            table.tableWidth+table.outerLeft+table.outerRight>frameWidth)
-          throw Error("표의 바깥 여백을 포함한 너비가 현재 문단에 맞지 않습니다.");
-        if (tracks) {
-          const padding = JSON.stringify({applyInnerMargin:true, paddingLeft:htmlCellPaddingHu,
-            paddingRight:htmlCellPaddingHu, paddingTop:htmlCellPaddingHu, paddingBottom:htmlCellPaddingHu});
-          for (let cell=0;cell<command.rows*command.cols;cell++)
-            a.call("setCellProperties",p.sec,r.paraIdx,r.controlIdx,cell,padding);
-        }
-        for (let col=0;col<colWidths.length;col++) {
-          const cell = a.call("getCellProperties",p.sec,r.paraIdx,r.controlIdx,col);
-          if (cell.width!==colWidths[col] ||
-              ![cell.paddingLeft,cell.paddingRight].every(value=>Number.isSafeInteger(value)&&value>=0) ||
-              cell.width<=cell.paddingLeft+cell.paddingRight)
-            throw Error("지정한 너비가 셀의 안쪽 여백보다 작습니다.");
-        }
-      }
-      return collapse({
-        kind: "cell",
-        sec: p.sec,
-        para: r.paraIdx,
-        control: r.controlIdx,
-        cell: 0,
-        cellPara: 0,
-        offset: 0,
-      });
-    }
-    if (p.kind !== "cell" || p.textbox) throw Error("표의 셀을 먼저 선택하세요.");
-    const cellIndex = p.cell;
-    if (command.type === "resize" && command.redistribute) {
-      const plan = this.redistribution(command, s);
-      if(command.cellOnly)assertLocalResizeProof(this,command,true);
-      a.call("resizeTableCells",plan.p.sec,plan.p.para,plan.p.control,
-        JSON.stringify(plan.updates.map(({expected,...update}) => update)));
-      // Content floors can limit shrink. Never retain an uncompensated partial
-      // update: throwing here restores the existing History snapshot atomically.
-      for (const u of plan.updates) {
-        const props = a.call("getCellProperties",plan.p.sec,plan.p.para,plan.p.control,u.cellIdx);
-        if ((plan.axis === "x" ? props.width : props.height) !== u.expected)
-          throw Error("내용·여백 하한으로 인접 셀 보상이 불가능하여 변경을 취소했습니다.");
-      }
-      return copy(s);
-    }
-    if (command.type === "resize") {
-      const cells = this.resizeCells(command,s);
-      const focus=p;
-      const beforeWidths=command.trackBoundary?new Map(cells.map(c=>[c.cellIdx,a.cellProps({...focus,cell:c.cellIdx}).width])):new Map<number,number>();
-      try{a.call(
-        "resizeTableCells",
-        p.sec,
-        p.para,
-        p.control,
-        JSON.stringify(
-          cells.map((c) => ({
-            cellIdx: c.cellIdx,
-            widthDelta: command.width,
-            heightDelta: command.height,
-          })),
-        ),
-      );}catch(error){
-        if(coreRuntimeHasCapability(a.doc,'proportional-float-height')&&
-          String(error).includes('렌더링 오류: Floating row resize: '))
-          throw new UnsupportedTableOperation('resize-float-frame',String(error));
-        throw error;
-      }
-      if(command.trackBoundary){
-        for(const c of cells){const actual=a.cellProps({...p,cell:c.cellIdx});
-          // Core can clamp a shrink at its content floor. The whole-column
-          // request must remain exact; transaction rollback preserves all rows.
-          if(actual.width!==beforeWidths.get(c.cellIdx)!+command.width)
-            throw new UnsupportedTableOperation("resize-whole-width-min","내용 하한에 도달하여 표 너비 변경을 취소했습니다.");
-        }
-      }
-      return copy(s);
-    }
-    if (command.type === "table-edit") {
-      // Merged track dialogs use the same guarded Core geometry and owner
-      // checks as the structural path. Ordinary multi-track dialogs are unchanged.
-      const mergedDraft = !command.fromCellBlock && !nested(p) && (command.count !== undefined || command.after !== undefined) &&
-        this.tableTrackDraftProfile(command.operation.endsWith("-add"), s) === "merged";
-      if (mergedDraft || nested(p) || coreRuntimeHasCapability(a.doc, 'structural-table-frame') &&
-          command.operation !== 'split' && command.count === undefined && command.after === undefined) {
-        const checkDestination=!nested(p)&&(command.fromTableTab||command.fromTableKey||command.operation==='merge');
-        const grid=checkDestination?a.cells(p):undefined;
-        const ordinary=grid?.every(cell=>cell.rowSpan===1&&cell.colSpan===1)===true;
-        const activeCell=grid?.find(cell=>cell.cellIdx===cellIndex);
-        const nestedDraft = nested(p) && (command.count !== undefined || command.after !== undefined);
-        const repeatInsert = nestedDraft && command.operation.endsWith("-add");
-        const draft = mergedDraft || nestedDraft
-          ? { after: command.after ?? true, trackCount: repeatInsert ? undefined : command.count }
-          : undefined;
-        let applied=editNestedTable(
-          a,
-          s,
-          command.operation,
-          s.kind === "cells" ? this.cells(s).map((c) => c.cellIdx) : [p.cell],
-          draft,
-        );
-        // Every insertion resolves the surviving original cell again. Failure
-        // at any step rolls back the whole command in the outer History.
-        if (repeatInsert) for (let remaining = (command.count ?? 1) - 1; remaining > 0; remaining--) {
-          const focus = applied.focus;
-          if (focus.kind !== "cell" || !sameTable(p, focus))
-            throw Error("연속 추가의 기준 셀을 확인할 수 없습니다.");
-          applied = editNestedTable(a, applied, command.operation, [focus.cell], draft);
-        }
-        if(ordinary&&applied.focus.kind==='cell'){
-          if(activeCell&&(command.fromTableTab||command.fromTableKey&&
-              (s.kind==='caret'||s.kind==='cells'&&s.phase===1))){
-            const cells=a.cells(applied.focus);
-            const row=command.operation==='row-add'?activeCell.row+1:
-              Math.min(activeCell.row,Math.max(...cells.map(c=>c.row)));
-            const col=command.fromTableKey&&command.operation==='row-add'?activeCell.col:0;
-            const cell=cells.find(c=>c.row===row&&c.col===col);
-            if(!cell)throw Error('줄 변경 뒤 도착 셀을 확인할 수 없습니다.');
-            const destination={...applied.focus,cell:cell.cellIdx,cellPara:0,offset:0};
-            a.validate(destination);
-            return collapse(destination);
-          }
-          if(command.operation==='merge')return collapse({...applied.focus,cellPara:0,offset:0});
-        }
-        return applied;
-      }
-      const cells =
-        s.kind === "cells"
-          ? this.cells(s)
-          : a.cells(p).filter((c) => c.cellIdx === cellIndex);
-      const first = cells[0];
-      if(command.count!==undefined||command.after!==undefined) {
-        const row=command.operation.startsWith('row'),add=command.operation.endsWith('add'),at=row?first.row:first.col;
-        const count=command.count??1;
-        const rowDelete=command.operation==='row-delete';
-        if(command.operation==='col-delete'||rowDelete){
-          const before=a.readLayout('getTableDimensions',p.sec,p.para,p.control);
-          const axis=(c:{row:number;col:number})=>row?c.row:c.col;
-          const grid=a.cells(p);
-          const trackCount=row?before.rowCount:before.colCount;
-          const adjacent=at+count<trackCount?at+count:at-1;
-          const mergedBlock=command.fromCellBlock&&grid.some(c=>c.rowSpan!==1||c.colSpan!==1);
-          const ordinaryCaret=(s.kind==='caret'||s.kind==='cells'&&s.phase===1)&&
-            grid.every(c=>c.rowSpan===1&&c.colSpan===1);
-          const survivor=grid
-            .filter(c=>axis(c)<at||axis(c)>=at+count)
-            .filter(c=>!ordinaryCaret||axis(c)===adjacent)
-            .sort((x,y)=>x.row-y.row||x.col-y.col)[0];
-          if(!survivor||count>=trackCount)
-            throw Error(row?'표에는 최소 한 줄을 남겨야 합니다.':'표에는 최소 한 칸을 남겨야 합니다.');
-          // Capture the live owner before any mutation. A legacy row outside
-          // the identity contract may still use its previous selection path.
-          const survivorPosition:Position={...p,cell:survivor.cellIdx,cellPara:0,offset:0};
-          const capture=()=>a.captureParagraph(survivorPosition);
-          let owner:ReturnType<typeof capture>|undefined;
-          // A merged block can compact a perpendicular track. Verify the
-          // surviving grid before returning its first live cell.
-          if(!mergedBlock) {
-            if(row) {
-              try { owner=capture(); } catch { /* Require the owner only when native confirms its contract. */ }
-            } else owner=capture();
-          }
-          const expectedGrid=command.fromCellBlock?grid.filter(c=>axis(c)<at||axis(c)>=at+count)
-            .map(c=>[c.row-(row&&c.row>=at+count?count:0),c.col-(!row&&c.col>=at+count?count:0),c.rowSpan,c.colSpan]):undefined;
-          if(mergedBlock && expectedGrid) {
-            const across=row?1:0;
-            const edges=[...new Set(expectedGrid.flatMap(c=>[c[across],c[across]+c[across+2]]))].sort((a,b)=>a-b);
-            for(const cell of expectedGrid) {
-              const start=edges.indexOf(cell[across]);
-              cell[across+2]=edges.indexOf(cell[across]+cell[across+2])-start;
-              cell[across]=start;
-            }
-          }
-          const rowProofs:unknown[]=[];
-          for(let i=0;i<count;i++){
-            if(row)rowProofs.push(a.call('deleteTableRow',p.sec,p.para,p.control,at).preservedSurvivorIdentity);
-            else a.call('deleteTableColumn',p.sec,p.para,p.control,at);
-          }
-          if(row&&rowProofs.some(v=>v!==true&&v!==false&&v!==undefined))
-            throw Error('줄 삭제 후 남은 셀의 소유권을 확인할 수 없습니다.');
-          if(expectedGrid) {
-            const destination={...p,cell:0,cellPara:0,offset:0};
-            const live=this.uniqueCells(a.cells(destination));
-            if(JSON.stringify(live.map(c=>[c.row,c.col,c.rowSpan,c.colSpan]))!==JSON.stringify(expectedGrid))
-              throw Error('삭제 후 남은 셀의 주소 또는 병합 범위가 일치하지 않습니다.');
-            if(mergedBlock) {
-              const after=a.readLayout('getTableDimensions',p.sec,p.para,p.control);
-              if(after.rowCount!==Math.max(...expectedGrid.map(c=>c[0]+c[2]))||
-                 after.colCount!==Math.max(...expectedGrid.map(c=>c[1]+c[3]))||
-                 after.cellCount!==expectedGrid.length)
-                throw Error('삭제 후 남은 표의 구성을 확인할 수 없습니다.');
-              return collapse({...destination,cell:live[0].cellIdx});
-            }
-          }
-          if(row&&rowProofs.some(v=>v===false||v===undefined)){
-            const remaining=a.cells(p);
-            return remaining.length
-              ? collapse({...p,cell:remaining[0].cellIdx,cellPara:0,offset:0})
-              : collapse({kind:'body',sec:p.sec,para:p.para,offset:0});
-          }
-          if(!owner)
-            throw Error('줄 삭제 후 남은 셀의 소유권을 확인할 수 없습니다.');
-          const live=a.resolveParagraph(owner);
-          const destination=a.fromPath(live.sectionIndex,live.parentParaIndex,live.path,0);
-          if(destination.kind!=='cell'||!sameTable(p,destination))
-            throw Error('삭제 후 남은 셀의 표 소유자가 일치하지 않습니다.');
-          a.validate(destination);
-          const after=a.readLayout('getTableDimensions',destination.sec,destination.para,destination.control);
-          const shift=axis(survivor)>=at+count?count:0;
-          const expectedRow=survivor.row-(row?shift:0);
-          const expectedCol=survivor.col-(row?0:shift);
-          if(after.rowCount!==before.rowCount-(row?count:0)||
-             after.colCount!==before.colCount-(row?0:count)||
-             !expectedGrid&&after.cellCount!==after.rowCount*after.colCount||
-             !a.cells(destination).some(c=>c.cellIdx===destination.cell&&c.row===expectedRow&&
-                 c.col===expectedCol&&c.rowSpan===survivor.rowSpan&&c.colSpan===survivor.colSpan))
-            throw Error('삭제 후 남은 셀의 위치를 확인할 수 없습니다.');
-          return collapse(destination);
-        }
-        const singleBlock=s.kind==='cells'&&s.phase===1;
-        const caret=(s.kind==='caret'||singleBlock)&&add&&a.cells(p).every(c=>c.rowSpan===1&&c.colSpan===1)
-          ? a.captureParagraph(p) : undefined;
-        for(let i=0;i<(command.count??1);i++)a.call(row?(add?'insertTableRow':'deleteTableRow'):(add?'insertTableColumn':'deleteTableColumn'),p.sec,p.para,p.control,at,...(add?[command.after??true]:[]));
-        if(caret){
-          const live=a.resolveParagraph(caret);
-          const destination=a.fromPath(live.sectionIndex,live.parentParaIndex,live.path,singleBlock?0:p.offset);
-          if(destination.kind!=='cell'||!sameTable(p,destination))
-            throw Error('추가 후 기존 셀의 소유자가 일치하지 않습니다.');
-          a.validate(destination);
-          if (singleBlock)
-            return {kind: 'cells', phase: 1, anchor: copy(destination), focus: destination};
-          return collapse(destination);
-        }
-      } else switch (command.operation) {
-        case "merge":
-          a.call(
-            "mergeTableCells",
-            p.sec,
-            p.para,
-            p.control,
-            Math.min(...cells.map((c) => c.row)),
-            Math.min(...cells.map((c) => c.col)),
-            Math.max(...cells.map((c) => c.row + c.rowSpan - 1)),
-            Math.max(...cells.map((c) => c.col + c.colSpan - 1)),
-          );
-          break;
-        case "split":
-          a.call(
-            "splitTableCellInto",
-            p.sec,
-            p.para,
-            p.control,
-            first.row,
-            first.col,
-            1,
-            2,
-            true,
-            false,
-          );
-          break;
-        case "row-add":
-          a.call("insertTableRow", p.sec, p.para, p.control, first.row, true);
-          break;
-        case "row-delete":
-          a.call("deleteTableRow", p.sec, p.para, p.control, first.row);
-          break;
-        case "col-add":
-          a.call(
-            "insertTableColumn",
-            p.sec,
-            p.para,
-            p.control,
-            first.col,
-            true,
-          );
-          break;
-        case "col-delete":
-          a.call("deleteTableColumn", p.sec, p.para, p.control, first.col);
-          break;
-      }
-      const remaining = a.cells(p);
-      const destination = command.operation === "row-add"
-        ? remaining.find((c) => c.row === first.row + 1) ?? remaining[0]
-        : remaining[0];
-      return remaining.length
-        ? collapse({ ...p, cell: destination.cellIdx, cellPara: 0, offset: 0 })
-        : collapse({ kind: "body", sec: p.sec, para: p.para, offset: 0 });
-    }
-    return copy(s);
   }
   clear(s: Selection) {
     if (s.kind !== "cells" && s.kind !== "table")
@@ -5475,7 +3859,7 @@ export class Interaction {
             t.offset < (pos.para === q.para ? q.offset : a.length(pos)))
             .map(t => ({ sec: pos.sec, para: pos.para, control: t.controlIndex })));
         if (selected.length) for (let page = 0; page < a.pageCount; page++) {
-          for (const c of a.call("getPageControlLayout", page).controls ?? []) {
+          for (const c of a.readModel("getPageControlLayout", page).controls ?? []) {
             if (c.type !== "image" || c.cellPath?.length || c.path?.length ||
                 !selected.some(t => t.sec === c.secIdx && t.para === c.paraIdx && t.control === c.controlIdx) ||
                 JSON.stringify(c.stableIndex) !== JSON.stringify([c.secIdx, c.paraIdx, c.controlIdx])) continue;
@@ -5493,8 +3877,8 @@ export class Interaction {
       // or unfenced callers on their original path.
       const noWholeOwner=owners?.isCurrent(a)&&p.kind==='body'&&q.kind==='body'&&p.sec===q.sec&&p.para===q.para&&
         (p.offset!==0||q.offset!==a.length(p));
-      if(!noWholeOwner&&p.kind==='body'&&q.kind==='body')for(let page=0;page<a.pageCount;page++)for(const c of a.call('getPageControlLayout',page).controls??[]){
-        if(c.secIdx!==p.sec||c.paraIdx<p.para||c.paraIdx>q.para||c.cellPath?.length||c.path?.length||JSON.stringify(c.stableIndex)!==JSON.stringify([c.secIdx,c.paraIdx,c.controlIdx]))continue;
+      if(!noWholeOwner&&p.kind==='body'&&q.kind==='body')for(let page=0;page<a.pageCount;page++)for(const c of a.readModel('getPageControlLayout',page).controls??[]){
+        if(c.secIdx!==p.sec||c.paraIdx===undefined||c.paraIdx<p.para||c.paraIdx>q.para||c.cellPath?.length||c.path?.length||JSON.stringify(c.stableIndex)!==JSON.stringify([c.secIdx,c.paraIdx,c.controlIdx]))continue;
         const start=c.paraIdx===p.para?p.offset:0,end=c.paraIdx===q.para?q.offset:a.length({...p,para:c.paraIdx});
         if(start!==0||end!==a.length({...p,para:c.paraIdx})||![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0)continue;
         owned.push({pageIndex:page,x:c.x,y:c.y,width:c.w,height:c.h});
@@ -5587,8 +3971,8 @@ export class Interaction {
       // A standalone root table containing child tables already has an exact
       // owner-bound immutable table capture. Do not send that selection through
       // the legacy body-range profile, which deliberately rejects nested tables.
-      const lists=new Set(this.adapter.call<any>('getCursorModel').lists.filter((l:any)=>l.isCell&&l.hostListId===0&&l.sectionIndex===s.focus.sec&&l.hostPara===s.focus.para&&l.controlIndex===s.focus.control).map((l:any)=>l.listId));
-      if(this.adapter.call<any[]>('getControls').some(c=>c.ctrlId==='tbl'&&lists.has(c.list))&&!tableCaptureRefusal(this.adapter,s.focus))
+      const lists=new Set(this.adapter.readModel('getCursorModel').lists.filter((l)=>l.isCell&&l.hostListId===0&&l.sectionIndex===s.focus.sec&&l.hostPara===s.focus.para&&l.controlIndex===s.focus.control).map((l)=>l.listId));
+      if(this.adapter.readModel('getControls').some(c=>c.ctrlId==='tbl'&&lists.has(c.list))&&!tableCaptureRefusal(this.adapter,s.focus))
         return this.clipboard.captureNested(this.adapter,s);
       const from: Position = {
         kind: "body",

@@ -1,5 +1,5 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { closeEditorDialog, showEditorDialog, wrapDialogTab } from "./editor-popup-focus.js";
+import { closeEditorDialog, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
 import type { Interaction } from "./interaction.js";
 import type { Command, Selection } from "./model.js";
@@ -12,7 +12,7 @@ export function outlineSection(selection:Selection):number {
 }
 
 export function mountSectionOutline(host:HTMLElement, editor:Interaction, actions:{
-  busy:()=>boolean; changed:()=>void; focus:()=>void;
+  busy:()=>boolean; changed:()=>void;
   execute:(command:Command, target:ReturnType<Interaction['capture']>)=>void;
 }) {
   const document=host.ownerDocument;
@@ -40,10 +40,10 @@ export function mountSectionOutline(host:HTMLElement, editor:Interaction, action
   let captured:ReturnType<Interaction['capture']>|undefined;
   let initialStyle='',initialStart=0;
   const sync=()=>{start.disabled=startLabel.hidden=startMode.value!=='restart';};
-  const close=()=>{guard.close();captured=undefined;closeEditorDialog(dialog);actions.focus();};
+  const close=()=>{guard.close();captured=undefined;closeEditorDialog(dialog);};
   startMode.addEventListener('change',sync);
   guard.bindCancel(cancel,close);
-  dialog.addEventListener('close',()=>{if(captured&&!dialog.open){guard.close();captured=undefined;actions.focus();}});
+  dialog.addEventListener('close',()=>{if(captured&&!dialog.open){guard.close();captured=undefined;}});
   form.addEventListener('keydown',event=>{wrapDialogTab(event,dialog);event.stopPropagation();});
   form.addEventListener('submit',event=>{
     event.preventDefault();
@@ -77,8 +77,8 @@ export function mountSectionOutline(host:HTMLElement, editor:Interaction, action
       style.value=initialStyle;
       startMode.value=initialStart>0?'restart':'continue';start.value=String(Math.max(1,initialStart));
       scope.value='current';status.textContent='';captured=target;sync();guard.open();
-      showEditorDialog(dialog);style.focus();
+      showDocumentEditingDialog(dialog);style.focus();
     },
-    dispose(){guard.close();dialog.remove();},
+    dispose(){guard.dispose();dialog.remove();},
   };
 }

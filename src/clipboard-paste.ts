@@ -191,6 +191,17 @@ function literalMarkdownHtml(html: string, text: string, fallback = false): stri
   if (rebuilt.length <= markdownLimits.characters && hasMarkdownSyntax(rebuilt)) return rebuilt;
 }
 
+type PasteContext = {
+  editor: Interaction;
+  dest: ReturnType<Interaction["capture"]>["selection"];
+  plain: boolean;
+  blankTarget: boolean;
+  native?: NativePastePayload;
+  assertCurrent: () => void;
+};
+
+// Keep the one OS read and its verified source together. A later format or
+// placement choice must never re-read a clipboard which may already differ.
 export async function prepareClipboardPaste(
   editor: Interaction,
   captured: ReturnType<Interaction["capture"]>,
@@ -198,13 +209,30 @@ export async function prepareClipboardPaste(
   native: NativePastePayload | undefined,
   assertCurrent: () => void,
 ) {
-  const adapter = editor.adapter, document = adapter.doc, dest = captured.selection;
+  const document = editor.adapter.doc, dest = captured.selection;
   const blankTarget = dest.kind === "caret" && dest.focus.kind === "body" &&
     dest.focus.sec === 0 && dest.focus.para === 0 && dest.focus.offset === 0 &&
-    editor.history.undoStack.length === 0 && editor.history.redoStack.length === 0 &&
+    editor.history.undoDepth === 0 && editor.history.redoDepth === 0 &&
     captured.revision === 0 && wasCreatedBlank(document) && document.isEmptyDocument();
-  const nativeFragment = !plain && hancomFragmentRequested();
-  const qaNative = !plain && (blankTarget || nativeFragment) ? await readHancomQaHwpx(native) : undefined;
+  const context = { editor, dest, plain, blankTarget, native, assertCurrent };
+  const source = await readPasteSource(context);
+  assertCurrent();
+  return {
+    data: source.data,
+    refused: source.refused,
+    plan(markdown: ReturnType<typeof clipboardMarkdownPlan>) {
+      assertCurrent();
+      if (!source.data) throw source.refused ?? Error("붙여넣을 내용이 없습니다.");
+      return planClipboardPaste(context, source, source.data, markdown);
+    },
+  };
+}
+
+async function readPasteSource({editor, dest, plain, blankTarget, native, assertCurrent}: PasteContext) {
+  const adapter = editor.adapter, document = adapter.doc;
+  const nativeExternal = !plain && native && !native.structured && !hasClipboardMarker(native.html);
+  const nativeFragment = nativeExternal && hancomFragmentRequested();
+  const qaNative = nativeExternal && (blankTarget || nativeFragment) ? await readHancomQaHwpx(native) : undefined;
   if (qaNative && nativeFragment &&
       ((dest.kind !== "caret" && dest.kind !== "text" && dest.kind !== "cells") ||
        (dest.kind === "text" && !sameContainer(dest.anchor, dest.focus))))
@@ -214,52 +242,79 @@ export async function prepareClipboardPaste(
   const fragment = qaNative && nativeFragment ? encodeHancomNativeRange(adapter, qaNative.bytes) : undefined;
   const linked = !fragment && qaNative?.sourceFormat === "hwpx" && native
     ? await restoreHancomNativeLink(qaNative.bytes, native.html, native.text) : undefined;
+  if (qaNative) assertCurrent();
   const qaBytes = fragment ? undefined : linked?.bytes ?? qaNative?.bytes;
   let data: ClipboardRead | undefined;
   let refused: PasteFormatUnavailable | undefined;
   let pictureDocument: Awaited<ReturnType<typeof prepareHancomPictureDocument>>;
   try {
-    if (!plain && !qaBytes && !fragment && blankTarget && native?.trusted &&
-        !native.structured && !native.advertisedFiles && !native.files.length) {
+    if (nativeExternal && !qaBytes && !fragment && blankTarget && native.trusted &&
+        !native.advertisedFiles && !native.files.length) {
       try {
-        pictureDocument = await prepareHancomPictureDocument(native.html, native.text, bytes => siblingDocument(document, bytes));
+        pictureDocument = await prepareHancomPictureDocument(native.html, native.text, bytes => {
+          assertCurrent();
+          return siblingDocument(document, bytes);
+        });
       } catch {
+        assertCurrent();
         throw new PasteFormatUnavailable("한/글 표·그림의 위치 또는 내장 원본을 확인하지 못했습니다.", native.text);
       }
     }
     data = (fragment || qaBytes || pictureDocument) && native ? { html: native.html, text: native.text, structured: fragment } :
-      native ? await readNativePaste(native) : await readClipboard(plain);
+      native ? await readNativePaste(native, plain) : await readClipboard(plain);
   } catch (error) {
     if (!(error instanceof PasteFormatUnavailable)) throw error;
     refused = error;
   }
-  const plan = async (data: ClipboardRead, markdown: ReturnType<typeof clipboardMarkdownPlan>) => {
+  return { data, refused, linked, qaBytes, fragment, pictureDocument };
+}
 
-    const whole = !pictureDocument && !qaBytes && !plain && !data.structured && !data.mixedPicture && !markdown && blankTarget
-      ? await prepareHancomLinkedHwpx(data.html, data.text, () => siblingDocument(document)).catch(() => {
-          throw new PasteFormatUnavailable("한/글 링크 포함 붙여넣기를 확인하지 못했습니다.");
-        })
-      : undefined;
-    const bodyTarget = dest.focus.kind === "body" &&
-      (dest.kind === "caret" || dest.kind === "text" && sameContainer(dest.anchor, dest.focus));
-    // Menu paste reads the system clipboard through readClipboard above.
-    // For event paste only a trusted browser event has equivalent provenance.
-    const cellTarget = dest.focus.kind === "cell" &&
-      (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table") && !data.mixedPicture;
-    const mixed = !pictureDocument && !qaBytes && !plain && !data.structured && (bodyTarget || cellTarget) && (!native || native.trusted)
-      ? prepareHancomMixedHwpx(data, () => siblingDocument(document), cellTarget)
-      : undefined;
-    // A table selection contributes a body fragment, even in a blank
-    // document. Section settings belong to the receiving document.
-    const adoptMixed = blankTarget && !!data.mixedPicture;
-    const mixedRange = mixed && !adoptMixed ? encodeHancomNativeRange(adapter, mixed) : undefined;
-    if (dest.kind === "cells" && editor.cells(dest).length > 1 && !fragment && !mixedRange &&
-        !editor.clipboard.tableGridWire(data.html, data.structured))
-      throw Error("여러 셀에는 복사한 표나 셀 블록을 붙여넣으세요.");
-    const bytes = qaBytes ?? pictureDocument?.bytes ?? whole?.bytes ?? (adoptMixed ? mixed : undefined);
-    const prepared = bytes && await inspectPreparedHancomPaste(bytes,
-      linked?.expected ?? whole?.expected, !!qaBytes, pictureDocument?.sections);
-    return { prepared, fragment, mixedRange, nestedTable: cellTarget && !!mixedRange };
-  };
-  return { data, refused, plan };
+async function planClipboardPaste(
+  { editor, dest, plain, blankTarget, native, assertCurrent }: PasteContext,
+  { linked, qaBytes, fragment, pictureDocument }: Awaited<ReturnType<typeof readPasteSource>>,
+  data: ClipboardRead,
+  markdown: ReturnType<typeof clipboardMarkdownPlan>,
+) {
+  const adapter = editor.adapter, document = adapter.doc;
+
+  const external = !pictureDocument && !qaBytes && !plain && !data.structured && !hasClipboardMarker(data.html);
+  let whole: Awaited<ReturnType<typeof prepareHancomLinkedHwpx>>;
+  if (external && !data.mixedPicture && !markdown && blankTarget) {
+    try {
+      whole = await prepareHancomLinkedHwpx(data.html, data.text, () => siblingDocument(document));
+    } catch {
+      assertCurrent();
+      throw new PasteFormatUnavailable("한/글 링크 포함 붙여넣기를 확인하지 못했습니다.");
+    }
+    assertCurrent();
+  }
+  const bodyTarget = dest.focus.kind === "body" &&
+    (dest.kind === "caret" || dest.kind === "text" && sameContainer(dest.anchor, dest.focus));
+  // Menu paste reads the system clipboard through readClipboard above.
+  // For event paste only a trusted browser event has equivalent provenance.
+  const cellTarget = dest.focus.kind === "cell" &&
+    (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table") && !data.mixedPicture;
+  const mixed = external && (bodyTarget || cellTarget) && (!native || native.trusted)
+    ? prepareHancomMixedHwpx(data, () => siblingDocument(document), cellTarget)
+    : undefined;
+  // A table selection contributes a body fragment, even in a blank
+  // document. Section settings belong to the receiving document.
+  const adoptMixed = blankTarget && !!data.mixedPicture;
+  const mixedRange = mixed && !adoptMixed ? encodeHancomNativeRange(adapter, mixed) : undefined;
+  // A multi-cell target needs a grid even before the placement dialog.
+  // Reuse that exact parse when constructing the paste command.
+  const needsGrid = dest.kind === "cells" && editor.cells(dest).length > 1 && !fragment && !mixedRange;
+  const checkedGrid = needsGrid ? editor.clipboard.tableGridWire(data.html, data.structured) : undefined;
+  if (needsGrid && !checkedGrid)
+    throw Error("여러 셀에는 복사한 표나 셀 블록을 붙여넣으세요.");
+  const bytes = qaBytes ?? pictureDocument?.bytes ?? whole?.bytes ?? (adoptMixed ? mixed : undefined);
+  const prepared = bytes && await inspectPreparedHancomPaste(bytes,
+    linked?.expected ?? whole?.expected, !!qaBytes, pictureDocument?.sections);
+  if (bytes) assertCurrent();
+  const nestedTable = cellTarget && !!mixedRange;
+  const sourceGrid = !plain && dest.focus.kind === "cell" &&
+    (dest.kind === "caret" || dest.kind === "cells" || dest.kind === "table")
+    ? (nestedTable ? mixedRange : checkedGrid ?? editor.clipboard.tableGridWire(data.html, data.structured))
+    : undefined;
+  return { data, markdown, prepared, fragment, mixedRange, nestedTable, sourceGrid };
 }

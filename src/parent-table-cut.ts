@@ -7,9 +7,9 @@ import {tableCaptureRefusal,UnsupportedTableOperation} from './table-capability.
 // normal root-table editing and cohabiting hosts keep their separate contracts.
 export function captureParentTableCut(a:RhwpAdapter,s:Selection){
  if(s.kind!=='table'||s.focus.kind!=='cell'||nested(s.focus))return;
- const p=s.focus,model=a.call<any>('getCursorModel'),lists=model.lists as any[];
+ const p=s.focus,model=a.readModel('getCursorModel'),lists=model.lists as any[];
  const owned=new Set(lists.filter(l=>l.isCell&&l.hostListId===0&&l.sectionIndex===p.sec&&l.hostPara===p.para&&l.controlIndex===p.control).map(l=>l.listId));
- const controls=a.call<any[]>('getControls');
+ const controls=a.readModel('getControls');
  if(!controls.some(c=>c.ctrlId==='tbl'&&owned.has(c.list)))return;
  selectedTableObject(a,s);
  const refusal=tableCaptureRefusal(a,p);if(refusal)throw refusal;
@@ -26,7 +26,7 @@ export function captureParentTableCut(a:RhwpAdapter,s:Selection){
  for(const l of lists.filter(l=>owned.has(l.listId))){
   if(!l.isCell||l.row===undefined)throw Error('표가 아닌 하위 소유자는 이 잘라내기 경로에서 지원하지 않습니다.');
   const q=a.fromPath(p.sec,p.para,path(l),0);a.assertEditable(q);
-  if(a.call('getCellPropertiesByPath',p.sec,p.para,a.path(q),l.cellIndex).cellProtect)throw Error('보호된 하위 셀을 포함한 표는 잘라내지 않습니다.');
+  if(a.readModel('getCellPropertiesByPath',p.sec,p.para,a.path(q),l.cellIndex).cellProtect)throw Error('보호된 하위 셀을 포함한 표는 잘라내지 않습니다.');
  }
  const target=a.captureSelection(s),semantic=a.semantic();
  const expected=structuredClone(semantic) as any;

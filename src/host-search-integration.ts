@@ -12,8 +12,7 @@ export function connectHostSearch(files: FileLifecycle, doc: Document) {
   const pages = doc.getElementById("pages");
   if (files.ui.standalone || !win || !input || !pages) return;
   bindings.get(doc)?.();
-  const focus = () => input.focus({ preventScroll: true });
-  const search = mountSearch(files.editor, () => files.ui.change(true), focus, () => files.busy || composing || !!doc.querySelector("dialog[open]"));
+  const search = mountSearch(files.editor, () => files.ui.change(true), () => files.busy || composing || !!doc.querySelector("dialog[open]"));
   const root = doc.getElementById("search-dialog")!;
   let documentId = files.adapter.documentId, composing = false;
   const sync = () => {

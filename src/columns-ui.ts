@@ -1,7 +1,7 @@
 import { setViewAttribute } from "./view-menu-presentation.js";
 import { hasOpenDialog } from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { bindModalNavigation, closeEditorDialog, showEditorDialog } from "./editor-popup-focus.js";
+import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import {menuControlDemanded} from './menu-lifetime.js';
 import type { Interaction } from './interaction.js';
 import { formatInputGuard, sameFormatTarget } from './integration/a-format-input-guard.js';
@@ -44,7 +44,7 @@ export function mountColumns(doc:Document,editor:Interaction,actions:{busy:()=>b
     captured=editor.capture();view=columnView(editor.adapter,captured.selection.focus.sec);
     target.textContent=`적용 범위: 현재 ${view.section+1}구역 전체 · 현재 ${view.columnCount}단 / ${['일반','배분','평행'][view.columnType]} / ${view.sameWidth?'같은 너비':'다른 너비'}`;
     count.value=String(view.columnCount);spacing.value=String(view.spacing/100);
-    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showEditorDialog(dialog);sync();(count.disabled?cancel:count).focus();
+    doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));guard.open();showDocumentEditingDialog(dialog);sync();(count.disabled?cancel:count).focus();
   }catch(error){captured=undefined;actions.error(error);}};
   const close=()=>{guard.close();captured=undefined;view=undefined;closeEditorDialog(dialog);};
   guard.bindCancel(cancel, close);

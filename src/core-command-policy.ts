@@ -35,7 +35,7 @@ const rules: readonly (readonly [CommandPolicy, readonly CoreCommand[]])[] = [
   [completeViewQuery, [
     "getCursorModel", "getCursorRect", "getCursorRectInCell", "getCursorRectInCellByPath",
     "getCursorRectOnLine", "getDocumentInfo", "getLineInfo", "getPageControlLayout",
-    "getPageTextLayout", "getTableCellBboxes",
+    "getPageTextLayout", "getQuickIndentAdvance", "getTableCellBboxes",
   ]],
   [verifiedViewQuery, [
     "getCaretStops", "getCharIndexAtStreamPos", "getColumnDef", "getObjects", "getPageHide",

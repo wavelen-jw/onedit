@@ -2,6 +2,8 @@ import { editTarget } from "./edit-target.js";
 import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
+import { bodyTableSlots } from "./table-capability.js";
+import { assertInlineTableRemoval } from "./body-selection.js";
 
 export function mountObjectDeleteConfirmation(document: Document, editor: Interaction, ports: {
   busy(): boolean;
@@ -76,15 +78,17 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
     const start = {...selection.focus, offset: selection.focus.offset - Number(backward)};
     try {
       if (start.offset < 0 || start.offset >= a.length(start)) return false;
-      // A text character advances the text offset. Only a logical slot with
-      // an unchanged text offset can be an inline picture.
+      // Text advances the physical text offset. A zero-advance logical
+      // position must resolve to the adjacent object before confirmation.
       const offset = start.offset;
-      if (a.textOffset(start) !== a.textOffset(start, offset + 1) ||
-          !a.inlinePictures(start).some(picture => picture.offset === offset)) return false;
+      if (a.textOffset(start) !== a.textOffset(start, offset + 1)) return false;
+      const table = bodyTableSlots(a,start).find(t=>t.offset===offset);
+      if (!table && !a.inlinePictures(start).some(picture => picture.offset === offset)) return false;
       if (repeat || dialog.open || ports.busy()) return true;
       a.assertEditable(start);
-      show("[그림]을 지울까요?", {type: "delete", backward},
-        "문서나 삭제 위치가 변경되었습니다. 그림 지우기를 다시 실행하세요.");
+      if (table) assertInlineTableRemoval(a,start,table.controlIndex);
+      show(table ? "[표]를 지울까요?" : "[그림]을 지울까요?", {type: "delete", backward},
+        "문서나 삭제 위치가 변경되었습니다. 개체 지우기를 다시 실행하세요.");
     } catch (error) {
       ports.error(error);
     }

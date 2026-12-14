@@ -1,3 +1,5 @@
+import {hasTextBox} from './core-model-reads.js';
+import { pixelsToHu } from "./layout-units.js";
 import {reportBlockFormat} from './report-block-presets.js';
 import {initializeBlankDocument} from './blank-document-defaults.js';
 import {analyzeMarkdown,type MarkdownRequest,type MarkdownRun} from './markdown-import.js';
@@ -10,6 +12,7 @@ import type {HwpDocument} from '../development/core/rhwp.js';
 import {fitShortLastLine} from './markdown-line-fit.js';
 import {fitMarkdownTable} from './markdown-table-fit.js';
 import {assertValidatedMergedGrids,constructFreshMergedGrid,type MergedGridBlock,type NativeDocumentPlan} from './ai-merged-grid.js';
+import {withSelectionRollback} from './selection-rollback.js';
 import {copy,type Position,type Props,type Run,type Selection} from './model.js';
 
 const gfmTableFont = '맑은 고딕';
@@ -59,7 +62,7 @@ export function existingHwpxLayoutProof(a:RhwpAdapter):string{
 }
 
 type Rect={x:number;y:number;w:number;h:number};
-type LayoutNode={type:string; bbox:Rect; text?:string; pi?:number; ci?:number; row?:number; col?:number; children?:LayoutNode[]};
+export type LayoutNode={type:string; bbox:Rect; text?:string; pi?:number; ci?:number; row?:number; col?:number; children?:LayoutNode[]};
 function rectValues(b:Rect){return [b.x,b.y,b.w,b.h];}
 function within(r:Rect,b:Rect){
   return r.x>=b.x&&r.y>=b.y&&r.x+r.w<=b.x+b.w&&r.y+r.h<=b.y+b.h;
@@ -112,7 +115,7 @@ function inspectMarkdownLayout(a:RhwpAdapter,existing:boolean):string{
           for(const leaf of line.children??[]){
             if(leaf.type!=='TextRun'||!leaf.text)continue;
             const box=leaf.bbox;
-            if(!box||leaf.pi!==line.pi||!within(box,bounds)){
+            if(!box||leaf.pi===undefined||leaf.pi!==line.pi||!within(box,bounds)){
               issues.push(`page${page}:decoration-text`);continue;
             }
             const group=candidates.get(runKey(leaf.pi,leaf.text,box));
@@ -153,7 +156,7 @@ function markdownDraft(source: Interaction) {
   const doc = siblingDocument(source.adapter.doc);
   try {
     const adapter = new RhwpAdapter(doc), editor = source.createDraftEditor(adapter);
-    initializeBlankDocument(adapter);
+    initializeBlankDocument(adapter, "markdown");
     return {doc, adapter, editor, dispose() {
       try { editor.history.clear(); }
       finally { doc.free(); }
@@ -173,7 +176,7 @@ function exportMarkdownDraft(a: RhwpAdapter, plan: NativeDocumentPlan) {
 export function captureMarkdownBody(target:Interaction,section:number,plan:NativeDocumentPlan){
   const {doc,adapter:a,editor,dispose}=markdownDraft(target);
   try{
-    a.call('setPageDef',0,JSON.stringify(target.adapter.call('getPageDef',section)));
+    a.call('setPageDef',0,JSON.stringify(target.adapter.readModel('getPageDef',section)));
     const {locations}=applyDocumentPlan(editor,plan,plan.mode==='report');
     const end=editor.selection.focus;
     if(end.kind!=='body'||end.sec!==0)throw Error('마크다운 끝 위치를 확인할 수 없습니다.');
@@ -182,17 +185,16 @@ export function captureMarkdownBody(target:Interaction,section:number,plan:Nativ
 }
 
 export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?:boolean){
-  const before=copy(editor.selection),typing=copy(editor.typing);
   const work=documentPlan(editor,plan,fitShortLines);
-  try{
-    let result!:ReturnType<typeof work.next>;
-    editor.selection=editor.history.atomic('markdown-command-import',before,()=>{
+  let result!:ReturnType<typeof work.next>;
+  withSelectionRollback(editor, ({selection:before}) => {
+    editor.retarget(editor.history.atomic('markdown-command-import',before,()=>{
       do{result=work.next();}while(!result.done);
       return editor.selection;
-    });
-    if(!result.done)throw Error('문서 생성이 완료되지 않았습니다.');
-    return result.value;
-  }catch(error){editor.selection=before;editor.typing=typing;throw error;}
+    }));
+  });
+  if(!result.done)throw Error('문서 생성이 완료되지 않았습니다.');
+  return result.value;
 }
 
 function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?:boolean,detached=false){
@@ -206,12 +208,12 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
   const tableFit:ReturnType<typeof fitMarkdownTable>[]=[];
   const execute=(command:Parameters<Interaction['execute']>[0])=>editor.execute(command,editor.capture());
   const character=(p:Position,end:Position,props:Props)=>{
-    editor.selection={kind:'text',anchor:copy(p),focus:copy(end)};
+    editor.retarget({kind:'text',anchor:copy(p),focus:copy(end)});
     execute({type:'char',props});editor.point(end);
   };
   const populate=(p:Position,runs:MarkdownRun[],base:Props,options:{codeFont?:string;hangingPrefix?:string}={})=>{
     const {codeFont,hangingPrefix=''}=options;
-    editor.point(p);editor.typing={};formatEmptyCommandParagraph(editor,base);
+    editor.point(p);formatEmptyCommandParagraph(editor,base);
     if(hangingPrefix)execute({type:'insert',text:hangingPrefix});
     const text=runs.map(r=>r.text).join('');
     // Hard inline Markdown breaks are the ordinary soft-break command, while
@@ -250,19 +252,20 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
     return {text,end};
   };
   const quote=(host:number,paragraphs:MarkdownRun[][])=>{
-    const page=a.call('getPageDef',0),width=page.width-page.marginLeft-page.marginRight-page.marginGutter,
+    const page=a.readModel('getPageDef',0),width=page.width-page.marginLeft-page.marginRight-page.marginGutter,
       maxHeight=page.height-page.marginTop-page.marginBottom-page.marginHeader-page.marginFooter;
     // Existing textbox command retains the normal default floating placement;
     // this explicit existing-model option is the requested inline quote path.
     execute({type:'textbox-insert',change:{width,height:maxHeight,inline:true}});
-    const controls=a.call<any[]>('getControls').filter(c=>c.list===0&&c.para===host&&c.ctrlId==='gso');
+    const controls=a.readModel('getControls').filter(c=>c.list===0&&c.para===host&&c.ctrlId==='gso');
     if(controls.length!==1)throw Error('새 인용 글상자의 소유자를 확인할 수 없습니다.');
-    const control=controls[0].controlIndex,props=a.call('getShapeProperties',0,host,control);
+    const control=controls[0].controlIndex,props=a.readModel('getShapeProperties',0,host,control);
+    if(!hasTextBox(props))throw Error('새 인용 글상자의 안쪽 여백을 확인할 수 없습니다.');
     let selection:Extract<Selection,{kind:'object'}>={kind:'object',focus:{kind:'body',sec:0,para:host,offset:0},control};
     const fonts=Array.from({length:7},(_,lang)=>a.doc.findOrCreateFontIdForLang(lang,'맑은 고딕'));
     const before=copy(editor.selection);
     for(let n=0;n<paragraphs.length;n++){
-      editor.selection=selection;const runs=paragraphs[n],text=runs.map(r=>r.text).join('');
+      editor.retarget(selection);const runs=paragraphs[n],text=runs.map(r=>r.text).join('');
       execute({type:'textbox-edit',change:{expected:'',text,caret:[...text].length}});
       selection=copy(editor.selection)as typeof selection;
       const path=JSON.stringify([{controlIndex:control,cellIndex:0,cellParaIndex:n}]);
@@ -273,13 +276,13 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         a.call('applyParaFormatInCellByPath',0,host,path,JSON.stringify({alignment:'justify',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0}));
         let at=0;for(const run of runs){const length=[...run.text].length;if(length)a.call('applyCharFormatInCellByPath',0,host,path,at,at+length,JSON.stringify({bold:!!run.bold,italic:!!run.italic,strikethrough:!!run.strikethrough}));at+=length;}return editor.selection;
       });
-      if(n<paragraphs.length-1){editor.selection=selection;execute({type:'textbox-edit',change:{expected:text,text,caret:[...text].length,splitAt:[...text].length}});selection=copy(editor.selection)as typeof selection;}
+      if(n<paragraphs.length-1){editor.retarget(selection);execute({type:'textbox-edit',change:{expected:text,text,caret:[...text].length,splitAt:[...text].length}});selection=copy(editor.selection)as typeof selection;}
     }
-    const begin=a.call('getCursorRectByPath',0,host,JSON.stringify([{controlIndex:control,cellIndex:0,cellParaIndex:0}]),0),end=a.call('getCursorRectByPath',0,host,JSON.stringify([{controlIndex:control,cellIndex:0,cellParaIndex:paragraphs.length-1}]),[...paragraphs.at(-1)!.map(r=>r.text).join('')].length);
-    const height=Math.ceil((end.y+end.height-begin.y)*7200/a.doc.getDpi()+props.tbMarginTop+props.tbMarginBottom);
+    const begin=a.readModel('getCursorRectByPath',0,host,JSON.stringify([{controlIndex:control,cellIndex:0,cellParaIndex:0}]),0),end=a.readModel('getCursorRectByPath',0,host,JSON.stringify([{controlIndex:control,cellIndex:0,cellParaIndex:paragraphs.length-1}]),[...paragraphs.at(-1)!.map(r=>r.text).join('')].length);
+    const height=Math.ceil(pixelsToHu(end.y + end.height - begin.y, a.doc.getDpi())+props.tbMarginTop+props.tbMarginBottom);
     if(begin.pageIndex!==end.pageIndex||!Number.isSafeInteger(height)||height<=0||height>maxHeight)throw Error('한 쪽보다 긴 인용은 글상자를 나누어 주세요. 기존 문서는 유지합니다.');
-    editor.history.transact('quote-content-height',selection,()=>{a.call('setShapeProperties',0,host,control,JSON.stringify({height}));const after=a.call('getShapeProperties',0,host,control);if(after.treatAsChar!==true||after.width!==width||after.height!==height)throw Error('인용 글상자의 글자처럼 취급·크기가 일치하지 않습니다.');return selection;});
-    editor.selection=before;editor.point({kind:'body',sec:0,para:host,offset:a.length({kind:'body',sec:0,para:host,offset:0})});
+    editor.history.transact('quote-content-height',selection,()=>{a.call('setShapeProperties',0,host,control,JSON.stringify({height}));const after=a.readModel('getShapeProperties',0,host,control);if(after.treatAsChar!==true||after.width!==width||after.height!==height)throw Error('인용 글상자의 글자처럼 취급·크기가 일치하지 않습니다.');return selection;});
+    editor.retarget(before);editor.point({kind:'body',sec:0,para:host,offset:a.length({kind:'body',sec:0,para:host,offset:0})});
     return paragraphs.map(r=>r.map(x=>x.text).join('')).join('\n');
   };
   // Generated content may span pages. Use the existing paragraph's explicit
@@ -344,7 +347,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
           }
         }finally{a.call('endBatch');}
         editor.point(at);
-        editor.typing={...character};
+        editor.setTypingFormat({...character});
         for(const pos of positions){
           if(fitShortLines)lineFit.push(fitShortLastLine(editor,pos,true));
           const page=Math.max(0,a.rect(pos).pageIndex-1);
@@ -443,7 +446,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       if(fitShortLines&&block.kind==='paragraph'&&block.role!=='quote'&&block.role!=='code')lineFit.push(fitShortLastLine(editor,p,detached));
       if(blockBelowBody(p.para,from)){
         const end=copy(editor.selection);editor.point(p);
-        execute({type:'paragraph',props:{pageBreakBefore:true}});editor.selection=end;
+        execute({type:'paragraph',props:{pageBreakBefore:true}});editor.retarget(end);
         if(blockBelowBody(p.para,from))throw Error('한 쪽 안에 안전하게 배치할 수 없는 블록입니다. 내용을 나누어 주세요. 원본 문서는 유지했습니다.');
       }
       if(index<plan.blocks.length-1)execute({type:'break'});
@@ -464,10 +467,10 @@ export async function composeSdkDocument(source:Interaction,plan:NativeDocumentP
     do{
       checkpoint();
       const until=performance.now()+24;
-      editor.selection=editor.history.atomic('sdk-prepare-slice',editor.selection,()=>{
+      editor.retarget(editor.history.atomic('sdk-prepare-slice',editor.selection,()=>{
         do{result=work.next();}while(!result.done&&performance.now()<until);
         return editor.selection;
-      });
+      }));
       editor.history.clear();
       if(!result.done)await new Promise<void>(resolve=>setTimeout(resolve,0));
     }while(!result.done);
