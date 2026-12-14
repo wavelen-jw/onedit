@@ -599,7 +599,12 @@ export class AiNativeRange {
       documentWriters.delete(record.doc);
     }
   }
-  async capture() {
+  // Validate a whole paragraph through the same admission path as a real selection.
+  describeTarget(selection: Selection) {
+    const r = inspectParagraph(this.editor.adapter, selection);
+    return { text: r.text, format: r.properties };
+  }
+  async capture(target?: Selection) {
     const a = this.editor.adapter,
       doc = a.doc,
       lifetime = this.#lifetime;
@@ -607,16 +612,16 @@ export class AiNativeRange {
     // For supported text, resolve the Interaction-owned native selection
     // reference before sealing the range. No focus/DOM dependence thereafter.
     const s = this.editor.selection;
-    if (s.kind === "text")
+    if (!target && s.kind === "text")
       need(
         sameContainer(s.anchor, s.focus),
         "UNSUPPORTED_RANGE",
         "MULTIPLE_OWNERS",
       );
-    const selection =
+    const selection = target ?? (
       s.kind === "text" && !nested(s.focus) && !nested(s.anchor)
         ? this.editor.capture().selection
-        : s;
+        : s);
     const range = inspect(a, selection);
     const encoder = new TextEncoder();
     const [sourceHash, formatDigest] = await Promise.all([

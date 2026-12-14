@@ -14,7 +14,7 @@ const pack=x=>Array.isArray(x)?'['+x.map(pack).join(',')+']':
  x&&typeof x==='object'?'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+pack(x[k])).join(',')+'}':JSON.stringify(x);
 const mime={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.json':'application/json','.css':'text/css','.wasm':'application/wasm','.png':'image/png','.woff':'font/woff','.woff2':'font/woff2'};
 const CSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'";
-const scopes=['read','edit','save','lifecycle'];
+const scopes=['read','edit','save','lifecycle','release-export-v1'];
 const safeRead=new Set(['getCapabilities','getState','getCatalog','getLayoutReport','prepareDocument','captureSelection','readSelection',
  'previewEdits','releaseSelection','discardProposal','undo','redo','exportDocument','getOperation','cancelOperation']);
 const readJSON=async req=>{
@@ -72,7 +72,8 @@ export async function startReferenceHost({editorRoot}){
     }else if(r.method==='applyProposal'||r.method==='commitPreparedDocument'){
      const {proof,...approval}=r.approval??{};
      allowed&&=verify(approval,proof)&&approval.expiresAt>Date.now()&&approval.kind===(r.method==='applyProposal'?'edit':'create');
-    }else allowed&&=safeRead.has(r.method); // No acknowledgeSave in this download-only example.
+    }else if(r.method==='releaseExport')allowed&&=!!r.binding?.workingCopyId&&!!r.exportId;
+    else allowed&&=safeRead.has(r.method); // No acknowledgeSave in this download-only example.
     return json(res,{allowed});
    }
    if(req.method!=='GET'){res.writeHead(405);return res.end();}

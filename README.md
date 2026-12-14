@@ -13,6 +13,14 @@
 
 - **작업 복구** — 브라우저에 보관한 미저장 작업을 다시 열 수 있습니다.
 
+## v1.5.0
+
+온편집과 Host SDK를 같은 버전으로 제공합니다. 기존 Host API 1.0 기본 20개 메서드와 wire 2를 유지합니다.
+
+- `targets-v1`에서 `listTargets`와 `pinTarget`으로 본문 또는 표 셀의 문단 하나를 지정합니다. 기존 미리보기와 승인 절차를 사용합니다.
+- `release-export-v1`에서 `releaseExport`로 다운로드하거나 저장에 실패한 내보내기 핸들을 해제합니다. 저장 여부와 다른 핸들은 유지합니다.
+- 임베드 화면 상단에 연결한 문서명과 변경 상태를 표시합니다.
+
 ## v1.4.0
 
 여러 셀의 크기 조절, 중첩 표와 그림 배치, 실행 취소 후 커서 복원, 한영 단축키를 개선했습니다.
@@ -33,10 +41,10 @@ node start-ai-editor.mjs 4173
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.4.0/onedit-ai-host-sdk-1.4.0.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.5.0/onedit-ai-host-sdk-1.5.0.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-1.4.0.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-1.5.0.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

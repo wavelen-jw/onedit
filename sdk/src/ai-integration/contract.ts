@@ -3,9 +3,9 @@ export const contractVersion = 'onedit-ai/1.0' as const;
 export const methods = {
  connect:'read', getCapabilities:'read', getState:'read', openDocument:'lifecycle',
  getCatalog:'read', prepareDocument:'lifecycle', commitPreparedDocument:'lifecycle',
- captureSelection:'read', readSelection:'read', releaseSelection:'read', previewEdits:'edit',
+ listTargets:'targets-v1', pinTarget:'targets-v1', captureSelection:'read', readSelection:'read', releaseSelection:'read', previewEdits:'edit',
  applyProposal:'edit', discardProposal:'edit', getOperation:'read', cancelOperation:'edit',
- undo:'edit', redo:'edit', getLayoutReport:'read', exportDocument:'save', acknowledgeSaved:'save',
+ undo:'edit', redo:'edit', getLayoutReport:'read', exportDocument:'save', releaseExport:'release-export-v1', acknowledgeSaved:'save',
 } as const;
 export type Method=keyof typeof methods;
 export type Permission=typeof methods[Method];

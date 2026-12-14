@@ -6,8 +6,8 @@ export type Capture={id:string;rangeId:string;targetId:string;source:string;sour
 export const current=(h:ExternalHost)=>({documentId:h.a.documentId,expectedRevision:h.a.revision});
 /** Host-facing context only. B owns all native owner, shape and Unicode write
  * admission. Verify its sealed source before retaining any adjacent text. */
-export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number):Promise<Capture>{
- const r=await native.capture();
+export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number,target?:import('../model.js').Selection):Promise<Capture>{
+ const r=await native.capture(target);
  return {id:crypto.randomUUID(),rangeId:r.rangeId,targetId:r.targetId,source:r.source,sourceHash:r.sourceHash,formatDigest:r.formatDigest,paragraph:r.paragraph,format:r.format,expiresAt:now+limits.snapshotMs,start:r.start,end:r.end};
 }
 export function readRange(c:Capture,context?:unknown){
@@ -18,9 +18,8 @@ export function readRange(c:Capture,context?:unknown){
    throw new AIError('INVALID_REQUEST','앞뒤 문맥은 각각 최대 500 코드포인트입니다.');
   before=context.before as number;after=context.after as number;
  }
- const f=(c.format as {character?:Record<string,unknown>})?.character??{},s=[...c.paragraph],a=Math.max(0,c.start-before),b=Math.min(s.length,c.end+after);
- return {rangeId:c.rangeId,text:c.source,format:{bold:f.bold===true,italic:f.italic===true,underline:f.underline===true,
-  fontSize:typeof f.fontSize==='number'?f.fontSize:null},
+ const s=[...c.paragraph],a=Math.max(0,c.start-before),b=Math.min(s.length,c.end+after);
+ return {rangeId:c.rangeId,text:c.source,format:characterSummary(c.format),
   ...(context!==undefined?{context:{before:s.slice(a,c.start).join(''),after:s.slice(c.end,b).join(''),readOnly:true,
    truncatedBefore:a>0,truncatedAfter:b<s.length}}:{})};
 }
@@ -28,4 +27,10 @@ export function replacementText(v:unknown):string{
  if(typeof v!=='string'||/[\p{Surrogate}\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/u.test(v))throw new AIError('INVALID_SPEC','문단 구분 LF 외 제어문자 없는 수정문만 지원합니다.');
  need([...v].length<=limits.selection,'CONTENT_LIMIT_EXCEEDED','수정문은 4,000 코드포인트까지 가능합니다.');
  return v;
+}
+
+export function characterSummary(format:unknown){
+ const f=(format as {character?:Record<string,unknown>})?.character??{};
+ return {bold:f.bold===true,italic:f.italic===true,underline:f.underline===true,
+  fontSize:typeof f.fontSize==='number'?f.fontSize:null};
 }

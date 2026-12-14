@@ -53,7 +53,7 @@ function project(method:Method,value:Record<string,unknown>,permissions:readonly
    return {...rest,methods:(Object.keys(methods) as Method[]).filter(m=>(m!=='openDocument'||(rest.formats as {open:unknown[]}).open.length>0)&&permissions.includes(methods[m][1]))};
   }
   case 'listTemplates':return {templates:[{templateId:catalog.templateId,templateVersion:catalog.templateVersion}]};
-  case 'captureSelection':{
+  case 'pinTarget':case 'captureSelection':{
    const {selectionSnapshotId,rangeId:_,...rest}=value;return {snapshotId:selectionSnapshotId,...rest};
   }
   case 'readSelection':{

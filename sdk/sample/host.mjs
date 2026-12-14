@@ -11,7 +11,7 @@ $('connect').addEventListener('click',async()=>{
  $('connect').disabled=true;
  try{
   const connection=await OneditHostClient.connect(frame,demo.editorOrigin,{
-   sessionProof:demo.sessionProof,sessionId:demo.sessionId,permissions:['read','edit','lifecycle','save'],checkedOpen:true,
+   sessionProof:demo.sessionProof,sessionId:demo.sessionId,permissions:['read','edit','lifecycle','save','release-export-v1'],checkedOpen:true,
   });
   capabilities=await connection.client.request('getCapabilities',{});
   client=connection.client;$('actions').disabled=false;status('연결됨');
@@ -85,6 +85,7 @@ async function revise(){
 async function download(){
  const before=await state();
  const result=await client.request('exportDocument',{format:'hwpx'},{binding:before.binding});
+ try {
  const {bytes,byteLength,sha256}=result;
  if(bytes.byteLength!==byteLength||await sha(bytes)!==sha256)throw Error('내보낸 바이트가 일치하지 않습니다.');
  const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
@@ -92,6 +93,9 @@ async function download(){
  setTimeout(()=>URL.revokeObjectURL(url),1500);
  // Download is not a save acknowledgement. Do not clear the editor's dirty state.
  return result;
+ } finally {
+  await client.request('releaseExport',{exportId:result.exportId},{binding:(await state()).binding});
+ }
 }
 let pending=false;
 function action(id,fn){

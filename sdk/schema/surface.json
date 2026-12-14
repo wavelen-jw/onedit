@@ -1,6 +1,6 @@
 {
   "identity": {
-    "source": "bc6b855f2c8d34cb9394f4890168ad184e343a19b0b8fbb050e36cae75ae7ddf",
+    "source": "92b4d12af290007e672bc7f2044b296d92231cc5d96b87a2bb4ca4c873b29ae5",
     "protocol": "onedit-host",
     "transportVersion": 2,
     "apiVersion": "1.0",
@@ -104,6 +104,21 @@
     },
     "acknowledgeSave": {
       "scope": "save",
+      "binding": true,
+      "operationId": false
+    },
+    "listTargets": {
+      "scope": "targets-v1",
+      "binding": true,
+      "operationId": false
+    },
+    "pinTarget": {
+      "scope": "targets-v1",
+      "binding": true,
+      "operationId": false
+    },
+    "releaseExport": {
+      "scope": "release-export-v1",
       "binding": true,
       "operationId": false
     }

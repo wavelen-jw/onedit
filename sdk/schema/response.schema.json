@@ -45,10 +45,12 @@
                       "read",
                       "edit",
                       "save",
-                      "lifecycle"
+                      "lifecycle",
+                      "targets-v1",
+                      "release-export-v1"
                     ]
                   },
-                  "maxItems": 4,
+                  "maxItems": 6,
                   "minItems": 0
                 },
                 "state": {
@@ -648,6 +650,8 @@
                       "getStyleCatalog",
                       "prepareDocument",
                       "commitPreparedDocument",
+                      "listTargets",
+                      "pinTarget",
                       "captureSelection",
                       "readSelection",
                       "previewEdits",
@@ -659,10 +663,11 @@
                       "undo",
                       "redo",
                       "exportDocument",
+                      "releaseExport",
                       "acknowledgeSave"
                     ]
                   },
-                  "maxItems": 20,
+                  "maxItems": 23,
                   "minItems": 0
                 },
                 "formats": {
@@ -2767,6 +2772,695 @@
             },
             "method": {
               "const": "commitPreparedDocument"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "listTargets"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "binding": {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "workingCopyId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "hostVersion": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "documentInstanceId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "mutationRevision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "workingCopyId",
+                    "hostVersion",
+                    "documentInstanceId",
+                    "mutationRevision"
+                  ],
+                  "additionalProperties": false
+                },
+                "expiresAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ordinal": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "page": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "cell": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "row": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "rowSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "columnSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "row",
+                                  "column",
+                                  "rowSpan",
+                                  "columnSpan"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "supported": {
+                            "const": false
+                          }
+                        },
+                        "required": [
+                          "ordinal",
+                          "page",
+                          "cell",
+                          "supported"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ordinal": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "page": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "cell": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "row": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "rowSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "columnSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "row",
+                                  "column",
+                                  "rowSpan",
+                                  "columnSpan"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "supported": {
+                            "const": true
+                          },
+                          "id": {
+                            "type": "string",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_.:-]+$"
+                          },
+                          "text": {
+                            "type": "string",
+                            "maxLength": 8000,
+                            "minLength": 1
+                          },
+                          "format": {
+                            "type": "object",
+                            "properties": {
+                              "bold": {
+                                "type": "boolean"
+                              },
+                              "italic": {
+                                "type": "boolean"
+                              },
+                              "underline": {
+                                "type": "boolean"
+                              },
+                              "fontSize": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "const": null
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "bold",
+                              "italic",
+                              "underline",
+                              "fontSize"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "ordinal",
+                          "page",
+                          "cell",
+                          "supported",
+                          "id",
+                          "text",
+                          "format"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "binding",
+                "expiresAt",
+                "more",
+                "entries"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "listTargets"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "pinTarget"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "snapshotId": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "targetId": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "binding": {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "workingCopyId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "hostVersion": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "documentInstanceId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "mutationRevision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "workingCopyId",
+                    "hostVersion",
+                    "documentInstanceId",
+                    "mutationRevision"
+                  ],
+                  "additionalProperties": false
+                },
+                "selectionRevision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "expiresAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sourceSha256": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "formatDigest": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "snapshotId",
+                "targetId",
+                "binding",
+                "selectionRevision",
+                "expiresAt",
+                "start",
+                "end",
+                "sourceSha256",
+                "formatDigest"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "pinTarget"
             },
             "ok": {
               "const": false
@@ -7015,6 +7709,182 @@
             },
             "method": {
               "const": "exportDocument"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "releaseExport"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "released": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "released"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "releaseExport"
             },
             "ok": {
               "const": false

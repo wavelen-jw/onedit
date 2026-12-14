@@ -5,15 +5,16 @@ import {checkedOpenFeature,type FileFormat,type OpenScope,type OpenMetadata,type
 export const version={protocol:'onedit-host',transportVersion:2,apiVersion:'1.0'} as const;
 export type Destination=Pick<Binding,'documentId'|'workingCopyId'|'hostVersion'>;
 export type FileTransfer={bytes:ArrayBuffer;byteLength:number;sha256:string};
-export type Scope='read'|'edit'|'save'|'lifecycle';
+export type Scope='read'|'edit'|'save'|'lifecycle'|'targets-v1'|'release-export-v1';
 export const methods={
  getCapabilities:['getCapabilities','read'],getState:['getState','read'],openDocument:['openDocument','lifecycle'],
  getLayoutReport:['getLayoutReport','read'],listTemplates:['getCatalog','read'],getStyleCatalog:['getCatalog','read'],
  prepareDocument:['prepareDocument','lifecycle'],commitPreparedDocument:['commitPreparedDocument','lifecycle'],
+ listTargets:['listTargets','targets-v1'],pinTarget:['pinTarget','targets-v1'],
  captureSelection:['captureSelection','read'],readSelection:['readSelection','read'],previewEdits:['previewEdits','edit'],
  applyProposal:['applyProposal','edit'],discardProposal:['discardProposal','edit'],releaseSnapshot:['releaseSelection','read'],
  getOperation:['getOperation','read'],cancelOperation:['cancelOperation','edit'],undo:['undo','edit'],redo:['redo','edit'],
- exportDocument:['exportDocument','save'],acknowledgeSave:['acknowledgeSaved','save'],
+ exportDocument:['exportDocument','save'],releaseExport:['releaseExport','release-export-v1'],acknowledgeSave:['acknowledgeSaved','save'],
 } as const;
 export type Method=keyof typeof methods;
 export type State={binding:Binding;selectionRevision:number;dirty:boolean;pageCount:number;hasSelection:boolean;composition:boolean;readonly:boolean;canUndo:boolean;canRedo:boolean;source?:OpenedSource};
@@ -32,7 +33,11 @@ export type Receipt={ok:false;error:ErrorBody}|{ok:true;result:{state:State;disp
 export type Operation={operationId:string;status:'pending'|'committed'|'failed'|'cancelled';receipt?:Receipt}|{code:'ALREADY_COMMITTED';receipt:Receipt};
 export type Capabilities={methods:Method[];formats:{open:FileFormat[];export:('hwpx')[]};selection:string;limits:typeof limits;notes:string[];
  openPolicy?:{availability:'guarded'|'unavailable';scopes:OpenScope[];editRequiresCheckedExport:true;hwpOverwrite:false}};
+export type TargetWindow={kind:'body'|'cell';start:number;count:number};
+export type TargetEntry={ordinal:number;page:number|null;cell:{row:number;column:number;rowSpan:number;columnSpan:number}|null}&(
+ {supported:true;id:string;text:string;format:ReadSelection['format']}|{supported:false});
 export type Input={
+ listTargets:TargetWindow;pinTarget:{id:string};
  getCapabilities:{};getState:{};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
  prepareDocument:({spec:HostDocumentSpec}|{markdown:string})&{destination:Destination;replaceDirty?:boolean};
@@ -40,16 +45,17 @@ export type Input={
  readSelection:{snapshotId:string;context?:{before:number;after:number}};
  previewEdits:{snapshotId:string;targetId:string;replacement:string};applyProposal:{proposalId:string;approval?:Approval};
  discardProposal:{proposalId:string};releaseSnapshot:{snapshotId:string};getOperation:{operationId:string};
- cancelOperation:{operationId:string};undo:{operationId?:string};redo:{};exportDocument:{format:'hwpx'};
+ cancelOperation:{operationId:string};undo:{operationId?:string};redo:{};exportDocument:{format:'hwpx'};releaseExport:{exportId:string};
  acknowledgeSave:{exportId:string;sha256:string;hostVersion:string;proof:string};
 };
 export type Output={
+ listTargets:{binding:Binding;expiresAt:number;entries:TargetEntry[];more:boolean};pinTarget:Snapshot;
  getCapabilities:Capabilities;getState:State;openDocument:{state:State;displayRefreshed:boolean};getLayoutReport:Layout;
  listTemplates:{templates:DestinationTemplate[]};getStyleCatalog:DestinationTemplate&{styles:('title'|'subtitle'|'body'|'bullet'|'table')[]};
  prepareDocument:Prepared;commitPreparedDocument:{state:State;displayRefreshed:boolean};captureSelection:Snapshot;
  readSelection:ReadSelection;previewEdits:Proposal;applyProposal:{applied:boolean;state:State;displayRefreshed:boolean};
  discardProposal:{discarded:boolean};releaseSnapshot:{released:boolean};getOperation:Operation;cancelOperation:Operation;
- undo:{changed:boolean;state:State;displayRefreshed:boolean};redo:Output['undo'];exportDocument:Export;
+ undo:{changed:boolean;state:State;displayRefreshed:boolean};redo:Output['undo'];exportDocument:Export;releaseExport:{released:boolean};
  acknowledgeSave:{state:State;savedRevision:number;displayRefreshed:boolean};
 };
 type DestinationTemplate={templateId:'public-report';templateVersion:'1'};
@@ -75,7 +81,7 @@ const openApproval=obj({digest:sha,sessionId:id,expiresAt:int(),proof:str(2048,1
 const openPolicy=obj({availability:pick('guarded','unavailable'),scopes:arr(openScope,2),editRequiresCheckedExport:literal(true),hwpOverwrite:literal(false)});
 const warning=arr(str(256),32),layout=obj({pageCount:int(),overflow:one(b,literal(null)),fontWarnings:warning});
 const error=obj({code:pick(...errorCodes,'OUTCOME_UNKNOWN'),message:str(512),retryable:b,recovery:pick('none','resync','recapture','check-operation','reopen-copy')});
-const scope=pick('read','edit','save','lifecycle');
+const scope=pick('read','edit','save','lifecycle','targets-v1','release-export-v1');
 const limitsSchema=obj(Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,literal(v)])));
 const transfer={bytes:{'x-transferable':true} as Schema,byteLength:{...int(limits.fileBytes),minimum:1},sha256:sha};
 const documentText=str(reportBudget.utf8Bytes);
@@ -93,6 +99,7 @@ const spec=obj({...template,blocks:arr(one(
 ),reportBudget.blocks,1)});
 const prepareBase={destination:obj(dest),replaceDirty:b};
 const methodFields:Record<Method,Schema>={
+ listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8)}),pinTarget:obj({id}),
  getCapabilities:none,getState:none,openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
  prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1)},['replaceDirty'])),
@@ -101,20 +108,25 @@ const methodFields:Record<Method,Schema>={
  previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*limits.selection)}),
  applyProposal:obj({proposalId:id,approval},['approval']),discardProposal:obj({proposalId:id}),releaseSnapshot:obj({snapshotId:id}),
  getOperation:obj({operationId:id}),cancelOperation:obj({operationId:id}),undo:obj({operationId:id},['operationId']),redo:none,
- exportDocument:obj({format:literal('hwpx')}),acknowledgeSave:obj({exportId:id,sha256:sha,hostVersion:id,proof:str(2048,1)}),
+ exportDocument:obj({format:literal('hwpx')}),releaseExport:obj({exportId:id}),acknowledgeSave:obj({exportId:id,sha256:sha,hostVersion:id,proof:str(2048,1)}),
 };
 const adopt=obj({state,displayRefreshed:b}),apply=obj({state,displayRefreshed:b,applied:b});
 const receipt=one(obj({ok:literal(true),result:one(adopt,apply)}),obj({ok:literal(false),error}));
 const op=one(obj({operationId:id,status:pick('pending','committed','failed','cancelled'),receipt},['receipt']),obj({code:literal('ALREADY_COMMITTED'),receipt}));
+const snapshot=obj({snapshotId:id,targetId:id,binding,selectionRevision:int(),expiresAt:int(),start:int(),end:int(),sourceSha256:sha,formatDigest:sha});
+const character=obj({bold:b,italic:b,underline:b,fontSize:one({type:'number'},literal(null))});
+const position={ordinal:int(),page:one(int(),literal(null)),cell:one(obj({row:int(),column:int(),rowSpan:int(),columnSpan:int()}),literal(null))};
 const resultFields:Record<Method,Schema>={
- getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),20),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
+ listTargets:obj({binding,expiresAt:int(),more:b,entries:arr(one(obj({...position,supported:literal(false)}),
+  obj({...position,supported:literal(true),id,text:str(2*limits.selection,1),format:character})),8)}),pinTarget:snapshot,
+ getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),23),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
   selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:state,openDocument:adopt,getLayoutReport:layout,
  listTemplates:obj({templates:arr(obj(template),16)}),getStyleCatalog:obj({...template,styles:arr(styles,16)}),
  prepareDocument:obj({candidateId:id,previewDigest:sha,expiresAt:int(),bytesHash:sha,layout,warnings:warning,blocks:arr(one(
   obj({kind:literal('paragraph'),text:documentText}),obj({kind:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
   obj({kind:literal('table'),grid})),reportBudget.markdownBlocks),destination:obj(dest),replaceDirty:b}),
- commitPreparedDocument:adopt,captureSelection:obj({snapshotId:id,targetId:id,binding,selectionRevision:int(),expiresAt:int(),start:int(),end:int(),sourceSha256:sha,formatDigest:sha}),
- readSelection:obj({segmentKey:id,text:str(2*limits.selection),format:obj({bold:b,italic:b,underline:b,fontSize:one({type:'number'},literal(null))}),
+ commitPreparedDocument:adopt,captureSelection:snapshot,
+ readSelection:obj({segmentKey:id,text:str(2*limits.selection),format:character,
   context:obj({before:str(2*limits.context),after:str(2*limits.context),readOnly:literal(true),truncatedBefore:b,truncatedAfter:b})},['context']),
  previewEdits:obj({proposalId:id,previewDigest:sha,expiresAt:int(),targetId:id,before:str(2*limits.selection),after:str(2*limits.selection),
   sourceSha256:sha,formatDigest:sha,
@@ -122,13 +134,13 @@ const resultFields:Record<Method,Schema>={
  applyProposal:apply,discardProposal:obj({discarded:b}),releaseSnapshot:obj({released:b}),getOperation:op,cancelOperation:op,
  undo:obj({changed:b,state,displayRefreshed:b}),redo:obj({changed:b,state,displayRefreshed:b}),
  exportDocument:obj({...transfer,format:literal('hwpx'),exportId:id,binding,exportRevision:int(),warnings:warning}),
- acknowledgeSave:obj({state,savedRevision:int(),displayRefreshed:b}),
+ releaseExport:obj({released:b}),acknowledgeSave:obj({state,savedRevision:int(),displayRefreshed:b}),
 };
 const header=Object.fromEntries(Object.entries(version).map(([k,v])=>[k,literal(v)]));
 const ids={sessionId:id,requestId:id};
-export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,4),sessionProof:str(2048,1),feature:literal(checkedOpenFeature)},['feature']);
+export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,6),sessionProof:str(2048,1),feature:literal(checkedOpenFeature)},['feature']);
 export const disconnectSchema=obj({...header,sessionId:id,type:literal('disconnect')});
-const connected=obj({permissions:arr(scope,4),state},['state']);
+const connected=obj({permissions:arr(scope,6),state},['state']);
 export const connectedSchema=one(obj({...header,...ids,type:literal('connected'),ok:literal(true),result:connected}),
  obj({...header,...ids,type:literal('connected'),ok:literal(false),error}));
 export const events=['ready','document-changed','selection-changed','dirty-changed','operation-progress','proposal-ready','saved','session-closed'] as const;

@@ -1,4 +1,5 @@
 import {captureDocumentVersion,type DocumentVersion} from '../document-version.js';
+import {TargetIndex} from './targets.js';
 import {documentWork} from './document-budget.js';
 import {AIError,need,exact,isBinding,isApproval,isNewBinding,isId,sameBinding,limits,reportBudget,methods,digest,validateValue,contractVersion,
  type Approval,type Binding,type NewBinding,type Envelope,type Method,type Permission,type ErrorBody} from './contract.js';
@@ -17,7 +18,7 @@ type OperationKind='commitPreparedDocument'|'applyProposal'|'openDocument';
 type OpenDenial={allowed:false;code:'STALE_DOCUMENT'|'INVALID_APPROVAL'|'PERMISSION_DENIED'};
 type OpenSession={usedDocuments:Set<string>;usedCopies:Set<string>;source?:OpenedSource;instance?:string};
 const hostOpenSessions=new WeakMap<ExternalHost['host'],OpenSession>();
-export type AuthorityRequest={method:Method;sessionId:string;origin:string;permissions?:readonly Permission[];binding?:Binding;approval?:Approval;
+export type AuthorityRequest={method:Method;sessionId:string;origin:string;permissions?:readonly Permission[];targetRequest?:unknown;exportId?:string;binding?:Binding;approval?:Approval;
  operation?:{id:string;kind:OperationKind;phase:'authorize-write'|'read-receipt'|'cancel-pending'};
  open?:{file:OpenMetadata;approval:OpenApproval};
  receipt?:{exportId:string;binding:Binding;sha256:string;newVersion:string;proof:string};destination?:NewBinding};
@@ -51,6 +52,7 @@ export class AIService {
  private queue=Promise.resolve<unknown>(undefined);
  private pending=0;
  private drafts=new Map<string,Draft>();
+ private targets=new TargetIndex();
  private captures=new Map<string,Capture&Snapshot>();
  private proposals=new Map<string,Proposal>();
  private operations=new Map<string,Operation>();
@@ -115,7 +117,7 @@ export class AIService {
   need(decision===true,extra.approval?'INVALID_APPROVAL':extra.receipt?'SAVE_CONFLICT':'PERMISSION_DENIED','현재 권한 또는 승인 증거를 확인할 수 없습니다.');
  }
  private clearHandles(){
-  this.native.clear();
+  this.targets.clear();this.native.clear();
   this.captures.clear();this.proposals.clear();this.drafts.clear();
  }
  private prune(){
@@ -164,7 +166,7 @@ export class AIService {
    }
    need(this.pending<1+limits.queue,'BUSY','문서 작업 대기열이 가득 찼습니다.');
    const source:RequestSource={version:captureDocumentVersion(this.engine.a),
-    selection:e.method==='captureSelection'?this.selectionKey():undefined};
+    selection:e.method==='captureSelection'||e.method==='pinTarget'?this.selectionKey():undefined};
    this.pending++;
    const run=async()=>{try{return await this.execute(e,p,source)}catch(x){return fail(x)}finally{this.pending--}};
    const result=this.queue.then(run,run);this.queue=result;return await result;
@@ -301,7 +303,8 @@ export class AIService {
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
-  const writing=['commitPreparedDocument','applyProposal','undo','redo'].includes(method);
+  const targeting=method==='listTargets'||method==='pinTarget';
+  const writing=targeting||['commitPreparedDocument','applyProposal','undo','redo'].includes(method);
   const {version,selection}=source;
   const checkSource=()=>{
    this.ready(b,writing);
@@ -343,6 +346,21 @@ export class AIService {
   }
   if((method==='exportDocument'||method==='acknowledgeSaved')&&this.openedSource()?.scope==='readonly')
    throw new AIError('PERMISSION_DENIED','읽기 전용으로 연 문서는 내보낼 수 없습니다.');
+  if(method==='releaseExport'){
+   need(this.hostV1&&this.permissions.includes('save'),'PERMISSION_DENIED','내보내기 권한이 필요합니다.');
+   const exportId=id(fields(['exportId']).exportId);
+   await this.auth(method,b,{exportId});checkSource();
+   const ticket=this.exports.get(exportId);
+   if(!ticket)return {released:false};
+   // A manual edit or another acknowledged save can advance the current binding.
+   // Only dispose of the matching handle in this session and working copy.
+   const source=ticket.binding;
+   need(source.documentId===b.documentId&&source.documentInstanceId===b.documentInstanceId&&source.workingCopyId===b.workingCopyId,
+    'STALE_DOCUMENT','현재 작업본의 내보내기가 아닙니다.');
+   await h.route('releaseExport',{saveId:ticket.saveId});
+   this.exports.delete(exportId);
+   return {released:true};
+  }
   if(method==='acknowledgeSaved'){
    const p=fields(['exportId','sha256','hostVersion','proof']);const t=this.exports.get(id(p.exportId));
    need(t&&t.binding.documentInstanceId===b.documentInstanceId&&t.binding.workingCopyId===b.workingCopyId&&
@@ -354,7 +372,8 @@ export class AIService {
    return {state:this.state(),savedRevision:t!.binding.mutationRevision,...this.refresh()};
   }
   if(method==='openDocument')return this.openDocument(input,b,e,op);
-  await this.auth(method,b);checkSource();this.prune();
+  if(targeting)need(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('edit'),'PERMISSION_DENIED','위치 조회 권한이 필요합니다.');
+  await this.auth(method,b,targeting?{targetRequest:input}:{});checkSource();this.prune();
   switch(method){
    case 'getLayoutReport':fields([]);return {pageCount:h.a.pageCount,overflow:null,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
    case 'prepareDocument':{
@@ -415,16 +434,19 @@ export class AIService {
     return {candidateId:d.id,previewDigest:d.digest,expiresAt:d.expiresAt,bytesHash,layout,...(this.hostV1?{warnings:markdownWarnings}:{}),
      blocks,destination:d.destination,replaceDirty:d.replaceDirty};
    }
-   case 'captureSelection':{
-    fields([]);
+   case 'listTargets':return this.targets.list(h.a,this.native,b,this.clock(),input);
+   case 'pinTarget':case 'captureSelection':{
+    const target=method==='pinTarget'?this.targets.resolve(id(fields(['id']).id),b,this.clock()):undefined;
+    if(!target)fields([]);
     const checkSelection=()=>need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');
     checkSelection();
     need(this.captures.size<16,'BUSY','선택 핸들 한도입니다.');
-    const c=await captureRange(h,this.native,this.clock());
+    const c=await captureRange(h,this.native,this.clock(),target?.selection);
     let details;
     try{
      checkSource();
      checkSelection();
+     if(target)need(target.text===c.source&&target.expiresAt>this.clock(),'STALE_DOCUMENT','조회한 원문이 바뀌었습니다.');
      if(this.hostV1){
       details={selectionRevision:this.selectionRevision,start:c.start,end:c.end,targetId:c.targetId,sourceSha256:c.sourceHash,formatDigest:c.formatDigest};
      }

@@ -1,7 +1,8 @@
 import { sameSelection } from "./selection-identity.js";
 import { assertTableEntry, quickTableEntries, quickTableCommand, directTableReason } from "./table-command-access.js";
 import { directTableEdit } from "./table-menu-items.js";
-import { approvedLocalWorkspace } from "./approved-embed-chrome.js";
+import { publishEditorChanges } from "./editor-state-adapter.js";
+import { approvedEmbedChrome, approvedLocalWorkspace } from "./approved-embed-chrome.js";
 import { lineBreakCommand } from "./text-edit-commands.js";
 import { characterStyleCommand } from "./character-style-commands.js";
 import { mountedPaperBoxes } from "./paper-boxes.js";
@@ -1220,6 +1221,7 @@ function paintSelectionGeometry(owners?:OwnerProjection) {
 function projectText(id: string, text: string) {
   const node = $(id); if (node.textContent !== text) node.textContent = text;
 }
+const embeddedChrome=!files.ui.standalone && approvedEmbedChrome(document);
 let publishHostState:(()=>void)|undefined;
 const coordinatorTrace=configureEditorDisplay(editor,()=>{
   if(renderedDocument!==adapter.documentId||files.busy||clipboardBusy||composing||
@@ -1288,6 +1290,7 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
     syncFormatAdditions();
     checkpointFormatPresentation(editor);
   }
+  if(embeddedChrome)publishEditorChanges(files,document,()=>{});
   publishHostState?.();
   if(f5Visual)f5Render.commitVisual();
   }),!!changedCellClose);

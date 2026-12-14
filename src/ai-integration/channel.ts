@@ -7,7 +7,7 @@ import type {NextHostAdapter} from '../host.js';
 import {checkedOpenFeature,type HostOpenGate} from '../ai-host-v1/open.js';
 import {configuredHostOpenGate} from '../ai-host-v1/open-gate.js';
 
-const permissionSet=['read','edit','lifecycle','save'] as const;
+const permissionSet=['read','edit','lifecycle','save','targets-v1','release-export-v1'] as const;
 export function validOrigin(o:string){
  try{const u=new URL(o);return u.origin===o&&(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))}
  catch{return false}
@@ -59,7 +59,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   }
   if(used.has(sessionId)||used.size>=64){port.close();return;}
   const requested=h.permissions as unknown[];
-  const permissions=options.permissions.filter(v=>requested.includes(v)&&Object.values(methods).includes(v));
+  const permissions=options.permissions.filter(v=>requested.includes(v)&&(v!=='release-export-v1'||requested.includes('save')&&options.permissions.includes('save'))&&(v!=='targets-v1'||['read','edit'].every(p=>requested.includes(p)))&&Object.values(methods).includes(v));
   const auth=options.policy(h.sessionProof);
   pending=true;
   let granted=false;
