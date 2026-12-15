@@ -28,6 +28,9 @@ export class HistoryRestoreError extends AggregateError {
 }
 type EntryKey = Readonly<{label:string}>;
 type Entry = {
+  // The content in the destination snapshot may be older than the command
+  // that captured it (for example, the first edit after an Undo).
+  contentRevision: number;
   dormantMargins?: MarginUndo;
   // The snapshot is the destination state of this stack entry. Successful
   // travel swaps it with the current state for the opposite stack.
@@ -39,6 +42,13 @@ type Entry = {
   key: EntryKey;
 };
 export class History {
+  // A command revision is a freshness token. It must advance even when Undo
+  // restores precisely the content last written to a file.
+  private restored?: { revision: number; content: number };
+  private contentAt(revision: number) {
+    return this.restored?.revision === revision ? this.restored.content : revision;
+  }
+  get contentRevision() { return this.contentAt(this.adapter.revision); }
   private lastAttempt?: EditOutcome;
   get lastTransaction() { return this.lastAttempt; }
   private undoStack: Entry[] = [];
@@ -119,7 +129,7 @@ export class History {
       a.doc=replacement;
       a.invalidateUpdateReads();
       const referenceAfter=a.captureSelection(after);
-      this.undoStack.push({state:{kind:"document",doc:current},selectionBefore:copy(before),
+      this.undoStack.push({contentRevision:this.contentRevision,state:{kind:"document",doc:current},selectionBefore:copy(before),
         selectionAfter:copy(after),referenceBefore,referenceAfter,key:Object.freeze({label:"paste"})});
     } catch(error) {
       a.doc=current;
@@ -155,7 +165,11 @@ export class History {
     this.adapter.completeLocalBodyFlow();
     this.discard(this.redoStack);
     this.redoStack = [];
-    this.undoStack.push(pending.undoStack.pop()!);
+    const entry = pending.undoStack.pop()!;
+    // The transient History knows the starting revision. Only the parent
+    // knows whether it was a restored save point.
+    entry.contentRevision = this.contentAt(entry.contentRevision);
+    this.undoStack.push(entry);
     this.trim();
   }
   /** Amend only an already-applied transient entry. Its original native snapshot
@@ -181,10 +195,11 @@ export class History {
   /** @internal Replacement rollback retains the original arrays and native IDs.
    * It runs only after the original adapter document has been restored. */
   captureDocumentReplacementRollback() {
-    const undo = this.undoStack, redo = this.redoStack;
+    const undo = this.undoStack, redo = this.redoStack, restored = this.restored;
     return () => {
       this.undoStack = undo;
       this.redoStack = redo;
+      this.restored = restored;
     };
   }
   /** @internal The old Core owns disposal, whether still live until commit or
@@ -194,6 +209,7 @@ export class History {
     return ()=>this.releaseAlternateDocuments(entries);
   }
   detachForDocumentReplacement(keepForRollback=false) {
+    this.restored = undefined;
     this.endTypingRun();
     if(!keepForRollback) this.releaseAlternateDocuments([...this.undoStack,...this.redoStack]);
     this.undoStack = [];
@@ -297,6 +313,7 @@ export class History {
       this.discard(this.redoStack);
       this.redoStack = [];
       this.undoStack.push({
+        contentRevision: this.contentRevision,
         state: {kind:"snapshot",doc:this.adapter.doc,id:before},
         selectionBefore: copy(undoSelection),
         selectionAfter: copy(restored),
@@ -325,6 +342,14 @@ export class History {
       try { return run(); } finally { this.grouped = false; }
     });
   }
+  private completeTravel(entry: Entry, redo: boolean) {
+    const previous = this.contentRevision;
+    (redo ? this.redoStack : this.undoStack).pop();
+    (redo ? this.undoStack : this.redoStack).push(entry);
+    this.restored = { revision: ++this.adapter.revision, content: entry.contentRevision };
+    entry.contentRevision = previous;
+    this.completedTravels++;
+  }
   travel(redo = false): Selection | undefined {
     this.endTypingRun();
     const reason = this.travelBlockReason();
@@ -349,10 +374,7 @@ export class History {
         throw error;
       }
       e.state.doc=previous;
-      from.pop();
-      (redo ? this.undoStack : this.redoStack).push(e);
-      this.adapter.revision++;
-      this.completedTravels++;
+      this.completeTravel(e, redo);
       return selection;
     }
     if(e.state.doc!==this.adapter.doc) throw Error("편집 이력의 Core 문서가 바뀌었습니다.");
@@ -370,12 +392,9 @@ export class History {
       finally { this.adapter.doc.discardSnapshot(current); }
       throw error;
     }
-    from.pop();
     e.state.doc.discardSnapshot(e.state.id);
     e.state.id = current;
-    (redo ? this.undoStack : this.redoStack).push(e);
-    this.adapter.revision++;
-    this.completedTravels++;
+    this.completeTravel(e, redo);
     return selection;
   }
 }

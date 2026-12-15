@@ -11,6 +11,7 @@ import {
 type ActiveDocument = {
   id: string;
   savedRevision: number;
+  cleanThrough?: number;
   gestures?: Set<symbol>;
   checkpointDue?: boolean;
   checkpoint?: { copy: WorkingCopy; revision: number };
@@ -71,9 +72,15 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     retry.disabled = blocked() || !!exporting;
     const saved = state.savedRevision !== adapter.savedRevision;
     state.savedRevision = adapter.savedRevision;
-    if (saved && !files.dirty) setNotice("");
+    if (!files.dirty && !adapter.transientEdit) {
+      if (saved || state.failedRevision !== undefined) setNotice("");
+      state.failedRevision = undefined;
+      // Undo can retire a recovery copy even without a new disk receipt.
+      // Preserve this watermark for writes already in flight.
+      state.cleanThrough = adapter.revision;
+    }
     const checkpoint = state.checkpoint;
-    if (!state.clearing && checkpoint && checkpoint.revision <= state.savedRevision) {
+    if (!state.clearing && checkpoint && checkpoint.revision <= Math.max(state.savedRevision, state.cleanThrough ?? -1)) {
       state.clearing = removeWorkingCopy(checkpoint.copy).then(() => {
         if (state.checkpoint === checkpoint) state.checkpoint = undefined;
       }).catch(() => {
@@ -157,7 +164,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
         return false;
       }
       state.checkpoint = { copy, revision };
-      if (state.discarded || (state.savedRevision >= revision && active !== state))
+      if (state.discarded || (Math.max(state.savedRevision, state.cleanThrough ?? -1) >= revision && active !== state))
         await removeWorkingCopy(copy);
       if (active === state) setNotice("");
       return current();

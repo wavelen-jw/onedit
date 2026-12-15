@@ -2,7 +2,7 @@ import { sameSelection } from "./selection-identity.js";
 import { assertTableEntry, quickTableEntries, quickTableCommand, directTableReason } from "./table-command-access.js";
 import { directTableEdit } from "./table-menu-items.js";
 import { publishEditorChanges } from "./editor-state-adapter.js";
-import { approvedEmbedChrome, approvedLocalWorkspace } from "./approved-embed-chrome.js";
+import { approvedLocalWorkspace } from "./approved-embed-chrome.js";
 import { lineBreakCommand } from "./text-edit-commands.js";
 import { characterStyleCommand } from "./character-style-commands.js";
 import { mountedPaperBoxes } from "./paper-boxes.js";
@@ -21,7 +21,7 @@ import {screenSelection,visibleSelectionPages as readVisibleSelectionPages} from
 import type {OwnerProjection} from './owner-projection.js';
 import {configureReporting,declareReportingRuntime} from './diagnostics/report-ui.js';
 import {freezeDiagnostic,freezeDiagnosticFor,knownDiagnosticError} from './diagnostics/runtime.js';
-import {documentFontNames} from './font-provider.js';
+import {documentFontNames,hasIncompleteFontStyles} from './font-provider.js';
 import {mountTypingFormatPresentation,keepTypingFormatPresentation,checkpointFormatPresentation,withFormatPresentationRead,readFormatPresentation} from './typing-format-presentation.js';
 import { connectConfiguredAIHost } from "./ai-integration/channel.js";
 import { installMarkdownImport } from './markdown-import-ui.js';
@@ -369,7 +369,9 @@ function syncFontNotice() {
   const supported=localFontState().supported;
   const message=names
     ? `일부 문서 글꼴을 불러오지 못했습니다 (${names}). 기호 배치가 원본과 다를 수 있습니다.`
-    : "";
+    : files.ui.standalone && hasIncompleteFontStyles(adapter)
+      ? "일부 글꼴 정보를 확인하지 못했습니다. 화면의 글꼴이나 줄바꿈이 원본과 다를 수 있습니다."
+      : "";
   if(fontNoticeOwner===adapter.documentId && text.textContent===message) {
     button.hidden=!message||!supported;
     return; // Repaints and font callbacks must not reopen an expired notice.
@@ -1221,7 +1223,7 @@ function paintSelectionGeometry(owners?:OwnerProjection) {
 function projectText(id: string, text: string) {
   const node = $(id); if (node.textContent !== text) node.textContent = text;
 }
-const embeddedChrome=!files.ui.standalone && approvedEmbedChrome(document);
+
 let publishHostState:(()=>void)|undefined;
 const coordinatorTrace=configureEditorDisplay(editor,()=>{
   if(renderedDocument!==adapter.documentId||files.busy||clipboardBusy||composing||
@@ -1290,7 +1292,7 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
     syncFormatAdditions();
     checkpointFormatPresentation(editor);
   }
-  if(embeddedChrome)publishEditorChanges(files,document,()=>{});
+  if(!files.ui.standalone)publishEditorChanges(files,document,()=>{});
   publishHostState?.();
   if(f5Visual)f5Render.commitVisual();
   }),!!changedCellClose);
@@ -1688,7 +1690,8 @@ async function clipboardAction(
 ) {
   const selection = editor.selection;
   if (kind === "copy" && (selection.kind === "caret" ||
-      selection.kind === "text" && samePosition(selection.anchor, selection.focus))) return;
+      selection.kind === "text" && samePosition(selection.anchor, selection.focus) &&
+        !editor.hasSelectedBodyObjects(selection))) return;
   if (composing || files.busy || hasOpenDialog(document)) {
     $("clipboard-status").textContent = "한글 조합·대화상자·문서 작업을 마친 뒤 사용하세요.";
     return;

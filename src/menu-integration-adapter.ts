@@ -5,7 +5,6 @@ import { objectLineCommand } from "./object-context-menu.js";
 import { characterStyleCommand } from "./character-style-commands.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { recordUsageShortcut } from "./feature-usage.js";
-import { approvedEmbedChrome } from "./approved-embed-chrome.js";
 import { closeEditorDialog, focusEditorAfterPopup, keepDialogFieldFocus, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import { subscribeWhileOpen } from "./ui-demand-lifetime.js";
 import {activeWorkset,withMenuDemand} from "./active-workset.js";
@@ -252,7 +251,6 @@ function tableMenuAction(id: string): SharedAction | undefined {
 export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const documentTools = doc.querySelector("header nav, #workspace-quickbar nav");
   if (
-    (!files.ui.standalone && !approvedEmbedChrome(doc)) ||
     !doc.getElementById("pages") ||
     !doc.getElementById("input") ||
     !documentTools

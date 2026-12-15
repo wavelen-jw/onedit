@@ -167,15 +167,33 @@ export function wasCreatedBlank(doc: HwpDocument): boolean {
   return coreGeneratedBlankDocuments.has(doc);
 }
 
-function blank(doc: HwpDocument) {
+// Core's built-in blank is a binary HWP template. Our editable documents are
+// saved as HWPX. Start with the actual export so that placement and pagination
+// see the same format and binary-origin marker before and after the first save.
+// Cache only the pristine template per runtime, never a live user's document.
+const blankTemplates = new WeakMap<typeof HwpDocument, Uint8Array>();
+function blank(ctor: typeof HwpDocument, bind: (doc: HwpDocument) => HwpDocument = doc => doc) {
+  let bytes = blankTemplates.get(ctor);
+  if (!bytes) {
+    // The template and the editor share a runtime. Enrol even temporary
+    // owners before use: freeing an unknown alias invalidates all drag epochs.
+    const seed = bind(ctor.createEmpty());
+    try {
+      const result = JSON.parse(seed.createBlankDocument());
+      if (result.error || result.ok === false) throw Error(result.error || '빈 문서 초기화 실패');
+      bytes = seed.exportHwpx();
+    } finally { seed.free(); }
+  }
+  const doc = bind(new ctor(bytes));
   try {
-    const result = JSON.parse(doc.createBlankDocument());
-    if (result.error || result.ok === false) throw Error(result.error || '빈 문서 초기화 실패');
+    if (!doc.isEmptyDocument()) throw Error('빈 문서 서식에 내용이 있습니다.');
+    blankTemplates.set(ctor, bytes);
     coreGeneratedBlankDocuments.add(doc);
     return doc;
   } catch (error) { doc.free(); throw error; }
 }
 
+const initializedGlue = new WeakSet<typeof HwpDocument>();
 // One checked byte source, one compiled module. Cache metadata, a manifest or
 // a version/user claim never supplies the runtime identity.
 export async function loadCoreRuntime() {
@@ -184,11 +202,18 @@ export async function loadCoreRuntime() {
   // A private, fresh glue module has no previous instance to substitute. Pass
   // the exact compiled module; its initialization cannot fetch another WASM.
   const glue = new URL('../development/core/rhwp.js', import.meta.url);
-  glue.searchParams.set('ui-runtime', crypto.randomUUID());
+  // Fragments distinguish native ES module instances without changing the
+  // HTTP cache key of the pinned glue. A unique query fetched the same
+  // binding twice on startup, and again on every warm navigation.
+  glue.hash = 'ui-runtime=' + crypto.randomUUID();
   const [module, api] = await Promise.all([
     takeRootCoreModule(),
     import(glue.href) as Promise<typeof import('../development/core/rhwp.js')>,
   ]);
+  // Sharing cacheable bytes must never share mutable wasm-bindgen state.
+  if(api.HwpDocument === HwpDocument || initializedGlue.has(api.HwpDocument))
+    throw Error('독립 편집기 모듈을 확인할 수 없어 문서를 열지 않았습니다.');
+  initializedGlue.add(api.HwpDocument);
   const stage=startupNow();
   await api.default({ module_or_path: module });
   startupStage('core-private-init',stage);
@@ -223,7 +248,7 @@ export async function loadCoreRuntime() {
     ...(openExternal ? {openExternal: (bytes, format) => bind(openExternal(bytes, format))} : {}),
     identity: Object.freeze({ sha256 }),
     fragment: bytes => api.HwpBodyClipboard.fromFragmentBytes(bytes),
-    create: input => bind(input === undefined ? blank(api.HwpDocument.createEmpty()) : new api.HwpDocument(input)),
+    create: input => input === undefined ? blank(ctor, bind) : bind(new ctor(input)),
   };
   Object.freeze(binding);
   return Object.freeze({
@@ -270,7 +295,7 @@ export function fragmentForDocument(doc:HwpDocument,bytes:Uint8Array):HwpBodyCli
 export function siblingDocument(source: HwpDocument, bytes?: Uint8Array): HwpDocument {
   const binding = documents.get(source);
   const sibling = binding ? binding.create(bytes) :
-    bytes === undefined ? blank(HwpDocument.createEmpty()) : new HwpDocument(bytes);
+    bytes === undefined ? blank(HwpDocument) : new HwpDocument(bytes);
   try {
     // DPI is this document's rendering context, not a saved document property.
     // Compare the complete reopened semantic in the source's units; retain the

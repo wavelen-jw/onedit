@@ -13,6 +13,18 @@
 
 - **작업 복구** — 브라우저에 보관한 미저장 작업을 다시 열 수 있습니다.
 
+## v1.6.0
+
+온편집 1.6.0에서는 문서를 전환하고 표나 그림을 복사한 뒤 저장할 때 원래 배치를 더 안정적으로 유지합니다.
+
+- 문서 전체가 표 하나인 경우에도 Ctrl+A로 선택해 다른 문서에 복사할 수 있습니다. 중첩 표와 병합 셀을 붙여넣고 다시 열 때의 배치를 개선했습니다.
+- Markdown 인용문의 강조와 줄바꿈을 유지합니다. 본문이 두세 줄이고 끝 줄이 다섯 글자 이하일 때 자간을 조정해 한 줄을 줄일 수 있는지 확인합니다.
+- Host SDK에서 공공보고서의 첫 제목을 번호 없이 작성하고 문단별 조판 줄 수를 확인할 수 있습니다. 수정한 보고서의 미리보기를 교체할 수 있습니다.
+- HWPX를 열 때 비내장 대체 글꼴의 빈 참조를 처리합니다. PNG와 JPEG의 표기가 뒤바뀐 내장 그림은 실제 형식을 검사하고 사본 저장 시 압축 데이터를 보존합니다.
+- 그림 한 장 400만 화소, 미리보기 포함 합계 800만 화소 한도를 유지합니다. SDK에서 한도 초과와 손상을 구분해 안내합니다.
+
+Host API 1.0과 wire 2를 유지합니다. 임베딩할 때는 같은 릴리스의 SDK와 편집기 런타임을 함께 사용하세요.
+
 ## v1.5.0
 
 온편집과 Host SDK를 같은 버전으로 제공합니다. 기존 Host API 1.0 기본 20개 메서드와 wire 2를 유지합니다.
@@ -41,10 +53,10 @@ node start-ai-editor.mjs 4173
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.5.0/onedit-ai-host-sdk-1.5.0.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.6.0/onedit-ai-host-sdk-1.6.0.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-1.5.0.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-1.6.0.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

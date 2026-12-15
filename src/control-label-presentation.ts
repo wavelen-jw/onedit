@@ -13,7 +13,7 @@ const marker = /^\[(직선|사각형|타원|호|다각형|곡선|묶음|그림\(
  */
 export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:number) {
   if(!a.presentationFlag('getShowControlCodes'))return;
-  const runs=a.runs(page) as (Box & {text:string;charStart?:number;fontSize?:number;textColor?:string})[];
+  const runs=a.paintedRuns(page);
   const labels=runs.filter(r=>!Object.hasOwn(r,"charStart") && r.textColor?.toLowerCase()==="#ff0000" &&
     marker.test(r.text) && r.fontSize!>0 && [r.x,r.y,r.w,r.h,r.fontSize].every(Number.isFinite));
   const tableLabels=svg.querySelectorAll<SVGTextElement>('text[data-table-control-marker="true"]');

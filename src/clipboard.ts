@@ -1,5 +1,5 @@
 import { shapeRuns, restoreShapeRuns } from "./char-shape-runs.js";
-import {wholeInlineCellBlock,tableCaptureRefusal,UnsupportedTableOperation} from './table-capability.js';
+import {wholeInlineCellBlock,tableCaptureRefusal,tableObjectAccess,UnsupportedTableOperation} from './table-capability.js';
 import { fragmentForDocument, siblingDocument } from "./core-runtime.js";
 import { type Position, type Selection, nested, ordered, sameContainer } from "./model.js";
 import { pasteStop } from "./core-command-errors.js";
@@ -107,7 +107,7 @@ function fragmentExternalHTML(a:RhwpAdapter,bytes:Uint8Array){
       const p={kind:'body' as const,sec:0,para,offset:0},content=view.text(p),positions=view.readModel('getControlTextPositions',0,para);let start=0;
       const paragraphControls=controls.filter(c=>c.para===para);
       for(const control of paragraphControls){
-        const offset=positions[control.controlIndex];
+        const offset=content.length===0 ? 0 : positions[control.controlIndex];
         if(!Number.isSafeInteger(offset)||offset<start||offset>Array.from(content).length)throw Error('fragment 개체의 실제 문자 경계를 확인할 수 없습니다.');
         if(offset>start)html+=source.exportSelectionHtml(0,para,start,para,offset).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');
         const object=source.exportControlHtml(0,para,'[]',control.controlIndex).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,'');
@@ -146,9 +146,29 @@ export function encodeHancomNativeRange(a: RhwpAdapter, bytes: Uint8Array): stri
   }
 }
 
+// The envelope describes where the object belongs after crossing the wire.
+// A root table keeps its body placement even if captured by a cell path.
+function tableMetadata(kind: "table" | "cells", inBody: boolean): ClipboardFragmentMetadata {
+  if (kind === "cells") return {scope: "nested", tableGrid: true, cellGrid: true};
+  return inBody ? {tableGrid: true} : {scope: "nested", tableGrid: true};
+}
+
 /** No source document, token cache or cross-tab shared memory. Each paste imports
  * a fresh immutable fragment. Core resolves its local IDs against the target pool. */
 export class StructuredClipboard {
+  captureBodySection(a: RhwpAdapter, end: Position): ClipboardData {
+    const owner = (para: number) => a.readModel("getClipboardTarget", end.sec, para, "[]").expectedTargetId;
+    const fragment = a.doc.captureNestedClipboard(end.sec, 0, "[]", owner(0), JSON.stringify({
+      kind: "bodySection", endParagraph: end.para, endOffset: end.offset, endTargetId: owner(end.para),
+    }));
+    try {
+      const bytes = fragment.toFragmentBytes();
+      const external = fragmentExternalHTML(a, bytes);
+      return packageFragment(bytes, external.text, external.html);
+    } finally {
+      fragment.free();
+    }
+  }
   captureObject(a:RhwpAdapter,s:Selection):ClipboardData {
     const row=selectedFragmentObject(a,s);
     // Existing Core local identity disambiguates co-anchored controls during
@@ -188,9 +208,8 @@ export class StructuredClipboard {
       const hasTable=/<table\b/i.test(body);
       const external=hasTable || /<img\b/i.test(body)?fragmentExternalHTML(a,payload):undefined;
       if(external?.tableOnly || external?.hasPictureParagraph)body=external.html;
-      const metadata: ClipboardFragmentMetadata | undefined = grid === "cells"
-        ? {scope:"nested", tableGrid:true, cellGrid:true}
-        : grid === "table" ? {tableGrid:true}
+      const metadata: ClipboardFragmentMetadata | undefined = grid
+        ? tableMetadata(grid, true)
         : inlineText ? {paragraphMode:"retain-target-for-inline-text", ...(completeParagraph ? {completeParagraph:true as const} : {})} : undefined;
       return packageFragment(payload, hasTable && external ? external.text : data.text, body, metadata);
     } finally {
@@ -298,7 +317,19 @@ export class StructuredClipboard {
       } else if (s.kind !== "table")
         throw Error("구조화 복사할 선택이 없습니다.");
     }
-    if(s.kind==='cells'||s.kind==='table'){const refusal=tableCaptureRefusal(a,p,s.kind==='cells'?'cells':'table');if(refusal)throw refusal;}
+    // A whole anchored table belongs to the body. Capture by exact owner
+    // and revision, but paste through the same path as a body selection.
+    // A block of cells, even if it covers the whole grid, has no anchor.
+    let bodyObject = false;
+    if (s.kind === "table" && !nested(p)) {
+      const access = tableObjectAccess(a, p);
+      if (access.reason) throw Error(access.reason);
+      bodyObject = true;
+    }
+    if (!bodyObject && (s.kind === "cells" || s.kind === "table")) {
+      const refusal = tableCaptureRefusal(a, p, s.kind);
+      if (refusal) throw refusal;
+    }
     const target = a.captureParagraph(p);
     const fragment = a.doc.captureNestedClipboard(
       target.sectionIndex,
@@ -310,10 +341,11 @@ export class StructuredClipboard {
     try {
       const bytes = fragment.toFragmentBytes();
       const external = fragmentExternalHTML(a, bytes);
-      const metadata: ClipboardFragmentMetadata | undefined = !textFragment
-        ? s.kind === "cells" ? {scope:"nested", tableGrid:true, cellGrid:true}
-          : s.kind === "table" ? {scope:"nested", tableGrid:true} : {scope:"nested"}
-        : textFragment.paragraphMode ? { paragraphMode: textFragment.paragraphMode } : undefined;
+      let metadata: ClipboardFragmentMetadata | undefined;
+      if (s.kind === "cells" || s.kind === "table")
+        metadata = tableMetadata(s.kind, bodyObject);
+      else if (!textFragment) metadata = {scope: "nested"};
+      else if (textFragment.paragraphMode) metadata = {paragraphMode: textFragment.paragraphMode};
       return packageFragment(bytes, textFragment?.text ?? external.text, external.html, metadata);
     } finally {
       fragment.free();
@@ -578,13 +610,17 @@ export class StructuredClipboard {
       const source=siblingDocument(a.doc,fragment.toFragmentBytes());
       let object=false,objectOnly=false;
       try {
-        const controls: {ctrlId:string}[] = JSON.parse(source.getControls());
+        const controls: {ctrlId:string;list:number}[] = JSON.parse(source.getControls());
         if (paragraphMode === "retain-target-for-inline-text" &&
             (source.getSectionCount() !== 1 || source.getParagraphCount(0) !== 1 ||
              controls.some(c => !["secd", "cold"].includes(c.ctrlId))))
           throw Error("글자만 복사한 범위에 문단 또는 개체 구조가 포함되어 있습니다.");
         object=controls.some(c=>c.ctrlId==='gso');
-        objectOnly=object&&source.getSectionCount()===1&&source.getParagraphCount(0)===1&&source.getParagraphLength(0,0)===0;
+        // A picture inside a cell is owned by the table. The standalone
+        // picture contract must not override its host paragraph's formatting.
+        objectOnly=controls.some(c=>c.list===0&&c.ctrlId==='gso')&&
+          controls.every(c=>c.list!==0||['secd','cold','gso'].includes(c.ctrlId))&&
+          source.getSectionCount()===1&&source.getParagraphCount(0)===1&&source.getParagraphLength(0,0)===0;
       }finally{source.free();}
       if(object&&!allowObject && paragraphMode !== "retain-target-for-native-range")throw Error('개체 fragment는 본문 커서 위치에서 붙여넣으세요. 선택 대체는 별도 지원 범위입니다.');
       const paragraphProperties=()=>Object.fromEntries(Object.entries(a.paraProps(p)).filter(([key])=>!['paraShapeId','borderFillId'].includes(key)));

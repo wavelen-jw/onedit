@@ -78,7 +78,7 @@ function assertDense(a:unknown[],maxLength=1000){
 function assertUnicode(s:string){
  need(!/\p{Surrogate}/u.test(s),'INVALID_REQUEST','잘못된 Unicode 입력입니다.');
 }
-export function validateValue(value:unknown, binary?:Uint8Array|ArrayBuffer,previewBlocks?:unknown[]):void {
+export function validateValue(value:unknown, binary?:Uint8Array|ArrayBuffer,previewBlocks?:unknown[],previewLines?:unknown[]):void {
  const encoder=new TextEncoder(),seen=new Set<object>();let size=0, nodes=0;
  function walk(v:unknown,depth:number){
   need(depth<=16&&++nodes<=20000,'CONTENT_LIMIT_EXCEEDED','요청 구조가 너무 큽니다.');
@@ -86,7 +86,7 @@ export function validateValue(value:unknown, binary?:Uint8Array|ArrayBuffer,prev
   if(typeof v==='string'){need(v.length<=limits.jsonBytes,'CONTENT_LIMIT_EXCEEDED','문자열 한도입니다.');assertUnicode(v);size+=encoder.encode(v).byteLength+2}
   else if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))size+=24;
   else if(Array.isArray(v)||isObject(v)){
-   if(Array.isArray(v))assertDense(v,depth===2&&v===previewBlocks?reportBudget.markdownBlocks:undefined);
+   if(Array.isArray(v))assertDense(v,(depth===2&&v===previewBlocks||depth===3&&v===previewLines)?reportBudget.markdownBlocks:undefined);
    const o=v as object;need(!seen.has(o),'INVALID_REQUEST','순환 요청입니다.');seen.add(o);
    const entries=Object.entries(o);
    if(!Array.isArray(v))need(entries.length<=1000,'CONTENT_LIMIT_EXCEEDED','요청 필드가 너무 많습니다.');
@@ -104,7 +104,12 @@ export function validateValue(value:unknown, binary?:Uint8Array|ArrayBuffer,prev
 }
 export function canonical(v:unknown):string{
  if(Array.isArray(v)){assertDense(v);return '['+v.map(canonical).join(',')+']';}
- if(isObject(v))return '{'+Object.keys(v).sort().map(k=>{assertUnicode(k);return JSON.stringify(k)+':'+canonical(v[k])}).join(',')+'}';
+ if(isObject(v))return '{'+Object.keys(v).sort().map(k=>{assertUnicode(k);const item=v[k];
+  if(k==='blockLines'&&Array.isArray(item)){
+   assertDense(item,reportBudget.markdownBlocks);
+   return JSON.stringify(k)+':['+item.map(canonical).join(',')+']';
+  }
+  return JSON.stringify(k)+':'+canonical(item)}).join(',')+'}';
  return JSON.stringify(v);
 }
 export async function digest(v:unknown):Promise<string>{

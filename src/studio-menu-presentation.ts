@@ -87,7 +87,7 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
       e.preventDefault();e.stopPropagation();
       if(unavailable())return;
       d.open=true;position();
-      // Top-level Left/Right can leave a closed submenu; Enter opens it.
+      // Keyboard entry should focus the first available child.
       p.querySelector<HTMLElement>('button:not(:disabled),summary:not([aria-disabled="true"])')?.focus();
     });
     d.addEventListener('keydown',e=>{
@@ -140,6 +140,17 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
     : name === 'format' ? [...rows, {label:'개체 풀기',command:'format:object-ungroup',key:'U'}]
     : rows;
   build(panel,range&&!range.hidden?[...menuRows,{label:'선택 범위 크기 조절…',command:'table:range-size'}]:menuRows);
+  // Recovery is a transient action. Keep its real availability, progress and
+  // error description when the classic menu moves command sources out of view.
+  if(name==='format'){
+    const retry=retained.querySelector<HTMLButtonElement>('[data-font-recovery]');
+    if(retry){
+      retry.setAttribute('role','menuitem');
+      const character=panel.querySelector('[data-studio-command="format:char-shape"]');
+      if(character)character.after(retry);else panel.prepend(retry);
+      retry.addEventListener('click',()=>{if(root.open){root.open=false;focus();}});
+    }
+  }
   // Keep the actual supported object selector reachable on demand. The
   // Studio static catalog has no proxy for this disclosure (it is not a button).
   if(active&&name==='insert'){const clipboard=retained.querySelector('#object-clipboard-menu');if(clipboard)panel.append(clipboard);}

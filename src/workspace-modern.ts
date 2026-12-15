@@ -14,7 +14,10 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
   const title = doc.getElementById("workspace-document-title")!;
   const identity = doc.createElement("div"); identity.id = "workspace-document-identity";
   const saved = doc.createElement("span"); saved.id = "workspace-save-state"; saved.setAttribute("role", "status");
-  title.before(identity); identity.append(title, saved); header.append(quick);
+  const verify = doc.createElement("button");
+  verify.id = "workspace-verify-download"; verify.type = "button"; verify.hidden = true;
+  verify.addEventListener("click", () => doc.getElementById("download-confirm")?.click());
+  title.before(identity); identity.append(title, saved, verify); header.append(quick);
   // Original file and History buttons, not proxies with a second admission path.
   const history = quick.querySelector(".tool-group"); if (history) quick.prepend(history);
   for (const [id, label] of [["save", "저장"], ["save-as", "다른 이름"], ["close-document", "닫기"]]) {
@@ -81,7 +84,16 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
   // described as a confirmed save; errors/stale requests keep the original notice.
   const sync = () => {
     const state = files.state();
-    const pendingCurrent=!files.locationChangedAfterDownload&&!!state.pending&&state.pending.documentId===files.adapter.documentId&&state.pending.revision===files.adapter.revision;
+    const pendingCurrent = files.pendingMatchesContent;
+    verify.hidden = !files.ui.standalone || !state.pending;
+    verify.disabled = state.busy || busy();
+    if (!verify.hidden) {
+      const action = pendingCurrent ? "파일 확인…" : "이전 파일 확인…";
+      if (verify.textContent !== action) verify.textContent = action;
+      verify.title = pendingCurrent
+        ? "내려받은 HWPX 파일을 선택해 현재 문서와 같은지 확인합니다."
+        : "이전 다운로드만 확인합니다. 이후 변경한 내용은 다시 저장하세요.";
+    }
     const failure = state.request?.status === "failed" ? state.request.failure : undefined;
     const label = state.saving ? "저장 중" : state.busy ? "파일 처리 중"
       : failure ? "저장 실패"

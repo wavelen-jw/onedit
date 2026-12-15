@@ -6,7 +6,7 @@ import {routeCommand, type RoutedCommand} from "./command-route.js";
 import {executePreparedPasteCommand} from "./paste-command.js";
 import { HU_PER_CSS_PX } from "./layout-units.js";
 import { sameSelection } from "./selection-identity.js";
-import { nativeStop } from "./core-command-errors.js";
+import { missingBodyGeometry, nativeStop } from "./core-command-errors.js";
 import { prepareClickedTable, type ClickedTableTarget } from "./clicked-table-target.js";
 import { cursorModelMemoEnabled, withFreshCursorModel } from "./cursor-model-memo.js";
 import {PassiveOwnerBatchRetired} from "./passive-owner-batch.js";
@@ -24,7 +24,7 @@ import {prepareMergedGridResize,type MergedGridResizePlan} from './merged-grid-r
 import { coreRuntimeHasCapability } from './core-runtime.js';
 import {prepareResizeVerification} from "./resize-verification.js";
 import {prepareInsertedTrackBorders} from "./inserted-track-borders.js";
-import {UnsupportedTableOperation,tableCaptureRefusal,isResizeStop,requireSelectableTable} from './table-capability.js';
+import {UnsupportedTableOperation,isResizeStop,requireSelectableTable} from './table-capability.js';
 import {assertLocalResizeProof,localBoundaryCommand} from './cell-local-resize.js';
 import {crossSectionTextSegments,prepareBodyTableDelete,prepareBodyObjectLineEnd,prepareCrossSectionDelete,prepareWholeBodyDelete,wholeBodySection} from './body-selection.js';
 import {assertCellTableRemovable,cellParagraphTableBoxes,prepareCellParagraphTableEdit,prepareInlineCellTableRemoval,selectsCellParagraphTable} from './cell-paragraph-table.js';
@@ -1193,16 +1193,13 @@ export class Interaction {
       this.selection = { kind: "table", focus: copy(p) };
     }
   }
-  private unpaintedBodyCaret(error:unknown,p:Position){
-    return p.kind==='body'&&String(error).includes(`커서 위치를 찾을 수 없습니다: sec=${p.sec}, para=${p.para}, offset=${p.offset}`);
-  }
   private nearestBodyCaret(p:Extract<Position,{kind:'body'}>):NavigationRect{
     const a=this.adapter,count=a.count(p);
     for(let distance=1;distance<count;distance++)for(const para of [p.para-distance,p.para+distance]){
       if(para<0||para>=count)continue;
       const position={...p,para,offset:0};
       try{return a.navigationRect(a.rect(position));}
-      catch(error){if(!this.unpaintedBodyCaret(error,position))throw error;}
+      catch(error){if(!missingBodyGeometry(error,position))throw error;}
     }
     const page=a.readLayout('getPageInfo',0);
     return {pageIndex:0,x:page.marginLeft,y:page.marginTop,height:0};
@@ -1213,7 +1210,7 @@ export class Interaction {
     let rect:NavigationRect;
     try{rect=this.cursorRect();}
     catch(error){
-      if(focus.kind!=='body'||!this.unpaintedBodyCaret(error,focus))throw error;
+      if(focus.kind!=='body'||!missingBodyGeometry(error,focus))throw error;
       rect=this.nearestBodyCaret(focus);
     }
     const p = this.selection.focus;
@@ -2886,7 +2883,12 @@ export class Interaction {
     let route = routeCommand(command);
     // A spacing control is inserted at the active end of a text block in Hancom.
     // Keep the original selection for Undo and run ordinary insertion at that caret.
-    const s: Selection = command.type === "insert" && command.insertAtFocus && initialSelection.kind === "text"
+    // A collapsed text range has no block to replace. Keep an explicit
+    // document-wide selection of a paragraph containing only objects intact.
+    const s: Selection = initialSelection.kind === "text" && (
+      (command.type === "insert" && command.insertAtFocus) ||
+      ((command.type === "insert" || command.type === "break") &&
+        samePosition(initialSelection.anchor, initialSelection.focus) && !wholeBodySection(a, initialSelection)))
       ? { kind: "caret", focus: initialSelection.focus } : initialSelection;
     if (command.type === "delete-line-end" && s.kind === "text") {
       this.validateSelection(s);
@@ -3265,6 +3267,7 @@ export class Interaction {
     const whole = wholeBodySection(a, s);
     if (!whole && !this.hasFloatingBodyTable(s)) return false;
     const apply = whole ? prepareWholeBodyDelete(a, s) : prepareBodyTableDelete(a, s);
+    if (!apply && input) throw Error('바꿀 본문 범위를 확인할 수 없습니다.');
     if (apply) {
       const label = input?.type ?? (whole ? 'delete-whole-body' : 'delete-body-table-block');
       this.selection = this.history.transact(label, s, () => {
@@ -3778,7 +3781,7 @@ export class Interaction {
         let rect:NavigationRect;
         try { rect=a.navigationRect(a.rect(pos)); }
         catch(error){
-          if(this.unpaintedBodyCaret(error,pos))continue;
+          if(missingBodyGeometry(error,pos))continue;
           throw error;
         }
         const info = pos.kind === "body" ? a.readLayout("getPageInfo", rect.pageIndex) : undefined;
@@ -3920,6 +3923,13 @@ export class Interaction {
     // Owned synchronous capture: share repeated owner reads without an eager DPI query.
     return this.adapter.withUpdateReads(read);
   }
+  /** Ctrl+A can select a body consisting entirely of zero-width floating
+   * objects. A collapsed Shift selection or a click has no such ownership. */
+  hasSelectedBodyObjects(s: Selection = this.selection) {
+    return s === this.selection && s.kind === "text" && s.focus.kind === "body" &&
+      !!this.allSelectionFocus() && !!wholeBodySection(this.adapter, s) &&
+      this.adapter.hasBodyLayoutObject(s.focus);
+  }
   copyClipboard(s:Selection = this.selection) {
     this.validateSelection(s);
     if(selectsCellParagraphTable(s))throw Error('부동 중첩 표가 포함된 문단의 복사는 지원하지 않습니다.');
@@ -3959,32 +3969,14 @@ export class Interaction {
       s.focus.kind === "body"
     ) {
       const [from, to] = ordered(s.anchor, s.focus);
-      // A collapsed text block is not an explicit floating-object selection.
+      if (this.hasSelectedBodyObjects(s))
+        return this.clipboard.captureBodySection(this.adapter, to);
       if (samePosition(from, to)) return { text: "", html: "" };
       return this.clipboard.capture(this.adapter, from, to);
     }
-    if (s.kind === "table") {
-      const t = this.adapter
-        .inline(s.focus)
-        .find((t) => t.controlIndex === s.focus.control);
-      if (!t) return this.clipboard.captureNested(this.adapter,s);
-      // A standalone root table containing child tables already has an exact
-      // owner-bound immutable table capture. Do not send that selection through
-      // the legacy body-range profile, which deliberately rejects nested tables.
-      const lists=new Set(this.adapter.readModel('getCursorModel').lists.filter((l)=>l.isCell&&l.hostListId===0&&l.sectionIndex===s.focus.sec&&l.hostPara===s.focus.para&&l.controlIndex===s.focus.control).map((l)=>l.listId));
-      if(this.adapter.readModel('getControls').some(c=>c.ctrlId==='tbl'&&lists.has(c.list))&&!tableCaptureRefusal(this.adapter,s.focus))
-        return this.clipboard.captureNested(this.adapter,s);
-      const from: Position = {
-        kind: "body",
-        sec: s.focus.sec,
-        para: s.focus.para,
-        offset: t.offset,
-      };
-      return this.clipboard.capture(this.adapter, from, {
-        ...from,
-        offset: t.offset + 1,
-      }, "table");
-    }
+    // A table handle identifies a control, even if the host owns multiple
+    // inline/floating tables. Do not derive a second selection from its offset.
+    if (s.kind === "table") return this.clipboard.captureNested(this.adapter, s);
     return { text: this.copyText(s), html: "" };
   }
   copyText(s:Selection = this.selection) {

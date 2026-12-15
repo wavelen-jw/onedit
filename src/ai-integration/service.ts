@@ -28,7 +28,7 @@ type Reply={ok:true;result:unknown}|{ok:false;error:ErrorBody};
 type RequestSource={version:DocumentVersion;selection?:string};
 type Snapshot={version:DocumentVersion;binding:Binding;expiresAt:number};
 type Target=Snapshot&{id:string;digest:string};
-type Draft=Target&{bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
+type Draft=Target&{report:boolean;bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
 type Proposal=Target&{intent:ReturnType<AiNativeRange['previewDetached']>;captureId:string};
 type Operation={fingerprint:string;binding:Binding;kind:OperationKind;stage:'pending'|'committed'|'failed'|'cancelled';reply?:Reply};
 type Ticket={binding:Binding;sha256:string;saveId:string};
@@ -299,7 +299,7 @@ export class AIService {
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:['HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -377,27 +377,32 @@ export class AIService {
   switch(method){
    case 'getLayoutReport':fields([]);return {pageCount:h.a.pageCount,overflow:null,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
    case 'prepareDocument':{
-    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty']);
-    const p=fields([markdown?'markdown':'spec','destination'],['replaceDirty']);
+    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty','reportMode','supersedesPreparedId']);
+    const p=fields([markdown?'markdown':'spec','destination'],markdown?['replaceDirty','reportMode','supersedesPreparedId']:['replaceDirty']);
+    const report=markdown&&p.reportMode==='public-report-v1';
+    need(p.reportMode===undefined||report,'INVALID_SPEC','지원되지 않는 보고서 모드입니다.');
     need(isNewBinding(p.destination)&&(p.replaceDirty===undefined||typeof p.replaceDirty==='boolean'),'INVALID_SPEC','작업본과 교체 정책이 필요합니다.');
-    need(this.drafts.size<2,'BUSY','준비된 문서가 이미 있습니다.');
+    need(p.supersedesPreparedId===undefined||report,'INVALID_REQUEST','공공보고서 미리보기만 교체할 수 있습니다.');
+    const prior=p.supersedesPreparedId===undefined?undefined:find(this.drafts,p.supersedesPreparedId);
+    need(!prior||prior.report,'INVALID_REQUEST','공공보고서 미리보기만 교체할 수 있습니다.');
+    need(prior||this.drafts.size<2,'BUSY','준비된 문서가 이미 있습니다.');
     let plan,markdownWarnings:string[]=[];
     if(markdown){
      need(typeof p.markdown==='string','INVALID_SPEC','지원되는 Markdown 범위를 확인하세요.');
      const source=p.markdown as string;
      try{
-      const analysis=analyzeMarkdown({source,mode:'report'},true);
-      // These three notes describe the registered report presentation itself.
+      const analysis=analyzeMarkdown({source,mode:'report'},true,report);
+      // Only approved presentation changes and inert text fallbacks.
       // Surface them in the reviewed preview, but never accept content/structure diagnostics.
-      const presentation=new Set(['HEADING_PRESENTATION','LITERAL_LIST_MARKERS','REPORT_PRESENTATION']);
+      const presentation=new Set(['HEADING_PRESENTATION','LITERAL_LIST_MARKERS','REPORT_PRESENTATION','QUOTE_PRESENTATION','RULE_LITERAL','ENTITY_LITERAL']);
       need(analysis.diagnostics.every(d=>d.severity==='confirm'&&presentation.has(d.code)),
        'INVALID_SPEC','지원하지 않는 Markdown 구조가 있습니다.');
-      markdownWarnings=analysis.diagnostics.map(d=>d.code);
+      markdownWarnings=[...new Set(analysis.diagnostics.map(d=>d.code))];
       plan={...analysis,ready:true};
      }
      catch(error){if(error instanceof AIError)throw error;throw new AIError('INVALID_SPEC','Markdown 형식을 확인하세요.')}
-     need(plan.ready&&plan.blocks.every(b=>b.kind==='table'||!['quote','code'].includes(b.role)),
-      'INVALID_SPEC','제목·문단·목록·일반 표를 사용하세요.');
+     need(plan.ready&&plan.blocks.every(b=>b.kind==='table'||b.role!=='code'),
+      'INVALID_SPEC','제목·문단·인용·목록·일반 표를 사용하세요.');
     }else plan=compileDocumentSpec(p.spec,this.hostV1);
     const work=documentWork(plan);
     const large=this.hostV1&&(plan.blocks.length>limits.blocks||work>1600);
@@ -410,8 +415,8 @@ export class AIService {
     };
     let out;
     try{
-     const fit=undefined;
-     out=large?await composeSdkDocument(h.editor,plan,fit,checkpoint):composeDocumentPlan(h.editor,plan,fit);
+     const fit=markdown; // All Markdown inputs share import typography. Leave DocumentSpec unchanged.
+     out=large?await composeSdkDocument(h.editor,plan,fit,checkpoint,report):composeDocumentPlan(h.editor,plan,fit,report);
      assertSafeHwpxEntryNames(out.bytes);
     }catch(error){
      if(error instanceof AIError)throw error;
@@ -419,9 +424,9 @@ export class AIService {
     }
     need(out.bytes.byteLength<=limits.fileBytes,'CONTENT_LIMIT_EXCEEDED','생성된 문서 크기 한도입니다.');
     const bytesHash=await sha256(out.bytes);checkSource();
-    const d:Draft={version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
+    const d:Draft={report,version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
      bytes:out.bytes,destination:p.destination as NewBinding,replaceDirty:p.replaceDirty===true};
-    const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
+    const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED'],...(report?{blockLines:out.blockLines}:{})};
     const blocks=out.locations.map(v=>{
      if(v.kind!=='table')return {kind:v.kind,text:v.text};
      if(!v.grid)return {kind:v.kind,rows:v.rows};
@@ -430,6 +435,12 @@ export class AIService {
     });
     const gridPreview=blocks.some(v=>v.grid!==undefined)?[blocks]:[];
     d.digest=await digest([d.id,b,bytesHash,d.destination,d.replaceDirty,d.expiresAt,...(this.hostV1?[layout,markdownWarnings,...gridPreview]:[])]);checkSource();
+    // The session queue serializes prepare and commit. Keep the old handle
+    // through all fallible work and recheck expiry after async layout/hash.
+    if(prior){
+     find(this.drafts,prior.id);
+     this.drafts.delete(prior.id);
+    }
     this.drafts.set(d.id,d);
     return {candidateId:d.id,previewDigest:d.digest,expiresAt:d.expiresAt,bytesHash,layout,...(this.hostV1?{warnings:markdownWarnings}:{}),
      blocks,destination:d.destination,replaceDirty:d.replaceDirty};

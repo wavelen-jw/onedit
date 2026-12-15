@@ -41,9 +41,9 @@ export function tableCaptureRefusal(a:RhwpAdapter,p:Position,kind:'cells'|'table
  const list=parent.kind==='cell'?a.list(parent).listId:0;
  const para=parent.kind==='cell'?parent.cellPara:bodyParagraphIndex(a, p);
  const controls=a.readModel('getControls').filter(c=>c.list===list&&c.para===para);
- // Only the fixed immutable Cells capture can detach its exact table owner.
- // Whole-table mixed-host capture retains its existing separate policy. Native
- // revision, span and resource checks still decide whether a fragment is safe.
+ // Detached cell grids can share a host. A root floating object uses its
+ // own control path instead. Keep independent-host checks for child tables
+ // and legacy whole-inline operations (including Cut).
  if(kind==='cells'&&a.heightCandidateIdentified&&controls.some(c=>c.controlIndex===last.controlIndex&&c.ctrlId==='tbl'))return;
  if(a.text(parent)!==''||controls.length!==1||last.controlIndex!==0)
   return new UnsupportedTableOperation('clipboard-cohabiting-table-host','글자·다른 개체와 같은 문단에 있는 표의 부분 셀 복사는 아직 지원하지 않습니다.');

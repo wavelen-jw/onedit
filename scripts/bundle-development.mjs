@@ -52,6 +52,16 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  // not duplicate compiled Interaction/WeakMap/font-provider copies.
  for(const name of entries)await fs.writeFile(path.join(out,'src',name+'.js'),`export * from ${JSON.stringify('../'+emitted[name])};\n`);
  let html=await fs.readFile(path.join(out,'index.html'),'utf8');
+ // Put the public brand image through the same manifest and hash checks
+ // as versioned CSS. Neither HTML nor arbitrary public/* files become cacheable.
+ const logo=html.match(/src="(public\/brand\/onai-work-([a-f0-9]{16})\.png)"/);
+ if(!logo)throw Error('Missing versioned editor logo');
+ const logoBytes=await fs.readFile(path.join(out,logo[1]));
+ const logoHash=sha(logoBytes);
+ if(!logoHash.startsWith(logo[2]))throw Error('Editor logo fingerprint mismatch');
+ const logoAsset='assets/'+logoHash+'-onai-work.png';
+ await fs.writeFile(path.join(out,logoAsset),logoBytes);
+ html=html.replace(logo[0],'src="'+logoAsset+'"');
  for(const name of ['workspace-startup','ui']){const old='src/'+name+'.js';if(!html.includes(old))throw Error('HTML entry missing: '+old);html=html.replaceAll(old,emitted[name]);}
  for(const file of ['style.css','workspace-ui.css']){const bytes=await fs.readFile(path.join(out,file)),rel='assets/'+sha(bytes)+'-'+file;await fs.writeFile(path.join(out,rel),bytes);html=html.replace('href="'+file+'"','href="'+rel+'"');}
  const files={};for(const name of(await fs.readdir(assets)).sort())files['assets/'+name]=sha(await fs.readFile(path.join(assets,name)));

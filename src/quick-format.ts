@@ -11,7 +11,8 @@ import {documentFontNames, isSubstitutedFont} from './font-provider.js';
 import {fontChoiceGroups} from './integration/a-font-availability.js';
 import {readFormatPresentation, readPassiveFormatPresentation} from './typing-format-presentation.js';
 import { mountTextColorSplit } from "./text-color-split.js";
-import { fontActionFailure, fontSupply, ensureFont, allFontSupply, retryFailedFontSupply } from "./font-provider.js";
+import { fontActionFailure, fontSupply, ensureFont } from "./font-provider.js";
+import { fontRecoveryAction } from "./font-recovery-action.js";
 import type { Interaction } from "./interaction.js";
 import type { Props } from "./model.js";
 import { languages, toCoreCharacter, toCoreParagraph, type FormatState } from "./formatting.js";
@@ -246,10 +247,15 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   }
   const apply = doc.createElement("button"); apply.type = "submit"; apply.hidden = true; apply.textContent = "적용"; apply.dataset.hint = "입력한 글꼴·크기·자간·글자색만 한 번 적용 · Enter"; form.append(apply);
   const note = doc.createElement("output"); note.setAttribute("aria-live", "polite"); form.append(note);
-  const retry=doc.createElement('button');retry.type='button';retry.textContent='글꼴 다시 불러오기';retry.hidden=true;
-  retry.title='실패한 글꼴만 다시 확인합니다. 문서의 글꼴이나 서식을 바꾸지 않습니다.';
+  const {button:retry,sync:syncRecovery}=fontRecoveryAction(doc,{
+    blocked:()=>readBusy()||!!doc.querySelector('dialog[open]'),
+    announce:message=>{note.textContent=message;},
+  });
   retry.dataset.fontRecovery='';
   (doc.querySelector('#format-menu [data-format-panel]') ?? form).append(retry);
+  // Failed faces may leave the layout unchanged. Do not wait for an editor
+  // repaint to expose or remove the recovery command.
+  doc.addEventListener("rhwp:fonts-updated", syncRecovery);
   const originals = [...bar.querySelectorAll<HTMLElement>(".current-format")]; originals.forEach(b => b.hidden = true);
   bar.insertBefore(form, originals[0] ?? null);
   let initial = { font: "", size: "", color: "", tracking: "" }, state: FormatState = {};
@@ -442,7 +448,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
       // Only displayed values. No menu capability/relative-step plan is computed.
       // Focus/submit/click below still uses fresh command admission and capture.
       character.project(()=>"",true);paragraph.project(()=>"",true);
-      fontChoices();retry.hidden=!allFontSupply().some(f=>f.status==='unavailable');
+      fontChoices();syncRecovery();
       colorSplit?.sync(state,"");
       // The home layout moves the alignment buttons out of icons.
       for(const button of mountedButtons) {
@@ -469,7 +475,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     };
     character.project(() => readStates().get("character")?.reason ?? "",true);
     paragraph.project(() => readStates().get("paragraph")?.reason ?? "",true);
-    fontChoices();retry.hidden=!allFontSupply().some(f=>f.status==='unavailable');retry.disabled=readBusy()||!!doc.querySelector('dialog[open]');
+    fontChoices();syncRecovery();
     const projected = readStates();
     colorSplit?.sync(state,projected.get("character")?.reason);
     for (const {button, id} of catalogButtons) {
@@ -479,8 +485,6 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
       if (state.pressed !== undefined) button.setAttribute("aria-pressed", state.pressed);
     }
   }));
-  retry.onclick=()=>{if(readBusy()||doc.querySelector('dialog[open]'))return;retry.disabled=true;
-    void retryFailedFontSupply().catch(error=>{note.textContent=editorFeedbackText(error);}).finally(sync);};
   let mounted = true;
   const modalObserver = new MutationObserver(records => {
     if (records.some(record => record.target instanceof HTMLDialogElement)) sync();
@@ -498,5 +502,5 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     catch(error){legacy();throw error;}
   };
   sync();
-  return { sync, projectCurrentAlignment, projectOwnedClose, dispose() { mounted=false;modalObserver.disconnect(); suffix.dispose(); character.close(); paragraph.close();fontCombo.close();sizeCombo.close();trackingCombo.close();spacingCombo.close(); colorSplit?.close(false); retry.remove(); form.remove(); spacing.remove(); icons.remove(); originals.forEach(b => b.hidden = false); for (const {button,parent,next,children} of moved.reverse()) { button.replaceChildren(...children); parent.insertBefore(button, next?.parentNode === parent ? next : null); } } };
+  return { sync, projectCurrentAlignment, projectOwnedClose, dispose() { mounted=false;doc.removeEventListener("rhwp:fonts-updated",syncRecovery);modalObserver.disconnect(); suffix.dispose(); character.close(); paragraph.close();fontCombo.close();sizeCombo.close();trackingCombo.close();spacingCombo.close(); colorSplit?.close(false); retry.remove(); form.remove(); spacing.remove(); icons.remove(); originals.forEach(b => b.hidden = false); for (const {button,parent,next,children} of moved.reverse()) { button.replaceChildren(...children); parent.insertBefore(button, next?.parentNode === parent ? next : null); } } };
 }

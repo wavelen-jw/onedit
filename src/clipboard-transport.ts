@@ -66,11 +66,25 @@ function htmlCarriesFragment(data: ClipboardData) {
   }
 }
 
+// A custom flavor is not an escape hatch for an HTML or plain payload
+// that the receiving tab cannot accept. Check before writing (also for cut).
+// A UTF-16 unit encodes to at most three UTF-8 bytes, so ordinary selections
+// need no allocation, even for non-ASCII text.
+function requireReadableFlavors(...values: (string | undefined)[]) {
+  const limit = MAX_CLIPBOARD_BYTES * 2;
+  for (const value of values) {
+    if (!value || value.length * 3 <= limit) continue;
+    if (value.length > limit || new TextEncoder().encode(value).byteLength > limit)
+      throw Error("클립보드 크기 제한을 초과했습니다.");
+  }
+}
+
 // Write to the browser's trusted copy event before it returns. Cut still waits
 // for the separate OS write acknowledgment before changing the document.
 export async function writeClipboard(
   data: ClipboardData, operation: "copy" | "cut", nativeCopy?: DataTransfer,
 ): Promise<string> {
+  requireReadableFlavors(data.html, data.text, data.structured);
   // Avoid requesting a second, custom clipboard flavor when the standard
   // HTML already carries the exact fragment. Cut still awaits write() below.
   const standard = !data.structured || htmlCarriesFragment(data);
@@ -188,9 +202,7 @@ async function matchingMarkdown(data: NativePastePayload) {
 
 // The browser paste event owns these synchronously captured strings and files.
 export async function readNativePaste(data: NativePastePayload, plainOnly = false): Promise<ClipboardRead> {
-  for (const value of [data.html, data.text, data.structured ?? "", data.markdown ?? ""])
-    if (new TextEncoder().encode(value).byteLength > MAX_CLIPBOARD_BYTES * 2)
-      throw Error("클립보드 크기 제한을 초과했습니다.");
+  requireReadableFlavors(data.html, data.text, data.structured, data.markdown);
   if (plainOnly) return plainPaste(data.text || data.markdown);
   if (data.structured) return { text: data.text, html: data.html, structured: data.structured };
   return choosePasteFormat(

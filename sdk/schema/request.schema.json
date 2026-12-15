@@ -923,11 +923,72 @@
                   "type": "string",
                   "maxLength": 524288,
                   "minLength": 1
+                },
+                "reportMode": {
+                  "const": "public-report-v1"
                 }
               },
               "required": [
                 "destination",
                 "markdown"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "destination": {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "workingCopyId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "hostVersion": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "workingCopyId",
+                    "hostVersion"
+                  ],
+                  "additionalProperties": false
+                },
+                "replaceDirty": {
+                  "type": "boolean"
+                },
+                "markdown": {
+                  "type": "string",
+                  "maxLength": 524288,
+                  "minLength": 1
+                },
+                "reportMode": {
+                  "const": "public-report-v1"
+                },
+                "supersedesPreparedId": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                }
+              },
+              "required": [
+                "destination",
+                "markdown",
+                "reportMode",
+                "supersedesPreparedId"
               ],
               "additionalProperties": false
             }

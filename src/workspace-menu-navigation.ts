@@ -30,8 +30,14 @@ export function mountMainMenuNavigation(menu: HTMLElement, blocked: () => boolea
     while (root && root.parentElement !== menu) root = root.parentElement?.closest("details") ?? null;
     if (!root) return;
     if (nearest !== root) {
-      // A closed submenu's summary is a row of the parent menu. Once
-      // inside, Left returns to that row; Right from a leaf can move on.
+      // The parent owns vertical movement on a closed trigger. Hand Right
+      // to that trigger's own Enter/Right handler, never to the next menu.
+      if (key === "ArrowRight" && target.tagName === "SUMMARY") {
+        if (blocked() || target.getAttribute("aria-disabled") === "true") {
+          e.preventDefault(); e.stopImmediatePropagation();
+        }
+        return;
+      }
       const closedTrigger = target.tagName === "SUMMARY" && !nearest?.open && itemOwner(target) === root;
       if (!closedTrigger && !(key === "ArrowRight" && target.tagName === "BUTTON")) return;
     }

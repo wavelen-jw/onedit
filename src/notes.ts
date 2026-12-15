@@ -57,8 +57,15 @@ export function noteCatalog(a:RhwpAdapter){
  const targets=a.readModel('getControls').filter(c=>c.list===0&&['fn','en'].includes(c.ctrlId)).map((c):NoteTarget=>{
   const p=body[c.para];if(!p)throw Error('주석의 실제 본문 소유자가 없습니다.');return {...p,control:c.controlIndex,kind:c.ctrlId==='fn'?'footnote':'endnote'};
  });
- if(cellNoteCore(a))targets.push(...a.call('getEditorCellNoteTargets'));
- return targets.map(t=>noteView(a,t));
+ const cells:NoteTarget[]=cellNoteCore(a)?a.call('getEditorCellNoteTargets'):[];
+ if(!Array.isArray(cells))throw Error('표 안의 각주·미주 목록을 확인할 수 없습니다.');
+ const bodyNotes=targets.map(t=>noteView(a,t));
+ if(!cells.length)return bodyNotes;
+ // A synchronous catalog walk can share the verified owner index. Check each
+ // path, control type, text and properties as before. Never retain the index
+ // for the next edit, a save comparison or the next dialog action.
+ const readCells=()=>cells.map(t=>noteView(a,t));
+ return bodyNotes.concat(cells.length>1?a.withOwnerReads(readCells):readCells());
 }
 export function sameNote(a:NoteTarget,b:NoteTarget){
  return a.sec===b.sec&&a.para===b.para&&a.control===b.control&&a.kind===b.kind

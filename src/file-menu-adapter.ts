@@ -1,8 +1,5 @@
 import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { editorSequenceTakesKey } from "./editor-key-sequence.js";
-import { approvedEmbedChrome } from "./approved-embed-chrome.js";
-import { connectHostViewUI } from "./host-view-ui.js";
-import { connectHostSearch } from "./host-search-integration.js";
 import {activeWorkset} from "./active-workset.js";
 import { withQaReadPhase } from "./cursor-model-memo.js";
 import {observeSelectorMembership} from './selector-membership.js';
@@ -134,17 +131,9 @@ export function connectFileMenu(files: FileLifecycle) {
   if (typeof window === "undefined") return;
   if (!files.ui.standalone) {
     const doc=window.document;
-    if(approvedEmbedChrome(doc)){
-      // This only mounts editor UI. The standalone file router below remains unreachable.
-      connectViewIntegration(files, doc);
-      connectMenuIntegration(files, doc);
-    }else{
-      connectHostSearch(files, doc);
-      queueMicrotask(()=>{
-        connectViewIntegration(files, doc);
-        connectHostViewUI(doc, ()=>files.busy);
-      });
-    }
+    // All frames share the editor shell. File commands still belong to the host.
+    connectViewIntegration(files, doc);
+    connectMenuIntegration(files, doc);
     return;
   }
   bindings.get(window)?.();

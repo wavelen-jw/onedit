@@ -5,6 +5,7 @@ import { siblingDocument } from "./core-runtime.js";
 import { applyFontEnvironment } from "./font-provider.js";
 import {
   assertMarkdownSafety,
+  bodyRunGeometry,
   existingHwpxLayoutProof,
 } from "./markdown-compose.js";
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
@@ -952,7 +953,9 @@ function verifyLayout(a: RhwpAdapter, p: Position, text: string) {
   const hasCell = p.kind === "cell";
   for (let page = 0; page < a.pageCount; page++) {
     const info = a.readLayout("getPageInfo", page);
-    for (const run of a.runs(page)) {
+    const runs = a.runs(page);
+    const exact = hasCell ? undefined : bodyRunGeometry(a, page, runs);
+    for (const run of runs) {
       if (!run.text || run.secIdx !== p.sec) continue;
       const matches =
         p.kind === "body"
@@ -964,10 +967,10 @@ function verifyLayout(a: RhwpAdapter, p: Position, text: string) {
             (run.cellPath?.length ?? 1) === 1;
       if (!matches) continue;
       need(
-        run.x >= info.bodyLeft &&
+        exact ? exact.has(run) : (run.x >= info.bodyLeft &&
           run.x + run.w <= info.bodyRight &&
           run.y >= info.headerArea.y + info.headerArea.height &&
-          run.y + run.h <= info.footerArea.y,
+          run.y + run.h <= info.footerArea.y),
         "PRESERVATION_FAILED",
         "BODY_CONTAINMENT",
       );

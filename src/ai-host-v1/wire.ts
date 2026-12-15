@@ -20,8 +20,9 @@ export type Method=keyof typeof methods;
 export type State={binding:Binding;selectionRevision:number;dirty:boolean;pageCount:number;hasSelection:boolean;composition:boolean;readonly:boolean;canUndo:boolean;canRedo:boolean;source?:OpenedSource};
 export type Snapshot={snapshotId:string;targetId:string;binding:Binding;selectionRevision:number;expiresAt:number;
  start:number;end:number;sourceSha256:string;formatDigest:string};
+export type BlockLines={index:number;lineCount:number|null;firstPage:number|null;lastPage:number|null;reason?:'TABLE'|'UNAVAILABLE'};
 export type Layout={pageCount:number;overflow:boolean|null;fontWarnings:string[]};
-export type Prepared={candidateId:string;previewDigest:string;expiresAt:number;bytesHash:string;layout:Layout;warnings:string[];
+export type Prepared={candidateId:string;previewDigest:string;expiresAt:number;bytesHash:string;layout:Layout&{blockLines?:BlockLines[]};warnings:string[];
  blocks:({kind:'paragraph';text:string}|{kind:'table';rows:string[][]}|{kind:'table';grid:GridSpec})[];destination:Destination;replaceDirty:boolean};
 export type Proposal={proposalId:string;previewDigest:string;expiresAt:number;targetId:string;before:string;after:string;
  sourceSha256:string;formatDigest:string;
@@ -40,7 +41,7 @@ export type Input={
  listTargets:TargetWindow;pinTarget:{id:string};
  getCapabilities:{};getState:{};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
- prepareDocument:({spec:HostDocumentSpec}|{markdown:string})&{destination:Destination;replaceDirty?:boolean};
+ prepareDocument:({spec:HostDocumentSpec}|{markdown:string;reportMode?:'public-report-v1';supersedesPreparedId?:string})&{destination:Destination;replaceDirty?:boolean};
  commitPreparedDocument:{candidateId:string;approval?:Approval};captureSelection:{};
  readSelection:{snapshotId:string;context?:{before:number;after:number}};
  previewEdits:{snapshotId:string;targetId:string;replacement:string};applyProposal:{proposalId:string;approval?:Approval};
@@ -97,12 +98,17 @@ const spec=obj({...template,blocks:arr(one(
  obj({kind:literal('table'),styleId:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
  obj({kind:literal('table'),styleId:literal('table'),grid}),
 ),reportBudget.blocks,1)});
+const pageOrNull=one({...int(),minimum:1},literal(null));
+const blockLines=arr(obj({index:int(reportBudget.markdownBlocks-1),lineCount:pageOrNull,
+ firstPage:pageOrNull,lastPage:pageOrNull,reason:pick('TABLE','UNAVAILABLE')},['reason']),reportBudget.markdownBlocks);
+const preparedLayout=obj({...layout.properties!,blockLines},['blockLines']);
 const prepareBase={destination:obj(dest),replaceDirty:b};
 const methodFields:Record<Method,Schema>={
  listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8)}),pinTarget:obj({id}),
  getCapabilities:none,getState:none,openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
- prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1)},['replaceDirty'])),
+ prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1')},['replaceDirty','reportMode']),
+  obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),supersedesPreparedId:id},['replaceDirty'])),
  commitPreparedDocument:obj({candidateId:id,approval},['approval']),captureSelection:none,
  readSelection:obj({snapshotId:id,context:obj({before:int(limits.context),after:int(limits.context)})},['context']),
  previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*limits.selection)}),
@@ -122,7 +128,7 @@ const resultFields:Record<Method,Schema>={
  getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),23),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
   selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:state,openDocument:adopt,getLayoutReport:layout,
  listTemplates:obj({templates:arr(obj(template),16)}),getStyleCatalog:obj({...template,styles:arr(styles,16)}),
- prepareDocument:obj({candidateId:id,previewDigest:sha,expiresAt:int(),bytesHash:sha,layout,warnings:warning,blocks:arr(one(
+ prepareDocument:obj({candidateId:id,previewDigest:sha,expiresAt:int(),bytesHash:sha,layout:preparedLayout,warnings:warning,blocks:arr(one(
   obj({kind:literal('paragraph'),text:documentText}),obj({kind:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
   obj({kind:literal('table'),grid})),reportBudget.markdownBlocks),destination:obj(dest),replaceDirty:b}),
  commitPreparedDocument:adopt,captureSelection:snapshot,
@@ -170,7 +176,8 @@ export function check(s:Schema,x:unknown,bytes?:ArrayBuffer){
  // Only a successful prepare reply may carry the complete Markdown preview.
  const previewBlocks=s===replies.prepareDocument&&isObject(x)&&x.ok===true&&isObject(x.result)&&
    Array.isArray(x.result.blocks)?x.result.blocks:undefined;
- validateValue(x,bytes,previewBlocks);
+ const lines=previewBlocks&&isObject(x)&&isObject(x.result)&&isObject(x.result.layout)?x.result.layout.blockLines:undefined;
+ validateValue(x,bytes,previewBlocks,Array.isArray(lines)?lines:undefined);
  if(s===requests.prepareDocument&&isObject(x)&&isObject(x.params)&&
    typeof x.params.markdown==='string'&&!fitsReportBytes(x.params.markdown))
   throw new AIError('CONTENT_LIMIT_EXCEEDED','Markdown의 UTF-8 전송 크기 한도를 넘었습니다.');

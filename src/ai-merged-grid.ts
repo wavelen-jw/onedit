@@ -17,6 +17,8 @@ export type MergedGridBlock = Readonly<{
 }>;
 export type NativeDocumentPlan = Omit<MarkdownPlan, "blocks"> & {
   blocks: (MarkdownBlock | MergedGridBlock)[];
+  /** Internal only. A literal DocumentSpec table is authored for HWPX. */
+  readonly hwpxTableDraft?: true;
 };
 type CellPosition = Extract<Position, { kind: "cell" }>;
 type GridError = "INVALID_GRID" | "GRID_LIMIT" | "GRID_NATIVE_PRESERVATION";

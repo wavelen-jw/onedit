@@ -42,7 +42,7 @@ export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
    }
   };
   for(const t of tables){
-   const offset=positions[t.controlIndex];
+   const offset=length===0 ? 0 : positions[t.controlIndex];
    if(!Number.isSafeInteger(offset)||offset<start||offset>length)throw Error('표의 실제 본문 순서를 확인할 수 없습니다.');
    appendText(offset);
    const body=parse(a.doc.exportControlHtml(0,para,'[]',t.controlIndex));
@@ -52,11 +52,18 @@ export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
    table.style.display=props.treatAsChar?'inline-table':'table';table.style.verticalAlign='baseline';
    for(const [side,key]of [['Left','outerLeft'],['Right','outerRight'],['Top','outerTop'],['Bottom','outerBottom']]as const)
     table.style[`margin${side}`]=point(props[key]/100);
-   const cells=a.cells({kind:'cell',sec:0,para,control:t.controlIndex,cell:0,cellPara:0,offset:0}).sort((x,y)=>x.row-y.row||x.col-y.col);
-   const elements=Array.from(table.querySelectorAll('td')).filter(td=>td.closest('table')===table);
+   // A cell can have zero, one or several paint boxes. Export uses the
+   // detached fragment's logical owners, not pagination or viewport geometry.
+   const location={kind:'cell' as const,sec:0,para,control:t.controlIndex,cell:0,cellPara:0,offset:0};
+   const target=a.captureParagraph(location);
+   const grid=a.readModel('getTableStructureByPath',0,para,a.path(location),target.targetId).table;
+   const cells=[...grid.cells].sort((x,y)=>x.row-y.row||x.col-y.col);
+   const elements=Array.from(table.rows).flatMap(row=>Array.from(row.cells));
    if(elements.length!==cells.length)throw Error('선택 표의 실제 셀 수가 다릅니다.');
    for(const [i,cell]of cells.entries()){
-    const p={kind:'cell' as const,sec:0,para,control:t.controlIndex,cell:cell.cellIdx,cellPara:0,offset:0};
+    if(elements[i].rowSpan!==cell.rowSpan||elements[i].colSpan!==cell.colSpan)
+     throw Error('선택 표의 병합 범위를 확인할 수 없습니다.');
+    const p={...location,cell:cell.cellIndex};
     const paragraphs=Array.from(elements[i].querySelectorAll('p')).filter(n=>n.closest('td')===elements[i]);
     // The existing Core exporter emits no <p> for an empty text paragraph,
     // including an otherwise valid paragraph hosting only a nested table.

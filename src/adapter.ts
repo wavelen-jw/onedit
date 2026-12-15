@@ -19,7 +19,7 @@ import { projectSemantic } from "./adapter-semantic.js";
 import { exportCheckedCoreHwpx } from "./adapter-save.js";
 import { result, invokeCore, type CoreLayoutResults, type CoreReply } from "./adapter-core.js";
 import { widthPreviewReads, type WidthEvent } from "./width-preview-reads.js";
-import { cellPathEntries } from "./core-wire.js";
+import { cellPathEntries, hasRunSource } from "./core-wire.js";
 import type { CoreCursor, CoreHit } from "./core-owner-reads.js";
 import { checkInsertedOwner } from "./core-edit-replies.js";
 import {UnsupportedTableOperation} from './table-capability.js';
@@ -33,6 +33,7 @@ import { coreRuntimeIdentity, coreRuntimeHasCapability, coreRuntimeHasUpdateRead
 import {
   type Position,
   type CellBox,
+  type PaintedRun,
   type Run,
   type Props,
   type Selection,
@@ -1552,8 +1553,15 @@ export class RhwpAdapter {
       return boxes;
     }
   }
-  runs(page: number): Run[] {
+  /** Complete visual layout, including generated labels, for display and layout checks. */
+  paintedRuns(page: number): PaintedRun[] {
     return this.call("getPageTextLayout", page).runs;
+  }
+  /** Coordinate-bearing runs only. Container and cell ownership still need
+   * their normal checks. Do not alter the cached layout or lose empty anchors. */
+  runs(page: number): Run[] {
+    const pageRuns = this.paintedRuns(page);
+    return pageRuns.every(hasRunSource) ? pageRuns : pageRuns.filter(hasRunSource);
   }
   get pageCount(): number {
     // Preserve the existing whole-layout barrier. The scalar already calls the
@@ -1567,7 +1575,12 @@ export class RhwpAdapter {
       return count;
     });
   }
-  position(run: Run, offset: number): Position {
+  // Font runs already contain scalar text offsets. Looking up their style
+  // must not hit-test, enumerate inline objects or construct a body caret.
+  runCharProps(run: Run, textOffset = run.charStart): Props {
+    return this.charPropsAtTextOffset(this.runOwner(run, 0), textOffset);
+  }
+  private runOwner(run: Run, offset: number): Position {
     if ((run.cellPath?.length ?? 0) > 1)
       return this.fromPath(
         run.secIdx,
@@ -1575,13 +1588,22 @@ export class RhwpAdapter {
         run.cellPath!,
         offset,
       );
-    if (run.cellIdx === undefined) {
-      const p: Position = {
-        kind: "body",
-        sec: run.secIdx,
-        para: run.paraIdx,
-        offset: 0,
-      };
+    if (run.cellIdx === undefined)
+      return { kind: "body", sec: run.secIdx, para: run.paraIdx, offset: 0 };
+    return {
+      kind: "cell",
+      sec: run.secIdx,
+      para: run.parentParaIdx!,
+      control: run.controlIdx!,
+      cell: run.cellIdx,
+      cellPara: run.cellParaIdx!,
+      ...(run.isTextBox ? {textbox:true as const} : {}),
+      offset,
+    };
+  }
+  position(run: Run, offset: number): Position {
+    const p = this.runOwner(run, offset);
+    if (p.kind === "body") {
       // The empty marker after an object-only line already carries the Core
       // logical end (paragraph_layout's empty_line_logical_end), not a scalar
       // text offset. Match an actual inline control end before consuming it.
@@ -1598,18 +1620,8 @@ export class RhwpAdapter {
             this.textOffset(p, table.offset) === offset
           )
             p.offset = Math.max(p.offset, table.offset + 1);
-      return p;
     }
-    return {
-      kind: "cell",
-      sec: run.secIdx,
-      para: run.parentParaIdx!,
-      control: run.controlIdx!,
-      cell: run.cellIdx,
-      cellPara: run.cellParaIdx!,
-      ...(run.isTextBox ? {textbox:true as const} : {}),
-      offset,
-    };
+    return p;
   }
   hit(page: number, x: number, y: number): Position {
     return this.hitPosition(page, x, this.readModel("hitTest", page, x, y));

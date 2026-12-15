@@ -1,4 +1,5 @@
 import type { Interaction } from "./interaction.js";
+import { fitShortLastLine } from "./markdown-line-fit.js";
 import { captureMarkdownBody, markdownInlineFormat } from "./markdown-compose.js";
 import { analyzeMarkdown, markdownLimits, type MarkdownPlan } from "./markdown-import.js";
 import { ordered, paraIndex, samePosition, withPara, type Selection } from "./model.js";
@@ -108,7 +109,7 @@ export function pasteClipboardMarkdown(editor: Interaction, selection: Selection
   const paragraphs = from.kind === "cell" && textParagraphs.length === plan.blocks.length ? textParagraphs
     : inline ? [inline] : undefined;
   if (paragraphs) {
-    return editor.history.transact("paste", selection, () => {
+    return editor.history.atomic("paste", selection, () => {
       if (!samePosition(from, to)) a.remove(from, to);
       const emptyParagraph = a.length(from) === 0;
       let end = from;
@@ -130,6 +131,12 @@ export function pasteClipboardMarkdown(editor: Interaction, selection: Selection
             a.format({ ...start, offset }, next, markdownInlineFormat(run));
           offset = next;
         }
+      }
+      // Inline Markdown bypasses fragment composition. Only adjust a whole
+      // new body paragraph, never the surrounding text of an inline paste.
+      if (emptyParagraph && from.kind === "body" && inline) {
+        editor.retarget({kind:"caret", focus:end});
+        fitShortLastLine(editor, from);
       }
       a.validate(end);
       return { kind: "caret", focus: end };

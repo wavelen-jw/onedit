@@ -1,4 +1,3 @@
-import { approvedEmbedChrome, approvedLocalWorkspace } from "./approved-embed-chrome.js";
 import {installReportUI} from './diagnostics/report-ui.js';
 import {freezeDiagnostic} from './diagnostics/runtime.js';
 import {startupMark} from './startup-timing.js';
@@ -25,7 +24,7 @@ try {
   await new Promise<void>(resolve => queueMicrotask(resolve));
   if (root.dataset.workspaceStartup !== "failed") {
     if (!document.querySelector("#pages > .page > svg, #pages > .page > canvas") ||
-        ((window.parent===window||approvedLocalWorkspace(document)||approvedEmbedChrome(document)) && !document.querySelector(".workspace-modern #workspace-document-identity")))
+        !document.querySelector(".workspace-modern #workspace-document-identity"))
       throw Error("편집기 화면 구성이 완료되지 않았습니다.");
     const returnFocus = document.activeElement === document.body || startup.contains(document.activeElement);
     startup.hidden = true;

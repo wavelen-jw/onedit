@@ -1,5 +1,30 @@
 export function editorFeedbackText(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  // Keep unexpected faults intact. Only translate complete, known safe stops.
+  switch (message.trim().replace(/^(?:렌더링 오류:\s*)?(?:paragraph block:\s*)?/, "")) {
+    case "Expanded clipboard exceeds 16 MiB":
+    case "Clipboard fragment exceeds 8 MiB":
+    case "Clipboard XML complexity limit":
+    case "Clipboard binary entry limit exceeded":
+    case "클립보드 크기 제한은 8 MiB입니다.":
+    case "클립보드 크기 제한을 초과했습니다.":
+    case "HTML 클립보드 크기 제한을 초과했습니다.":
+      return "복사할 내용이 너무 큽니다. 표나 그림을 나누어 복사해 주세요.";
+    case "unsupported-fragment-fields":
+      return "선택한 범위에 함께 옮길 수 없는 필드가 있습니다. 필드 전체를 선택하거나 해당 부분을 제외해 주세요.";
+    case "unsupported-fragment-control":
+    case "unsupported-cell-control":
+    case "unsupported-table-properties":
+      return "현재 서식을 보존할 수 없는 개체가 있습니다. 해당 개체를 따로 선택해 복사해 주세요.";
+    case "unavailable-or-oversize-fragment-image":
+    case "damaged-or-oversize-fragment-image":
+      return "그림을 읽을 수 없거나 복사할 수 있는 크기를 넘었습니다. 원본 그림을 확인하거나 복사 범위를 나눠 주세요.";
+    case "invalid-clipboard-image-profile":
+    case "unsupported-or-damaged-fragment-image":
+      return "그림 형식이나 데이터를 확인할 수 없습니다. 해당 그림을 확인하거나 그림을 제외하고 복사해 주세요.";
+    case "inconsistent-clipboard-table-placement":
+      return "표의 배치 정보가 서로 다릅니다. 원본에서 ‘글자처럼 취급’ 설정을 확인한 뒤 다시 복사해 주세요.";
+  }
   if (/^(?:렌더링 오류:\s*)?fragment-exceeds-owner-width$/.test(message.trim()))
     return "붙일 내용의 너비가 현재 영역의 안쪽 너비를 넘습니다.";
   if (/\bUNSUPPORTED_FILE_FORMAT\b/.test(message))

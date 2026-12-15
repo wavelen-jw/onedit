@@ -1763,6 +1763,11 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #workspace-save-state { flex:none; max-width:55%; font-size:11px; line-height:15px; color:var(--ui-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .workspace-modern #workspace-save-state::before { content:""; display:inline-block; width:5px; height:5px; border-radius:50%; background:#8a9aab; margin:0 5px 2px 0; }
 .workspace-modern #workspace-save-state[data-state=dirty]::before,.workspace-modern #workspace-save-state[data-state=pending]::before { background:#bb7b16; }
+.workspace-modern #workspace-verify-download:not([hidden]) {
+  flex:none; min-height:24px; padding:2px 7px; color:var(--ui-accent,#174ca1); background:white;
+  font:inherit; font-size:12px; line-height:16px; border:1px solid var(--ui-line); border-radius:6px; white-space:nowrap;
+}
+.workspace-modern #workspace-verify-download:hover { border-color:currentColor; }
 .workspace-modern #workspace-quickbar { flex:0 1 auto; width:auto; padding:0; border:0; gap:10px; flex-wrap:nowrap; }
 .workspace-modern #workspace-quickbar nav { flex-wrap:nowrap; gap:4px; }
 .workspace-modern #workspace-quickbar .tool-group { border:0; padding:0; gap:3px; }
@@ -2416,6 +2421,9 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern #workspace-status-notice-body { position:fixed; z-index:3; right:12px; bottom:45px; width:auto; max-width:min(540px,calc(100vw - 24px)); max-height:35vh; overflow:auto; padding:0; background:white; border:0; box-shadow:none; }
 .workspace-modern #workspace-status-notice-body > :not([hidden]):not(:empty) { display:block; border:1px solid var(--ui-line); border-radius:8px; padding:8px 12px; margin:3px 0; font-size:12px; }
 .workspace-modern #workspace-status-notice-body > [hidden] { display:none; }
+.workspace-modern #workspace-status-notice-body > #file-notice {
+  position:static; max-width:none; overflow-wrap:anywhere;
+}
 /* Keep document stats and view controls in a single compact row. */
 .workspace-modern[data-editor-layout=sheet] footer.workspace-main-status { flex-wrap:nowrap; gap:4px; padding:3px 7px; }
 .workspace-modern[data-editor-layout=sheet] #status-build-version { display:none; }
@@ -2427,6 +2435,14 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   text-overflow:ellipsis;
 }
 .workspace-modern[data-editor-layout=sheet] #status-zoom-slider { width:clamp(40px, 15vw, 92px); }
+@media (max-width:560px) {
+  /* Keep the existing zoom choice. Make width fit discoverable without opening a menu. */
+  .workspace-modern[data-editor-layout=sheet] #status-zoom-slider { width:clamp(40px, 11vw, 58px); }
+  .workspace-modern #status-fit-width { order:-1; gap:3px; white-space:nowrap; }
+  .workspace-modern #status-fit-width::after { content:"폭 맞춤"; font-size:12px; }
+  .workspace-modern #status-fit-width[aria-pressed=true] { color:var(--ui-accent); background:var(--ui-surface); }
+  .workspace-modern #workspace-save-state { max-width:42%; }
+}
 @media print { #workspace-status-notice-body { display:none!important; } }
 
 /* 2026-10-29: compact original command chrome and idle selection tools. */
@@ -3078,7 +3094,7 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
 }
 .workspace-modern[data-mobile-keyboard] :is(#main-menu, #format-bar, footer.workspace-main-status) { display: none; }
 .workspace-modern[data-mobile-editing] #viewport { padding-bottom: calc(var(--editor-keyboard-inset, 0px) + 56px); }
-.workspace-modern[data-mobile-keyboard] #file-notice {
+.workspace-modern[data-mobile-keyboard] #workspace-status-notice-body {
   bottom: calc(var(--editor-keyboard-inset, 0px) + 60px);
 }
 @media print { #mobile-edit-tools { display: none !important; } }

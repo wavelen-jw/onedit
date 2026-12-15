@@ -55,7 +55,7 @@ async function matches(bytes: ArrayBuffer, sha256: string) {
 
 // Same URL+hash may survive a UI-only build. A changed expected hash never reads
 // the previous entry. Verify on read as well as write; metadata is not proof.
-export async function verifiedAssetBytes(url: URL, sha256: string, kind: 'wasm' | 'font', signal?: AbortSignal, persist = true): Promise<Uint8Array<ArrayBuffer>> {
+export async function verifiedAssetBytes(url: URL, sha256: string, kind: 'wasm' | 'font', signal?: AbortSignal, persist = true, retry = false): Promise<Uint8Array<ArrayBuffer>> {
   if (url.origin !== location.origin || !/^https?:$/.test(url.protocol) || !/^[a-f0-9]{64}$/.test(sha256))
     throw Error('검증 자산 주소 또는 SHA가 올바르지 않습니다.');
   const key = JSON.stringify([kind, url.href, sha256]);
@@ -67,7 +67,11 @@ export async function verifiedAssetBytes(url: URL, sha256: string, kind: 'wasm' 
   }
   const versioned = new URL(url);
   versioned.searchParams.set('rhwp-sha256', sha256);
-  const response = await fetch(versioned, persist ? { signal } : { signal, cache:'no-store', credentials:'same-origin', redirect:'error' });
+  // A cacheable but corrupt HTTP 200 must not trap an explicit retry. Keep
+  // restricted assets out of both caches, even on a retry.
+  const response = await fetch(versioned, persist
+    ? {signal, cache:retry ? 'reload' : 'default'}
+    : {signal, cache:'no-store', credentials:'same-origin', redirect:'error'});
   if (!response.ok) throw Error(`${kind === 'font' ? 'font' : 'Core 읽기 실패:'} HTTP ${response.status}`);
   if (!persist && response.headers.get('Content-Type') !== (url.pathname.endsWith('.otf')?'font/otf':'font/ttf')) throw Error('font response type mismatch');
   const bytes = await response.arrayBuffer();

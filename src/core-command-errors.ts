@@ -1,5 +1,19 @@
 // Compatibility boundary for the pinned WASM. Map only known complete replies.
 // Unknown reasons, failed writes and malformed replies retain the original error.
+import type { Position } from "./model.js";
+
+// An unpainted carrier has a valid logical position but no caret rectangle.
+// Core can report this at either the page lookup or the subsequent run lookup.
+// Only the queried owner may be skipped by presentation code.
+export function missingBodyGeometry(thrown: unknown, p: Position) {
+  if (p.kind !== "body") return;
+  const message = thrown instanceof Error ? thrown.message : thrown;
+  if (typeof message !== "string") return;
+  const reason = message.replace(/^렌더링 오류: /, "");
+  if (reason === `문단 (sec=${p.sec}, para=${p.para})이 페이지에 없습니다`) return "page";
+  if (reason === `커서 위치를 찾을 수 없습니다: sec=${p.sec}, para=${p.para}, offset=${p.offset}`) return "caret";
+}
+
 const floatingResize = new Set([
   "protected table or target cell",
   "rendered rows do not certify the proportional envelope",

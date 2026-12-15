@@ -26,10 +26,39 @@ const failedFontFiles=new Set<string>();
 // All Korean/English registrations share a single verified response per asset.
 function verifiedFont(file:string,digest:string,restricted=false){
   const url=new URL((restricted?TEST_FONT_ACCESS_PATH:'../public/fonts/')+file,import.meta.url);
-  let job=fontBytes.get(url.href);
-  if(!job){job=verifiedAssetBytes(url,digest,'font',AbortSignal.timeout(10000),!restricted)
-    .catch(error=>{failedFontFiles.add(url.href);throw error;});fontBytes.set(url.href,job);}
+  const key=JSON.stringify([url.href,digest,restricted]);
+  let job=fontBytes.get(key);
+  if(!job){
+    const retry=failedFontFiles.delete(key);
+    job=verifiedAssetBytes(url,digest,'font',AbortSignal.timeout(10000),!restricted,retry)
+      .catch(error=>{failedFontFiles.add(key);throw error;});
+    fontBytes.set(key,job);
+  }
   return job;
+}
+type FontProblem = {weight:string; reason:string};
+// HFT paint aliases and selectable families may have the same authored name.
+// Keep their failures separate: one succeeding cannot clear the other.
+const supplyProblems = new Map<string,FontProblem[]>();
+const hftProblems = new Map<string,FontProblem[]>();
+function fontFailure(error:unknown, fallback:string):string {
+  const message=error instanceof Error?error.message:'';
+  if(message==='font source identity mismatch')return 'SHA-256 불일치';
+  if(message==='font response type mismatch')return '파일 형식 불일치';
+  if(/^font HTTP \d{3}$/.test(message))return message.slice(5);
+  if(error instanceof Error && error.name==='TimeoutError')return '시간 초과';
+  return fallback;
+}
+function problemLabel(problems:readonly FontProblem[]){
+  return problems.map(({weight,reason})=>weight?`굵기 ${weight} · ${reason}`:reason).join(', ');
+}
+export function canRetryFontSupply(family?:string){
+  return family===undefined ? !!(supplyProblems.size || hftProblems.size)
+    : supplyProblems.has(family) || hftProblems.has(family);
+}
+export function fontRecoveryDetails(){
+  return [...supplyProblems.entries()].map(([family,items])=>family+' · '+problemLabel(items))
+    .concat([...hftProblems.entries()].map(([family,items])=>family+' (HFT 대체 표시) · '+problemLabel(items)));
 }
 const catalog = bundledWebFonts;
 const aliases = [
@@ -146,10 +175,10 @@ function* legacySymbolSlots(a:RhwpAdapter, page:number, symbols:FontRecord[]):Ge
       const x=r.source,f=r.document,cp=Number(x?.codePoint),id=Number(x?.charShapeId);
       if(!trialSymbol(cp)||x?.status!=='complete'||!Number.isSafeInteger(id)||f?.embedded!==false
         ||f.languageSlot!==5||typeof f.face!=='string'||f.face===substitutedHanyang||x.charOffset==null)continue;
-      const run=(runs??=a.runs(page)).find(t=>(t as typeof t & {charShapeId?:number}).charShapeId===id&&
+      const run=(runs??=a.runs(page)).find(t=>t.charShapeId===id&&
         x.charOffset>=t.charStart&&t.text&&[...t.text][x.charOffset-t.charStart]?.codePointAt(0)===cp);
       if(!run)continue;
-      const props=a.charProps(a.position(run,x.charOffset));
+      const props=a.runCharProps(run,x.charOffset);
       if(props.bold===true||props.italic===true||Number(props.charShapeId)!==id)continue;
       yield [id,f.face,cp];
   }
@@ -237,11 +266,23 @@ function loadHft(name:string):Promise<void> {
   const alias=hftFamilies.get(name);
   const config=testServiceFonts.find(f=>f.family===name);
   if(!alias||!config)return Promise.resolve();
+  const missing=hftProblems.get(name);
+  fontSupplyInFlight++;
   const job=Promise.all(config.files.map(async ({file,SHA256,weight})=>{
-    const bytes=await verifiedFont(file,SHA256,!!config.restricted);
-    const face=await decodeFont(alias,bytes,{weight,style:'normal'});
-    registerManagedFace(alias,weight,face,{bytes,format:file.endsWith('.ttf')?'truetype':'opentype'});
-  })).then(()=>{changed();}).catch(()=>{/* The native paint remains usable. */});
+    if(missing&&!missing.some(item=>item.weight===weight))return;
+    try{
+      const bytes=await verifiedFont(file,SHA256,!!config.restricted);
+      const face=await decodeFont(alias,bytes,{weight,style:'normal'});
+      registerManagedFace(alias,weight,face,{bytes,format:file.endsWith('.ttf')?'truetype':'opentype'});
+    }catch(error){
+      return {weight,reason:fontFailure(error,'표시용 파일 로드 실패')};
+    }
+  })).then(results=>{
+    const failed=results.filter(item=>item!==undefined);
+    if(failed.length)hftProblems.set(name,failed);
+    else hftProblems.delete(name);
+    changed();
+  }).finally(()=>{fontSupplyInFlight--;});
   hftLoads.set(name,job);
   return job;
 }
@@ -289,6 +330,7 @@ function authoredFonts(a:RhwpAdapter){
     declaredFontAlternates.set(a.doc,alternates);
     if(Array.isArray(info.embeddedFontFamilies))
       embeddedFontFamilies.set(a.doc,new Set<string>(info.embeddedFontFamilies));
+    else embeddedFontFamilies.delete(a.doc);
     sourceRevisions.set(a.doc,a.revision);
   }
   return originalNames.get(a.doc)!;
@@ -482,14 +524,18 @@ const originalNames=new WeakMap<object,Set<string>>(),sourceRevisions=new WeakMa
 const cssFallbacksByDocument=new WeakMap<object,Map<string,string[]>>();
 let revision=0, started=false;
 const familyKey = fontFamilyKey;
-function loadedFaces(family:string){return typeof document==='undefined'?[]:[...document.fonts].filter(f=>familyKey(f.family)===familyKey(family)&&f.status==='loaded');}
+function loadedFaces(family:string){
+  const key=familyKey(family);
+  return typeof document==='undefined'?[]:[...document.fonts].filter(f=>f.status==='loaded'&&familyKey(f.family)===key);
+}
 export function fontSupply(family:string):FontSupply|undefined{
   const r=records.get(family)??[...records.values()].find(r=>familyKey(r.family)===familyKey(family));
+  if(r?.status==='loaded')return r;
   const loaded=loadedFaces(family);
   // CSS family matching is case-insensitive. A stale local lookup or differently
   // quoted name must not override a loaded, exactly named document/web face.
   // This proves named CSS supply only, never glyph coverage or Core registration.
-  if(loaded.length&&r?.status!=='loaded')return{family,status:'loaded',source:'document',weights:[...new Set(loaded.map(f=>f.weight))],label:'등록 FontFace 로드됨 · 실제 글리프/face는 별도 확인'};
+  if(loaded.length)return{family,status:'loaded',source:'document',weights:[...new Set(loaded.map(f=>f.weight))],label:'등록 FontFace 로드됨 · 실제 글리프/face는 별도 확인'};
   return r;
 }
 export function availableFontSupply(){return [...records.keys()].map(n=>fontSupply(n)!).filter(r=>r.status==='loaded');}
@@ -497,7 +543,13 @@ export function allFontSupply(){return [...records.keys()].map(n=>fontSupply(n)!
 export function localFontCoreStatus(family:string,doc:object){return localCore.get(doc)?.get(family)??'Core 등록 전';}
 export function fontSupplyRevision(){return revision;}
 function changed(){revision++;document.dispatchEvent(new CustomEvent('rhwp:fonts-updated'));}
-function record(family:string,status:FontSupply['status'],source:FontSupply['source'],weights:string[]=[],detail=''){
+function record(family:string,status:FontSupply['status'],source:FontSupply['source'],weights:string[]=[],detail='',problems:FontProblem[]=[]){
+  if(!problems.length && status==='unavailable' && family!==substitutedHanyang)
+    problems=[{weight:'',reason:detail||'글꼴 확인 실패'}];
+  if(problems.length){
+    supplyProblems.set(family,problems);
+    detail=[detail,problemLabel(problems)].filter((value,i,all)=>value&&all.indexOf(value)===i).join(' · ');
+  }else supplyProblems.delete(family);
   const hasBold=weights.some(w=>w==='100 900'||Number(w)>=700);
   records.set(family,{family,status,source,weights,label:status==='loaded'?`${source==='service'?'테스트 서버 글꼴':source==='web'?'기본 웹폰트':source==='document'?'문서 등록 글꼴':'설치 글꼴 확인'} · ${weights.join('/')} ${hasBold?'':'· 굵게는 합성 가능'} · 모든 문자 보장 아님${detail?' · '+detail:''}`:status==='loading'?'글꼴 로딩 중':status==='unavailable'?(source==='web'?'기본 글꼴 로딩 실패 · '+detail+' · 다시 불러오기 가능 · 시스템 대체':`${detail||'원본 글꼴 확인 불가'} · 대체 표시`):'글꼴 확인 미완료'});changed();
 }
@@ -533,7 +585,7 @@ const regularOnlyPending=new Set<string>();
 export function ensureFont(family:string):Promise<void>{
   return ensureFontFaces(family,false);
 }
-function ensureFontFaces(family:string,regularOnly:boolean):Promise<void>{
+function ensureFontFaces(family:string,regularOnly:boolean,retry=false):Promise<void>{
   if(!safe(family))return Promise.resolve();
   const previous=pending.get(family);
   const upgrade=!!previous&&regularOnlyPending.has(family)&&!regularOnly;
@@ -551,16 +603,23 @@ function ensureFontFaces(family:string,regularOnly:boolean):Promise<void>{
       return;
     }
     const web=catalog.find(f=>[f.family,...f.aliases].some(n=>familyKey(n)===familyKey(family)));
-    const registered=upgrade?records.get(family):undefined;
+    const registered=upgrade||retry?records.get(family):undefined;
     const weights=registered?.status==='loaded'?[...registered.weights]:[];
+    const problems:FontProblem[]=[];
     if(!weights.length)record(family,'loading',web?'web':'local');
     let source:FontSupply['source']=registered?.source??(web?'web':'local'),detail='',stage='설치 이름 확인';
     try{
       if(web){
         for(const{file,SHA256,weight}of web.files){
-          stage='다운로드';const bytes=await verifiedFont(file,SHA256);stage='브라우저 글꼴 디코딩';
-          const face=await decodeFont(family,bytes,{weight,style:'normal',display:'swap'});
-          document.fonts.add(face);faces.push({family,weight,face,src:{bytes,format:'woff2'}});weights.push(weight);
+          if(weights.includes(weight))continue;
+          try{
+            stage='다운로드';const bytes=await verifiedFont(file,SHA256);stage='브라우저 글꼴 디코딩';
+            const face=await decodeFont(family,bytes,{weight,style:'normal',display:'swap'});
+            registerManagedFace(family,weight,face,{bytes,format:'woff2'});
+            weights.push(weight);
+          }catch(error){
+            problems.push({weight,reason:fontFailure(error,stage+' 실패')});
+          }
         }
       }else{
         const alias=aliases.findIndex(a=>a.some(n=>n.toLowerCase()===family.toLowerCase()));
@@ -591,23 +650,25 @@ function ensureFontFaces(family:string,regularOnly:boolean):Promise<void>{
               const face=await decodeFont(family,bytes,{weight,style:'normal'});
               registerManagedFace(family,weight,face,{bytes,format:'truetype'},{bytes,installed:false});
               weights.push(weight);source='service';
-            }catch{stage='테스트 서버 글꼴을 불러오지 못했습니다';}
+            }catch(error){
+              problems.push({weight,reason:fontFailure(error,'서버 글꼴 로드 실패')});
+            }
           }
         }
         if(bundled&&!weights.includes('400')){
           source='web';
           stage='다운로드';const bytes=await verifiedFont(bundled.file,bundled.SHA256),weight='400';stage='브라우저 글꼴 디코딩';
           const face=await decodeFont(family,bytes,{weight,style:'normal',display:'swap'});
-          document.fonts.add(face);verifiedHcrRegular.add(face);faces.push({family,weight,face,src:{bytes,format:'woff'}});weights.unshift(weight);
+          registerManagedFace(family,weight,face,{bytes,format:'woff'});verifiedHcrRegular.add(face);weights.unshift(weight);
           detail=weights.includes('700')?'함초롬 웹 Regular / 설치 Bold':'함초롬 웹 Regular · 별도 Bold 파일 없음';
         }
       }
-      if(!weights.length)throw Error(stage);
-      record(family,'loaded',source,weights,detail);
+      if(!weights.length&&!problems.length)throw Error(stage);
+      record(family,weights.length?'loaded':'unavailable',source,weights.sort(),detail,problems);
     }catch(error){
-      const failure=error instanceof Error?error.message:String(error);
-      record(family,weights.length?'loaded':'unavailable',source,weights,weights.length?detail:
-        failure.includes('font source identity mismatch')?'원본 SHA 검산 실패':`${stage} 실패`);
+      problems.push({weight:source==='web'?'400':'',reason:fontFailure(error,stage+' 실패')});
+      record(family,weights.length?'loaded':'unavailable',source,weights,detail,problems);
+    }finally{
       // A missing local/bundled face requests the existing fallback lazily.
       // Never mark the requested source family as loaded by a different font.
       if(!web&&!weights.length)void ensureFont(fallbackFamily(family));
@@ -618,10 +679,17 @@ let recovery:Promise<void>|undefined;
 /** Explicit user retry only. Successful verified bytes stay shared and intact. */
 export function retryFailedFontSupply():Promise<void>{
   if(recovery)return recovery;
-  const failed=[...records.values()].filter(r=>r.status==='unavailable'&&r.family!==substitutedHanyang).map(r=>r.family);
-  for(const file of failedFontFiles){fontBytes.delete(file);}failedFontFiles.clear();
-  for(const family of failed)pending.delete(family);
-  recovery=Promise.all(failed.map(ensureFont)).then(()=>{}).finally(()=>{recovery=undefined;});
+  const failed=[...supplyProblems.keys()],hft=[...hftProblems.keys()];
+  // Reuse verified bytes after a decoder error, but refetch a failed response.
+  // Do not turn a regular-only demand into a new request for an unused weight.
+  for(const file of failedFontFiles)fontBytes.delete(file);
+  recovery=Promise.all([
+    ...failed.map(family=>{
+      pending.delete(family);
+      return ensureFontFaces(family,regularOnlyPending.has(family),true);
+    }),
+    ...hft.map(name=>{hftLoads.delete(name);return loadHft(name);}),
+  ]).then(()=>{}).finally(()=>{recovery=undefined;});
   return recovery;
 }
 export function startFontSupply(){
@@ -661,13 +729,9 @@ export function fontActionFailure(family:string){return !usesHanyangFallback(fam
 export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=false, changedPages?: readonly HTMLElement[]){
   // Source names come from the source-facing Core query, not mapped paint CSS.
   // Re-read only after document edits/replacement, including explicit font edits.
-  if(sourceRevisions.get(a.doc)!==a.revision){
-    const info=JSON.parse(a.doc.getDocumentInfo());
-    const names=new Set<string>((info.fontsUsed??[]).filter((n:unknown):n is string=>typeof n==='string'&&safe(n)));
-    originalNames.set(a.doc,names);sourceRevisions.set(a.doc,a.revision);
-    // The font table includes unused definitions (even in a blank document).
-    // Preserve source identity without fetching every declared family.
-  }
+  // Refresh names, alternate mappings and embedding evidence together. Unused
+  // declarations never initiate a network request.
+  authoredFonts(a);
   // Renderer fallback chains guide the display candidate, never source identity.
   // Glyphs commonly repeat the exact family chain. Reuse only its pure parsing
   // within this synchronous scan; still apply every occurrence in DOM order so
@@ -739,21 +803,71 @@ export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=f
     bindLocalFontSources(a,pages,presentedOnly);
 }
 type BindingStyle = {charShapeId:number; bold:boolean; italic:boolean; fontFamilies:unknown[]};
+const incompleteFontPages = new WeakMap<object, {revision:number; pages:Set<number>}>();
+export function hasIncompleteFontStyles(a:RhwpAdapter):boolean {
+  const state = incompleteFontPages.get(a.doc);
+  return state?.revision === a.revision && state.pages.size > 0;
+}
+
+// These are optional, synchronous, read-only probes after document validation.
+// Never widen the boundary to loading, model validation, editing or layout.
+// A crashed runtime or a stale owner cannot safely be used for another read.
+function fontProbe<T>(a:RhwpAdapter, read:()=>T):T|undefined {
+  const doc=a.doc,revision=a.revision;
+  try { return read(); }
+  catch (error) {
+    if (a.doc!==doc || a.revision!==revision ||
+        error instanceof WebAssembly.RuntimeError || error instanceof RangeError) throw error;
+    return undefined;
+  }
+}
+
+function validStyle(s:BindingStyle):boolean {
+  return !!s && Number.isSafeInteger(s.charShapeId) && s.charShapeId>=0 &&
+    typeof s.bold==='boolean' && typeof s.italic==='boolean' &&
+    Array.isArray(s.fontFamilies) && s.fontFamilies.length===7;
+}
+
 function* visibleBindingStyles(a:RhwpAdapter,numbers:readonly number[]):Generator<BindingStyle>{
+  const failed=new Set<number>();
   if(!a.hasPendingLocalBodyFlow()&&typeof a.doc.getVisibleFontStyles==='function'){
-    const styles:BindingStyle[]|null=JSON.parse(a.doc.getVisibleFontStyles(Uint32Array.from(numbers)));
-    if(styles!==null){yield* styles;return;}
+    const styles=fontProbe(a,():BindingStyle[]|null=>JSON.parse(a.doc.getVisibleFontStyles(Uint32Array.from(numbers))));
+    if(Array.isArray(styles)&&styles.every(validStyle)){
+      yield* styles;
+      updateFontPages(a,numbers,failed);
+      return;
+    }
   }
+  // Discard only an unresolved source. A later run with the same shape can
+  // still prove it. Never bind a painted fallback to another authored style.
   const seen=new Set<number>();
-  for(const page of numbers)for(const run of a.runs(page)){
-    if(!run.text)continue;
-    const runShape=(run as typeof run&{charShapeId?:number}).charShapeId;
-    if(runShape!==undefined&&seen.has(runShape))continue;
-    const raw=a.charProps(a.position(run,run.charStart)),shape=Number(raw.charShapeId);
-    if(!Number.isSafeInteger(shape)||seen.has(shape)||!Array.isArray(raw.fontFamilies)||raw.fontFamilies.length!==7)continue;
-    seen.add(shape);
-    yield {charShapeId:shape,bold:raw.bold===true,italic:raw.italic===true,fontFamilies:raw.fontFamilies};
+  for(const page of numbers){
+    const runs=fontProbe(a,()=>a.runs(page));
+    if(!runs){failed.add(page);continue;}
+    for(const run of runs){
+      if(!run.text)continue;
+      const expected=run.charShapeId;
+      if(expected!==undefined&&seen.has(expected))continue;
+      const raw=fontProbe(a,()=>a.runCharProps(run));
+      if(!raw||typeof raw.charShapeId!=='number'||!Array.isArray(raw.fontFamilies)||
+         expected!==undefined&&expected!==raw.charShapeId){failed.add(page);continue;}
+      const style={charShapeId:raw.charShapeId,bold:raw.bold===true,italic:raw.italic===true,fontFamilies:raw.fontFamilies};
+      if(!validStyle(style)){failed.add(page);continue;}
+      if(seen.has(style.charShapeId))continue;
+      seen.add(style.charShapeId);
+      yield style;
+    }
   }
+  updateFontPages(a,numbers,failed);
+}
+function updateFontPages(a:RhwpAdapter,pages:readonly number[],failed:Set<number>){
+  const prior=incompleteFontPages.get(a.doc);
+  if(prior?.revision===a.revision){
+    for(const page of pages)prior.pages.delete(page);
+    for(const page of prior.pages)failed.add(page);
+  }
+  if(failed.size)incompleteFontPages.set(a.doc,{revision:a.revision,pages:failed});
+  else incompleteFontPages.delete(a.doc);
 }
 function bindLocalFontSources(a:RhwpAdapter,pages:HTMLElement,presentedOnly:boolean){
   if(!localSources.size||a.transientEdit)return;
@@ -943,19 +1057,17 @@ export function documentFontNames(a:RhwpAdapter):string[]{
   // its current authenticated owner, just as local-font source binding does.
   // A shape's seven requested families are independent of that fallback.
   return a.withUpdateReads(()=>{
-    const names=new Set<string>(),seen=new Set<number>();
-    for(let page=0;page<a.pageCount;page++)for(const run of a.runs(page)){
-      if(!run.text)continue;
-      const shape=(run as typeof run&{charShapeId?:number}).charShapeId;
-      if(shape!==undefined&&seen.has(shape))continue;
-      const raw=a.charProps(a.position(run,run.charStart)),id=Number(raw.charShapeId);
-      if(!Number.isSafeInteger(id)||shape!==undefined&&shape!==id||!Array.isArray(raw.fontFamilies))continue;
-      seen.add(id);
+    const names=new Set<string>();
+    const pages=Array.from({length:a.pageCount},(_,i)=>i);
+    for(const raw of visibleBindingStyles(a,pages)){
       for(const family of raw.fontFamilies)if(typeof family==='string'&&safe(family))names.add(family);
     }
     return [...names];
   });
 }
+// Never reconstruct source font names by parsing a translated availability
+// message. Substitution labels can contain a second family or a failure reason.
+export function requestedFontFamilies(a:RhwpAdapter){return [...authoredFonts(a)];}
 export function requestedFontDescriptions(a:RhwpAdapter){return [...(originalNames.get(a.doc)??[])].map(fontDisplayDescription);}
 // Status notifications report actual failures; loaded-face/capability details
 // remain in the existing font controls, rather than a permanent bottom notice.

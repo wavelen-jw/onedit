@@ -53,5 +53,6 @@ export function compileDocumentSpec(input:unknown,allowMerged=false):NativeDocum
   }else throw invalid();
   bounded(out.length<=blockLimit);
  }
- return {version:1,mode:'report',blocks:out,diagnostics:[],ready:true,preview:''};
+ return {version:1,mode:'report',blocks:out,diagnostics:[],ready:true,preview:'',
+  ...(out.some(b=>b.kind==='table'||b.kind==='merged-grid')?{hwpxTableDraft:true as const}:{})};
 }

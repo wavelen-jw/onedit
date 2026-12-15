@@ -1,5 +1,6 @@
 import {mountEditableCombo, type ChoiceGroup} from '../editable-combo.js';
-import { fontSupply, allFontSupply, availableFontSupply, configuredFontFamilies, configuredFontFamily, ensureFont, displayFont, fontDisplayDescription, retryFailedFontSupply } from "../font-provider.js";
+import { fontSupply, canRetryFontSupply, availableFontSupply, configuredFontFamilies, configuredFontFamily, ensureFont, displayFont, fontDisplayDescription } from "../font-provider.js";
+import { fontRecoveryAction } from "../font-recovery-action.js";
 import type { FormatState } from "../formatting.js";
 import { languages } from "../formatting.js";
 import {localFontFamily,localFontNames} from '../local-font-access.js';
@@ -122,12 +123,7 @@ export function fontPreview(
     sample.style.fontSize = `${Number.isFinite(size) ? Math.max(6, Math.min(48, size)) : 12}pt`;
   }
   container.replaceChildren(label, sample);
-  if(family&&fontSupply(family)?.status==='unavailable')container.append(fontRetryButton(container.ownerDocument));
-}
-function fontRetryButton(doc:Document){
-  const retry=doc.createElement('button');retry.type='button';retry.textContent='글꼴 다시 불러오기';
-  retry.title='실패한 기본 공급·설치 이름만 다시 확인합니다. 원본 글꼴·서식을 바꾸지 않습니다.';
-  retry.onclick=()=>{retry.disabled=true;void retryFailedFontSupply().catch(()=>{retry.disabled=false;});};return retry;
+  if(family&&canRetryFontSupply(family))container.append(fontRecoveryAction(container.ownerDocument).button);
 }
 const updates = new WeakMap<Element, () => void>();
 export function refreshFontFields(root: HTMLElement) {
@@ -201,5 +197,5 @@ export function renderFontStatus(container: HTMLElement, state: FormatState) {
      italic: typeof state.italic === "boolean" ? state.italic : undefined},
   );
   container.replaceChildren(note, rows, preview);
-  if(allFontSupply().some(f=>f.status==='unavailable')&&!preview.querySelector('button'))container.append(fontRetryButton(container.ownerDocument));
+  if(canRetryFontSupply()&&!preview.querySelector('button'))container.append(fontRecoveryAction(container.ownerDocument).button);
 }

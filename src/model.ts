@@ -119,16 +119,19 @@ export type CellBox = {
   w: number;
   h: number;
 };
-export type Run = {
+// Page paint includes generated text (e.g. automatic page numbers and
+// control labels). Only a source-backed run can be converted to a Position.
+type RunAddress = { secIdx: number; paraIdx: number; charStart: number };
+export type PaintedRun = Partial<RunAddress> & {
   text: string;
   x: number;
   y: number;
   w: number;
   h: number;
   charX: number[];
-  secIdx: number;
-  paraIdx: number;
-  charStart: number;
+  charShapeId?: number;
+  fontSize?: number;
+  textColor?: string;
   parentParaIdx?: number;
   controlIdx?: number;
   cellIdx?: number;
@@ -136,6 +139,7 @@ export type Run = {
   cellPath?: CellPathEntry[];
   isTextBox?: true;
 };
+export type Run = PaintedRun & RunAddress;
 export type TabStop = { position: number; type: number; fill: number };
 export type Props = Record<
   string,

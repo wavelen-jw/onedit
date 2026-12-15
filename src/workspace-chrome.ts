@@ -23,7 +23,8 @@ export function mountWorkspaceChrome(doc: Document, readDocument: () => {name: s
   // Preserve original notification/live-region owners outside the compact bar.
   // Failure notices have no expiry. Passive capability text is not a toast.
   const body=doc.createElement('aside');body.id='workspace-status-notice-body';body.setAttribute('aria-label','편집 안내');
-  for(const id of ['font-notice','clipboard-status','paste-result']){const node=doc.getElementById(id);if(node)body.append(node);}
+  // File warnings and font actions share the same visible stack at every width.
+  for(const id of ['file-notice','font-notice','clipboard-status','paste-result']){const node=doc.getElementById(id);if(node)body.append(node);}
   doc.body.append(body);
   // Keep the existing node/owner, without restoring the excluded Help menu.
   const help=doc.getElementById('clipboard-support');if(help){help.hidden=true;doc.body.append(help);}

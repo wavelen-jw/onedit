@@ -81,7 +81,8 @@ export class FileLifecycle {
   saving = false;
   private sequence = 0;
   private request: Download | null = null;
-  private exported: { bytes: Uint8Array; version: DocumentVersion } | null = null;
+  private exported: { bytes: Uint8Array; version: DocumentVersion; contentRevision: number } | null = null;
+  private verifiedFile?: { documentId: string; revision: number; contentRevision: number };
   private restrictedOriginal: { documentId: string; bytes: Uint8Array } | null = null;
   private continuation: {
     requestId: string;
@@ -110,12 +111,24 @@ export class FileLifecycle {
     return !!this.locationChange && this.locationChange !== this.downloadLocation;
   }
   get dirty() {
-    return !!this.locationChange || this.adapter.revision !== this.adapter.savedRevision;
+    if (this.locationChange) return true;
+    const { documentId, savedRevision, revision } = this.adapter;
+    if (!this.ui.standalone) return revision !== savedRevision;
+    const verified = this.verifiedFile;
+    const savedContent = verified?.documentId === documentId && verified.revision === savedRevision
+      ? verified.contentRevision : savedRevision;
+    return this.editor.history.contentRevision !== savedContent;
   }
   get pending(): Download | null {
     return this.request?.status === "awaiting-file"
       ? { ...this.request }
       : null;
+  }
+  /** The pending file may represent the content just restored with Undo. */
+  get pendingMatchesContent() {
+    const pending = this.pending;
+    return !!pending && pending.documentId === this.adapter.documentId &&
+      !this.locationChangedAfterDownload && this.exported?.contentRevision === this.editor.history.contentRevision;
   }
   state() {
     return {
@@ -257,11 +270,11 @@ export class FileLifecycle {
     }
     if (!next.viewerOnlyReason) next.rect(start());
   }
-  private replacementCandidate(bytes: Uint8Array | undefined, admit?: (next: RhwpAdapter)=>void, prepared?: RhwpAdapter["doc"], localOpen = false) {
+  private replacementCandidate(bytes: Uint8Array | undefined, admit?: (next: RhwpAdapter)=>void, prepared?: RhwpAdapter["doc"], localOpen = false, blankKind: "document" | "markdown" = "document") {
     const doc = prepared ?? siblingDocument(this.adapter.doc, bytes);
     try {
       const next = new RhwpAdapter(doc);
-      if (bytes === undefined && !prepared) initializeBlankDocument(next);
+      if (bytes === undefined && !prepared) initializeBlankDocument(next, blankKind);
       this.ui.prepareDisplay?.(next, localOpen);
       this.validateReplacement(next, admit);
       // Ordinary local opens check page dimensions and render the visible pages
@@ -277,7 +290,7 @@ export class FileLifecycle {
     }
   }
   private replace(bytes: Uint8Array | undefined, name: string, unsaved = false, prepareCommands?:()=>void, admit?: (next: RhwpAdapter)=>void, prepared?: RhwpAdapter["doc"]) {
-    this.adoptCandidate(this.replacementCandidate(bytes, admit, prepared), name, unsaved, prepareCommands);
+    this.adoptCandidate(this.replacementCandidate(bytes, admit, prepared, false, prepareCommands ? "markdown" : "document"), name, unsaved, prepareCommands);
   }
   private adoptCandidate(next: RhwpAdapter, name: string, unsaved = false, prepareCommands?:()=>void, localOpen = false, originalBytes?: Uint8Array) {
     const files = {
@@ -405,11 +418,12 @@ export class FileLifecycle {
     const prepare = async () => {
       const { current } = captureDocumentVersion(this.adapter);
       if (!bytes) {
-        if (file.size > 30 * 1024 * 1024)
-          throw Error("PoC 파일 크기 제한은 30 MB입니다.");
+        const checkSize = (size: number) => {
+          if (size > 30 * 1024 * 1024) throw Error("30 MB를 넘는 파일입니다. 현재 문서는 그대로 유지했습니다.");
+        };
+        checkSize(file.size);
         bytes = new Uint8Array(await file.arrayBuffer());
-        if (bytes.length > 30 * 1024 * 1024)
-          throw Error("PoC 파일 크기 제한은 30 MB입니다.");
+        checkSize(bytes.length);
         if (!current())
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
@@ -490,14 +504,14 @@ export class FileLifecycle {
     return this.transition("현재 문서의 변경을 저장하고 Markdown 문서를 여시겠습니까?", () => {
       validate();
       this.replace(undefined, "새 문서.hwpx", true, () => {
-        applyDocumentPlan(this.editor, draft, true);
+        applyDocumentPlan(this.editor, draft);
       });
       adopted();
       return true;
     }, async () => {
       validate();
       // Both preflight and the live Undo entry use the same approved plan.
-      const checked = composeDocumentPlan(this.editor, draft, true);
+      const checked = composeDocumentPlan(this.editor, draft);
       assertSafeHwpxEntryNames(checked.bytes);
       validate();
     }, undefined, onError);
@@ -583,6 +597,10 @@ export class FileLifecycle {
       throw Error(this.originalSaveRestriction);
     if (as && !this.ui.standalone) return false;
     const request = this.beginDownload(as);
+    // Don't merge subsequent typing into the snapshot being exported. A
+    // delayed confirmation must still identify this exact Undo destination.
+    this.editor.history.endTypingRun();
+    const contentRevision = this.editor.history.contentRevision;
     const version = captureDocumentVersion(this.adapter);
     let phase: "export" | "download" = "export";
     try {
@@ -598,7 +616,7 @@ export class FileLifecycle {
         throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
       request.filename = name;
       // Keep a private copy of the checked export, independent of the transport.
-      this.exported = this.ui.standalone ? {bytes: new Uint8Array(bytes), version} : null;
+      this.exported = this.ui.standalone ? {bytes: new Uint8Array(bytes), version, contentRevision} : null;
       request.status = "awaiting-file";
       phase = "download";
       this.ui.download(bytes, name, request.requestId);
@@ -656,7 +674,7 @@ export class FileLifecycle {
       pending.documentId === exported.version.documentId && pending.revision === exported.version.revision &&
       exported.version.coversExport(this.adapter) &&
       pending.revision >= this.adapter.savedRevision;
-    return current() ? { pending, exported: exported.bytes, current } : undefined;
+    return current() ? { pending, exported: exported.bytes, contentRevision: exported.contentRevision, current } : undefined;
   }
   async confirmDownloaded(requestId?: string, file?: SavedFile) {
     const confirmation = this.pendingConfirmation(requestId);
@@ -678,7 +696,7 @@ export class FileLifecycle {
       return false;
     }
     // An edit after the export remains dirty; acknowledgment covers that export only.
-    const continuation = this.commitFileConfirmation(pending, selectedName);
+    const continuation = this.commitFileConfirmation(pending, selectedName, confirmation.contentRevision);
     if (continuation && continuation.requestId === requestId) {
       if (
         continuation.documentId === this.adapter.documentId &&
@@ -698,9 +716,10 @@ export class FileLifecycle {
     }
     return true;
   }
-  private commitFileConfirmation(pending: Download, selectedName: string) {
+  private commitFileConfirmation(pending: Download, selectedName: string, contentRevision: number) {
     // An edit after the export remains dirty; acknowledgment covers that export only.
     this.adapter.savedRevision = pending.revision;
+    this.verifiedFile = { documentId: pending.documentId, revision: pending.revision, contentRevision };
     if (this.locationChange === this.downloadLocation) this.locationChange = undefined;
     this.filename = selectedName;
     pending.confirmedFilename = selectedName;

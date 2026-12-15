@@ -22,7 +22,7 @@ const decodeEntities = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|qu
 });
 // No rendering of HTML and no URL fetching. Unsupported semantics stay visible
 // as exact Markdown literals, only after an explicit per-diagnostic acceptance.
-export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): MarkdownPlan {
+export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicReport=false): MarkdownPlan {
   const { source, mode = 'source' } = request;
   if(request.fitShortLastLine!==undefined&&typeof request.fitShortLastLine!=='boolean')throw Error('마지막 줄 정리 옵션이 올바르지 않습니다.');
   if (typeof source !== 'string' || !source.trim()) throw Error('비어 있지 않은 Markdown이 필요합니다.');
@@ -68,22 +68,22 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
     lineOffset+=line.length+1;
   }
   let count=0, cellCount=0, quoteSequence=0;
-  const inline=(tokens:any[],base:number,depth=0,style:Omit<MarkdownRun,'text'>={}):MarkdownRun[]=>{
+  const inline=(tokens:any[],base:number,depth=0,style:Omit<MarkdownRun,'text'>={},keepBreaks=false):MarkdownRun[]=>{
     if(depth>markdownLimits.depth)throw Error('Markdown 인라인 중첩 한도 초과');
     const runs:MarkdownRun[]=[];let at=base;
     for(const t of tokens){
       if(++count>tokenLimit)tooLarge('Markdown 토큰');
       const where=normalized.indexOf(t.raw??'',at);const offset=where<0?at:where;at=offset+(t.raw?.length??0);
-      if(t.type==='strong'||t.type==='em'||t.type==='del') runs.push(...inline(t.tokens,offset,depth+1,{...style,[t.type==='strong'?'bold':t.type==='em'?'italic':'strikethrough']:true}));
+      if(t.type==='strong'||t.type==='em'||t.type==='del') runs.push(...inline(t.tokens,offset,depth+1,{...style,[t.type==='strong'?'bold':t.type==='em'?'italic':'strikethrough']:true},keepBreaks));
       else if(t.type==='codespan') runs.push({...style,text:t.text,code:true});
       else if(t.type==='br') runs.push({...style,text:'\n'});
       else if(t.type==='escape') runs.push({...style,text:t.text});
       else if(t.type==='text') {
-        if(t.tokens)runs.push(...inline(t.tokens,offset,depth+1,style));
+        if(t.tokens)runs.push(...inline(t.tokens,offset,depth+1,style,keepBreaks));
         else {
           if (/&(?!(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);)[a-z][a-z0-9]+;/i.test(t.text)) diagnostic('ENTITY_LITERAL',offset,t.raw,'이 HTML named entity는 해석하지 않고 원문 표기를 보존합니다.');
           if(t.text.includes('\t')) diagnostic('TEXT_TAB',offset,t.raw,'일반 본문 탭의 정지점 변환은 이번 범위에서 지원하지 않습니다.','error','차단');
-          const decoded=decodeEntities(t.text.replace(/\n/g,' '));
+          const decoded=decodeEntities(keepBreaks?t.text:t.text.replace(/\n/g,' '));
           if(/[\u0000-\u0009\u000b-\u001f\u007f]/u.test(decoded)) diagnostic('ENTITY_CONTROL',offset,t.raw,'문자 참조로 표현된 제어문자는 지원하지 않습니다.','error','차단');
           runs.push({...style,text:decoded});
         }
@@ -101,6 +101,8 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
       if(++count>tokenLimit)tooLarge('Markdown 토큰');
       const where=normalized.indexOf(t.raw??'',cursor),offset=where<0?cursor:where;cursor=offset+(t.raw?.length??0);
       if(t.type==='space')continue;
+      if(sdkReport&&quote&&!['paragraph','text','blockquote','list','hr'].includes(t.type))
+        diagnostic('COMPLEX_QUOTE',offset,t.raw,'인용 안의 복합 블록은 변환할 수 없습니다.','error','차단');
       if(t.type==='heading'||t.type==='paragraph'||t.type==='text'){
         if (mode === 'report' && t.type === 'paragraph' && !quote && t.text.includes('\n')) {
           const manual = String(t.text).split('\n');
@@ -118,10 +120,14 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
             continue;
           }
         }
-        const runs=inline(t.tokens??[{type:'text',text:t.text,raw:t.raw}],offset);
+        const runs=inline(t.tokens??[{type:'text',text:t.text,raw:t.raw}],offset,0,{},sdkReport&&quote>0);
         blocks.push({kind:'paragraph',role:quote&&mode==='report'?'quote':t.type==='heading'?'heading':quote?'quote':'body',runs,level:t.depth??quote,...(quoteGroup!==undefined?{quoteGroup}:{})});
       } else if(t.type==='blockquote'){
-        if(mode==='report'){
+        if(sdkReport){
+          // Keep GFM paragraph boundaries and inline token styles. SDK previews
+          // map each paragraph to an editable native block, without a shape.
+          visit(t.tokens,offset,depth+1,quote+1);
+        }else if(mode==='report'){
           // Preserve each consecutive quoted run as one box, including hard
           // line breaks. Blank non-quote lines separate independent boxes.
           const chunks:string[][]=[];let part:string[]=[];
@@ -201,7 +207,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
         }),align:t.align});
       } else {
         diagnostic(t.type==='html'?'HTML_LITERAL':mode==='report'&&t.type==='hr'?'RULE_LITERAL':'BLOCK_LITERAL',offset,t.raw,`${t.type}는 원문 기호를 문자로 보존하는 처리만 지원합니다.`);
-        for(const line of t.raw.replace(/\n$/,'').split('\n')) blocks.push({kind:'paragraph',role:'body',runs:[{text:line}]});
+        for(const line of t.raw.replace(/\n$/,'').split('\n')) blocks.push({kind:'paragraph',...(sdkReport&&quote?{role:'quote' as const,level:quote}:{role:'body' as const}),runs:[{text:line}]});
       }
       if(blocks.length>blockLimit)tooLarge('문단/블록');
     }
@@ -235,6 +241,11 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
       if(b.role==='quote')continue;
       if(b.role==='heading'){
         informalParent = false;
+        // Keep authored title text intact and leave the section counter untouched.
+        if(publicReport && b===blocks[0] && b.level===2){
+          b.reportRole='title';
+          continue;
+        }
         const level = b.level ?? 1;
         b.reportRole = level === 1 ? "title" : level === 2 ? "section"
           : level === 3 && numberedSection !== undefined ? "subsection" : "subtitle";
@@ -313,7 +324,9 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
           b.reportRole = circle ? (numberedSection === undefined ? 'symbolBody' : 'body1') : marker === '*' ? 'reference1' : marker === '※' ? 'reference2'
             : numberedSection === undefined ? 'subtitle' : 'subsection';
           informalParent = circle;
-          if ((square || circle) && beginsWithDigit(b.runs)) b.prefix = '';
+          // In public reports a written square and the section number are both intentional.
+          const keepSquare = publicReport && marker === '□';
+          if (!keepSquare && (square || circle) && beginsWithDigit(b.runs)) b.prefix = '';
           else if (marker === 'ㅇ') b.prefix = 'ㅇ ';
         } else {
           b.reportRole = 'text';
@@ -324,7 +337,9 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false): Markd
   }
   if(blocks.some(b=>b.kind==='paragraph'&&b.role==='heading')) diagnostic('HEADING_PRESENTATION',0,'','제목 수준 1~6은 글자 크기·굵게로 구분합니다. 문서 개요/목차의 제목 메타데이터는 생성하지 않습니다.','confirm','제목 내용·수준별 시각 서식 보존; 개요 메타데이터 없음');
   if(blocks.some(b=>b.kind==='paragraph'&&b.role==='list')) diagnostic('LITERAL_LIST_MARKERS',0,'',mode==='report'?'목록 수준은 기본블록의 표시 기호로 적용합니다. 작성된 번호·체크상태는 유지합니다.':'목록 번호·체크상태는 정확한 표시 문자로 보존합니다. 자동 번호/체크 컨트롤은 아닙니다.','confirm','원 번호·마커 문자와 들여쓰기 보존; 자동 재번호 없음');
-  if(mode==='report')diagnostic('REPORT_PRESENTATION',0,'','기본블록 서식과 보고서 목록 기호를 적용하고 인용은 글상자로 만듭니다.','confirm','본문 내용 유지, 기본블록 기호·서식 및 인용 글상자 적용');
+  if(sdkReport&&blocks.some(b=>b.kind==='paragraph'&&b.role==='quote'))
+    diagnostic('QUOTE_PRESENTATION',0,'','인용문은 왼쪽 여백이 있는 본문 문단으로 표시합니다.','confirm','편집 가능한 들여쓴 문단');
+  if(mode==='report')diagnostic('REPORT_PRESENTATION',0,'',sdkReport?'보고서 문단 서식을 적용합니다.':'기본블록 서식과 보고서 목록 기호를 적용하고 인용은 글상자로 만듭니다.','confirm',sdkReport?'문단과 인용 여백 보존':'본문 내용 유지, 기본블록 기호·서식 및 인용 글상자 적용');
   if(!blocks.length)throw Error('생성할 내용이 없습니다.');
   const known=new Set(diagnostics.map(d=>d.id));
   if(request.acceptedDiagnostics?.some(id=>!known.has(id)))throw Error('현재 원문에 없는 진단 승인입니다. 다시 미리보세요.');

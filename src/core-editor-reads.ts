@@ -1,4 +1,4 @@
-import type { CellPathEntry, Props, Run } from "./model.js";
+import type { CellPathEntry, PaintedRun, Props } from "./model.js";
 import type { CoreCursor } from "./core-owner-reads.js";
 import type { ListCatalog } from "./paragraph-lists.js";
 import type { StyleRow } from "./style-definitions.js";
@@ -27,7 +27,7 @@ type PageNote = {sectionIdx:number;paraIdx:number;controlIdx:number} &
 // Wire fields consumed by editor readers. Domain-specific preconditions
 // (live owner, mutable range, supported formatting) stay with their callers.
 export type CoreEditorReads = {
-  getPageTextLayout:{runs:Run[]};
+  getPageTextLayout:{runs:PaintedRun[]};
   getPageRenderTree:LayoutNode;
   getPageOfPosition:{ok:boolean;page:number};
   getLineInfo:LineInfo;

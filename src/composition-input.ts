@@ -27,6 +27,17 @@ export function mountCompositionInput(context: CompositionInputContext) {
   let native: { value: string; start: Position; expected: string; endsAtCaret: boolean } | undefined;
   const identity = () => JSON.stringify([editor.adapter.documentId, editor.adapter.revision, editor.selection]);
   const resetNative = () => { native = undefined; committedTail = undefined; if (!context.composing) input.value = ''; };
+  // The DOM buffer may advance before a command is accepted. Never bind a
+  // pending character to a revision in which it was not actually inserted.
+  const confirmInput = (before: ReturnType<Interaction["capture"]>, undoDepth: number, append: boolean) => {
+    if (editor.lastCommandOutcome?.status !== "applied" || editor.adapter.revision === before.revision) {
+      editor.history.endTypingRun();
+      resetNative();
+      throw Error("문서에 입력이 반영되지 않았습니다. 입력 위치를 확인하세요.");
+    }
+    if (append) editor.history.recordTyping(before, undoDepth);
+    else editor.history.endTypingRun();
+  };
   // A cell block selects cells, including when a dialog returns focus to it.
   // Typing requires a text caret or text range. Clipboard and explicit block
   // commands are handled by their own routes.
@@ -209,7 +220,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
         const before = editor.capture(true), count = editor.history.undoDepth;
         if (trailingSpace) {
           editor.execute({type:'insert',text:' ',nativeTypingAppend:before.selection.focus.kind === 'cell'}, before);
-          editor.history.recordTyping(before,count);
+          confirmInput(before, count, true);
           applied = endsAtCaret = true;
           return;
         }
@@ -218,16 +229,19 @@ export function mountCompositionInput(context: CompositionInputContext) {
           throw Error('입력 원문 범위가 변경되었습니다.');
         const anchor = {...old.start, offset:a.logical(old.start, start + delta.from)};
         const focus = {...old.start, offset:a.logical(old.start, start + delta.to)};
-        const selection: Selection = {kind:'text',anchor,focus};
+        // A zero-length native splice is an insertion, even in a paragraph
+        // hosting floating objects. Only a real replacement owns a range.
+        const selection: Selection = delta.from === delta.to
+          ? {kind:'caret',focus}
+          : {kind:'text',anchor,focus};
         const append = delta.from === [...old.value].length && delta.to === delta.from && !/[\r\n]/u.test(delta.text);
-        // An append at this exact cell caret has no range to erase. The
-        // captured native target still goes through normal command admission.
+        // Reuse the original caret, including its affinity at an object edge.
         const caretAppend = append && ev.inputType === 'insertText' && ev.data === delta.text &&
           before.selection.kind === 'caret' && samePosition(focus, before.selection.focus);
         const cellAppend = caretAppend && focus.kind === 'cell';
-        const target = cellAppend ? before : {...before,selection,paths:a.captureSelection(selection)};
+        const target = caretAppend ? before : {...before,selection,paths:a.captureSelection(selection)};
         editor.execute({type:'insert',text:delta.text,nativeTypingAppend:cellAppend}, target);
-        if (append) editor.history.recordTyping(before,count);
+        confirmInput(before, count, append);
         endsAtCaret = caretAppend;
         applied = true;
       }, true);
@@ -244,8 +258,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
         const typedReplacement = before.selection.kind === "text" && ev.isTrusted &&
           ev.inputType === "insertText" && !/[\r\n]/.test(text);
         editor.execute({ type: "insert", text, typedReplacement });
-        if (!/[\r\n]/.test(text)) editor.history.recordTyping(before,count);
-        else editor.history.endTypingRun();
+        confirmInput(before, count, !/[\r\n]/.test(text));
       }, true);
     rememberNative();
     if (!native) input.value = '';
