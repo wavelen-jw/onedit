@@ -3984,3 +3984,31 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
 #table-key-draft fieldset.track-insert-directions {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+.workspace-classic #page-fit-dialog.compact-dialog[open] {
+  --dialog-width: 820px;
+}
+#page-fit-dialog {
+  box-sizing: border-box; width: min(820px, calc(100vw - 28px)); max-height: calc(100dvh - 28px);
+  padding: 20px; border: 1px solid #c9d6e9; border-radius: 12px; color: #1d2d48; overflow: auto;
+}
+#page-fit-dialog:not(:has(.fit-sheets:not([hidden]))) {width:min(500px,calc(100vw - 28px))}
+#page-fit-dialog h2 {margin: 0; font-size: 18px}
+#page-fit-dialog .fit-scope {color:#516782; margin: 6px 0 12px}
+#page-fit-dialog output {display: block; line-height: 1.6; color:#233b5c}
+#page-fit-dialog .fit-sheets:not([hidden]) {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px}
+#page-fit-dialog figure {display:flex; flex-direction:column; align-items:center; gap:10px; margin:0; background:#edf2f8; padding:12px; border-radius:6px; text-align:center}
+#page-fit-dialog figcaption {font-weight:600}
+#page-fit-dialog canvas {width:100%; height:min(48dvh,470px); object-fit:contain}
+#page-fit-dialog .fit-nav {display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px}
+#page-fit-dialog footer {display:flex; justify-content:flex-end; gap:8px; padding-top:14px}
+#page-fit-dialog button {min-height:32px; padding:4px 12px}
+#page-fit-dialog button[data-apply] {background:#2253bf; border-color:#2253bf; color:white}
+#page-fit-dialog button[data-apply]:disabled {opacity:.55}
+@media(max-width:540px){
+  #page-fit-dialog {padding:12px}
+  #page-fit-dialog .fit-sheets:not([hidden]) {gap:6px}
+  #page-fit-dialog figure {padding:6px}
+  #page-fit-dialog .fit-nav button {padding:3px}
+  #page-fit-dialog canvas {height:min(36dvh,58vw)}
+}

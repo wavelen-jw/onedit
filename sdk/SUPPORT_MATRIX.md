@@ -1,11 +1,12 @@
 # 버전 및 지원 범위
 
-| 항목 | 1.6.0 범위 |
+| 항목 | 1.7.0 범위 |
 | --- | --- |
-| 패키지 | 1.6.0, ESM / TypeScript declarations. Node.js 22 계약 시험. |
+| 패키지 | 1.7.0, ESM / TypeScript declarations. Node.js 22 계약 시험. |
 | 편집기 프로토콜 | onedit-host, transportVersion 2, apiVersion 1.0. checked-open-v1은 편집기 opt-in과 권한 확인 필요. |
 | 호환 타깃 | METADATA.json의 온편집 App과 Core. 타 빌드 또는 과거 v1 embed 호환은 이 버전의 새 브라우저 검증 범위가 아님. |
 | 생성 | Markdown / DocumentSpec. 등록 스타일, 일반 표, 구조화 DocumentSpec의 검증된 병합 격자 생성. |
+| 한 쪽 맞춤 | 공공보고서 Markdown에 선택적으로 요청합니다. 한 구역·한 단의 일반 본문에 같은 비율을 적용하고 사본 재열기로 검증합니다. |
 | 열기 | 합성 HWP5 본문 / HWPX 일반 셀 fixture. 지원·거부 정책은 API_REFERENCE.md 참조. 임의 파일, 암호/DRM/HWP3 등은 이 버전의 호환 보장 범위가 아님. |
 | 선택 수정 | 본문 또는 같은 최상위 셀(병합 포함)의 연속 문단. 동일 문자 서식, 최대 64문단/4,000 code point. LF 개수와 기존 문단 속성 보존. 역방향 선택 정규화. |
 | 미지원 선택 | 다중 셀, 중첩 표, 빈 문단 구간, 컨트롤·선택 안의 혼합 문자 서식, 문단 수 변경. 안전한 보존을 증명할 수 없으면 UNSUPPORTED_SELECTION. |

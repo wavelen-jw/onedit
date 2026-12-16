@@ -2292,6 +2292,86 @@
                       },
                       "maxItems": 1200,
                       "minItems": 0
+                    },
+                    "pageFit": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "enum": [
+                            "unchanged",
+                            "fitted",
+                            "unsupported",
+                            "unfit",
+                            "unstable"
+                          ]
+                        },
+                        "adjusted": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "enum": [
+                            "MIXED_SPACING",
+                            "NON_PERCENT",
+                            "COMPLEX_STRUCTURE",
+                            "EXPLICIT_BREAK",
+                            "MINIMUM_REACHED",
+                            "LAYOUT_UNSAFE",
+                            "REOPEN_MISMATCH",
+                            "PRESERVATION_FAILED",
+                            null
+                          ]
+                        },
+                        "originalPages": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "resultPages": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "originalPercent": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000
+                            },
+                            {
+                              "const": null
+                            }
+                          ]
+                        },
+                        "resultPercent": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000
+                            },
+                            {
+                              "const": null
+                            }
+                          ]
+                        },
+                        "minPercent": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "adjusted",
+                        "reason",
+                        "originalPages",
+                        "resultPages",
+                        "originalPercent",
+                        "resultPercent",
+                        "minPercent"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

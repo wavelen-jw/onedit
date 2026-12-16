@@ -34,7 +34,7 @@ const selectors:Record<string,string>={
  'format:align-left':'[data-format-action="left"]','format:align-center':'[data-format-action="center"]','format:align-right':'[data-format-action="right"]','format:align-justify':'[data-format-action="justify"]','format:align-distribute':'[data-format-action="distribute"]',
  'format:line-spacing-increase':'[data-format-action="line-spacing-1"]','format:line-spacing-decrease':'[data-format-action="line-spacing--1"]','format:object-properties':'[data-format-entry="object-properties"]',
  'format:object-ungroup':'[data-format-action="object-ungroup"]',
- 'page:setup':'[data-page-entry="j"]','page:header-create':'#header-footer-open','page:footer-create':'#header-footer-open','page:page-number':'#page-number-open','page:break':'#page-break','page:column-break':'#column-break','page:col-settings':'#columns-open',
+ 'page:fit':'#page-fit-open','page:setup':'[data-page-entry="j"]','page:header-create':'#header-footer-open','page:footer-create':'#header-footer-open','page:page-number':'#page-number-open','page:break':'#page-break','page:column-break':'#column-break','page:col-settings':'#columns-open',
  'page:col-1':'[data-column-preset="1"]','page:col-2':'[data-column-preset="2"]',
  'table:create':'#table-menu [data-table-insert-entry]','table:convert-text':'#table-menu [data-table-convert-entry]','table:cell-props':'[data-table-action="properties"]','table:border-each':'[data-table-action="border-properties"]','table:border-one':'[data-table-action="block-border"]',
  'table:pagination':'[data-table-action="table-object-pagination"]',

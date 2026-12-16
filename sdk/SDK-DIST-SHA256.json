@@ -3,12 +3,12 @@
   "ai-host-v1/client.js": "6de7bcec93ffd0c30b34fd01f9074b0bf7f194f03a2a03bd97484431fe4f651c",
   "ai-host-v1/open.d.ts": "df88e5d0dcadc904307bcd0faca7f17d8d7ffe2bf159146b0032b78f21a93654",
   "ai-host-v1/open.js": "15761434a26e293f42341c4c0880cf8495f7064d96e3cad93e4a892f2bacef15",
-  "ai-host-v1/wire.d.ts": "2104a790637171faa633194e26930f7b9300b360b39ce3117ae905b21f110b3d",
-  "ai-host-v1/wire.js": "cc19dd61139f682fb7dedb31ac14ae4467c5beb1019e54c9465a67158d9461bd",
+  "ai-host-v1/wire.d.ts": "bd20f97ea7962f720c8e71efc25ff07514105025cb4989b4ecce48194bb8b1f0",
+  "ai-host-v1/wire.js": "945cdcbd6a55e2dbb025ca3dcaa3e129b31a84967606ac83cf60c7424fc779b2",
   "ai-integration/contract.d.ts": "4d41f58007591d5c9167ea25dd20cc4a14b09ef673c22019b5aebb471eec064f",
   "ai-integration/contract.js": "4fc3766253b0486aaaa372cd49cbb2cd6cc7a563640a4e0e6b66f9cc0a694a2c",
   "ai-integration/document-spec.d.ts": "db8e4923e2286cf3c05ef867f99c244040f6f460064230018ea5c94596f8a23d",
   "ai-merged-grid.d.ts": "d4f0dd7844e2ed15820201684b2a05d1df8c80d502b28229c2364a261b44d5a0",
-  "index.d.ts": "1b2fde3f8a1267c467dc73d4bd8d89fbe5ecbc69c7aa3cf1c31b0e25490d244d",
+  "index.d.ts": "d7b1351f6c6059ffabb7ca072eccf80ad8e52617fcc4de3d4158dd8f6baef8cc",
   "index.js": "e3442e53ed25c5dae0339aeeff0ebd4b22c86921c1b7f12986c9061eb690f9d4"
 }

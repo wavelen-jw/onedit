@@ -232,7 +232,7 @@ function markdownDraft(source: Interaction, plan?: NativeDocumentPlan) {
 }
 
 // Query the final detached Core document, never the visible editor or a text-width estimate.
-function measureBlocks(a:RhwpAdapter, locations:{kind:'paragraph'|'table';paragraph:number;text?:string}[]):import('./ai-host-v1/wire.js').BlockLines[]{
+export function measureBlocks(a:RhwpAdapter, locations:{kind:'paragraph'|'table';paragraph:number;text?:string}[]):import('./ai-host-v1/wire.js').BlockLines[]{
   return locations.map(({kind,paragraph:para,text},index)=>{
     const unknown={index,lineCount:null,firstPage:null,lastPage:null};
     if(kind==='table')return {...unknown,reason:'TABLE' as const};

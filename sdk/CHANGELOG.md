@@ -1,5 +1,11 @@
 # Onedit Host SDK changelog
 
+## 1.7.0
+
+- 공공보고서 Markdown의 `prepareDocument`에서 `fitPage: "uniform-line-spacing"`을 지원합니다. 사용 전 요청 스키마와 `getCapabilities().notes`의 `fit-one-page-v1`을 확인하세요.
+- `layout.pageFit`으로 후보의 쪽 수와 줄 간격, 조정 여부와 사유를 제공합니다. 미리보기와 저장·재열기 결과를 대조합니다.
+- 전체 레이아웃과 후보 바이트를 기존 승인 지문에 결속합니다. Host 1.0, wire 2, 기존 23개 메서드와 권한을 유지합니다.
+
 ## 1.6.0
 
 온편집 1.6.0에서는 문서를 전환하고 표나 그림을 복사한 뒤 저장할 때 원래 배치를 더 안정적으로 유지합니다.

@@ -22,7 +22,14 @@ export type Snapshot={snapshotId:string;targetId:string;binding:Binding;selectio
  start:number;end:number;sourceSha256:string;formatDigest:string};
 export type BlockLines={index:number;lineCount:number|null;firstPage:number|null;lastPage:number|null;reason?:'TABLE'|'UNAVAILABLE'};
 export type Layout={pageCount:number;overflow:boolean|null;fontWarnings:string[]};
-export type Prepared={candidateId:string;previewDigest:string;expiresAt:number;bytesHash:string;layout:Layout&{blockLines?:BlockLines[]};warnings:string[];
+const fitStatuses=['unchanged','fitted','unsupported','unfit','unstable'] as const;
+const fitReasons=['MIXED_SPACING','NON_PERCENT','COMPLEX_STRUCTURE','EXPLICIT_BREAK','MINIMUM_REACHED',
+ 'LAYOUT_UNSAFE','REOPEN_MISMATCH','PRESERVATION_FAILED'] as const;
+export type PageFit={
+ status:typeof fitStatuses[number]; adjusted:boolean; reason:typeof fitReasons[number]|null;
+ originalPages:number; resultPages:number; originalPercent:number|null; resultPercent:number|null; minPercent:number;
+};
+export type Prepared={candidateId:string;previewDigest:string;expiresAt:number;bytesHash:string;layout:Layout&{blockLines?:BlockLines[];pageFit?:PageFit};warnings:string[];
  blocks:({kind:'paragraph';text:string}|{kind:'table';rows:string[][]}|{kind:'table';grid:GridSpec})[];destination:Destination;replaceDirty:boolean};
 export type Proposal={proposalId:string;previewDigest:string;expiresAt:number;targetId:string;before:string;after:string;
  sourceSha256:string;formatDigest:string;
@@ -41,7 +48,8 @@ export type Input={
  listTargets:TargetWindow;pinTarget:{id:string};
  getCapabilities:{};getState:{};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
- prepareDocument:({spec:HostDocumentSpec}|{markdown:string;reportMode?:'public-report-v1';supersedesPreparedId?:string})&{destination:Destination;replaceDirty?:boolean};
+ prepareDocument:({spec:HostDocumentSpec;fitPage?:never}|{markdown:string;reportMode?:'public-report-v1';supersedesPreparedId?:string;fitPage?:never}|
+  {markdown:string;reportMode:'public-report-v1';supersedesPreparedId?:string;fitPage:'uniform-line-spacing'})&{destination:Destination;replaceDirty?:boolean};
  commitPreparedDocument:{candidateId:string;approval?:Approval};captureSelection:{};
  readSelection:{snapshotId:string;context?:{before:number;after:number}};
  previewEdits:{snapshotId:string;targetId:string;replacement:string};applyProposal:{proposalId:string;approval?:Approval};
@@ -101,14 +109,19 @@ const spec=obj({...template,blocks:arr(one(
 const pageOrNull=one({...int(),minimum:1},literal(null));
 const blockLines=arr(obj({index:int(reportBudget.markdownBlocks-1),lineCount:pageOrNull,
  firstPage:pageOrNull,lastPage:pageOrNull,reason:pick('TABLE','UNAVAILABLE')},['reason']),reportBudget.markdownBlocks);
-const preparedLayout=obj({...layout.properties!,blockLines},['blockLines']);
+const percentOrNull=one(positive(1000),literal(null));
+const pageFit=obj({status:pick(...fitStatuses),adjusted:b,reason:pick(...fitReasons,null),
+ originalPages:positive(Number.MAX_SAFE_INTEGER),resultPages:positive(Number.MAX_SAFE_INTEGER),
+ originalPercent:percentOrNull,resultPercent:percentOrNull,minPercent:positive(1000)});
+const preparedLayout=obj({...layout.properties!,blockLines,pageFit},['blockLines','pageFit']);
 const prepareBase={destination:obj(dest),replaceDirty:b};
 const methodFields:Record<Method,Schema>={
  listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8)}),pinTarget:obj({id}),
  getCapabilities:none,getState:none,openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
  prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1')},['replaceDirty','reportMode']),
-  obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),supersedesPreparedId:id},['replaceDirty'])),
+  obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),supersedesPreparedId:id},['replaceDirty']),
+  obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),fitPage:literal('uniform-line-spacing'),supersedesPreparedId:id},['replaceDirty','supersedesPreparedId'])),
  commitPreparedDocument:obj({candidateId:id,approval},['approval']),captureSelection:none,
  readSelection:obj({snapshotId:id,context:obj({before:int(limits.context),after:int(limits.context)})},['context']),
  previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*limits.selection)}),

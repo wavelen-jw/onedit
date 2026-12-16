@@ -6,7 +6,9 @@ import {AIError,need,exact,isBinding,isApproval,isNewBinding,isId,sameBinding,li
 import {compileDocumentSpec,catalog} from './document-spec.js';
 import {captureRange,readRange,replacementText,current,type Capture} from './selection.js';
 import {ExternalHost,HostError,sha256} from '../host-v2.js';
-import {composeDocumentPlan,composeSdkDocument} from '../markdown-compose.js';
+import {previewPageFit} from '../page-fit.js';
+import type {PageFit} from '../ai-host-v1/wire.js';
+import {assertMarkdownSafety,composeDocumentPlan,composeSdkDocument,measureBlocks} from '../markdown-compose.js';
 import {AiNativeRange,AiNativeError} from '../ai-native-range.js';
 import {assertSafeHwpxEntryNames} from '../hwpx-open-boundary.js';
 import {analyzeMarkdown} from '../markdown-import.js';
@@ -299,7 +301,7 @@ export class AIService {
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -377,9 +379,10 @@ export class AIService {
   switch(method){
    case 'getLayoutReport':fields([]);return {pageCount:h.a.pageCount,overflow:null,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
    case 'prepareDocument':{
-    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty','reportMode','supersedesPreparedId']);
-    const p=fields([markdown?'markdown':'spec','destination'],markdown?['replaceDirty','reportMode','supersedesPreparedId']:['replaceDirty']);
+    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty','reportMode','supersedesPreparedId','fitPage']);
+    const p=fields([markdown?'markdown':'spec','destination'],markdown?['replaceDirty','reportMode','supersedesPreparedId','fitPage']:['replaceDirty']);
     const report=markdown&&p.reportMode==='public-report-v1';
+    need(p.fitPage===undefined||(report&&p.fitPage==='uniform-line-spacing'),'INVALID_REQUEST','한 쪽 맞춤은 공공보고서 Markdown에만 사용할 수 있습니다.');
     need(p.reportMode===undefined||report,'INVALID_SPEC','지원되지 않는 보고서 모드입니다.');
     need(isNewBinding(p.destination)&&(p.replaceDirty===undefined||typeof p.replaceDirty==='boolean'),'INVALID_SPEC','작업본과 교체 정책이 필요합니다.');
     need(p.supersedesPreparedId===undefined||report,'INVALID_REQUEST','공공보고서 미리보기만 교체할 수 있습니다.');
@@ -413,11 +416,25 @@ export class AIService {
      checkSource();
      need(performance.now()<deadline,'TIMEOUT','보고서 조판 작업 시간을 넘었습니다. 원문을 보존했습니다.');
     };
-    let out;
+    let out, pageFit:PageFit|undefined;
     try{
      const fit=markdown; // All Markdown inputs share import typography. Leave DocumentSpec unchanged.
      out=large?await composeSdkDocument(h.editor,plan,fit,checkpoint,report):composeDocumentPlan(h.editor,plan,fit,report);
      assertSafeHwpxEntryNames(out.bytes);
+     if(p.fitPage==='uniform-line-spacing'){
+      const source=h.a.openVerificationSibling(out.bytes);
+      try{
+       const preview=await previewPageFit(source,{bytes:out.bytes,checkpoint});
+       pageFit=preview.report;
+       const selected=preview.bytes?source.openVerificationSibling(preview.bytes):source;
+       try{
+        if(preview.bytes)assertSafeHwpxEntryNames(preview.bytes);
+        assertMarkdownSafety(selected);
+        out={...out,bytes:preview.bytes??out.bytes,pageCount:selected.pageCount,blockLines:measureBlocks(selected,out.locations)};
+       }finally{if(selected!==source)selected.doc.free();}
+       checkpoint();
+      }finally{source.doc.free();}
+     }
     }catch(error){
      if(error instanceof AIError)throw error;
      throw new AIError('INVALID_SPEC','페이지와 표가 안전하게 배치되지 않아 문서를 만들지 못했습니다. 원문을 보존했습니다.');
@@ -426,7 +443,8 @@ export class AIService {
     const bytesHash=await sha256(out.bytes);checkSource();
     const d:Draft={report,version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
      bytes:out.bytes,destination:p.destination as NewBinding,replaceDirty:p.replaceDirty===true};
-    const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED'],...(report?{blockLines:out.blockLines}:{})};
+    const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED'],
+     ...(report?{blockLines:out.blockLines}:{}),...(pageFit?{pageFit}:{})};
     const blocks=out.locations.map(v=>{
      if(v.kind!=='table')return {kind:v.kind,text:v.text};
      if(!v.grid)return {kind:v.kind,rows:v.rows};

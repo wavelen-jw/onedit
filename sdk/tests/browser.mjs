@@ -91,7 +91,7 @@ async function pointer(pos){
  return target;
 }
 const methodSet=['getCapabilities','getState','openDocument','getLayoutReport','listTemplates','getStyleCatalog','prepareDocument','commitPreparedDocument',
- 'captureSelection','readSelection','previewEdits','applyProposal','discardProposal','releaseSnapshot','getOperation','cancelOperation','undo','redo','exportDocument','acknowledgeSave'];
+ 'captureSelection','readSelection','previewEdits','applyProposal','discardProposal','releaseSnapshot','getOperation','cancelOperation','undo','redo','exportDocument','acknowledgeSave','releaseExport'];
 try{
  demo=await startReferenceHost({editorRoot});
  browser=await chromium.launch({headless:true,...(executablePath?{executablePath}:{}),chromiumSandbox:true});
@@ -102,7 +102,8 @@ try{
  await setup();
  ck('served SDK example identifies the Onedit editor WASM',await f.evaluate(async entry=>{const a=await import('/'+entry);return a.coreRuntimeSha256;},editor.coreRuntimeEntry),pin.WASM);
  const caps=await ok('getCapabilities');
- ck('exact 20-method runtime capability surface',[...caps.methods].sort(),methodSet.sort());
+ ck('20 base methods and the sample release-export-v1 grant',[...caps.methods].sort(),methodSet.sort());
+ assert.ok(caps.notes.includes('fit-one-page-v1'));
  ck('editable native capabilities and no HWP overwrite',[caps.formats,caps.openPolicy.hwpOverwrite],[{open:['hwp','hwpx'],export:['hwpx']},false]);
  ck('template discovery',(await ok('listTemplates')).templates,[{templateId:'public-report',templateVersion:'1'}]);
  ck('style catalog',(await ok('getStyleCatalog',{templateId:'public-report',templateVersion:'1'})).styles,['title','subtitle','body','bullet','table']);

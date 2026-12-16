@@ -1,8 +1,8 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `1.6.0`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. [METADATA.json](METADATA.json)에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `1.7.0`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
-- ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. [공개 선언](dist/index.d.ts)에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
+- ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
 
 ## 연결과 상태
@@ -76,6 +76,67 @@ const draft = await client.request('prepareDocument', {
 ```
 
 `supersede-public-report-v1`도 지원하면 사용자가 내용을 바꾼 뒤 다음 prepareDocument에 `supersedesPreparedId: draft.candidateId`를 넣어 재생성할 수 있습니다. 같은 세션과 문서 상태에서 요청을 순서대로 보내세요. 교체 후에는 새 미리보기에 대한 승인이 필요합니다.
+
+## 한 쪽 맞춤으로 공공보고서 생성하기
+
+온편집 Host SDK `1.7.0`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+
+여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
+
+```ts
+import { schemaDocument, type OneditHostClient, type Destination } from 'onedit-ai-host-sdk'
+
+async function prepareSummary(client: OneditHostClient, destination: Destination,
+                              markdown: string, supersedesPreparedId?: string) {
+  const caps = await client.request('getCapabilities', {})
+  const schema = schemaDocument('request').anyOf.find(
+    entry => entry.properties?.method?.const === 'prepareDocument')
+  const accepts = schema?.properties?.params?.anyOf?.some(
+    branch => branch.properties?.fitPage?.const === 'uniform-line-spacing')
+  if (!accepts || !caps.notes.includes('public-report-v1') ||
+      !caps.notes.includes('fit-one-page-v1')) throw Error('한 쪽 맞춤을 지원하는 SDK와 편집기가 필요합니다.')
+  const { binding } = await client.request('getState', {})
+  const draft = await client.request('prepareDocument', {
+    markdown, destination, replaceDirty: false, reportMode: 'public-report-v1',
+    fitPage: 'uniform-line-spacing',
+    ...(supersedesPreparedId ? { supersedesPreparedId } : {})
+  }, { binding })
+  return { binding, draft }
+}
+```
+
+`fitPage`를 생략하면 기존 동작과 응답을 유지합니다. 옵션을 `spec` 또는 일반 Markdown에 붙이면 요청이 거절됩니다. `layout.pageFit`은 이 옵션을 요청한 준비 응답에서만 제공됩니다. 아래 수치는 결과 형식 예시입니다.
+
+```json
+{
+  "status": "fitted", "adjusted": true, "reason": null,
+  "originalPages": 2, "originalPercent": 160,
+  "resultPages": 1, "resultPercent": 157, "minPercent": 130
+}
+```
+
+| status | reason | 표시 및 처리 |
+|---|---|---|
+| `unchanged` | `null` | 이미 안전한 한 쪽이므로 원래 서식 유지 |
+| `fitted` | `null` | 원래 값보다 작은 정수 중 가장 큰 안전한 한 쪽 후보. 아직 미적용 |
+| `unsupported` | `MIXED_SPACING`, `NON_PERCENT`, `COMPLEX_STRUCTURE`, `EXPLICIT_BREAK`, `LAYOUT_UNSAFE` | 혼합 간격, 고정 등 비율 이외 간격, 표·개체·여러 구역·다단, 명시적 쪽·단 나눔, 영역 초과 등으로 원본 유지 |
+| `unfit` | `MINIMUM_REACHED`, `LAYOUT_UNSAFE` | 하한에 도달했거나 안전하게 한 쪽에 들어가지 않아 원본 유지 |
+| `unstable` | `REOPEN_MISMATCH`, `PRESERVATION_FAILED` | 저장·재열기 배치 또는 내용·서식 보존을 확인할 수 없어 원본 유지 |
+
+한 쪽의 정상 원고는 구조와 무관하게 먼저 그대로 둡니다. 조정 대상은 한 구역·한 단에 있는 일반 본문입니다. 제목, 기호, 강조와 빈 문단도 모두 포함합니다. 하나의 백분율로 표시할 수 없는 경우, 표 등 전체 문단을 확인하지 않는 경우 두 비율은 `null`입니다. 자동 하한은 130%입니다. 수동 입력 하한과 구분하며 원래 값이 더 작으면 올리지 않습니다. 문서 전체에 같은 비율을 적용하고 줄 간격 외 속성 및 본문 변경을 검사합니다. 요청별로 새 쪽 나눔을 추가하거나 삭제하지 않습니다. 공공보고서의 기존 생성 규칙은 맞춤 이전에 적용됩니다.
+
+`resultPages`, `resultPercent`, `layout.pageCount`, `blockLines`, `overflow`와 `bytesHash`는 실제 승인 대상에 대응합니다. 맞춤이 불가능하면 보통대로 생성한 원래 보고서가 승인 후보입니다. `overflow`는 쪽 수 초과가 아닌 조판 영역 넘침입니다. 한 쪽이 필수이면 `fitted` 또는 `unchanged`이고 `pageCount === 1 && overflow === false`인지 확인하세요. 다른 상태라면 사유와 원래 쪽 수를 보여주고 전달을 멈추세요. 원문을 수정해 다시 준비할 때 기존 `supersedesPreparedId` 계약을 사용합니다.
+
+검토 화면에 변경 전후 수치와 실제 `draft.blocks` 및 `draft.layout`을 표시하고, 취소 시 commit을 호출하지 않습니다. 승인 시 원래 바인딩과 새 `candidateId`, `previewDigest` 전부를 서버의 기존 생성 승인 증명에 결속합니다. 전체 layout과 실제 후보 바이트 해시가 그 지문에 포함됩니다. 새 미리보기에 이전 승인을 재사용할 수 없습니다. 아래 `approval`은 사용자가 승인한 후 신뢰하는 Host 서버가 발급·검증하는 기존 생성 승인입니다.
+
+```ts
+await client.request('commitPreparedDocument', {
+  candidateId: draft.candidateId, approval
+}, { binding, operationId: crypto.randomUUID() })
+```
+
+Host의 새 문서 개방은 기존 문서 전환 정책을 따릅니다. 기존 작업본의 편집기 메뉴 적용은 한 번의 실행 취소와 다시 실행을 지원합니다. 설치형 한/글과 로컬 글꼴 차이는 별도 검증 대상입니다.
+
 
 ## HWPX 내장 그림
 

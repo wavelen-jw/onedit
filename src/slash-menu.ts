@@ -59,7 +59,7 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
     preset("literal-3","*","참고1","* 참고1 별표 reference","* 기호가 있는 참고 문단을 넣습니다."),
     preset("literal-4","※","참고2","※ 참고2 당구장 reference","※ 기호가 있는 참고 문단을 넣습니다."),
     preset("character-map","Ω","문자표","문자표 특수문자 기호 특수문자·기호 symbol symbols character map","특수문자를 고르는 창을 엽니다."),
-    preset("table","▦","표","표 table","본문에 3줄 × 3칸 표를 넣습니다."),
+    preset("table","▦","3×3 표 바로 삽입","표 만들기 table 3×3 3x3 표 바로 삽입","본문에 3줄 3칸 표를 바로 넣습니다."),
     preset("inline-box","▭","글상자","글상자 상자 textbox box","본문에 한 칸짜리 글상자를 넣습니다."),
     preset("markdown-import","MD","Markdown 가져오기","Markdown 마크다운 가져오기 import md","Markdown을 새 문서로 가져옵니다.","가져오기"),
   ];

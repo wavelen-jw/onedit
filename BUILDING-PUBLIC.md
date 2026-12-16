@@ -15,7 +15,7 @@ Open http://127.0.0.1:4173/ in a browser. Standalone editing does not require an
 To install the SDK into a separate consumer directory:
 
 ```sh
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-1.6.0.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-1.7.0.tgz
 node --input-type=module -e 'import { OneditHostClient, version } from "onedit-ai-host-sdk"; console.log(typeof OneditHostClient, version)'
 ```
 
@@ -32,6 +32,14 @@ npm --prefix sdk run build
 npm --prefix sdk run verify:release
 npm --prefix sdk test
 ```
+
+Run the one-page layout and HWPX pagination regression suite from the same source directory after replay.
+
+```sh
+node --experimental-vm-modules tests/page-fit/page-fit.test.mjs
+```
+
+The tests use the verified local Core and synthetic inputs. They check approval, undo, redo, export and a fresh open. No account or network access is required.
 
 Replace `../onedit-runtime` with the actual extracted runtime directory. The App and build-tool lockfiles pin TypeScript 6.0.3 and esbuild 0.25.12. With both lockfile caches populated, the same build can be run offline. The replay command verifies the source inputs and all four files from `build-inputs/core/` before strict TypeScript checking and bundling. It verifies actual generated files against the released hashes. It does not fetch or compile Rust.
 

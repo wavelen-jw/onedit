@@ -70,6 +70,7 @@ import { directTableEdit, tableDraftAction } from "./table-menu-items.js";
 import { directTableReason, quickTableEntries, tableEntryReason } from "./table-command-access.js";
 import { assertTableInsertTarget, mountTableInsert } from "./table-insert.js";
 import { mountInsertMenuUI1 } from "./insert-menu-ui1.js";
+import { mountPageFit } from "./page-fit-dialog.js";
 import { mountPageMenuUI1 } from "./page-menu-ui1.js";
 import { mountPropertiesPanel } from "./properties-panel.js";
 import { mountMenuLifetime } from "./menu-lifetime.js";
@@ -351,6 +352,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const search = mountSearch(editor, changed, unavailable);
   const documentInfo=mountDocumentInfo(doc,editor,{blocked:unavailable});
   mountStatusStatistics(doc,editor,{blocked:unavailable,show:launcher=>{try{documentInfo.show(launcher);}catch(error){files.ui.error(error);}}});
+  const pageFit=mountPageFit(doc,editor,{blocked:unavailable,inFlight:busy,changed,error:files.ui.error});
   const paper=mountPaper(doc,editor,{blocked:unavailable,inFlight:busy,focus,changed,error:files.ui.error});
   const tableObjectDraft=mountTableObjectDraft(doc,editor,{blocked:unavailable,inFlight:busy,changed});
   const tableRangeSize=mountTableRangeSize(doc,editor,{busy,changed,error:e=>files.ui.error(e)});
@@ -1639,7 +1641,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     });
     insertMenuUI1 = mountInsertMenuUI1(doc,editor,{busy:unavailable,focus,changed,
       feedback:message=>files.ui.error(message),syncTextboxInsertion:shapes.syncInsertion});
-    pageMenuUI1 = mountPageMenuUI1(doc,editor,{busy:unavailable,focus,paper:()=>paper.show(),feedback:message=>files.ui.error(message),
+    pageMenuUI1 = mountPageMenuUI1(doc,editor,{busy:unavailable,focus,fitPage:()=>void pageFit.show(),paper:()=>paper.show(),feedback:message=>files.ui.error(message),
       breakPage:target=>safe(()=>editor.execute({type:"page-break"},target)),
       breakColumn:target=>safe(()=>editor.execute({type:"column-break"},target)),
       breakColumnDefinition:target=>safe(()=>editor.execute({type:"column-definition-break"},target))});
@@ -1786,6 +1788,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     commandSearch?.dispose();slashMenu?.dispose();
     insertMenuUI1?.dispose();
     pageMenuUI1?.dispose();
+    pageFit.dispose();
     input.removeEventListener("rhwp:format-copy", formatCopyKey);
     formatModalObserver.disconnect();
     guard.close();

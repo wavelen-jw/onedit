@@ -13,7 +13,7 @@ import { columnDefinitionBreakReason } from "./column-definition-break.js";
 export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   busy: () => boolean; focus: () => void; feedback: (message: string) => void;
   breakPage: (target: ReturnType<Interaction["capture"]>) => void;
-  paper:()=>void;
+  paper:()=>void; fitPage:()=>void;
   breakColumn: (target: ReturnType<Interaction["capture"]>) => void;
   breakColumnDefinition: (target: ReturnType<Interaction["capture"]>) => void;
 }) {
@@ -53,6 +53,9 @@ export function mountPageMenuUI1(doc: Document, editor: Interaction, actions: {
   };
   const unavailable = "현재 쪽 명령과 연결돼 있지 않습니다. 문서의 기존 값은 유지합니다.";
   live(paper,"j","편집 용지(J)…"); keyHint(paper,"F7"); panel.append(paper);guard(paper);paper.onclick=actions.paper;paper.querySelector("kbd")!.title="편집 용지 · F7";
+  const fit=doc.createElement("button"); fit.type="button"; fit.id="page-fit-open";
+  fit.textContent="한 쪽 맞춤(줄 간격만)…"; fit.setAttribute("role","menuitem");
+  panel.append(fit);guard(fit);fit.onclick=actions.fitPage;
   held("c","글자 방향(C)",unavailable,"",true); held("b","쪽 테두리/배경(B)…",unavailable); held("f","바탕쪽(F)…",unavailable); separator();
   live(header,"h","머리말/꼬리말(H)…"); keyHint(header,"Ctrl+N,H"); guard(header); panel.append(header);
   browserShortcutScope(header.querySelector("kbd")!, "new-window");
