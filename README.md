@@ -13,6 +13,12 @@
 
 - **작업 복구** — 브라우저에 보관한 미저장 작업을 다시 열 수 있습니다.
 
+## 2.0.0
+
+- 일반 편집에서 저장하지 않은 초안으로 공동편집을 시작할 수 있습니다. 소유자가 공유를 종료하면 동료의 수정까지 반영된 문서로 일반 편집을 이어갑니다. 실행 취소 기록은 전환 시 새로 시작하며 기기에 저장하려면 별도로 저장해야 합니다.
+- 공동편집 중 연결이 끊겼을 때 입력 복구와 재접속 처리를 개선했습니다. 종료 직전에 다른 참여자의 수정이 반영되면 최신 내용을 확인한 뒤 종료를 다시 시도하세요.
+- 공동편집 서버의 작업자와 자원 관리, 임베드 편집기의 복구 안내를 개선했습니다. Host API 1.0과 wire 2를 유지합니다.
+
 ## 1.8.0
 
 - 초대 링크로 최대 10명이 본문과 표를 함께 편집할 수 있습니다. 같은 셀에 동시에 입력하거나 각자의 작업을 실행 취소하고 다시 실행할 수 있습니다.
@@ -72,10 +78,10 @@ node start-ai-editor.mjs 4173
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.8.0/onedit-ai-host-sdk-1.8.0.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v2.0.0/onedit-ai-host-sdk-2.0.0.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-1.8.0.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-2.0.0.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

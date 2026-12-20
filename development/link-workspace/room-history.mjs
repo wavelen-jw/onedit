@@ -14,14 +14,18 @@ export function configureLedger(db){
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64;');
 }
 export function createLedgerTables(db){
-  db.exec(`CREATE TABLE IF NOT EXISTS edits(
+  db.exec(`CREATE TABLE IF NOT EXISTS host_decisions(
+    room TEXT NOT NULL, operation TEXT NOT NULL, receipt TEXT NOT NULL, generation INTEGER NOT NULL,
+    cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0,1)),
+    PRIMARY KEY(room,operation), UNIQUE(room,receipt)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS edits(
     room TEXT NOT NULL, seq INTEGER NOT NULL, op TEXT NOT NULL, data TEXT NOT NULL,
     digest TEXT NOT NULL, at INTEGER NOT NULL, parent INTEGER NOT NULL,
     PRIMARY KEY(room,seq), UNIQUE(room,op)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS anchor(room TEXT PRIMARY KEY, binding TEXT NOT NULL,
       head INTEGER NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS clients(room TEXT NOT NULL, id INTEGER NOT NULL,
-      client TEXT NOT NULL,actor TEXT NOT NULL,PRIMARY KEY(room,id),
+      client TEXT NOT NULL,actor TEXT NOT NULL,draft_epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room,id),
       UNIQUE(room,client), UNIQUE(room,actor)) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS revoked(room TEXT NOT NULL,actor TEXT NOT NULL,
       PRIMARY KEY(room,actor)) WITHOUT ROWID;`);
@@ -49,7 +53,8 @@ export function ledgerWriter(db){
     }catch(e){
       // A failed rollback (including unknown COMMIT status) is never retried
       // automatically. Clients will rejoin and verify the durable journal.
-      db.exec('ROLLBACK');throw e;
+      if(db.isTransaction)db.exec('ROLLBACK');
+      throw e;
     }
     hook?.('after-commit',records[0].row.seq);
   };

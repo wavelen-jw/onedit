@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {isDeepStrictEqual as same} from 'node:util';
 import assert from 'node:assert/strict';
 import {History,configureLedger,createLedgerTables} from './room-history.mjs';
-import {actorFor,storeLink} from './room-access.mjs';
+import {actorFor,storeLink,createRecord} from './room-access.mjs';
 import {pin} from './workspace-assets.mjs';
 import {open,inspectFile,sha,checkedExport,validateCopy} from './source.mjs';
 const {advance,affected,enhanced,projectJournal,structural,withTextOrigin}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-edit.js');
@@ -54,6 +54,12 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     }
   }
   let byId=new Map();
+  const receipts=new Map();
+  function indexCommitted(entry){
+    log.push(entry);
+    byId.set(entry.action.id,entry);
+    if(entry.action.hostReceipt)receipts.set(entry.action.hostReceipt,entry);
+  }
   function boot(create=false){
     db=connection??new DatabaseSync(dbfile);
     if(!connection){configureLedger(db);createLedgerTables(db)}
@@ -98,6 +104,8 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     const prior=doc;
     ({model,index,doc,log,byId,revision,recent}=next);
     prior?.free();
+    receipts.clear();
+    for(const e of log)if(e.action.hostReceipt)receipts.set(e.action.hostReceipt,e);
     historyWeight=log.reduce((size,e)=>size+editWeight(e.action),0);
   }
   const originFile=join(folder,'original.hwpx');
@@ -171,6 +179,8 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   // flow. No action, native coordinates or character style IDs from the host.
   function approvedWrite(job){
     const {proposal:p,receipt}=job.hostEdit;
+    const decision=db.prepare('SELECT generation,cancelled FROM host_decisions WHERE room=? AND receipt=?').get(room,receipt);
+    must(decision&&!decision.cancelled&&decision.generation===p.range.generation,'STALE_TARGET');
     const {target,edition,revision:base}=p.range;
     must(Number.isSafeInteger(base)&&base>=0&&base<=revision&&
       affectedByRange(p.range).every(k=>log.slice(base).every(e=>unchangedHistory(e.action,model,k))),'STALE_TARGET');
@@ -179,7 +189,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     must(sha(JSON.stringify(proof))===p.range.stamp,'STALE_TARGET');
     must(edition===journal.edition,'STALE_TARGET');
     must(model.fields.has(target)&&index.byName.has(target),'STALE_TARGET');
-    must(!log.some(e=>e.action.hostReceipt===receipt),'OP_CONFLICT');
+    must(!receipts.has(receipt),'OP_CONFLICT');
     const id=job.actor+'.'+(journal.serial(job.actor)+1);
     return checkedWrite(doc,index,model,p.range,p.before,p.after,job.actor,id,revision,receipt);
   }
@@ -190,6 +200,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
       const seen=byId.get(op.id);must(same(submission(seen.action),op),'OP_CONFLICT');
       events.push({event:'duplicate',seq:seen.seq,actor});return {entry:seen,duplicate:true};
     }
+    if(op.inputAt!==undefined)must(op.type==='write'&&Number.isSafeInteger(op.inputAt)&&op.inputAt>0&&op.inputAt<=Date.now()+1000,'STALE_TARGET');
     const rich=enhanced(op,model);
     if(!model.fields.has(op.target)&&!anchoredEdit(op)&&!(rich&&['undo','redo'].includes(op.type)))throw Error('STALE_TARGET');
     validateSource(op,{model,log,revision,recent});
@@ -238,7 +249,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
         throw Error('EDIT_REFUSED',{cause:error});
       }finally{if(snap!==null)original.discardSnapshot(snap)}
       if(original!==candidate){doc=candidate;original.free()}
-      revision++;serialized=undefined;historyWeight+=editWeight(op);log.push(entry);byId.set(op.id,entry);
+      revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);
       recent=[];index=f.flow;model=f.model;
       return {entry,duplicate:false};
     }
@@ -270,7 +281,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
       doc.restoreSnapshot(snap,true);assert.deepEqual(texts(doc,index),model.texts());throw err;
     }finally{doc.discardSnapshot(snap)}
     if(rewound){doc.free();doc=rewound}
-    revision++;serialized=undefined;historyWeight+=editWeight(op);log.push(entry);byId.set(op.id,entry);model=m;
+    revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);model=m;
     index=advanced;rememberBefore(t,before,revision,actor);
     events.push({event:'commit',actor,id:op.id,seq:revision,base:op.base,type:op.type,t,changed:diff});
     return {entry,duplicate:false};
@@ -317,7 +328,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   // The gateway has already checked the invitation MAC and id. Require
   // that the actor was actually admitted in this document's own ledger.
   function grant(key,occupied,available){
-    const prev=db.prepare('SELECT id,actor FROM clients WHERE room=? AND client=?').get(room,key);
+    const prev=db.prepare('SELECT id,actor,draft_epoch FROM clients WHERE room=? AND client=?').get(room,key);
     const id=prev?.id??db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM clients WHERE room=?').get(room).id;
     must(id<=0xffffff,'LIMIT');
     const actor=actorFor(id);
@@ -325,7 +336,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     must((available===true||available.includes(actor))&&writers.get(actor)!==false,'LIMIT');
     if(!prev)db.prepare('INSERT INTO clients(room,id,client,actor) VALUES (?,?,?,?)').run(room,id,key,actor);
     else must(prev.actor===actor,'IDENTITY');
-    return {actor,id};
+    return {actor,id,draftEpoch:prev?.draft_epoch??0};
   }
   function execute(job){
     checkExpiry(job.until);
@@ -338,7 +349,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
       const original=checked(data,job.sha);
       writeFileSync(originFile,data,{flag:'wx',mode:0o600,flush:true});
       attach(original,job.name);
-      writeFileSync(join(folder,'document.json'),JSON.stringify({filename:job.name,sha:original.fileSha}),{flag:'wx',mode:0o600,flush:true});
+      createRecord(join(folder,'document.json'),{filename:job.name,sha:original.fileSha});
       return {};
     }
     must(db,'EMPTY');
@@ -347,11 +358,43 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
       if(job.id)must(db.prepare('SELECT actor FROM clients WHERE room=? AND id=?').get(room,job.id)?.actor===job.actor,'TICKET');
     }
     switch(job.kind){
+      case 'reserveApproval':{
+        must(job.edition===journal.edition,'SESSION_STALE');
+        const r=db.prepare('INSERT OR IGNORE INTO host_decisions(room,operation,receipt,generation) VALUES(?,?,?,?)')
+          .run(room,job.operation,job.receipt,job.generation);
+        return {reserved:r.changes===1};
+      }
+      case 'resolveApproval':{
+        // Serialized by the room mailbox. No WAL edit may pass between
+        // checking the committed receipt and durably fencing a late submit.
+        must(job.edition===journal.edition,'SESSION_STALE');
+        db.exec('BEGIN IMMEDIATE');
+        try{
+          const row=db.prepare('SELECT receipt,generation FROM host_decisions WHERE room=? AND operation=?').get(room,job.operation);
+          let result={status:'unknown'};
+          if(row){
+            if(row.receipt!==job.receipt||row.generation!==job.generation)result={status:'denied'};
+            else{
+              const entry=receipts.get(row.receipt);
+              if(entry)result={status:'committed',revision:entry.seq};
+              else{
+                db.prepare('UPDATE host_decisions SET cancelled=1 WHERE room=? AND operation=?').run(room,job.operation);
+                result={status:'cancelled'};
+              }
+            }
+          }
+          db.exec('COMMIT');
+          return result;
+        }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e}
+      }
       case 'lookup':{
-        const e=job.edition===journal.edition&&log.find(row=>row.action.hostReceipt===job.receipt);
+        const e=job.edition===journal.edition&&receipts.get(job.receipt);
         return e?{status:'committed',revision:e.seq}:{status:'unknown'};
       }
       case 'status':return {};
+      case 'invalidateDraft':
+        db.prepare('UPDATE clients SET draft_epoch=draft_epoch+1 WHERE room=? AND client=?').run(room,job.key);
+        return {};
       case 'document':{
         const seat=job.owner?{}:grant(job.key,job.occupied,job.available);
         const audience=!job.owner&&!!attachment;

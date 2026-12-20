@@ -1,4 +1,5 @@
 import {largeCommand,maxCommandBytes,packBinary,unpackBinary} from './command-payload.js';
+import {HostDrafts} from './live-host-drafts.js';
 import {BinaryOutbox} from './live-outbox.js';
 import {sameSelection} from './selection-identity.js';
 import {advance,editAction,enhanced,executeEdit,requiresTransaction,projectJournal,type Frame,type Origin} from './live-edit.js';
@@ -28,6 +29,43 @@ type Review = {
   manual:string, at:number, start?:number, scope:Action, submitting?:string, stale?:boolean, reason:string
 };
 type Draft={before:string, after:string,start?:number};
+// A pending typing chain stores its source once. Each verified splice
+// references the immutable operation text, not another paragraph copy.
+class DraftStep implements Draft{
+  constructor(public source:string|Draft,readonly start:number,readonly lo:number,readonly hi:number,readonly text:string){}
+  get before():string{return typeof this.source==='string'?this.source:this.source.after}
+  get after():string{const b=this.before;return b.slice(0,this.lo)+this.text+b.slice(this.hi)}
+}
+function smallDraft(op:Action,d:Draft,prev?:Draft):Draft{
+  if(op.type!=='write'||op.members||d.start===undefined)return d;
+  const chars=Array.from(d.before);
+  const lo=chars.slice(0,d.start).join('').length,hi=lo+chars.slice(d.start,d.start+op.cut.length).join('').length;
+  if(d.before.slice(0,lo)+op.text+d.before.slice(hi)!==d.after)return d;
+  return new DraftStep(prev??d.before,d.start,lo,hi,op.text);
+}
+function packDrafts(ops:Action[],drafts:Record<string,Draft>){
+  const seen=new Map<string,Draft>();
+  return Object.fromEntries(ops.map(op=>{
+    const d=drafts[op.id],prev=seen.get(op.target);seen.set(op.target,d);
+    if(!(d instanceof DraftStep))return [op.id,d];
+    if(d.source!==prev&&typeof d.source!=='string')d.source=d.before;
+    return [op.id,{splice:[d.start,d.lo,d.hi],base:typeof d.source==='string'?d.source:undefined}];
+  }));
+}
+function unpackDrafts(r:HostBackup){
+  const last=new Map<string,Draft>();
+  for(const op of r.pending){
+    const d=r.drafts[op.id] as Draft&{splice?:number[];base?:string};
+    if(d?.splice){
+      const [start,lo,hi]=d.splice,base=d.base??last.get(op.target);
+      if(op.type!=='write'||base===undefined||![start,lo,hi].every(x=>Number.isSafeInteger(x)&&x>=0)||hi<lo)throw Error('DRAFT');
+      r.drafts[op.id]=new DraftStep(base,start,lo,hi,op.text);
+    }
+    last.set(op.target,r.drafts[op.id]);
+  }
+}
+type HostBackup={v:number;room:string;file:string;actor:string;edition:number;seq:number;serial:number;
+  pending:Action[];drafts:Record<string,Draft>;review?:Review;unsent?:{time:number;kind:string;after:string}[]};
 type Rejection={reason:string,id:string,head:number};
 import {selectedBlockCells,uniqueCells} from './cell-block-scope.js';
 import {RhwpAdapter} from './adapter.js';
@@ -229,7 +267,7 @@ export class LiveBridge implements SharedSession{
     return {room:this.room,documentId:this.hostDocument,generation:this.generation,edition:this.edition,
       revision:this.seq,head:this.version,actor:this.actor,role:this.hostRole!,
       status:this.terminal??(this.issue?'error':this.active?'online':this.ever?'reconnecting':'connecting'),
-      pending:this.pending.length+this.received.length+Number(this.staging||!!this.replacing||!!this.review||this.needsSync),
+      pending:this.pending.length+this.received.length+Number(this.staging||!!this.replacing||!!this.review||!!this.offer||this.needsSync),
       peers:this.others.map(actor=>({actor,name:this.aliases[actor]||actor,cursor:this.peers.has(actor)}))};
   }
   private notifyHost(){
@@ -245,6 +283,7 @@ export class LiveBridge implements SharedSession{
   private active=false;private ever=false;private busy=false;private offline=false;
   private seq=0;private serial=0;private issue='';
   private joinedAt=0;
+  private serverOffset=0;
   private attempts=0;private reconnectTimer=0;private sealed=false;
   private expires=0;
   private generation=0;
@@ -288,14 +327,75 @@ export class LiveBridge implements SharedSession{
     this.updateInvite(info);
   }
   private schedule(){
-    if(!this.ever||this.issue||this.socket||this.reconnectTimer)return;
+    if(!this.ever||this.issue||this.socket||this.reconnectTimer||!navigator.onLine)return;
     const delay=Math.min(8000,500*2**Math.min(this.attempts++,5))+Math.random()*200;
     this.reconnectTimer=window.setTimeout(()=>{
       this.reconnectTimer=0;
       if(!this.issue&&!this.socket)this.connect();
     },delay);
   }
-  backOnline(){if(this.ever&&!this.socket&&!this.issue)this.connect()}
+  private readonly windowProof=Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join('');
+  private probeSupported=false;
+  private probeNonce=0;
+  private probeSince=0;
+  private nextProbe=0;
+  private joiningSince=0;
+  private suspended=false;
+  private laterPeers=new Map<string,Peer>();
+  private interrupted(){
+    const s=this.socket;
+    if(!s||this.issue||!this.ever)return;
+    this.disconnected(s,1006);
+    s.close();
+  }
+  offlineNow(){this.interrupted()}
+  private disconnected(s:WebSocket,code:number){
+    if(s!==this.socket)return;
+    this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');
+    this.peers.clear();this.laterPeers.clear();this.others=[];this.previousCursor='';
+    this.probeSince=this.joiningSince=0;
+    if(!this.issue){
+      if(this.hostRole&&[4003,1008].includes(code)){this.terminal??='revoked';this.issue='권한 만료'}
+      else if(code===4003)this.issue='공유 종료';
+      else if(!this.ever||code===1008)this.issue='참여 인증 거절';
+      else this.schedule();
+    }
+    this.status();
+  }
+  cachePage(){
+    this.suspend();
+    this.interrupted();
+    clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
+  }
+  suspend(){
+    this.suspended=true;
+    if(this.active&&this.previousCursor)this.send({type:'blur',room:this.room});
+    this.previousCursor='';this.probeSince=0;
+  }
+  resume(){
+    if(document.hidden)return;
+    this.suspended=false;
+    if(!this.ever||this.issue)return;
+    if(!this.socket){this.connect();return}
+    this.previousCursor='';this.nextProbe=0;
+    this.watch();
+  }
+  private watch(){
+    const now=Date.now();
+    if(this.joiningSince&&now-this.joiningSince>20000){this.interrupted();return}
+    if(!this.active||!this.probeSupported)return;
+    if(this.probeSince){
+      if(now-this.probeSince>6000)this.interrupted();
+    }else if(now>=this.nextProbe){
+      this.probeSince=now;
+      this.send({type:'probe',room:this.room,nonce:++this.probeNonce});
+    }
+  }
+  protectInput(e:BeforeUnloadEvent){
+    if(this.ever&&(this.pending.length||this.review||this.composing||this.staging||this.accepting)){
+      e.preventDefault();e.returnValue=true;
+    }
+  }
   private lockInvite(){
     this.sealed=true;
     byId('co-copy').hidden=true;byId('co-link').hidden=true;
@@ -304,8 +404,21 @@ export class LiveBridge implements SharedSession{
     byId('co-expiry').textContent='공유 종료';
     this.status();
   }
+  get hasParkedInput(){return !!this.unsent.length}
+  leaveShared(){
+    must(this.sealed&&this.actor==='A'&&!this.hostRole&&!this.held()&&
+      !this.files.busy&&!this.files.saving&&!this.needsSync,'BUSY');
+    this.allowExport();
+    this.editor.history.detachSession(this);
+    this.active=this.ever=false;
+    const socket=this.socket;this.socket=undefined;socket?.close();
+    clearTimeout(this.reconnectTimer);
+    this.stopFollowing();
+    this.a.doc.discardSnapshot(this.firstSnapshot);
+  }
   async endSharing(){
     must(!this.sealed&&this.actor==='A'&&this.active,'DENIED');
+    must(!this.files.saving&&!this.files.busy&&!this.needsSync,'BUSY');
     const seq=this.allowExport();
     const r=await fetch(channel('/shared/close'),{method:'POST',cache:'no-store',redirect:'error',
       headers:{'Authorization':'Bearer '+this.ticket,'X-Onedit-Room':'1','X-Session':this.room,
@@ -327,9 +440,33 @@ export class LiveBridge implements SharedSession{
   private staging=false;
   private outbox(pending:Action[],serial:number,drafts:Record<string,Draft>){
     return JSON.stringify({v:1,room:this.room,actor:this.actor,file:this.fileSha,seq:this.seq,serial,edition:this.edition,
-      pending:this.attachments.compact(pending),drafts,review:this.review,unsent:this.unsent});
+      pending:this.attachments.compact(pending),drafts:this.hostRole?packDrafts(pending,drafts):drafts,review:this.review,unsent:this.unsent});
+  }
+  private vault?:HostDrafts;
+  private offer?:HostBackup;
+  private deferred=false;
+  private clearing=false;
+  private recoveryDialog?:HTMLDialogElement;
+  private pauseRecovery?:()=>void;
+  private storageWarning='';
+  private savedLocally(){
+    if(!this.hostRole)return '기기에 임시 보관';
+    if(this.storageWarning||!this.vault||this.vault.state==='unavailable')return '임시 보관 불가 · 창 유지';
+    return this.vault.state==='saved'?'이 브라우저에 암호화 보관':'암호화 보관 중 · 창 유지';
   }
   private remember(){
+    if(this.hostRole){
+      if(!this.pending.length||this.terminal)this.draftTail=undefined;
+      if(!this.vault||this.offer||this.terminal)return;
+      const keep=this.pending.length||this.review||this.unsent.length;
+      // No empty rewrite on peer activity. Do not encode large binary commands
+      // for a text outbox; keep the last committed prefix until acknowledged.
+      if(this.pending.some(op=>op.type==='edit'&&largeCommand(op.command))){
+        this.vault.unavailable();return;
+      }
+      this.vault.save(keep?this.outbox(this.pending,this.serial,this.drafts):'');
+      return;
+    }
     if(!this.storage)return;
     try{
       if(!this.pending.length&&!this.review&&!this.unsent.length){localStorage.removeItem(this.storage);this.attachments.prune([]);return}
@@ -337,8 +474,29 @@ export class LiveBridge implements SharedSession{
       this.attachments.prune(this.pending);
     }catch{this.stop(Error('DRAFT_STORAGE'));throw Error('DRAFT_STORAGE')}
   }
-  private async restore(head:number,edition:number){
-    if(this.hostRole)return; // Never hydrate a previous account or revoked session.
+  private async restore(head:number,edition:number,secret?:string){
+    if(this.hostRole){
+      if(this.hostRole!=='editor'||!secret)return;
+      try{
+        const {vault,saved}=await Promise.race([
+          HostDrafts.connect(secret,()=>this.status()),
+          new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('STORAGE')),1800))
+        ]);
+        if(this.issue||this.terminal)return;
+        if(saved){
+          const r:HostBackup=JSON.parse(saved);
+          must(r.v===1&&r.room===this.room&&r.actor===this.actor&&r.file===this.fileSha&&r.edition===edition&&
+            Number.isSafeInteger(r.seq)&&r.seq>=0&&Number.isSafeInteger(r.serial)&&r.serial>=0&&
+            Array.isArray(r.pending)&&r.pending.length<=128&&r.pending.every(op=>op.actor===this.actor&&
+              op.id.startsWith(this.actor+'.')&&!('hostReceipt' in op)),'RECOVERY_MISMATCH');
+          unpackDrafts(r);this.offer=r;
+        }
+        this.vault=vault;
+      }catch{
+        this.storageWarning='이 브라우저에서 임시본을 확인할 수 없습니다. 미반영 입력은 창을 닫으면 사라질 수 있습니다.';
+      }
+      return;
+    }
     this.storage=baseKey+'/'+this.room+'/'+this.fileSha+'/'+this.actor;
     const cache=localStorage.getItem(this.storage);if(!cache)return;
     const r=JSON.parse(cache);
@@ -351,12 +509,113 @@ export class LiveBridge implements SharedSession{
     if((r.edition??0)!==edition)this.parkDrafts();
     this.restored=this.pending.length+Number(!!this.review);this.trace('recovered',{restored:this.restored});
   }
-  private draftText(){
-    const texts=new Map<string,string>();
-    for(const op of this.pending){
-      const draft=this.drafts[op.id];if(draft&&op.type==='write')texts.set(op.target,draft.after);
+  // The synchronized journal is authoritative. Remove only exact receipts.
+  // An edit to another text flow may be concurrent, never a structural change.
+  private recoveryCheck(r:HostBackup){
+    const later=this.journal.slice(r.seq);
+    const receipts=new Map(later.filter(op=>op.actor===this.actor).map(op=>[op.id,op]));
+    const ops=r.pending.filter(op=>{
+      const done=receipts.get(op.id);
+      return !done||JSON.stringify(op)!==JSON.stringify(submission(done));
+    });
+    let serial=this.serial;
+    const simple=ops.every(a=>a.type==='write'&&!a.members&&a.reviewAt===undefined);
+    const blocked=new Set<string>();
+    const safe=this.active&&!this.issue&&!this.replacing&&!this.received.length&&!this.needsSync&&
+      this.edition===r.edition&&r.seq<=this.seq&&!r.review&&
+      ops.every(op=>{
+        const n=Number(op.id.split('.')[1]);
+        if(!Number.isSafeInteger(n)||n<=serial||op.id!==this.actor+'.'+n||n>r.serial)return false;
+        serial=n;return true;
+      })&&later.every(op=>{
+        if(op.actor===this.actor)return r.pending.some(a=>a.id===op.id&&JSON.stringify(a)===JSON.stringify(submission(op)));
+        if(!simple||op.type!=='write'||op.members)return false;
+        blocked.add(op.target);return true;
+      });
+    const targets=[...new Set(ops.map(op=>op.target))];
+    return {ops,safe,targets,blocked,simple};
+  }
+  showRecovery(){
+    const r=this.offer;
+    if(!r||this.deferred||this.clearing||this.recoveryDialog||this.issue||!this.active||this.needsSync)return;
+    const {ops,safe,targets,blocked,simple}=this.recoveryCheck(r);
+    if(!ops.length&&!r.review&&!r.unsent?.length){
+      this.offer=undefined;this.remember();this.status();return;
     }
-    if(this.review)texts.set(this.review.target,this.review.manual);
+    const box=document.createElement('dialog');box.id='co-recover';
+    this.recoveryDialog=box;
+    box.setAttribute('aria-labelledby','co-recover-title');
+    box.innerHTML='<h2 id="co-recover-title">미반영 입력 복구</h2><p role="status"></p><section></section><pre></pre><footer><button id="co-later">나중에 복구</button><button id="co-salvage">텍스트 백업</button><button id="co-discard-draft">입력 버리기</button><button id="co-restore">복구하고 반영</button></footer>';
+    const copies=[...r.unsent??[],...this.draftText(ops,r.drafts,r.review)];
+    const preview=box.querySelector('pre')!;
+    preview.textContent=copies.map(x=>x.kind+' · '+(x.after||'(빈 내용)')).join('\n\n');
+    preview.hidden=!copies.length;
+    const message=box.querySelector('p')!,apply=box.querySelector<HTMLButtonElement>('#co-restore')!;
+    const download=box.querySelector<HTMLButtonElement>('#co-salvage')!;
+    download.hidden=!copies.length;download.onclick=()=>this.downloadText(copies);
+    const discard=box.querySelector<HTMLButtonElement>('#co-discard-draft')!;
+    const close=(keep=false)=>{
+      this.pauseRecovery=undefined;this.recoveryDialog=undefined;this.deferred=keep;
+      if(!keep)this.offer=undefined;
+      box.close();box.remove();this.input.focus({preventScroll:true});
+    };
+    const defer=()=>{if(!this.clearing){close(true);this.status()}};
+    box.querySelector<HTMLButtonElement>('#co-later')!.onclick=defer;
+    discard.onclick=async()=>{
+      if(discard.dataset.step!=='confirm'){
+        discard.dataset.step='confirm';discard.textContent='삭제 확인';return;
+      }
+      this.clearing=true;discard.disabled=apply.disabled=true;
+      try{
+        await this.vault!.discard();
+        if(this.offer===r){close();this.status()}
+      }catch{
+        discard.disabled=false;discard.textContent='삭제 재시도';
+        message.textContent='삭제 실패 · 임시본을 유지했습니다. 백업하거나 다시 시도하세요.';
+      }finally{this.clearing=false;this.later()}
+    };
+    const stale=()=>{
+      apply.disabled=true;
+      message.textContent='문서 변경 또는 연결 상태 때문에 바로 반영할 수 없습니다. '+(copies.length?'텍스트를 백업한 뒤 현재 문서를 확인하세요.':'현재 문서는 그대로 유지됩니다.');
+    };
+    this.pauseRecovery=stale;
+    const selected=new Set(targets.filter(t=>!blocked.has(t)));
+    if(!safe||!selected.size)stale();
+    else if(simple&&targets.length>1){
+      message.textContent='복구할 영역을 선택하세요. 충돌하거나 선택하지 않은 영역은 입력 백업에 텍스트로 남습니다.';
+      for(const t of targets){
+        const label=document.createElement('label'),check=document.createElement('input');
+        check.type='checkbox';check.disabled=blocked.has(t);check.checked=selected.has(t);
+        check.onchange=()=>{
+          if(check.checked)selected.add(t);else selected.delete(t);
+          apply.disabled=this.clearing||!this.active||!selected.size;
+        };
+        const d=this.draftText(ops.filter(a=>a.target===t),r.drafts)[0];
+        label.append(check,(d?.kind??'영역')+(check.disabled?' (충돌)':'')+' · '+(d?.after||'(빈 내용)').slice(0,64));
+        box.querySelector('section')!.append(label);
+      }
+    }else message.textContent='이 브라우저에 보관된 변경 '+ops.length+'건이 있습니다. 복구하면 공동 문서에 반영됩니다.';
+    apply.onclick=()=>{
+      const now=this.recoveryCheck(r);
+      if(this.clearing||!now.safe||!selected.size||now.ops.length!==ops.length||[...selected].some(t=>now.blocked.has(t)))return stale();
+      const accepted=ops.filter(a=>selected.has(a.target));
+      const parked=this.draftText(ops.filter(a=>!selected.has(a.target)),r.drafts);
+      close();
+      this.unsent.push(...r.unsent??[],...parked);
+      this.serial=r.serial;this.pending=accepted;this.drafts=r.drafts;
+      this.needsSync=true;
+      try{this.drain();this.status()}catch(e){this.stop(e)}
+    };
+    box.oncancel=e=>{e.preventDefault();defer()};
+    document.body.appendChild(box);box.showModal();
+  }
+  private draftText(pending=this.pending,drafts=this.drafts,review=this.review){
+    const latest=new Map<string,Draft>();
+    for(const op of pending){
+      const draft=drafts[op.id];if(draft&&op.type==='write')latest.set(op.target,draft);
+    }
+    const texts=new Map(Array.from(latest,([t,d])=>[t,d.after] as const));
+    if(review)texts.set(review.target,review.manual);
     return Array.from(texts,([target,after])=>({time:Date.now(),kind:target.startsWith('c')?'표 셀':'본문 문단',after}));
   }
   private parkDrafts(){
@@ -369,7 +628,7 @@ export class LiveBridge implements SharedSession{
     const op=this.pending[0];
     if(!op||this.replacing||this.issue||this.inflight||!this.active||this.reject||this.socket?.readyState!==1)return;
     if(this.review&&this.review.submitting!==op.id)return;
-    this.inflight=op.id;
+    this.inflight=op.id;this.sentAt=Date.now();
     const message={type:'submit' as const,room:this.room,action:op,edition:this.edition};
     this.socket.send(packBinary(message)??JSON.stringify(message));
   }
@@ -437,7 +696,10 @@ export class LiveBridge implements SharedSession{
   downloadUnsent(){
     const waiting=this.active?[]:this.draftText();
     if(!waiting.length&&!this.unsent.length)return;
-    const content=[...this.unsent,...waiting].map(({time,kind,after})=>new Date(time).toLocaleString('ko-KR')+' · '+kind+'\n'+after).join('\n\n');
+    this.downloadText([...this.unsent,...waiting]);
+  }
+  private downloadText(copies:{time:number;kind:string;after:string}[]){
+    const content=copies.map(({time,kind,after})=>new Date(time).toLocaleString('ko-KR')+' · '+kind+'\n'+after).join('\n\n');
     const url=URL.createObjectURL(new Blob(['\ufeff'+content],{type:'text/plain;charset=utf-8'}));
     const link=document.createElement('a');link.href=url;link.download='공동편집-미반영-입력.txt';
     link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -508,7 +770,99 @@ export class LiveBridge implements SharedSession{
   }
   private send(m:object){if(this.socket?.readyState===1)this.socket.send(JSON.stringify({edition:this.edition,...m}))}
   private refresh(){this.previousCursor='';this.status();this.files.ui.change(true)}
+  private sentAt=0;
+  private following='';
+  private followed='';
+  private recentKey='';
+  private lagging(){
+    const now=Date.now();
+    return !!(this.active&&(this.inflight&&now-this.sentAt>=1500||this.probeSince&&now-this.probeSince>=1500));
+  }
+  private canLocate(actor:string){
+    return this.active&&!this.pending.length&&!this.received.length&&!this.needsSync&&!this.composing&&
+      this.others.includes(actor)&&this.peers.get(actor)?.base===this.seq;
+  }
+  private locate(actor:string,once=false){
+    if(!this.canLocate(actor))return false;
+    const c=this.peers.get(actor)!;
+    const stamp=[actor,c.base,c.target,c.offset].join('/');
+    if(!once&&stamp===this.followed)return true;
+    try{
+      const at=this.at(c.target,c.offset),v=byId('viewport'),rect=v.getBoundingClientRect();
+      v.scrollBy({top:at.y+at.h/2-at.top-v.clientHeight/2,
+        left:at.x<rect.left||at.x>rect.right?at.x-rect.left-v.clientWidth/2:0,behavior:'instant'});
+      this.followed=stamp;return true;
+    }catch{return false}
+  }
+  stopFollowing(){
+    this.following=this.followed='';
+    byId('co-stop-follow').hidden=true;
+  }
+  // Only attribute text changes whose stable atoms still belong to this
+  // paragraph, or whose deletion anchors can still be resolved here.
+  private recentText(t:string,offset:number){
+    const cell=t.startsWith('c'),atoms=this.model.visible(t);
+    let lo=cell?0:offset,hi=cell?atoms.length:offset;
+    while(lo>0&&atoms[lo-1]?.value!=='\n')lo--;
+    while(hi<atoms.length&&atoms[hi].value!=='\n')hi++;
+    const ids=new Set(atoms.slice(lo,hi).map(a=>a.id));
+    const owners=new Set(atoms.slice(lo,hi).map(a=>a.owner));
+    for(let i=this.journal.length-1;i>=0;i--){
+      const a=this.journal[i];
+      if(a.type!=='write'||this.model.inactive.has(a.group))continue;
+      const w=a.members?.find(x=>x.target===t)??a;
+      if(w.target!==t)continue;
+      if(cell||owners.has(w.group)||(!w.text&&w.cut.length&&
+        (w.left===null?lo===0:ids.has(w.left))&&(w.right===null?hi===atoms.length:ids.has(w.right))))
+        return (this.aliases[a.actor]||'참여자 '+a.actor)+(a.actor===this.actor?' (나)':'');
+    }
+    return '확인된 변경 없음';
+  }
+  private people(){
+    if(this.following&&(!this.active||!this.others.includes(this.following)))this.stopFollowing();
+    const button=byId('co-people'),panel=byId('co-directory');
+    button.hidden=!this.actor||!this.active;
+    if(button.hidden){if(panel.matches(':popover-open'))panel.hidePopover();return}
+    if(this.following)this.locate(this.following);
+    if(!panel.matches(':popover-open'))return;
+    const roster=panel.querySelector('section')!;
+    const key=JSON.stringify([this.others,this.aliases]);
+    if(roster.dataset.key!==key){
+      roster.dataset.key=key;roster.replaceChildren();
+      for(const id of this.others){
+        if(id===this.actor)continue;
+        const row=document.createElement('div'),jump=document.createElement('button'),follow=document.createElement('button');
+        row.dataset.actor=id;
+        jump.textContent=this.aliases[id]||id;jump.title='편집 위치로 이동';
+        follow.textContent='따라가기';
+        const go=(track:boolean)=>{
+          if(!this.locate(id,true))return;
+          this.stopFollowing();
+          if(track){
+            this.following=id;
+            const stop=byId('co-stop-follow');stop.hidden=false;
+            stop.title=jump.textContent+' 따라가기 해제';
+          }
+          panel.hidePopover();
+        };
+        jump.onclick=()=>go(false);follow.onclick=()=>go(true);
+        row.append(jump,follow);roster.append(row);
+      }
+      if(!roster.childElementCount)roster.textContent='다른 참여자가 없습니다.';
+    }
+    roster.querySelectorAll('button').forEach(b=>b.disabled=!this.canLocate(b.parentElement!.dataset.actor!));
+    const p=this.editor.selection.focus,t=this.name(p);
+    const current=[key,this.edition,this.seq,t,p.para,this.pending.length].join('/');
+    if(this.recentKey!==current){
+      this.recentKey=current;
+      panel.querySelector('output')!.textContent=!t?'본문이나 셀을 선택하세요.':this.pending.length?'반영 대기 중':
+        (t.startsWith('c')?'현재 셀':'현재 문단')+' 최근 글 수정 · '+this.recentText(t,this.flow.offset(t,p));
+    }
+  }
   private savedStatus(editable:boolean){
+    if(this.lagging())return '연결 지연 · 응답 대기';
+    if(this.deferred&&this.offer)return '복구 보류 · 열람 중';
+    if(this.revisionNotice)return this.revisionNotice;
     if(this.hostRole)return this.hostRole==='viewer'?'열람 전용':'공동 작업본 반영됨';
     const s=this.editor.selection;
     editable ||= s.kind==='object'||s.kind==='objects'||s.kind==='table'||s.kind==='cells';
@@ -516,18 +870,42 @@ export class LiveBridge implements SharedSession{
       (!editable?'이 위치는 읽기 전용':this.version?'서버 자동 저장됨':'모두 반영됨');
   }
   private status(){
+    if(this.terminal){
+      this.recoveryDialog?.close();this.recoveryDialog?.remove();
+      this.offer=undefined;this.recoveryDialog=undefined;this.pauseRecovery=undefined;
+      this.vault=undefined;this.draftTail=undefined;
+    }else if(!this.active)this.pauseRecovery?.();
     this.notifyHost();
+    if(!this.active||this.issue){
+      this.stopFollowing();byId('co-people').hidden=true;
+      const panel=byId('co-directory');if(panel.matches(':popover-open'))panel.hidePopover();
+    }
     const label=!this.actor?'참여 대기':(this.aliases[this.actor]||this.actor)+' · '+this.others.length+'명';
     const why=({OVERLAPPING_REPLACE:'교체 충돌',ACCESS:'편집 권한 회수',DURABILITY_FAILED:'기록 실패'} as Record<string,string>)[this.issue]||this.issue;
-    const stage=this.issue?why+' · 동기화 중단':!this.actor?'업무용 HWPX 열기':!this.active?(this.pending.length?'이 기기에만 보관 중':'다시 연결 중'):this.composing?'한글 조합 중':
-      this.replacing?'복원 대기 중':this.staging?'그림 전송 준비 중':this.review?(this.review.reason==='CELL_FIT'?'셀 경계 확인':'수정 충돌 확인'):this.pending.length||this.received.length?'동기화 중':this.savedStatus(!!this.name(this.editor.selection.focus));
-    const user=byId('co-user') as HTMLButtonElement;
+    const queued=this.pending.length;
+    const connection=navigator.onLine?'다시 연결 중':'오프라인';
+    const lag=this.lagging();byId('co-bar').dataset.lag=String(lag);
+    const waiting=queued?'미반영 '+queued+'건 · '+this.savedLocally():this.composing?'한글 조합 중':'';
+    byId('co-bar').dataset.draft=this.vault?.state??'none';
+    const stage=this.issue?why+' · 동기화 중단':!this.actor?'업무용 HWPX 열기':!this.active?[connection,waiting].filter(Boolean).join(' · '):this.composing?'한글 조합 중':
+      this.replacing?'복원 대기 중':this.staging?'그림 전송 준비 중':this.review?(this.review.reason==='CELL_FIT'?'셀 경계 확인':'수정 충돌 확인'):queued?(lag?'연결 지연 · ':'')+'반영 대기 '+queued+'건'+(this.hostRole?' · '+this.savedLocally():''):this.received.length||this.needsSync?'동기화 중':this.savedStatus(!!this.name(this.editor.selection.focus));
+    const user=byId('co-user') as HTMLButtonElement;user.hidden=false;
     user.textContent=label;user.disabled=!this.active;
+    const resume=byId('co-resume-draft');
+    resume.hidden=!(this.deferred&&this.offer);
+    resume.onclick=()=>{this.deferred=false;this.showRecovery();this.status()};
     const unsent=byId('co-unsent');
     const count=this.unsent.length+(this.active?0:this.draftText().length);
     unsent.hidden=!count;
-    if(count)unsent.textContent='미반영 '+count+'건 저장';
-    byId('co-status').textContent=stage;
+    if(count){
+      unsent.textContent='입력 백업';
+      unsent.title='서버 미반영 본문·셀 '+count+'곳의 마지막 입력을 텍스트 파일로 저장합니다.';
+    }
+    const status=byId('co-status');
+    if(status.textContent!==stage)status.textContent=stage;
+    status.title=stage;
+    byId('co-bar').classList.toggle('co-attention',this.ever&&(lag||!this.active||!!queued||!!this.review||!!this.unsent.length));
+    if(!this.active||this.pending.length||this.composing)byId('co-near').hidden=true;
     const attachment=byId('co-attachment');
     attachment.hidden=!this.ownerAttachment;
     attachment.textContent=this.actor==='A'?'내장 PDF는 나만 저장':'내장 PDF 미리보기 · 소유자만 저장';
@@ -541,8 +919,10 @@ export class LiveBridge implements SharedSession{
       }));
     }
     byId('co-peers').hidden=!!(this.composing||this.issue||!this.active||this.pending.length);
-    const help=byId('co-help');help.hidden=!this.issue||!this.ever;
-    if(!help.hidden)help.textContent='이 창의 미확정 입력은 공유되지 않았습니다. 다른 참여자와 내용을 확인하세요.';
+    const help=byId('co-help');
+    const warning=this.storageWarning||(this.vault?.state==='unavailable'?'임시 보관에 실패했습니다. 창을 닫기 전에 미반영 입력을 백업하세요.':'');
+    help.hidden=!this.ever||(!this.issue&&!warning);
+    if(!help.hidden)help.textContent=this.issue?'이 창의 미확정 입력은 공유되지 않았습니다. 다른 참여자와 내용을 확인하세요.':warning;
     byId('co-bar').dataset.mode=this.issue?'stop':!this.active?'wait':'live';
     byId('co-revision').textContent=this.actor?'버전 '+this.version:'';
     const history=byId('co-history') as HTMLButtonElement;
@@ -552,27 +932,18 @@ export class LiveBridge implements SharedSession{
     byId('co-retry').hidden=!this.offline||!!this.issue;
     const owner=this.actor==='A';
     byId('co-copy').hidden=!owner||this.sealed||!this.active;
+    byId('co-private').hidden=!owner||!this.sealed||!this.active;
     byId('co-resume-link').hidden=!owner||!this.sealed||!this.active;
     byId('co-close').hidden=!owner||this.sealed||!this.active;
     if(this.review)this.show();
   }
-  connect(){
+  connect(manual=false){
     if(this.issue||this.socket)return;
+    if(this.ever){if(!manual&&!navigator.onLine)return;this.joiningSince=Date.now()}
     clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
     const s=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+channel('/live'));this.socket=s;this.offline=false;this.status();
-    s.onopen=()=>this.send({type:'enter',alias:this.hostRole?'':sessionStorage.getItem(sessionKey()+'/alias'),ticket:this.ticket,fileSha:this.fileSha,last:this.seq,app:document.querySelector<HTMLMetaElement>('meta[name=onedit-report-build]')?.dataset.product});
-    s.onclose=event=>{
-      if(s!==this.socket)return;
-      this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');
-      this.peers.clear();this.others=[];
-      if(!this.issue){
-        if(this.hostRole&&[4003,1008].includes(event.code)){this.terminal??='revoked';this.issue='권한 만료'}
-        else if(event.code===4003)this.issue='공유 종료';
-        else if(!this.ever||event.code===1008)this.issue='참여 인증 거절';
-        else this.schedule();
-      }
-      this.status();
-    };
+    s.onopen=()=>{if(s===this.socket&&!this.issue)this.send({type:'enter',drafts:this.hostRole==='editor'?1:undefined,resuming:this.ever,windowProof:this.windowProof,alias:this.hostRole?'':sessionStorage.getItem(sessionKey()+'/alias'),ticket:this.ticket,fileSha:this.fileSha,last:this.seq,app:document.querySelector<HTMLMetaElement>('meta[name=onedit-report-build]')?.dataset.product});};
+    s.onclose=event=>this.disconnected(s,event.code);
     s.binaryType='arraybuffer';
     // Preserve message order when a reload has to rehydrate a large draft.
     let order=Promise.resolve();
@@ -581,7 +952,13 @@ export class LiveBridge implements SharedSession{
       if(s!==this.socket||this.issue)return;
       try{
         const msg=e.data instanceof ArrayBuffer?unpackBinary(new Uint8Array(e.data),'commit'):JSON.parse(e.data);
+        if(msg.type==='awake'){
+          if(this.probeSince&&this.probeNonce===msg.nonce){this.probeSince=0;this.nextProbe=Date.now()+15000}
+          return;
+        }
         if(msg.type==='ready'){
+          this.probeSupported=msg.probe===true;this.joiningSince=this.probeSince=0;
+          this.nextProbe=Date.now()+15000;
           must(actorPattern.test(msg.actor)&&msg.fileSha===this.fileSha,'SESSION');
           const first=!this.ever;
           if(memberPath)must(memberPath===msg.room,'WRONG_ROOM');
@@ -595,10 +972,11 @@ export class LiveBridge implements SharedSession{
             this.verify(this.model);
             this.origin={keys:this.fields,seed:msg.seed,styles:this.model.styles};
             this.firstSnapshot=this.a.doc.saveSnapshot();
-            this.reconcile=this.editor.history.attachSession(this);this.ever=true;await this.restore(msg.head,msg.edition);
+            this.reconcile=this.editor.history.attachSession(this);this.ever=true;await this.restore(msg.head,msg.edition,msg.privateDraft);
             if(s!==this.socket||this.issue)return;
             if(!this.hostRole)sessionStorage.setItem(sessionKey()+'/active',labSession());byId('co-enter').hidden=true;
           }else must(this.room===msg.room&&this.actor===msg.actor,'WRONG_ROOM');
+          if(Number.isSafeInteger(msg.serverNow))this.serverOffset=msg.serverNow-Date.now();
           this.joinedAt=msg.head;this.active=true;
           const offset=msg.historyHead-msg.head;
           if(first||this.edition===msg.edition){
@@ -627,7 +1005,7 @@ export class LiveBridge implements SharedSession{
           this.lockInvite();
         }else if(msg.type==='online'){
           this.others=msg.actors;this.aliases=msg.names??{};
-          for(const k of this.peers.keys())if(!this.others.includes(k))this.peers.delete(k);
+          for(const peers of [this.peers,this.laterPeers])for(const k of peers.keys())if(!this.others.includes(k))peers.delete(k);
           this.previousCursor='';this.status();
         }else if(msg.type==='commit'){
           const entry:Entry=msg.entry;
@@ -639,9 +1017,12 @@ export class LiveBridge implements SharedSession{
           // has its original identity, acknowledgement and place in Undo history.
           this.later();
         }else if(msg.type==='blur'){
-          this.peers.delete(msg.actor);this.notifyHost();
+          this.peers.delete(msg.actor);this.laterPeers.delete(msg.actor);this.notifyHost();
         }else if(msg.type==='cursor'){
-          if(!this.replacing&&msg.base===this.seq)this.peers.set(msg.actor,msg);this.notifyHost();
+          // A cursor can follow its commit before the next paint or during IME.
+          if(!this.replacing&&msg.base===this.seq)this.peers.set(msg.actor,msg);
+          else if(!this.replacing&&msg.base>this.seq)this.laterPeers.set(msg.actor,msg);
+          this.notifyHost();
         }else if(msg.type==='reject'){
           if(['STALE_TARGET','EDIT_REFUSED','DEPENDENT_EDIT'].includes(msg.reason)||msg.reason==='OVERLAPPING_REPLACE'||msg.reason==='STALE_REVIEW'||msg.reason==='CELL_FIT'){
             this.reject=msg;this.trace('refusal',{reason:msg.reason});this.drain()
@@ -885,7 +1266,7 @@ export class LiveBridge implements SharedSession{
     this.revisionNotice=refused?'다른 편집과 겹치거나 저장할 수 없는 변경입니다. 위치를 다시 확인하세요.':reset?'복원본 동기화됨':'';
     this.pending=outstanding;this.received=[];this.needsSync=false;this.reject=undefined;
     for(const id of Object.keys(this.drafts))if(!outstanding.some(o=>o.id===id))delete this.drafts[id];
-    this.remember();this.show();this.pump();
+    this.reconcilePeers();this.remember();this.show();this.pump();
     if(!ack)this.refresh();
     this.status();
   }
@@ -893,6 +1274,7 @@ export class LiveBridge implements SharedSession{
   private nextId(){return this.actor+'.'+(++this.serial)}
 
   private writer(){
+    must(!this.offer,'미반영 입력 복구 여부를 먼저 선택하세요.');
     must(!this.accepting,'승인한 수정 반영 중입니다.');
     must(this.hostRole!=='viewer','열람 전용 문서입니다.');
     // A brief disconnect or a pending version switch can coincide with an
@@ -966,11 +1348,12 @@ export class LiveBridge implements SharedSession{
     const connect=g&&!text.includes('\n')&&g.target===p.target&&performance.now()-g.at<3000&&
       this.model.visible(p.target)[p.from-1]?.id===g.endID?g.group:undefined;
     const op=operation(this.model,this.actor,this.actor+'.'+serial,this.seq,p.target,p.from,p.to,text,connect,source);
+    if(op.cut.length||op.group!==op.id&&this.model.replacements.has(op.group))op.inputAt=Date.now()+this.serverOffset;
     if(text&&Object.keys(this.editor.typing).length)op.format=structuredClone(this.editor.typing);
     const next=this.model.copy();next.apply(op);return {op,next};
   }
   private noteTyping(text:string,op:Write){
-    this.typing=op.cut.length||!text||text.includes('\n')?undefined:
+    this.typing=op.paste||!text||text.includes('\n')?undefined:
       {target:op.target,group:op.group,endID:op.id+':'+(textLength(text)-1),at:performance.now()};
   }
   allowExport(){
@@ -1009,7 +1392,15 @@ export class LiveBridge implements SharedSession{
     this.trace('ime-end',{nonempty:!!text});this.status();
     this.later();
   }
+  // Cache one endpoint only, not the full before/after for every key.
+  private draftTail?:{step:Draft;after:string};
   private emit(next:Model,op:Action,draft?:Draft){
+    if(draft&&this.hostRole){
+      const prev=this.pending.findLast(a=>a.target===op.target);
+      const prior=prev&&this.drafts[prev.id],tail=this.draftTail,after=draft.after;
+      draft=smallDraft(op,draft,tail&&tail.step===prior&&tail.after===draft.before?prior:undefined);
+      this.draftTail={step:draft,after};
+    }
     this.drafts[op.id]=draft??{before:value(this.model.visible(op.target)),after:value(next.visible(op.target))};
     this.model=next;this.pending.push(op);
     this.trace('local',{id:op.id,kind:op.type,target:op.target,group:op.group,ime:this.composing});
@@ -1096,14 +1487,29 @@ export class LiveBridge implements SharedSession{
     if(this.queued||this.issue)return;
     this.queued=true;setTimeout(()=>{this.queued=false;try{this.drain()}catch(e){this.stop(e)}},18);
   }
+  private reconcilePeers(){
+    for(const [k,c] of this.peers)if(c.base!==this.seq)this.peers.delete(k);
+    for(const [k,c] of this.laterPeers){
+      if(c.base===this.seq&&this.others.includes(k))this.peers.set(k,c);
+      if(c.base<=this.seq)this.laterPeers.delete(k);
+    }
+    this.previousCursor='';
+  }
   private drain(){
     if(this.issue||(!this.received.length&&!this.reject&&!this.needsSync))return;
+    if(this.clearing)return;
+    if(this.recoveryDialog?.open){
+      // A peer edit or reconnect while the decision dialog is open invalidates
+      // its preview. Re-evaluate against the latest journal and ask again.
+      this.recoveryDialog.close();this.recoveryDialog.remove();
+      this.recoveryDialog=undefined;this.pauseRecovery=undefined;
+    }
     if(this.composing||this.busy||this.staging||this.held()){
       this.later();this.status();return;
     }
     const reset=this.replacing;
     if(reset){
-      this.parkDrafts();
+      this.laterPeers.clear();this.parkDrafts();
       this.serial=Math.max(this.serial,reset.serial);
     }
     const batch=this.received.filter(e=>reset||e.seq>this.seq);
@@ -1171,7 +1577,7 @@ export class LiveBridge implements SharedSession{
     this.trace('drain',{count,changed});
     this.pending=outstanding;this.received.length=0;this.needsSync=false;
     for(const id of Object.keys(this.drafts))if(!outstanding.some(o=>o.id===id))delete this.drafts[id];
-    this.peers.clear();this.previousCursor='';this.remember();this.show();this.pump();
+    this.reconcilePeers();this.remember();this.show();this.pump();
     if(changed)this.refresh();
     this.status();
   }
@@ -1185,14 +1591,18 @@ export class LiveBridge implements SharedSession{
     return {x:origin.left+pt.x-viewport.scrollLeft,y:origin.top+pt.y-viewport.scrollTop,h:r.height*pt.scale,page:r.pageIndex,top:origin.top,bottom:origin.bottom};
   }
   tick(){
-    if(!this.ever||this.issue||!this.active)return;
+    if(!this.ever||this.issue||document.hidden||this.suspended)return;
+    this.watch();
+    if(!this.active)return;
+    if(this.offer&&!document.body.inert&&!this.held())this.showRecovery();
     if(this.held()||this.composing){this.status();return}
-    if(byId('co-peers').hidden&&!this.pending.length)this.status();
+    if(byId('co-peers').hidden&&!this.pending.length||byId('co-bar').dataset.lag!==String(this.lagging()))this.status();
+    this.people();
     const p=this.editor.selection.focus;
     const t=this.name(p);
-    if(!this.staging&&!this.pending.length&&!this.received.length&&!this.review){
+    if(!this.staging&&!this.pending.length&&!this.received.length&&!this.needsSync&&!this.review){
       const status=this.savedStatus(!!t);
-      if(byId('co-status').textContent!==status)byId('co-status').textContent=status;
+      if(byId('co-status').textContent!==status){byId('co-status').textContent=status;byId('co-status').title=status}
     }
     if(!t&&this.previousCursor){this.send({type:'blur',room:this.room});this.previousCursor=''}
     if(!this.pending.length&&!this.received.length&&t){
@@ -1205,22 +1615,37 @@ export class LiveBridge implements SharedSession{
         this.send({type:'cursor',room:this.room,target:t,offset,anchor,base:this.seq});
       }
     }
-    const near=[...this.peers].filter(([actor,v])=>this.others.includes(actor)&&v.target===t&&
-      (p.kind==='cell'||this.flow.point(t,v.offset).para===p.para)).map(([actor])=>actor).sort();
+    const near=this.pending.length?[]:[...this.peers].filter(([actor,v])=>this.others.includes(actor)&&v.target===t&&
+      (p.kind==='cell'||this.flow.point(t,v.offset).para===p.para)).map(([actor])=>this.aliases[actor]||actor).sort();
     const notice=byId('co-near'),description=near.length&&t?
       near.join('·')+(t.startsWith('c')?' · 같은 셀':' · 같은 문단'):'';
     if(notice.textContent!==description)notice.textContent=description;
     notice.hidden=!description;
     const target=byId('co-peers'),bounds=byId('viewport').getBoundingClientRect();
+    const labels:{x:number;y:number}[]=[];
     for(const [actor,cursor] of this.peers){
       const line=document.getElementById('co-'+actor)??document.createElement('span');
       if(!line.id){line.id='co-'+actor;line.textContent=actor;line.dataset.peer=actor;line.style.setProperty('--color',inks[actor.charCodeAt(0)-65]);target.appendChild(line)}
       const nick=this.aliases[actor]||actor;
-      const label=nick===actor?actor:actor+' · '+nick;
-      if(line.dataset.peer!==label)line.dataset.peer=label;
+      const selecting=cursor.anchor!==undefined&&cursor.anchor!==cursor.offset;
+      const label=(nick===actor?actor:actor+' · '+nick)+(selecting?' · 선택 중':'');
+      const stamp=[cursor.base,cursor.target,cursor.offset,cursor.anchor,label].join('/');
+      if(line.dataset.stamp!==stamp){
+        line.dataset.stamp=stamp;line.dataset.peer=label;
+        for(const animation of line.getAnimations({subtree:true}))animation.currentTime=0;
+      }
       try{
         const r=this.at(cursor.target,cursor.offset);
         line.hidden=r.y<bounds.top||r.y+r.h>=bounds.bottom||r.x<bounds.left||r.x>=bounds.right||!!this.pending.length;
+        if(!line.hidden){
+          const x=Math.max(bounds.left,Math.min(r.x-2,bounds.right-154));
+          const below=r.y-bounds.top<50;
+          let y=below?r.y+r.h+5:r.y-29;
+          while(labels.some(box=>Math.abs(box.x-x)<154&&Math.abs(box.y-y)<19))y+=below?19:-19;
+          y=Math.max(bounds.top,Math.min(y,bounds.bottom-18));labels.push({x,y});
+          line.style.setProperty('--dx',(x-r.x-2)+'px');
+          line.style.setProperty('--dy',(y-r.y)+'px');
+        }
         line.style.left=r.x+'px';line.style.top=r.y+'px';line.style.height=r.h+'px';
       }catch{line.hidden=true}
     }
@@ -1248,8 +1673,8 @@ export class LiveBridge implements SharedSession{
           if(!rect.id){rect.id=id;target.append(rect)}
           const stamp=[left,top,w,h,c.actor].join('/');
           if(rect.dataset.stamp!==stamp){
-            rect.dataset.stamp=stamp;
-            rect.style.cssText='position:fixed;pointer-events:none;z-index:29;opacity:.17;left:'+left+'px;top:'+top+
+            rect.dataset.stamp=stamp;rect.dataset.actor=c.actor;
+            rect.style.cssText='position:fixed;pointer-events:none;z-index:29;opacity:.21;border-radius:2px;left:'+left+'px;top:'+top+
               'px;width:'+w+'px;height:'+h+'px;background:'+inks[c.actor.charCodeAt(0)-65];
           }
         }
@@ -1269,19 +1694,34 @@ export function installLab(editor:Interaction,files:FileLifecycle,input:HTMLText
   const launch=hostRoom?'host=':labSession();if(!launch)return;
   if(hostRoom)document.body.inert=true;
   let [mode,credential]=launch.split('=');
-  const live=new LiveBridge(editor,files,input,'',held);
+  let live=new LiveBridge(editor,files,input,'',held);
   history.replaceState(null,'',location.pathname+location.search);
   const css=document.createElement('style');
   css.textContent='#co-bar{position:fixed;z-index:50;right:10px;top:6px;background:#f1f6ff;color:#224986;border:1px solid #c6d7ef;display:flex;align-items:center;gap:12px;border-radius:7px;padding:4px 10px;font:13px/21px sans-serif}#co-bar [hidden]{display:none}#co-status{color:#006349}#co-user{font-weight:bold}#co-bar[data-mode="stop"] #co-status{color:#a2241a}#co-bar button{font-size:13px;background:#1a4d99;color:white;border:none;border-radius:4px;padding:0 10px;cursor:pointer}#co-peers span{position:fixed;z-index:31;pointer-events:none;border-left:2px solid var(--color);font-size:0;width:0}#co-peers span:before{content:"";display:block;background:var(--color);border-radius:50%;height:6px;position:absolute;top:-3px;left:-4px;width:6px}#co-list{display:flex;gap:3px}#co-list span{display:inline-grid;box-shadow:0 0 0 1px white;place-items:center;color:#fff;width:21px;height:21px;border-radius:50%;font-weight:bold;font-size:12px}#co-help{position:fixed;right:10px;top:40px;z-index:51;font:13px/24px sans-serif;background:#fff0e5;color:#793519;padding:4px 10px;max-width:460px;border:1px solid #debfaa;border-radius:5px}';
   document.head.appendChild(css);
   const panel=document.createElement('div');
   panel.id='co-bar';panel.setAttribute('aria-label','공동편집');
-  panel.innerHTML='<strong>공동편집</strong><button type="button" id="co-user" title="공동편집 표시 이름 변경" disabled></button><span id="co-list"></span><span id="co-near" hidden></span><button id="co-unsent" hidden title="아직 서버에 반영되지 않은 입력을 이 기기에서 텍스트로 저장합니다.">미반영 입력 저장</button><span id="co-status" role="status">파일 열기</span><span id="co-revision"></span><button id="co-join" disabled>참여</button><button id="co-enter" hidden>이어서 열기</button><button id="co-copy" hidden>공유 링크</button><button id="co-resume-link" hidden>다시 공유</button><button id="co-history" hidden>버전 기록</button><button id="co-rooms" hidden>내 공동 문서</button><button id="co-new" hidden>새 공동 문서</button><button id="co-retry" hidden>다시 연결</button>';
+  panel.innerHTML='<strong>공동편집</strong><button type="button" id="co-user" title="공동편집 표시 이름 변경" disabled></button><button id="co-resume-draft" hidden>복구 다시 열기</button><button type="button" id="co-people" hidden popovertarget="co-directory">참여자</button><button type="button" id="co-stop-follow" hidden>따라가기 해제</button><span id="co-list"></span><span id="co-near" hidden></span><button id="co-unsent" hidden title="아직 서버에 반영되지 않은 입력을 이 기기에서 텍스트로 저장합니다.">미반영 입력 저장</button><span id="co-status" role="status">파일 열기</span><span id="co-revision"></span><button id="co-join" disabled>참여</button><button id="co-enter" hidden>이어서 열기</button><button id="co-copy" hidden>공유 링크</button><button id="co-private" hidden>일반 편집으로</button><button id="co-resume-link" hidden>다시 공유</button><button id="co-history" hidden>버전 기록</button><button id="co-rooms" hidden>내 공동 문서</button><button id="co-new" hidden>새 공동 문서</button><button id="co-retry" hidden>다시 연결</button>';
   const notice=document.createElement('span');notice.id='co-attachment';notice.hidden=true;
   notice.title='참여자에게는 내장 PDF의 그림만 표시됩니다. 원본을 포함한 파일은 소유자가 저장합니다.';
   panel.querySelector('#co-status')!.after(notice);
   const help=document.createElement('aside');help.id='co-help';help.hidden=true;help.setAttribute('role','alert');
-  document.body.append(panel,help);
+  const directory=document.createElement('aside');
+  directory.id='co-directory';directory.setAttribute('popover','auto');
+  directory.innerHTML='<strong>이름을 눌러 위치로 이동</strong><section></section><output></output>';
+  document.body.append(panel,help,directory);
+  byId('co-stop-follow').onclick=()=>live.stopFollowing();
+  for(const name of ['pointerdown','wheel','keydown','compositionstart','beforeinput']){
+    document.addEventListener(name,e=>{
+      if(!(e.target instanceof Element&&e.target.closest('#co-directory,#co-people')))live.stopFollowing();
+    },{capture:true,passive:true});
+  }
+  directory.addEventListener('toggle',()=>{
+    if(!directory.matches(':popover-open'))return;
+    const r=byId('co-people').getBoundingClientRect();
+    directory.style.top=r.top<innerHeight/2?r.bottom+6+'px':'auto';
+    directory.style.bottom=r.top>=innerHeight/2?innerHeight-r.top+6+'px':'auto';
+  });
   live.mountHistory(css);
   byId('co-unsent').onclick=()=>live.downloadUnsent();
   css.textContent+='#co-bar{max-width:calc(100vw - 36px);flex-wrap:wrap;gap:4px 10px}#co-near{background:#fff3da;color:#633800;border-radius:4px;padding:0 6px}#co-bar #co-unsent{background:#7a4018}#co-peers span:after{content:attr(data-peer);position:absolute;left:-2px;bottom:100%;padding:0 4px;font:600 11px/14px sans-serif;background:var(--color);color:white;border-radius:4px 4px 4px 0}';
@@ -1443,7 +1883,7 @@ export function installLab(editor:Interaction,files:FileLifecycle,input:HTMLText
     }catch(e){warn(e)}finally{connecting=false}
   }
   if(hostRoom){
-    css.textContent+='label:has(>#open),#save,#save-as,#new{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}';
+    css.textContent+='label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}';
     mountAdmission(async(proof,origin,sessionId,edit)=>{
       if(!/^[a-f0-9]{36}\.[a-f0-9]{36}$/.test(proof)||location.hash||location.search)throw Error('DENIED');
       [memberPath,credential]=proof.split('.');
@@ -1464,12 +1904,18 @@ export function installLab(editor:Interaction,files:FileLifecycle,input:HTMLText
         if(sourceDigest!==digest)throw Error('LOCAL_CHANGED');
         ready(res.headers.get('X-Ticket')!);
         while(live.hostState().status!=='online'){if(live.hostState().status==='error')throw Error('DENIED');await wait()}
-        document.body.inert=false;
+        document.body.inert=false;live.showRecovery();
         return live;
       }catch(e){live.disconnectHost();throw e}finally{connecting=false}
     });
   }
-  window.addEventListener('online',()=>live.backOnline());
+  window.addEventListener('offline',()=>live.offlineNow());
+  window.addEventListener('online',()=>live.resume());
+  window.addEventListener('beforeunload',e=>live.protectInput(e));
+  document.addEventListener('visibilitychange',()=>document.hidden?live.suspend():live.resume());
+  document.addEventListener('freeze',()=>live.suspend());
+  document.addEventListener('resume',()=>live.resume());
+  window.addEventListener('focus',()=>live.resume());
   const identity=document.createElement('dialog');
   identity.id='co-alias';
   identity.innerHTML='<form method="dialog"><label for="co-label">내 표시 이름</label><input id="co-label" maxlength="14" autocomplete="off" placeholder="이 창에서 쓸 이름" autofocus><p>한글·영문·숫자 등 14자까지 입력할 수 있습니다. 이름은 문서에 저장되지 않습니다.</p><footer><button value="back" type="button">취소</button><button value="ok">적용</button></footer></form>';
@@ -1533,11 +1979,46 @@ export function installLab(editor:Interaction,files:FileLifecycle,input:HTMLText
     };
     byId('co-new').onclick=()=>window.open('/#'+launcher,'_blank','noopener,noreferrer');
   }
-  byId('co-close').onclick=async()=>{
-    if(!confirm('공유를 종료하면 다른 참여자의 접속이 끊기고 이 링크를 다시 사용할 수 없습니다. 종료할까요?'))return;
-    try{await live.endSharing();input.focus({preventScroll:true})}
-    catch{share.querySelector('span')!.textContent='모든 변경이 반영된 뒤 다시 시도해 주세요.'}
+  let ending=false;
+  const returnToLocal=async(close:boolean)=>{
+    if(ending||!owner||hostRoom)return;
+    if(!confirm('공유를 종료하고 현재 내용으로 일반 편집을 계속할까요? 참여자의 연결이 끊기며 실행 취소 기록은 새로 시작됩니다. 기기에 저장하려면 별도로 저장하세요.'))return;
+    ending=true;
+    try{
+      if(live.hasParkedInput){
+        if(!confirm("공동 문서에 반영되지 않은 충돌 입력이 있습니다. 별도 텍스트로 내려받고 일반 편집을 계속할까요?"))return;
+        live.downloadUnsent();
+      }
+      if(close)await live.endSharing();
+      live.leaveShared();
+      // Keep the loaded document, file identity, selection and local save
+      // baseline. Only the collaborative model and its channels are retired.
+      sessionStorage.removeItem(sessionKey()+'/active');
+      if(launcher?.startsWith('workspace=')){
+        memberPath='';mode='workspace';credential=launcher.slice(10);
+        history.replaceState(null,'',pageUrl());
+        sessionStorage.setItem(sessionKey(),launcher);
+      }
+      live=new LiveBridge(editor,files,input,'',held);
+      live.onInvitation=setLink;
+      byId('co-versions').remove();
+      live.mountHistory(document.createElement('style'));
+      link=sourceDigest=box.value='';share.hidden=help.hidden=true;
+      byId('co-peers').replaceChildren();byId('co-list').replaceChildren();
+      delete byId('co-list').dataset.actors;
+      byId('co-directory').querySelector('section')!.replaceChildren();
+      delete byId('co-directory').querySelector('section')!.dataset.key;
+      byId('co-directory').querySelector('output')!.textContent='';
+      for(const id of ['user','people','private','history','near','resume-link','copy','enter','attachment','new','retry','peers'])byId('co-'+id).hidden=true;
+      byId('co-revision').textContent='';
+      join.hidden=mode!=='workspace';join.disabled=false;
+      msg('일반 편집');files.ui.change(true);input.focus({preventScroll:true});
+    }catch{
+      help.hidden=false;help.textContent='일반 편집으로 전환하지 않았습니다. 미반영 입력과 백업을 확인하고 동기화가 끝난 뒤 다시 시도하세요.';
+    }finally{ending=false}
   };
+  byId('co-close').onclick=()=>void returnToLocal(true);
+  byId('co-private').onclick=()=>void returnToLocal(false);
   async function publishCopy(){
     if(connecting||editor.liveText||held())return;
     if(editor.adapter.scope!=='edit')return warn(Error('READ_ONLY'));
@@ -1652,13 +2133,52 @@ export function installLab(editor:Interaction,files:FileLifecycle,input:HTMLText
     live.split();
     input.focus({preventScroll:true});
   },true);
-  byId('co-retry').onclick=()=>live.connect();
+  byId('co-retry').onclick=()=>live.connect(true);
   // Read only. Tests send all edits through pointer/key/IME UI events.
   if(!hostRoom)Object.defineProperty(window,'liveCheck',{value:Object.freeze({state:()=>live.audit(),rect:(key:string,i:number)=>live.point(key,i)})});
   document.addEventListener('pointerdown',()=>live.split(),true);
   document.addEventListener('keydown',e=>{if(!e.isComposing&&e.keyCode!==229&&(e.ctrlKey||e.metaKey||/^(Arrow|Home|End|Backspace|Delete|Tab|Enter)/.test(e.key)))live.split()},true);
+  css.textContent+=`
+    #co-directory{position:fixed;inset:auto 10px 72px auto;margin:0;width:min(300px,92vw);box-sizing:border-box;
+      padding:12px;max-height:60dvh;overflow:auto;color:#14325c;background:white;
+      border:1px solid #bdd0e7;border-radius:10px;box-shadow:0 6px 20px #16355020;font:13px/1.6 system-ui}
+    #co-directory section{margin:8px 0}#co-directory section div{display:flex;gap:6px;margin:4px 0}
+    #co-directory button{padding:6px;background:#eef4ff;color:#174392;cursor:pointer;border:none;border-radius:4px;font:inherit}
+    #co-directory button:first-child{flex:1;overflow-wrap:anywhere;text-align:left}#co-directory button:disabled{opacity:.6}
+    #co-directory output{display:block;border-top:1px solid #dbe4f4;padding-top:6px;overflow-wrap:anywhere}
+    #co-bar #co-stop-follow{background:#78420e}#co-bar #co-people{padding:2px 6px}
+    #co-recover{box-sizing:border-box;width:min(440px,95vw);max-height:90dvh;padding:20px;border:1px solid #c9d6ed;
+      color:#1c3354;background:white;border-radius:12px;font:14px/1.55 system-ui,sans-serif;box-shadow:0 12px 36px #12365920}
+    #co-recover::backdrop{background:#132d5340}
+    #co-recover h2{font-size:18px;margin:0}#co-recover pre{white-space:pre-wrap;overflow-wrap:anywhere;
+      background:#f3f7fb;padding:10px;max-height:32dvh;overflow:auto;font:inherit;border-radius:6px}
+    #co-recover section label{display:flex;gap:6px;overflow-wrap:anywhere;padding:4px}#co-recover footer{display:flex;position:static;flex-wrap:wrap;gap:6px;justify-content:flex-end;height:auto;background:none;border:none;padding:0}
+    #co-recover button{font:inherit;background:#fff;border:1px solid #bacbe5;color:#21477a;padding:6px 9px;border-radius:6px}
+    #co-recover #co-restore{background:#194fa6;color:white}#co-recover button:disabled{opacity:.55}
+    #co-bar[data-mode=wait] #co-status{color:#834308}
+    #co-bar.co-attention #co-status{display:block;order:-1;flex:none;font-weight:600}
+    #co-bar.co-attention{border:1px solid #edce92;background:#fff9ef}
+    #co-bar.co-attention #co-unsent{order:-1}
+    #co-bar #co-near{max-width:21vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    #co-peers span:after{top:var(--dy);bottom:auto;left:var(--dx);max-width:144px;overflow:hidden;text-overflow:ellipsis;
+      border-radius:4px;font:600 11px/17px system-ui,sans-serif;padding:0 5px;white-space:nowrap}
+    @media(max-width:780px){
+      #co-bar.co-attention{top:auto;bottom:34px;right:6px;max-width:calc(100vw - 12px);flex-wrap:wrap;
+        gap:4px 6px;justify-content:flex-end;overflow:visible}
+      #co-bar.co-attention #co-status{order:-2;font-size:11px;white-space:normal;max-width:100%;line-height:15px;overflow-wrap:anywhere}
+      #co-bar.co-attention button{flex:none;white-space:nowrap}
+      #co-bar.co-attention #co-unsent{font-size:11px;padding:0 5px}
+      #co-bar.co-attention #co-retry{order:-1;font-size:11px;padding:0 5px}
+      #co-bar[data-mode=live]:not(.co-attention):before{content:"";width:7px;height:7px;border-radius:50%;background:#087651}
+    }
+    @media(prefers-reduced-motion:reduce){#co-peers span:after{animation:none}}
+  `;
   let timer=window.setInterval(()=>live.tick(),90);
-  window.addEventListener('pagehide',()=>clearInterval(timer));
+  window.addEventListener('pagehide',e=>{clearInterval(timer);timer=0;if(e.persisted)live.cachePage();else live.suspend()});
+  window.addEventListener('pageshow',()=>{
+    if(!timer)timer=window.setInterval(()=>live.tick(),90);
+    live.resume();
+  });
 }
 
 

@@ -17,7 +17,7 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   const fontNotice = doc.createElement('p');
   fontNotice.textContent = '서버에서 제공하는 글꼴은 온편집 테스트 용도로만 사용됩니다.';
   const buildBox = doc.createElement('div'); buildBox.className = 'product-build';
-  const version = doc.createElement('p'); version.textContent = '제품 버전 1.8.0';
+  const version = doc.createElement('p'); version.textContent = '제품 버전 2.0.0';
   const tab = doc.createElement('p'), server = doc.createElement('p');
   // The running module URL belongs to this tab even after the public entry changes.
   const assetDirectory = new URL('./', import.meta.url);

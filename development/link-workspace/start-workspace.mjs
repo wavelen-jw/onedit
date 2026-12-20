@@ -40,12 +40,13 @@ const maxDocs=Number(process.env.ONEDIT_RESIDENT_DOCS||512);
 const cacheMiB=process.env.ONEDIT_WORKER_CACHE_MIB?Number(process.env.ONEDIT_WORKER_CACHE_MIB):undefined;
 const roomLimit=Number(process.env.ONEDIT_ROOM_LIMIT||600);
 const service=await startWorkspace(root,{resume,port,ttlMs:hours*3600000,publicOrigin,tls,listenHost,
-  workers,maxDocs,cacheMiB,roomLimit});
+  workers,maxDocs,cacheMiB,roomLimit,reserveMiB:Number(process.env.ONEDIT_RESERVE_MIB||64),
+  pruneArchived:process.env.ONEDIT_PRUNE_ARCHIVED==='1'});
 console.log('온편집 공동편집 개발본   '+pin.app.slice(0,12));
 console.log('저장 폴더  '+root);
 console.log('다시 열기  node start-workspace.mjs --resume '+basename(root));
-console.log('소유자 전용 주소  '+service.launcher);
-console.log('위 주소는 본인만 사용하세요. 다른 사람에게는 편집기에서 복사한 문서별 공유 링크만 보내세요.');
+if(process.env.ONEDIT_HIDE_OWNER_URL!=='1') console.log('소유자 전용 주소  '+service.launcher);
+if(process.env.ONEDIT_HIDE_OWNER_URL!=='1') console.log('위 주소는 본인만 사용하세요. 다른 사람에게는 편집기에서 복사한 문서별 공유 링크만 보내세요.');
 console.log('서버의 작업 폴더에는 원본 사본과 변경 이력이 포함됩니다. 종료해도 폴더는 남습니다.');
 console.log(tls?'전용 HTTPS에서 실행하고 있습니다. 인증서와 워크스페이스는 소유자만 관리하세요.':publicOrigin?'신뢰할 수 있는 전용 HTTPS 프록시에서만 연결하세요.':'이 컴퓨터에서만 연결됩니다. Chrome 프로필을 나누어 참여할 수 있습니다.');
 console.log('편집기에서 Ctrl+S로 HWPX를 저장합니다. 서버를 멈추려면 Ctrl+C를 누르세요.');

@@ -1,3 +1,4 @@
+import {approvedLocalWorkspace} from './approved-embed-chrome.js';
 import {activeWorkset} from './active-workset.js';
 const shortNames:Record<string,string>={'text-color-apply':'글자색 선택'};
 export function normalizeWorkspaceToolTitle(node:HTMLElement){const name=shortNames[node.id]??node.dataset.toolName??node.getAttribute('aria-label')??[...node.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent).join('').trim();if(!name)return;
@@ -22,7 +23,7 @@ export function mountWorkspaceToolbarLayout(doc:Document) {
   for(const id of ['cut','copy','paste','format-copy']){const e=clipboard.querySelector(`[data-edit-tool="${id}"]`);if(e)clipboard.append(e);}
   // Keep the original file input first in the toolbar and shared with menus/shortcuts.
   const omitted=[doc.getElementById('open')!.closest<HTMLLabelElement>('label')!,doc.getElementById('save-as')!,...bar.querySelectorAll<HTMLElement>('#strike,[data-quick-format=strike]')].map(node=>({node,hidden:node.hidden}));
-  doc.getElementById('open')!.closest<HTMLLabelElement>('label')!.hidden=false;
+  doc.getElementById('open')!.closest<HTMLLabelElement>('label')!.hidden=!!doc.defaultView&&doc.defaultView!==doc.defaultView.parent&&!approvedLocalWorkspace(doc);
   doc.getElementById('save-as')!.hidden=true;
   for(const e of bar.querySelectorAll<HTMLElement>('#strike,[data-quick-format=strike]'))e.hidden=true;
   const close=doc.getElementById('close-document')!;close.hidden=true;

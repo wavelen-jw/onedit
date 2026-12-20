@@ -13,7 +13,7 @@ export function createPool({home,identity,files,workers,maxDocs,maxBytes,idleMs,
   const commits=createCommitter(home,identity);
   const affinity=new Map(),pending=new Set();
   let stopping=false,turn=0;
-  const totals={starts:0,exits:0,failures:0,evictions:0,warm:0,cold:0,completed:0,
+  const totals={rerouted:0,starts:0,exits:0,failures:0,evictions:0,warm:0,cold:0,completed:0,
     peakExports:0,peakOpening:0,peakResident:0,peakQueued:0,priority:0,maxWaitMs:0,elapsedMs:0,submitMs:0,openMs:0,kinds:{}};
   function laneFor(id){
     let w=affinity.get(id);
@@ -159,7 +159,18 @@ export function createPool({home,identity,files,workers,maxDocs,maxBytes,idleMs,
   function run(id,job){
     assert(!pending.has(id),'MULTIPLE_WRITERS');
     if(stopping||pending.size>=limit)return Promise.reject(Error(stopping?'OFFLINE':'CAPACITY'));
-    const w=laneFor(id);pending.add(id);
+    let w=laneFor(id);
+    // A cold room can skip a blocked lane. A hot room may move only when
+    // the previous lane is doing a full document job for a different room.
+    // pending excludes any unacknowledged writer for this room.
+    if(w.active&&(expensive(w.active)||w.active.job.kind==='start'||!w.cache.has(id))&&job.kind==='submit'){
+      const free=lanes.find(l=>l!==w&&!l.active&&!l.jobs.length&&!l.retiring&&!l.starting&&l.worker);
+      if(free){
+        if(w.cache.delete(id))w.worker.postMessage({expire:[id]});
+        w.rooms.delete(id);free.rooms.add(id);affinity.set(id,free);w=free;totals.rerouted++;
+      }
+    }
+    pending.add(id);
     totals.peakQueued=Math.max(totals.peakQueued,pending.size);
     return new Promise((resolve,reject)=>{
       w.jobs.push({id,job,resolve,reject,at:performance.now()});pump(w);

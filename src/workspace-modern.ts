@@ -1,3 +1,4 @@
+import { hostRoom } from './live-host.js';
 import { editorChanged } from "./editor-state-adapter.js";
 import { dialogShortcutHelp } from "./browser-shortcut-scope.js";
 import type { FileLifecycle } from "./file-lifecycle.js";
@@ -99,6 +100,8 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
       : failure ? "저장 실패"
       : pendingCurrent ? "다운로드 요청됨"
       : state.dirty ? (files.editor.liveText ? "HWPX 저장 전" : "저장 필요") : state.request?.status === "completed" ? "저장됨" : "변경 없음";
+    // The host owns the durable file version. The live bar reports sync only.
+    if (hostRoom) { saved.hidden=true; saved.textContent=''; saved.removeAttribute('title'); return; }
     if (saved.textContent !== label) saved.textContent = label;
     saved.dataset.state = state.busy ? "busy" : failure ? "error"
       : pendingCurrent ? "pending" : state.dirty ? "dirty" : "clean";

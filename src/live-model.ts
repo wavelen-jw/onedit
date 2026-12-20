@@ -10,7 +10,7 @@ export type Mark = {shape:number, prefixShape?:number, meta?:string};
 export type RichSeed = Record<string,{head:Mark,chars:number[],lines:Mark[]}>;
 export type Atom = {id:string, value:string, owner:string, cuts:string[],shape?:number,after?:Mark,paragraphAnchor?:string};
 type Base = {actor:string, id:string, base:number, target:string, group:string,reviewAt?:number};
-export type Write = Base & {type:'write',left:string|null,right:string|null,cut:string[],text:string,format?:Props,paste?:true,hostReceipt?:string;members?:Write[]};
+export type Write = Base & {type:'write',inputAt?:number,left:string|null,right:string|null,cut:string[],text:string,format?:Props,paste?:true,hostReceipt?:string;members?:Write[]};
 // Addresses are local to a flow and its generation. Native indices are
 // rebuilt by each replica, never accepted from an incoming command.
 export type Address = {target:string,offset:number};
@@ -108,6 +108,7 @@ export class Model{
   private readonly familyByRun=new Map<string,string>();
   private readonly familyByOwner=new Map<string,string>();
   private readonly versions=new Map<string,{base:string[],owners:string[]}>();
+  private readonly entered=new Map<string,number>();
   private readonly latest=new Map<string,string>();
   readonly seen=new Set<string>();
   // One journal sequence and one undo entry for a checked block of cells.
@@ -138,6 +139,7 @@ export class Model{
     this.familyByRun.forEach((g,k)=>out.familyByRun.set(k,g));
     this.familyByOwner.forEach((g,k)=>out.familyByOwner.set(k,g));
     this.versions.forEach((g,k)=>out.versions.set(k,g));
+    this.entered.forEach((time,g)=>out.entered.set(g,time));
     this.latest.forEach((g,k)=>out.latest.set(k,g));
     this.replacements.forEach(g=>out.replacements.add(g));this.seen.forEach(g=>out.seen.add(g));this.inactive.forEach(g=>out.inactive.add(g));
     return out;
@@ -259,11 +261,16 @@ export class Model{
         const inside=atoms.slice(slots[0]+1,slots.at(-1)).some(a=>present.has(a.id)&&!cutSet.has(a.id));
         must(!inside,'OVERLAPPING_REPLACE');
         if(conflict){
-          // A reconnect must not turn an offline draft into a late live edit.
+          // Offline ordering is only defined for the same intact selection.
           // A fragmented or partially edited run is not the same selection.
-          must(live&&family,'OVERLAPPING_REPLACE');
+          must(family,'OVERLAPPING_REPLACE');
           const last=this.latest.get(family);
           must(last,'OVERLAPPING_REPLACE');
+          if(!live){
+            const time=this.entered.get(last);
+            must(time!==undefined&&op.inputAt!==undefined&&op.inputAt>=time&&
+              !member&&!op.members&&!op.hostReceipt&&op.reviewAt===undefined,'OVERLAPPING_REPLACE');
+          }
           const current=before.filter(a=>a.owner===last);
           const whole=atoms.filter(a=>a.owner===last);
           must(whole.length===current.length&&
@@ -281,6 +288,11 @@ export class Model{
         const last=u.at(-1);
         must(addOnly&&last?.addOnly&&last.id===group&&last.target===target&&
           last.tail===op.left&&op.left!==null,'GROUP_OWNER');
+        // Continued typing belongs to the winning replacement as a whole.
+        if(this.entered.has(group)&&op.inputAt!==undefined){
+          must(Number.isSafeInteger(op.inputAt)&&op.inputAt>0,'INVALID_TEXT');
+          this.entered.set(group,op.inputAt);
+        }
         u.pop();
       }
       // Derive native insertion affinity from the author's immutable gap.
@@ -339,6 +351,10 @@ export class Model{
         this.familyByRun.set(signature,root);
         if(insert.length)this.familyByRun.set(JSON.stringify(insert.map(a=>a.id)),root);
         this.familyByOwner.set(group,root);
+        if(op.inputAt!==undefined&&!member&&!op.hostReceipt&&op.reviewAt===undefined){
+          must(Number.isSafeInteger(op.inputAt)&&op.inputAt>0,'INVALID_TEXT');
+          this.entered.set(group,op.inputAt);
+        }
         this.latest.set(root,group);
         // The immutable original stays hidden as long as *any* version is
         // active. An older user's Undo cannot resurrect it beside the winner.
@@ -351,7 +367,7 @@ export class Model{
       // Ordinary appends at the same gap keep their server order.
       fresh.splice(slots.length?slots[0]:continuing?l+1:h,0,...insert);
       this.fields.set(target,fresh);
-      u.push({id:group,target,tail:insert.at(-1)?.id??null,addOnly:addOnly&&!approved});
+      u.push({id:group,target,tail:insert.at(-1)?.id??null,addOnly:!approved&&(addOnly||this.entered.has(group)&&!!op.text&&!op.paste)});
       r.length=0;
     }else throw Error('KIND');
     if(member)return;

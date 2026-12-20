@@ -70,6 +70,14 @@ export class History {
       this.sharedTransaction("공동 문서 조정", selection, apply, unchanged);
     };
   }
+  detachSession(session:SharedSession) {
+    this.admit();
+    if(this.live!==session||this.applyingShared||this.transient||this.grouped)
+      throw Error("공동 문서 전환을 마치지 못했습니다.");
+    // A pre-share snapshot must never undo another participant's edits.
+    this.clear();
+    this.live=undefined;
+  }
   get undoDepth() { return this.live?.depth(false) ?? this.undoStack.length; }
   get redoDepth() { return this.live?.depth(true) ?? this.redoStack.length; }
   // A key follows an entry across travel but holds no native resources.

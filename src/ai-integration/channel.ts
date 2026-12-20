@@ -27,9 +27,15 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;seq:number;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
  let shared:LiveBridge|undefined;
  let pending=false,closed=false;
+ const requestSave=win.document.querySelector('meta[name="onedit-host-save"][content="request-v1"]');
+ let saveHandler:(()=>void)|undefined;
+ const save=()=>saveHandler?.();
+ if(requestSave)win.document.addEventListener('onedit:host-save',save);
  const used=new Set<string>();
  function stop(){
   const a=active;if(!a)return;active=undefined;
+  saveHandler=undefined;
+  win.document.body.removeAttribute('data-live-host-save');
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
   a.service.close();shared?.disconnectHost();a.port.close();
  }
@@ -89,6 +95,15 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const connection={port,service,sessionId,read,seq:0,
    ...(read?{last:service.state(),lastSelection:JSON.stringify(service.engine.editor.selection)}:{})};
   active=connection;
+  if(requestSave&&read&&(shared?shared.hostRole==='editor':permissions.includes('save'))){
+   if(shared)win.document.body.setAttribute('data-live-host-save','');
+   saveHandler=()=>{
+    if(active!==connection)return;
+    const live=shared?.hostState();
+    if(live&&(live.status!=='online'||live.pending||live.role!=='editor'))return;
+    win.parent.postMessage({type:'onedit-save-request-v1',sessionId},event.origin);
+   };
+  }
   port.onmessage=async ({data})=>{
    if(active!==connection||data?.sessionId!==sessionId)return;
    if(data?.type==='disconnect'){
@@ -117,8 +132,11 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const changed=()=>{if(active)try{publish()}catch{stop()}};
  win.document.addEventListener('rhwp:editor-state',changed);
  options.observeNative?.(changed);
- win.addEventListener('pagehide',stop);
- return ()=>{closed=true;win.removeEventListener('message',receive);win.document.removeEventListener('rhwp:editor-state',changed);win.removeEventListener('pagehide',stop);options.observeNative?.(undefined);stop()};
+ // A cached shared frame keeps its existing port. LiveBridge drops its socket
+ // and reauthenticates on pageshow. Real exits and explicit disconnect still close.
+ const leaving=(e:PageTransitionEvent)=>{if(!e.persisted||!shared)stop()};
+ win.addEventListener('pagehide',leaving);
+ return ()=>{win.document.removeEventListener('onedit:host-save',save);closed=true;win.removeEventListener('message',receive);win.document.removeEventListener('rhwp:editor-state',changed);win.removeEventListener('pagehide',leaving);options.observeNative?.(undefined);stop()};
 }
 export function connectConfiguredAIHost(host:NextHostAdapter,adopt:Adopter,busy:()=>boolean,redraw:()=>void,
  observeNative?:(publish:(()=>void)|undefined)=>void){

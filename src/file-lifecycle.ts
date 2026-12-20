@@ -553,6 +553,11 @@ export class FileLifecycle {
       if (reason === "READONLY" && !this.busy) this.reportError(Error(this.originalSaveRestriction));
       return Promise.resolve(false);
     }
+    if (!as && !this.ui.standalone && typeof document !== "undefined" && document.querySelector('meta[name="onedit-host-save"][content="request-v1"]')) {
+      // A request is not a save receipt. Never fall back to a local download.
+      document.dispatchEvent(new Event('onedit:host-save'));
+      return Promise.resolve(false);
+    }
     return this.run(() => this.prepareSave(as));
   }
   get canDownloadOriginal() {

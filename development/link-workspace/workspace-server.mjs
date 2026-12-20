@@ -1,7 +1,8 @@
 // A single origin for several workspaces. Listen locally. HTTPS may terminate
 // here for tests, or on a trusted TLS proxy which preserves Host and Origin.
 import http from 'node:http';
-import {freshCredentials,token,readLink,ended,invitation,memberIndex} from './room-access.mjs';
+import {collect,inventory,space} from './workspace-retention.mjs';
+import {createRecord as save,freshCredentials,token,readLink,ended,invitation,memberIndex} from './room-access.mjs';
 import https from 'node:https';
 import {workspaceLedger,format} from './workspace-ledger.mjs';
 import {sha} from './workspace-integrity.mjs';
@@ -11,15 +12,15 @@ import {once} from 'node:events';
 import {isIP} from 'node:net';
 import {availableParallelism} from 'node:os';
 import {timingSafeEqual,X509Certificate,createPrivateKey} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,lstatSync} from 'node:fs';
+import {readFileSync,mkdirSync,existsSync,readdirSync,lstatSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pin,createRuntimeFiles} from './workspace-assets.mjs';
 import assert from 'node:assert/strict';
 
 const idPattern=/^[0-9a-f]{36}$/;
-const route=/^\/r\/([0-9a-f]{36})\/(live|shared\/(?:document|save|start|close|renew|history|version|restore|status|admit|revoke|redeem|preview|apply|approve|operation|lookup|export|finish))$/;
+const route=/^\/r\/([0-9a-f]{36})\/(live|shared\/(?:document|save|start|close|renew|history|version|restore|status|admit|refresh|revoke|redeem|preview|apply|approve|operation|lookup|export|finish))$/;
 const read=f=>JSON.parse(readFileSync(f,'utf8'));
-const save=(f,v)=>writeFileSync(f,JSON.stringify(v),{mode:0o600,flag:'wx',flush:true});
+
 const valid=(raw,secret)=>{
   const a=Buffer.from(raw||''),b=Buffer.from('Bearer '+secret);
   return a.length===b.length&&timingSafeEqual(a,b);
@@ -34,7 +35,7 @@ function reply(res,status,body){
 }
 export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
     slots,maxDocs=slots??512,workers=Math.min(4,availableParallelism(),maxDocs),roomLimit=600,cacheMiB=Math.ceil(1024/workers),
-    idleMs=90_000,resume=false}={}){
+    idleMs=90_000,reserveMiB=64,pruneArchived=false,resume=false}={}){
   // 'slots' remains an optional bound on resident documents. A socket
   // no longer holds a worker or consumes a resident document slot.
   assert(Number.isInteger(workers)&&workers>=1&&workers<=8);
@@ -60,6 +61,8 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
   // terminate TLS in this process, and match a dedicated HTTPS origin.
   assert(isIP(listenHost)&&!['0.0.0.0','::'].includes(listenHost),'Choose a specific local IP');
   assert(listenHost==='127.0.0.1'||(publicOrigin&&tls),'Dedicated HTTPS required');
+  assert(Number.isSafeInteger(reserveMiB)&&reserveMiB>=0&&reserveMiB<=1048576);
+  assert(typeof pruneArchived==='boolean');
   const root=resolve(folder),config=join(root,'private.json'),home=join(root,'rooms');
   mkdirSync(home,{recursive:true,mode:0o700});
   for(const p of [root,home])assert(lstatSync(p).isDirectory()&&(lstatSync(p).mode&0o077)===0,'Private directory required');
@@ -86,6 +89,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     buffers[kind]+=bytes;
     return ()=>{buffers[kind]-=bytes};
   }
+  let reclaimed=0,failures=0,storageRefusals=0;
   let stopping=false,host,origin,lastStatic=0;
   for(const id of readdirSync(home)){
     if(!idPattern.test(id)||!lstatSync(join(home,id)).isDirectory())continue;
@@ -96,7 +100,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     known.set(id,info);
   }
   function reclaim(id,session){
-    live.delete(id);pool.forget(id);void session.close();
+    failures+=session.exportFailures;live.delete(id);pool.forget(id);void session.close();
   }
   function makeSpace(){
     if(live.size<roomLimit)return true;
@@ -110,14 +114,16 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     if(!makeSpace())throw Error('CAPACITY');
     const info=known.get(id);
     entry=createSession(join(home,id),{...info,ttlMs:state.ttlMs,
-      reserve,dispatch:job=>pool.run(id,job)});
+      reserve,onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job)});
     live.set(id,entry);
     return entry;
   }
   const ledger=workspaceLedger(home,identity,!resume);
   try{
+    if(!resume)collect(ledger,home,known,false);
     const anchored=ledger.prepare('SELECT 1 FROM anchor WHERE room=?');
-    for(const id of known.keys())if(existsSync(join(home,id,'document.json')))
+    const disposing=ledger.prepare('SELECT 1 FROM disposal WHERE room=?');
+    for(const id of known.keys())if(!disposing.get(id)&&existsSync(join(home,id,'document.json')))
       assert(anchored.get(id),'LEDGER_ANCHOR');
   }finally{ledger.close()}
   const heartbeat=setInterval(()=>ping(ws),15000);heartbeat.unref();
@@ -146,11 +152,20 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     const len=Number(req.headers['content-length']||0);
     if(req.headers['transfer-encoding']||!Number.isSafeInteger(len)||len<0||len>64*1024*1024)
       return reply(res,413,'OPEN_RESOURCE_LIMIT');
+    if(req.url==='/workspace/metrics'){
+      if(len||!valid(req.headers.authorization,state.token))return reply(res,403,'DENIED');
+      const entries=[...live.values()];
+      return reply(res,200,{rooms:inventory(home,known),reclaimed,storageRefusals,
+        participants:entries.reduce((n,e)=>n+e.online,0),inflight:entries.reduce((n,e)=>n+e.queued,0),
+        exportFailures:failures+entries.reduce((n,e)=>n+e.exportFailures,0),
+        rss:process.memoryUsage.rss(),buffers:{...buffers},pool:pool.stats()});
+    }
     if(req.url==='/workspace/new'||req.url==='/workspace/rooms'){
       if(len||!valid(req.headers.authorization,state.token))return reply(res,403,'DENIED');
       if(req.url==='/workspace/rooms'){
         const rows=[];
         for(const [id,info] of known){
+          if(info.hostOnly)continue;
           const d=join(home,id);
           if(!existsSync(join(d,'document.json')))continue;
           rows.push({id,owner:info.credentials.tickets[0],created:info.created,
@@ -158,12 +173,13 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
         }
         return reply(res,200,rows.sort((a,b)=>b.created-a.created));
       }
+      if(space(home)<reserveMiB*1048576){storageRefusals++;return reply(res,507,'LOW_STORAGE')}
       if(!makeSpace())return reply(res,503,'CAPACITY');
       const credentials=freshCredentials(state.n),id=credentials.room,dir=join(home,id);
-      const created=Date.now(),info={credentials,created,expires:created+state.ttlMs,pin};
+      const created=Date.now(),info={credentials,created,hostOnly:req.headers['x-onedit-mode']==='host-only-v1',expires:created+state.ttlMs,pin};
       mkdirSync(dir,{mode:0o700});save(join(dir,'private.json'),info);
       known.set(id,info);
-      return reply(res,201,{id,owner:credentials.tickets[0]});
+      return reply(res,201,{id,owner:credentials.tickets[0],...(info.hostOnly?{hostOnly:true}:{})});
     }
     const match=route.exec(req.url);
     if(!match||match[2]==='live')return reply(res,404,'DENIED');
@@ -180,8 +196,11 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
          !auth?.startsWith('Bearer ')||!memberIndex(info.credentials,link,auth.slice(7)))
         return reply(res,403,'DENIED');
     }
-    if(!['shared/start','shared/status','shared/admit','shared/revoke','shared/redeem','shared/preview','shared/apply','shared/approve','shared/operation','shared/lookup','shared/export','shared/finish'].includes(path)&&len)return reply(res,400,'DENIED');
+    if(!['shared/start','shared/status','shared/admit','shared/refresh','shared/revoke','shared/redeem','shared/preview','shared/apply','shared/approve','shared/operation','shared/lookup','shared/export','shared/finish'].includes(path)&&len)return reply(res,400,'DENIED');
     if(path==='shared/start'&&(!len||!valid(req.headers.authorization,info.credentials.tickets[0])))return reply(res,403,'DENIED');
+    if(path==='shared/start'&&space(home)<reserveMiB*1048576+buffers.upload+len){
+      storageRefusals++;return reply(res,507,'LOW_STORAGE');
+    }
     if(!res.destroyed)await session(id).share(path,req,res);
   }
   const httpd=tls?https.createServer({...tls,minVersion:'TLSv1.2'}):http.createServer();
@@ -215,6 +234,13 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     });
   });
   httpd.listen(port,listenHost);await once(httpd,'listening');
+  // Binding the original port fences a second instance before maintenance.
+  if(resume){
+    try{
+      const db=workspaceLedger(home,identity);
+      try{reclaimed=collect(db,home,known,pruneArchived)}finally{db.close()}
+    }catch(e){stopping=true;clearInterval(heartbeat);clearInterval(sweep);httpd.close();throw e}
+  }
   state.port=httpd.address().port;
   origin=publicOrigin||(tls?'https://':'http://')+'127.0.0.1:'+state.port;
   host=new URL(origin).host;

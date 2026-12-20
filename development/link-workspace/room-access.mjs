@@ -2,8 +2,8 @@
 // Rotating the link retires every old guest token without changing ownership,
 // author IDs, or the hash chain used to rebuild the document.
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
-import {openSync,closeSync,fsyncSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {join} from 'node:path';
+import {openSync,closeSync,fsyncSync,readFileSync,writeFileSync,renameSync,linkSync,unlinkSync} from 'node:fs';
+import {join,dirname} from 'node:path';
 import assert from 'node:assert/strict';
 
 export const token=()=>randomBytes(18).toString('hex');
@@ -20,15 +20,27 @@ export function readLink(dir,credentials){
   assert(matches(seal,mac(credentials,'state',state)),'INVALID_LINK_RECORD');
   return state;
 }
-export function storeLink(dir,credentials,state){
-  const file=join(dir,'link.json'),temporary=file+'.'+randomBytes(12).toString('hex');
-  const data=JSON.stringify({state,seal:mac(credentials,'state',state)});
-  writeFileSync(temporary,data,{flag:'wx',flush:true,mode:0o600});
-  renameSync(temporary,file);
+// Never expose a partially written workspace/room descriptor at its final path.
+// Use an exclusive link for immutable files and atomic replacement for links.
+function persist(file,data,replace=false){
+  const temporary=file+'.'+randomBytes(12).toString('hex');
+  const fd=openSync(temporary,'wx',0o600);
+  try{
+    try{writeFileSync(fd,data);fsyncSync(fd)}finally{closeSync(fd)}
+    if(replace)renameSync(temporary,file);
+    else{linkSync(temporary,file);unlinkSync(temporary)}
+  }catch(e){
+    try{unlinkSync(temporary)}catch{}
+    throw e;
+  }
   if(process.platform!=='win32'){
-    const fd=openSync(dir,'r');
+    const fd=openSync(dirname(file),'r');
     try{fsyncSync(fd)}finally{closeSync(fd)}
   }
+}
+export function createRecord(file,value){persist(file,JSON.stringify(value))}
+export function storeLink(dir,credentials,state){
+  persist(join(dir,'link.json'),JSON.stringify({state,seal:mac(credentials,'state',state)}),true);
   return state;
 }
 export const ended=state=>state.closed||!!state.expires&&Date.now()>=state.expires;
