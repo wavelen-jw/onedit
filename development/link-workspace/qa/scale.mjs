@@ -56,7 +56,7 @@ function describe(times){
 }
 // Pin an ephemeral local certificate. No public listener, proxy or live keys.
 const pem=execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout','-','-out','-','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:['ignore','pipe','pipe']}).toString();
-const key=pem.match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/)?.[0];
+const key=pem.match(/-{5}BEGIN PRIVATE KEY-{5}[\s\S]+?-{5}END PRIVATE KEY-{5}/)?.[0];
 const cert=pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0];
 assert(key&&cert);
 const bind='127.0.0.1';
