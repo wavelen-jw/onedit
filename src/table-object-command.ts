@@ -1,3 +1,6 @@
+import {CSS_DPI,pixelsToHu} from './layout-units.js';
+import type {TableProperties} from './core-model-reads.js';
+import type {CellBox} from './model.js';
 import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import {PassiveOwnerBatchRetired} from './passive-owner-batch.js';
 import type {RhwpAdapter} from './adapter.js';
@@ -58,6 +61,42 @@ export function tableObjectDelta(props:Props){
     if(!Number.isSafeInteger(type)||Number(type)<0||Number(type)>3||!Number.isSafeInteger(width)||Number(width)<0||Number(width)>15||typeof color!=='string'||!/^#[\da-f]{6}$/i.test(color))throw Error('변경할 방향의 선 종류·굵기·색을 모두 명시하세요. 다른 방향·셀별 원값은 유지됩니다.');
     patch['border'+side]={type,width,color};
   }return patch;
+}
+// Transposing turns a stored line height into a column width. A native
+// minimum of 1mm plus padding can still clip an indivisible glyph. Repair
+// only an observed horizontal overrun, from the actual transposed layout.
+// A changed track applies to its whole column. Never borrow space from a
+// neighbour or grow beyond the width of the original table.
+function fitTransposedColumns(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,boxes:CellBox[],oldWidth:number,table:TableProperties){
+  if((!table.treatAsChar&&table.textWrap!=='TopAndBottom')||table.tableWidth>=oldWidth||boxes.some(c=>c.rowSpan!==1||c.colSpan!==1))return;
+  const byId=new Map(boxes.map(c=>[c.cellIdx,c]));
+  if(byId.size!==boxes.length)return;
+  const extra=new Map<number,number>();
+  for(const page of new Set(boxes.map(c=>c.pageIndex))){
+    for(const r of a.paintedRuns(page)){
+      if(r.secIdx!==p.sec||r.parentParaIdx!==p.para||r.controlIdx!==p.control||
+        r.cellIdx===undefined||r.cellPath?.length!==1||!r.text.trim())continue;
+      const c=byId.get(r.cellIdx);
+      if(!c||c.pageIndex!==page||r.x+r.w<=c.x+c.w||r.y<c.y||r.y+r.h>c.y+c.h)continue;
+      const props=a.readModel('getCellOwnProperties',p.sec,p.para,p.control,c.cellIdx);
+      // x, w and the cell origin are each rounded to the nearest 0.1px.
+      const right=props.applyInnerMargin?props.paddingRight:table.paddingRight;
+      const required=Math.ceil(pixelsToHu(r.x+r.w-c.x+3*0.05,CSS_DPI))+right;
+      extra.set(c.col,Math.max(extra.get(c.col)??0,required-props.width));
+    }
+  }
+  const growth=[...extra.values()].reduce((a,b)=>a+b,0);
+  if(!growth||table.tableWidth+growth>oldWidth)return;
+  const updates=boxes.filter(c=>extra.get(c.col)).map(c=>({
+    cellIdx:c.cellIdx,widthDelta:extra.get(c.col)!,heightDelta:0
+  }));
+  const before=boxes.map(c=>a.readModel('getCellOwnProperties',p.sec,p.para,p.control,c.cellIdx));
+  a.call('resizeTableCells',p.sec,p.para,p.control,JSON.stringify(updates));
+  const changed=a.readModel('getTableProperties',p.sec,p.para,p.control);
+  if(JSON.stringify(changed)!==JSON.stringify({...table,tableWidth:table.tableWidth+growth})||
+    boxes.some((c,i)=>JSON.stringify({...before[i],width:before[i].width+(extra.get(c.col)??0)})!==
+      JSON.stringify(a.readModel('getCellOwnProperties',p.sec,p.para,p.control,c.cellIdx))))
+    throw Error('표 뒤집기 후 열 너비와 비대상 속성을 확인할 수 없어 취소했습니다.');
 }
 export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|'format'|'pagination',props:Props={}){
   if(s.kind==='objects')throw Error('표 한 개를 선택하세요.');
@@ -149,7 +188,9 @@ export function prepareTableObject(a:RhwpAdapter,s:Selection,action:'transpose'|
       if (!Array.isArray(receipt.preservedCellBorderIds) || receipt.preservedCellBorderIds.some(id => !Number.isSafeInteger(id) || id <= 0))
         throw Error('표 뒤집기의 보존 테두리 정의를 확인할 수 없습니다.');
       preservedCellBorderIds = receipt.preservedCellBorderIds;
-      const now: Record<string,unknown> = {...a.readModel('getTableProperties',p.sec,p.para,p.control)};
+      const layout=a.readModel('getTableProperties',p.sec,p.para,p.control);
+      fitTransposedColumns(a,p,a.cells(p),raw.tableWidth,layout);
+      const now: Record<string,unknown> = {...layout};
       const expected = transposedAppearance(raw, flipMargins);
       delete now.tableWidth; delete now.tableHeight; delete now.borderFillId;
       delete expected.tableWidth; delete expected.tableHeight;

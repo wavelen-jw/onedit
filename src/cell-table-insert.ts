@@ -62,6 +62,10 @@ export function insertCellTable(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,
    // Retain both text halves at an interior caret. Existing split and fragment
    // guards reject unsupported objects/flows and the caller rolls back atomically.
    const length=a.length(p),interior=p.offset>0&&p.offset<length;
+   const parts=Array.from({length:a.count(p)},(_,cellPara)=>a.text({...p,cellPara,offset:0}));
+   const text=[...parts[p.cellPara]];
+   parts.splice(p.cellPara,1,...(p.offset?[text.slice(0,p.offset).join('')]:[]),'',
+     ...(p.offset<text.length||!text.length?[text.slice(p.offset).join('')]:[]));
    if(interior)a.split(p);
    const target=a.clipboardTarget(p);
    const r=JSON.parse(a.doc.pasteCapturedNested(fragment,JSON.stringify({...target,after:p.offset>0})));
@@ -69,6 +73,9 @@ export function insertCellTable(a:RhwpAdapter,p:Extract<Position,{kind:'cell'}>,
    if(!r.changed||r.inserted?.length!==1)throw Error('셀 안의 표 삽입 결과를 확인할 수 없습니다.');
    const host=a.clipboardInsertedPosition(r.inserted[0]),child=a.child(host);
    if(!child)throw Error('새 표의 첫 셀을 확인할 수 없습니다.');
+   a.invalidateUpdateReads();
+   if(a.count(p)!==parts.length||parts.some((text,cellPara)=>a.text({...p,cellPara,offset:0})!==text))
+     throw Error('삽입한 표 앞뒤의 셀 내용을 보존할 수 없습니다.');
    a.validate(child);a.exportChecked();return child;
   }finally{fragment.free();}
  }finally{source.free();}

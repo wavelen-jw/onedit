@@ -27,13 +27,15 @@ export async function routeHostV1(service:AIService,sessionId:string,raw:Record<
    ...(Object.hasOwn(raw,'operationId')?{idempotencyKey:raw.operationId}:{})} as Envelope;
   const reply=await service.request(adapted);
   if(!reply.ok){
-   const data={...envelope,...reply};
+   const data=service.live&&method==='applyProposal'&&reply.error.code==='TIMEOUT'?
+    {...envelope,ok:false,error:{...reply.error,code:'OUTCOME_UNKNOWN'}}:{...envelope,...reply};
    check(replies[method],data);
    return {data,transfer:[]};
   }
   committed=mutatingReceipt(method);
   const value=reply.result as Record<string,unknown>;
   const result=project(method,value,permissions);
+  if(service.live&&method==='getCapabilities')result.methods=(result.methods as Method[]).filter(m=>service.liveMethods().includes(methods[m][0]));
   const transfer=method==='exportDocument'?[result.bytes as ArrayBuffer]:[];
   const data={...envelope,ok:true,result};
   check(replies[method],data,transfer[0]);

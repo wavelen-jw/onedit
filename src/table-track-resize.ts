@@ -1,7 +1,7 @@
 import { huToPixels } from "./layout-units.js";
 import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
 import type {RhwpAdapter} from './adapter.js';
-import {coreRuntimeIdentity,tableTrackResizeOptIn} from './core-runtime.js';
+import {coreRuntimeIdentity,isWorkspaceOwner,tableTrackResizeOptIn} from './core-runtime.js';
 import {cellPath, sameCellPath, sameTable,type CellBox,type Position,type Selection} from './model.js';
 import {cellBlockRectangle} from './cell-block-scope.js';
 import {selectedEdgeScope} from './table-edge-scope.js';
@@ -23,7 +23,7 @@ type CorePort={oneditResizeTableTracksV1:(request:string)=>string};
 const resizeTrackCoreDigest=rootEditorCoreSha256;
 const cellAxis=(c:CellBox,axis:Axis)=>axis==='column'?[c.col,c.colSpan]:[c.row,c.rowSpan];
 function port(a:RhwpAdapter):CorePort|undefined {
-  if(typeof window==='undefined'||window.parent!==window||
+  if((typeof window==='undefined'?!isWorkspaceOwner(a.doc):window.parent!==window)||
     !resizeTrackCoreDigest||coreRuntimeIdentity(a.doc)?.sha256!==resizeTrackCoreDigest)return;
   const d=a.doc as unknown as Partial<CorePort>;
   if(typeof d.oneditResizeTableTracksV1==='function')return d as CorePort;

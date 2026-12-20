@@ -17,8 +17,20 @@ export const methods={
  exportDocument:['exportDocument','save'],releaseExport:['releaseExport','release-export-v1'],acknowledgeSave:['acknowledgeSaved','save'],
 } as const;
 export type Method=keyof typeof methods;
-export type State={binding:Binding;selectionRevision:number;dirty:boolean;pageCount:number;hasSelection:boolean;composition:boolean;readonly:boolean;canUndo:boolean;canRedo:boolean;source?:OpenedSource};
-export type Snapshot={snapshotId:string;targetId:string;binding:Binding;selectionRevision:number;expiresAt:number;
+export type LiveState={
+ room:string;documentId:string;actor:string;generation:number;edition:number;revision:number;head:number;
+ status:'connecting'|'online'|'reconnecting'|'revoked'|'ended'|'restored'|'error';
+ role:'editor'|'viewer';pending:number;peers:{actor:string;name:string;cursor:boolean}[]
+};
+export type State={live?:LiveState;binding:Binding;selectionRevision:number;dirty:boolean;pageCount:number;hasSelection:boolean;composition:boolean;readonly:boolean;canUndo:boolean;canRedo:boolean;source?:OpenedSource};
+export type CellLocation={section:number;table:number;row:number;column:number;rowSpan:number;columnSpan:number;paragraph:number;paragraphs:number};
+export const tableEdits=['merge','split-row','split-col','row-add','col-add','col-add-fit','row-delete','col-delete'] as const;
+export type TableEdit=typeof tableEdits[number];
+export type CellBoxInfo={row:number;column:number;rowSpan:number;columnSpan:number;group?:number;paragraphStart?:number;paragraphCount?:number};
+export type TableStep={from:number;cell:number}&(
+ {operation:'split-row'|'split-col'|'row-add'|'col-add'|'col-add-fit'|'replace'}|
+ {operation:'merge'|'row-delete'|'col-delete';through:number});
+export type Snapshot={tableSteps?:TableStep[];operations?:(TableEdit|null)[];cellBlock?:CellBoxInfo[];excludedCells?:CellBoxInfo[];tableEdit?:TableEdit;cellLocation?:CellLocation;snapshotId:string;targetId:string;binding:Binding;selectionRevision:number;expiresAt:number;
  start:number;end:number;sourceSha256:string;formatDigest:string};
 export type BlockLines={index:number;lineCount:number|null;firstPage:number|null;lastPage:number|null;reason?:'TABLE'|'UNAVAILABLE'};
 export type Layout={pageCount:number;overflow:boolean|null;fontWarnings:string[]};
@@ -41,16 +53,16 @@ export type Receipt={ok:false;error:ErrorBody}|{ok:true;result:{state:State;disp
 export type Operation={operationId:string;status:'pending'|'committed'|'failed'|'cancelled';receipt?:Receipt}|{code:'ALREADY_COMMITTED';receipt:Receipt};
 export type Capabilities={methods:Method[];formats:{open:FileFormat[];export:('hwpx')[]};selection:string;limits:typeof limits;notes:string[];
  openPolicy?:{availability:'guarded'|'unavailable';scopes:OpenScope[];editRequiresCheckedExport:true;hwpOverwrite:false}};
-export type TargetWindow={kind:'body'|'cell';start:number;count:number};
-export type TargetEntry={ordinal:number;page:number|null;cell:{row:number;column:number;rowSpan:number;columnSpan:number}|null}&(
- {supported:true;id:string;text:string;format:ReadSelection['format']}|{supported:false});
+export type TargetWindow={kind:'body'|'cell';start:number;count:number;includeCellInfo?:boolean};
+export type TargetEntry={cellLocation?:CellLocation;ordinal:number;page:number|null;cell:{row:number;column:number;rowSpan:number;columnSpan:number}|null}&(
+ {supported:true;readState?:'value'|'whitespace';id:string;text:string;format:ReadSelection['format']}|{supported:false;readState?:'empty'|'unavailable';text?:''});
 export type Input={
- listTargets:TargetWindow;pinTarget:{id:string};
+ listTargets:TargetWindow;pinTarget:{id:string;includeCellInfo?:boolean};
  getCapabilities:{};getState:{};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
  prepareDocument:({spec:HostDocumentSpec;fitPage?:never}|{markdown:string;reportMode?:'public-report-v1';supersedesPreparedId?:string;fitPage?:never}|
   {markdown:string;reportMode:'public-report-v1';supersedesPreparedId?:string;fitPage:'uniform-line-spacing'})&{destination:Destination;replaceDirty?:boolean};
- commitPreparedDocument:{candidateId:string;approval?:Approval};captureSelection:{};
+ commitPreparedDocument:{candidateId:string;approval?:Approval};captureSelection:{includeCellTextParts?:boolean;tableSteps?:TableStep[];combined?:boolean;includeCellInfo?:boolean;appendSnapshotId?:string;skipUnavailable?:boolean;extendedBlock?:boolean;tableEdit?:TableEdit};
  readSelection:{snapshotId:string;context?:{before:number;after:number}};
  previewEdits:{snapshotId:string;targetId:string;replacement:string};applyProposal:{proposalId:string;approval?:Approval};
  discardProposal:{proposalId:string};releaseSnapshot:{snapshotId:string};getOperation:{operationId:string};
@@ -85,7 +97,10 @@ const approval=obj({subjectId:id,digest:sha,kind:pick('create','edit'),binding,s
 const format=pick('hwp','hwpx'),openScope=pick('edit','readonly');
 const fileName=str(255,5);
 const source=obj({format,scope:openScope,exportFormats:arr(literal('hwpx'),1),conversionRequired:b,fileName},['fileName']);
-const state=obj({binding,selectionRevision:int(),dirty:b,pageCount:int(),hasSelection:b,composition:b,readonly:b,canUndo:b,canRedo:b,source},['source']);
+const live=obj({room:id,documentId:id,actor:id,generation:int(),edition:int(),revision:int(),head:int(),
+ status:pick('connecting','online','reconnecting','revoked','ended','restored','error'),
+ role:pick('editor','viewer'),pending:int(),peers:arr(obj({actor:id,name:str(32),cursor:b}),10)});
+const state=obj({live,binding,selectionRevision:int(),dirty:b,pageCount:int(),hasSelection:b,composition:b,readonly:b,canUndo:b,canRedo:b,source},['source','live']);
 const openApproval=obj({digest:sha,sessionId:id,expiresAt:int(),proof:str(2048,1)});
 const openPolicy=obj({availability:pick('guarded','unavailable'),scopes:arr(openScope,2),editRequiresCheckedExport:literal(true),hwpOverwrite:literal(false)});
 const warning=arr(str(256),32),layout=obj({pageCount:int(),overflow:one(b,literal(null)),fontWarnings:warning});
@@ -115,16 +130,20 @@ const pageFit=obj({status:pick(...fitStatuses),adjusted:b,reason:pick(...fitReas
  originalPercent:percentOrNull,resultPercent:percentOrNull,minPercent:positive(1000)});
 const preparedLayout=obj({...layout.properties!,blockLines,pageFit},['blockLines','pageFit']);
 const prepareBase={destination:obj(dest),replaceDirty:b};
+const stepRef={from:int(256),cell:positive(256)};
+const tableSteps=arr(one(
+ obj({...stepRef,operation:pick('split-row','split-col','row-add','col-add','col-add-fit','replace')}),
+ obj({...stepRef,operation:pick('merge','row-delete','col-delete'),through:positive(256)})),256,1);
 const methodFields:Record<Method,Schema>={
- listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8)}),pinTarget:obj({id}),
+ listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8),includeCellInfo:b},['includeCellInfo']),pinTarget:obj({id,includeCellInfo:b},['includeCellInfo']),
  getCapabilities:none,getState:none,openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
  prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1')},['replaceDirty','reportMode']),
   obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),supersedesPreparedId:id},['replaceDirty']),
   obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),fitPage:literal('uniform-line-spacing'),supersedesPreparedId:id},['replaceDirty','supersedesPreparedId'])),
- commitPreparedDocument:obj({candidateId:id,approval},['approval']),captureSelection:none,
+ commitPreparedDocument:obj({candidateId:id,approval},['approval']),captureSelection:obj({includeCellTextParts:b,tableSteps,combined:b,includeCellInfo:b,appendSnapshotId:id,skipUnavailable:b,extendedBlock:b,tableEdit:pick(...tableEdits)},['includeCellTextParts','tableSteps','combined','includeCellInfo','appendSnapshotId','skipUnavailable','extendedBlock','tableEdit']),
  readSelection:obj({snapshotId:id,context:obj({before:int(limits.context),after:int(limits.context)})},['context']),
- previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*limits.selection)}),
+ previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*16384)}),
  applyProposal:obj({proposalId:id,approval},['approval']),discardProposal:obj({proposalId:id}),releaseSnapshot:obj({snapshotId:id}),
  getOperation:obj({operationId:id}),cancelOperation:obj({operationId:id}),undo:obj({operationId:id},['operationId']),redo:none,
  exportDocument:obj({format:literal('hwpx')}),releaseExport:obj({exportId:id}),acknowledgeSave:obj({exportId:id,sha256:sha,hostVersion:id,proof:str(2048,1)}),
@@ -132,12 +151,17 @@ const methodFields:Record<Method,Schema>={
 const adopt=obj({state,displayRefreshed:b}),apply=obj({state,displayRefreshed:b,applied:b});
 const receipt=one(obj({ok:literal(true),result:one(adopt,apply)}),obj({ok:literal(false),error}));
 const op=one(obj({operationId:id,status:pick('pending','committed','failed','cancelled'),receipt},['receipt']),obj({code:literal('ALREADY_COMMITTED'),receipt}));
-const snapshot=obj({snapshotId:id,targetId:id,binding,selectionRevision:int(),expiresAt:int(),start:int(),end:int(),sourceSha256:sha,formatDigest:sha});
+const coordinate=positive(Number.MAX_SAFE_INTEGER);
+const cellLocation=obj({section:coordinate,table:coordinate,row:coordinate,column:coordinate,rowSpan:coordinate,columnSpan:coordinate,paragraph:coordinate,paragraphs:coordinate});
+const boxes=arr(obj({row:coordinate,column:coordinate,rowSpan:coordinate,columnSpan:coordinate,group:positive(256),paragraphStart:positive(256),paragraphCount:positive(256)},['group','paragraphStart','paragraphCount']),256,1);
+const snapshot=obj({tableSteps,operations:arr(one(pick(...tableEdits),literal(null)),256,1),cellBlock:boxes,excludedCells:boxes,tableEdit:pick(...tableEdits),cellLocation,snapshotId:id,targetId:id,binding,selectionRevision:int(),expiresAt:int(),start:int(),end:int(),sourceSha256:sha,formatDigest:sha},['cellLocation','cellBlock','excludedCells','tableEdit','operations','tableSteps']);
 const character=obj({bold:b,italic:b,underline:b,fontSize:one({type:'number'},literal(null))});
 const position={ordinal:int(),page:one(int(),literal(null)),cell:one(obj({row:int(),column:int(),rowSpan:int(),columnSpan:int()}),literal(null))};
 const resultFields:Record<Method,Schema>={
  listTargets:obj({binding,expiresAt:int(),more:b,entries:arr(one(obj({...position,supported:literal(false)}),
-  obj({...position,supported:literal(true),id,text:str(2*limits.selection,1),format:character})),8)}),pinTarget:snapshot,
+  obj({...position,supported:literal(false),cellLocation,readState:literal('unavailable')}),
+  obj({...position,supported:literal(false),cellLocation,readState:literal('empty'),text:literal('')}),
+  obj({...position,supported:literal(true),id,text:str(2*limits.selection,1),format:character,cellLocation,readState:pick('value','whitespace')},['cellLocation','readState'])),8)}),pinTarget:snapshot,
  getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),23),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
   selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:state,openDocument:adopt,getLayoutReport:layout,
  listTemplates:obj({templates:arr(obj(template),16)}),getStyleCatalog:obj({...template,styles:arr(styles,16)}),
@@ -145,9 +169,9 @@ const resultFields:Record<Method,Schema>={
   obj({kind:literal('paragraph'),text:documentText}),obj({kind:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
   obj({kind:literal('table'),grid})),reportBudget.markdownBlocks),destination:obj(dest),replaceDirty:b}),
  commitPreparedDocument:adopt,captureSelection:snapshot,
- readSelection:obj({segmentKey:id,text:str(2*limits.selection),format:character,
+ readSelection:obj({segmentKey:id,text:str(2*16384),format:character,
   context:obj({before:str(2*limits.context),after:str(2*limits.context),readOnly:literal(true),truncatedBefore:b,truncatedAfter:b})},['context']),
- previewEdits:obj({proposalId:id,previewDigest:sha,expiresAt:int(),targetId:id,before:str(2*limits.selection),after:str(2*limits.selection),
+ previewEdits:obj({proposalId:id,previewDigest:sha,expiresAt:int(),targetId:id,before:str(2*16384),after:str(2*16384),
   sourceSha256:sha,formatDigest:sha,
   layout:obj({beforePages:int(),afterPages:int(),overflow:b})}),
  applyProposal:apply,discardProposal:obj({discarded:b}),releaseSnapshot:obj({released:b}),getOperation:op,cancelOperation:op,

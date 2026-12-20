@@ -1,0 +1,108 @@
+// A single gateway serves published runtime files. No document, link,
+// authentication response, or shared download enters the static cache.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+import {join,extname} from 'node:path';
+import {sha,wasmSha,fileDigest} from './workspace-integrity.mjs';
+
+export const runtime=process.env.ONEDIT_BASELINE==='1'?'app/baseline':readFileSync('runtime.path','utf8').trim();
+const inventory=JSON.parse(readFileSync(join(runtime,'runtime-files.json'),'utf8'));
+const manifestBytes=readFileSync(join(runtime,'asset-manifest.json'));
+assert.equal(sha(manifestBytes),inventory['asset-manifest.json'],'RUNTIME_MANIFEST');
+export const manifest=JSON.parse(manifestBytes);
+const ui=Object.keys(manifest.files).filter(f=>f.includes('-ui-')&&f.endsWith('.js'));
+assert.equal(ui.length,1,'RUNTIME_UI');
+const wasmKey='assets/'+wasmSha+'-rhwp_bg.wasm';
+assert.equal(manifest.files[wasmKey],wasmSha,'RUNTIME_WASM');
+for(const [key,digest] of Object.entries(manifest.files))
+  assert.equal(inventory[key],digest,'RUNTIME_FILE');
+export const pin=Object.freeze({app:manifest.app,ui:manifest.files[ui[0]],wasm:wasmSha});
+const mime={'.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json',
+  '.html':'text/html','.woff2':'font/woff2','.woff':'font/woff','.png':'image/png','.svg':'image/svg+xml',
+  '.ttf':'font/ttf','.otf':'font/otf'};
+const blockSize=64*1024;
+const cacheLimit=48*1024*1024;
+
+// The view passed to write() shares the original bytes; a slow TLS socket only
+// queues up to the next backpressure signal. No copy per recipient.
+export function sendBytes(res,data){
+  let offset=0;
+  const cancel=()=>res.off('drain',send);
+  function send(){
+    while(!res.destroyed&&offset<data.length){
+      const next=Math.min(offset+blockSize,data.length);
+      const part=data.subarray(offset,next);
+      offset=next;
+      if(!res.write(part)){res.once('drain',send);return}
+    }
+    res.off('close',cancel);
+    if(!res.destroyed)res.end();
+  }
+  res.once('close',cancel);
+  send();
+}
+
+export function createRuntimeFiles(){
+  const cache=new Map(),reading=new Map();
+  let size=0,compiled,compileCount=0,reads=0,readBytes=0;
+  const read=async key=>{
+    const hash=inventory[key];
+    const data=await readFile(join(runtime,key));
+    reads++;readBytes+=data.length;
+    assert.equal(sha(data),hash,'RUNTIME_HASH');
+    return data;
+  };
+  function asset(key){
+    // Only exact inventory entries are eligible. Check before filesystem I/O.
+    if(!/^(?:index\.html|asset-manifest\.json|(?:assets|public)\/[\w.\/ -]+)$/.test(key)
+        ||key.includes('..')||!Object.hasOwn(inventory,key))throw Error('UNKNOWN_ASSET');
+    if(cache.has(key))return cache.get(key);
+    if(reading.has(key))return reading.get(key);
+    const pending=read(key).then(data=>{
+      if(reading.get(key)===pending&&data.length>blockSize&&size+data.length<=cacheLimit){
+        cache.set(key,data);
+        size+=data.length;
+      }
+      return data;
+    }).finally(()=>{if(reading.get(key)===pending)reading.delete(key)});
+    reading.set(key,pending);
+    return pending;
+  }
+  async function serveStatic(request,response,origin){
+    const fail=code=>{if(!response.destroyed){response.writeHead(code);response.end()}};
+    if(request.method!=='GET')return fail(403);
+    try{
+      const path=decodeURIComponent(new URL(request.url,origin).pathname);
+      const key=path==='/'?'index.html':path.substring(1);
+      const data=await asset(key);
+      if(response.destroyed)return;
+      response.writeHead(200,{'Content-Length':data.length,'Cache-Control':'no-store',
+        'Content-Type':mime[extname(key)]||'application/octet-stream','Referrer-Policy':'no-referrer',
+        'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff',
+        'Content-Security-Policy':"connect-src 'self' "+origin.replace(/^http/,'ws')+"; object-src 'none'; frame-ancestors 'none'"});
+      sendBytes(response,data);
+    }catch{if(response.headersSent)response.destroy();else fail(404)}
+  }
+  function core(){
+    if(!compiled){
+      // The server binding and browser asset must both match the pinned
+      // build. Only code is shared. Workers create independent instances.
+      const pending=(async()=>{
+        assert.equal(fileDigest(new URL('./app/development/core/rhwp_bg.wasm',import.meta.url),
+          Buffer.allocUnsafe(blockSize)),wasmSha,'CORE_WASM');
+        const bytes=await asset(wasmKey);
+        const module=await WebAssembly.compile(bytes);
+        compileCount++;
+        return {module,sha:wasmSha};
+      })();
+      compiled=pending;
+      pending.catch(()=>{if(compiled===pending)compiled=undefined});
+    }
+    return compiled;
+  }
+  return {serveStatic,core,
+    stats:()=>({files:cache.size,bytes:size,limit:cacheLimit,reading:reading.size,reads,readBytes,compileCount,hasCore:!!compiled}),
+    clear(){cache.clear();reading.clear();size=0;compiled=undefined}
+  };
+}

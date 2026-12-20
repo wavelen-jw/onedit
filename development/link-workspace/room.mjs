@@ -1,0 +1,625 @@
+// Same invitation, version and editing protocol for the pooled gateway and the
+// local single-room controller. This module loads no WASM or document by itself.
+import http from 'node:http';
+import {freshCredentials,token,matches,readLink,storeLink,ended,invitation,actorFor,memberToken,memberIndex} from './room-access.mjs';
+import {createRequire} from 'node:module';
+import {pin,runtime,createRuntimeFiles,sendBytes} from './workspace-assets.mjs';
+import {sha} from './workspace-integrity.mjs';
+export {pin,runtime,manifest} from './workspace-assets.mjs';
+export {freshCredentials} from './room-access.mjs';
+import {writeFileSync,mkdirSync,existsSync} from 'node:fs';
+import {once} from 'node:events';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+
+const {wsServer:Server}=createRequire(import.meta.url)('./app/node_modules/playwright-core/lib/utilsBundle.js');
+const {packBinary,unpackBinary,maxFrame,maxCommandBytes,largeCommand}=await import('./'+runtime+'/src/command-payload.js');
+const {digest}=await import('./'+runtime+'/src/ai-integration/contract.js');
+const encode=msg=>msg.type==='commit'&&packBinary(msg)||JSON.stringify(msg);
+export const liveSockets=()=>new Server({noServer:true,perMessageDeflate:false,maxPayload:maxFrame});
+const must=(ok,reason)=>{if(!ok)throw Error(reason)};
+const visualName=name=>typeof name==='string'&&/^[\p{L}\p{N} ._-]{0,14}$/u.test(name)?name.trim():'';
+const transient=new Set(['cursor','blur','online']);
+function tx(s,msg,encoded){
+  if(s.readyState!==1)return;
+  if(s.bufferedAmount>128*1024&&transient.has(msg.type))return;
+  // A slow reader resynchronizes from its last confirmed sequence. Never skip
+  // editing events in the middle of a connection or grow an unbounded buffer.
+  if(s.bufferedAmount>2*1024*1024){s.terminate();return}
+  const frame=encoded??encode(msg);
+  const done=s.reserve(Buffer.byteLength(frame),'frames');
+  if(!done){if(!transient.has(msg.type))s.terminate();return}
+  try{s.send(frame,done)}catch{done();s.terminate()}
+}
+export const reply=(res,status,code)=>{
+  if(res.destroyed||res.writableEnded)return;
+  if(res.headersSent){res.destroy();return}
+  res.writeHead(status,{'Content-Type':'text/plain;charset=utf-8','Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+  res.end(code);
+};
+const sendFile=(res,copy,headers,reserve)=>{
+  if(res.destroyed)return;
+  const release=reserve(copy.bytes.length,'download');
+  if(!release){reply(res,503,'CAPACITY');return}
+  res.once('close',release);
+  res.writeHead(200,{'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff',
+    'Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin','Content-Length':copy.bytes.length,
+    'X-Sha':copy.sha,...headers});
+  sendBytes(res,copy.bytes);
+  return true;
+};
+const reserved=()=>()=>{};
+const failure=(res,e)=>{
+  const reason=String(e?.message||e);
+  if(reason==='EXPIRED')return reply(res,410,'EXPIRED');
+  if(['LIMIT','DUPLICATE_WINDOW','ALREADY_OPEN'].includes(reason))return reply(res,409,reason);
+  if(['ACCESS','TICKET','OWNER_ATTACHMENT_ONLY'].includes(reason))return reply(res,403,reason);
+  if(reason==='EMPTY')return reply(res,404,'EMPTY');
+  if(reason==='CAPACITY')return reply(res,503,reason);
+  return reply(res,503,'OFFLINE');
+};
+
+// A single ordered mailbox per document, shared by HTTP and WebSocket.
+// Presence and cursor updates never enqueue engine jobs or wake sleeping editors.
+export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,dispatch,local,
+    linkMs=0,source,events={push(){}},reserve=reserved}){
+  const {room,tickets}=access,n=tickets.length;
+  const reservations=new Map(),sockets=new Map(),joining=new Set(),revoked=new Set();
+  let links=existsSync(join(folder,'link.json'))?readLink(folder,access):{generation:0,closed:false,expires};
+  const currentInvite=()=>invitation(access,links);
+  const expired=()=>ended(links);
+  const allowed=actor=>!revoked.has(actor)&&(actor==='A'||!expired());
+  const still=(s)=>(!s.grant||validGrant(s.grant))&&s.readyState===1&&sockets.get(s.actor)===s&&allowed(s.actor);
+  const localTrace=()=>local?[]:{push(){}};
+  const received=localTrace(),refused=localTrace();
+  let view=local?.stamp(),lengths={},queue=null,dropAck,held,heldMessages=[];
+  let inflight=0,queuedBytes=0,tail=Promise.resolve(),closed=false,last=Date.now(),activating=false;
+  let generation=0;
+  const admit=(work,bytes=0)=>{
+    // Only one expanded media operation may occupy this mailbox on its own.
+    // Charge the expanded action to the shared worker budget.
+    if(closed||inflight>=256||bytes>maxCommandBytes||queuedBytes+bytes>Math.max(8*1024*1024,bytes))return Promise.reject(Error('CAPACITY'));
+    const release=bytes?reserve(bytes,'edits'):null;
+    if(bytes&&!release)return Promise.reject(Error('CAPACITY'));
+    const at=generation;
+    inflight++;queuedBytes+=bytes;
+    const job=tail.then(()=>{
+      must(!closed&&at===generation,'OFFLINE');
+      return work();
+    }).finally(()=>{inflight--;queuedBytes-=bytes;release?.();last=Date.now()});
+    tail=job.catch(()=>{});
+    return job;
+  };
+  function reset(){
+    // A worker may have died just after COMMIT. Re-enter from the durable
+    // head and let the original operation ID resolve any lost acknowledgement.
+    generation++;view=null;lengths={};reservations.clear();
+    for(const s of [...sockets.values(),...joining])s.terminate();
+    sockets.clear();joining.clear();
+    try{if(existsSync(join(folder,'link.json')))links=readLink(folder,access)}
+    catch{links={...links,closed:true}}
+  }
+  async function execute(job){
+    const at=generation;
+    try{
+      const value=await dispatch({...job,expect:view??null});
+      must(!closed&&at===generation,'OFFLINE');
+      view=value.stamp;
+      return value.result;
+    }catch(e){
+      if(at===generation&&['OFFLINE','SESSION_STALE'].includes(e.message))reset();
+      throw e;
+    }
+  }
+  // Only a room owner can admit an authenticated account. Never issue the
+  // long-lived member MAC to an embedded client (including a reader).
+  const grants=new Map();
+  function validGrant(g){
+    return grants.get(g.key)===g&&!closed&&!expired()&&g.generation===links.generation&&
+      (!view||g.edition===view.edition&&g.source===view.fileSha)&&Date.now()<(g.actor?g.expiresAt:g.joinUntil);
+  }
+  function retire(g,reason='revoked'){
+    grants.delete(g.key);clearTimeout(g.timer);
+    if(!g.actor)return;
+    const s=sockets.get(g.actor);
+    reservations.delete(g.actor);
+    if(s?.grant===g){
+      sockets.delete(g.actor);tx(s,{type:'closed',reason});s.close(4003,reason);presence();
+    }
+  }
+  function arm(g,until){
+    clearTimeout(g.timer);g.timer=setTimeout(()=>retire(g),Math.max(1,until-Date.now()));g.timer.unref();
+  }
+  function roomStatus(){
+    return {room,source:view.fileSha,generation:links.generation,edition:view.edition,
+      revision:view.revision,head:view.head,closed:expired()};
+  }
+  const identity=v=>typeof v==='string'&&/^[a-zA-Z0-9._-]{1,96}$/.test(v);
+  async function embedded(path,h,x,res){
+    const result=data=>{
+      if(res.destroyed||res.writableEnded)return;
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store',
+        'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+      res.end(JSON.stringify(data));
+    };
+    const owner=matches(h.authorization,'Bearer '+tickets[0]);
+    const key=h.authorization?.startsWith('Bearer ')?h.authorization.slice(7):'';
+    const grant=grants.get(key);
+    if(!owner&&(!grant||!validGrant(grant)))return reply(res,403,'DENIED');
+    if(!view)await execute({kind:'status'});
+    if(owner&&path==='status')return result(roomStatus());
+    if(owner&&path==='revoke'){
+      if(!identity(x.userId))return reply(res,400,'BAD_REQUEST');
+      let revoked=0;
+      for(const g of grants.values())if(g.userId===x.userId){retire(g);revoked++}
+      return result({revoked});
+    }
+    if(expired())return reply(res,410,'EXPIRED');
+    const current=x.source===view.fileSha&&x.edition===view.edition&&x.generation===links.generation;
+    if(owner&&(path==='export'||path==='finish')){
+      if(!current||x.head!==view.head||x.revision!==view.revision)return reply(res,409,'STALE');
+      if(path==='finish'){
+        endAccess();
+        return result({closed:true});
+      }
+      // Keep the revision check, verified bytes and response headers inside
+      // one turn of the room mailbox. Never allocate an owner socket.
+      let copy;
+      try{copy=await execute({kind:'save',actor:'A'})}
+      catch(e){
+        if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))throw e;
+        return reply(res,422,'EXPORT_CHECK_FAILED');
+      }
+      if(copy.seq!==x.revision||view.head!==x.head||expired())return reply(res,409,'STALE');
+      return sendFile(res,copy,{'X-Source':view.fileSha,'X-Room':room,'X-Generation':String(links.generation),
+        'X-Edition':String(view.edition),'X-Revision':String(copy.seq),'X-Head':String(view.head),'X-Original':'1'},reserve);
+    }
+    if(owner&&path==='admit'){
+      if(!current)return reply(res,409,'STALE');
+      const {userId,documentId,sessionId,alias,role,origin,expiresAt}=x;
+      let url;try{url=new URL(origin)}catch{}
+      const now=Date.now();
+      if(![userId,documentId,sessionId].every(identity)||!visualName(alias)||!['editor','viewer'].includes(role)||
+        !url||url.origin!==origin||!(url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname))||
+        !Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+28800000)return reply(res,400,'BAD_REQUEST');
+      if(grants.size>=64)return reply(res,409,'LIMIT');
+      for(const g of grants.values()){
+        if(g.documentId!==documentId||g.sessionId===sessionId)return reply(res,409,'STALE');
+        if(g.userId===userId){
+          if(g.actor&&sockets.get(g.actor)?.grant===g)return reply(res,409,'DUPLICATE_WINDOW');
+          retire(g);
+        }
+      }
+      const key=token(),until=Math.min(expiresAt,links.expires||expiresAt),joinUntil=Math.min(until,now+60000);
+      const g={key,userId,documentId,sessionId,alias:visualName(alias),role,origin,expiresAt:until,joinUntil,
+        generation:links.generation,source:view.fileSha,edition:view.edition};
+      grants.set(key,g);arm(g,joinUntil);
+      return result({sessionProof:room+'.'+key,expiresAt:until,joinUntil});
+    }
+    if(grant&&path==='redeem'&&!grant.actor&&validGrant(grant)&&x.origin===grant.origin&&x.sessionId===grant.sessionId){
+      const copy=await execute({kind:'document',owner:false,key:sha(JSON.stringify(['host',room,links.generation,grant.userId])),
+        occupied:[...sockets.keys()],available:available(true)||[...reservations.keys()],until:grant.expiresAt});
+      if(!validGrant(grant))return reply(res,410,'EXPIRED');
+      grants.delete(key);grant.key=token();grant.actor=copy.actor;grant.id=copy.id;
+      grants.set(grant.key,grant);arm(grant,grant.expiresAt);
+      const sent=sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),'X-Ticket':grant.key,
+        'X-Role':grant.role,'X-Document':grant.documentId},reserve);
+      if(sent)reservations.set(copy.actor,grant.joinUntil);
+      return;
+    }
+    // These requests run on the same mailbox as submits, restores and revokes.
+    const receipt=(user,edition,id)=>sha(JSON.stringify(['live-v1',room,user,edition,id]));
+    const lookup=(user,edition,id)=>execute({kind:'lookup',edition,receipt:receipt(user,edition,id)});
+    if(owner&&path==='lookup'&&identity(x.userId)&&identity(x.operationId)&&Number.isSafeInteger(x.edition))
+      return result(await lookup(x.userId,x.edition,x.operationId));
+    const g=owner&&path==='approve'?[...grants.values()].find(a=>a.userId===x.userId&&a.sessionId===x.sessionId):grant;
+    const socket=g&&sockets.get(g.actor);
+    if(!g||!validGrant(g)||!socket||socket.grant!==g||!still(socket)||g.role!=='editor')return reply(res,403,'DENIED');
+    const proposals=g.proposals??=new Map();
+    for(const [id,p] of proposals)if(p.expiresAt<=Date.now())proposals.delete(id);
+    const hex=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+    if(path==='preview'){
+      if(x.discard){
+        proposals.delete(x.discard);return result({discarded:true});
+      }
+      const {proposalId,previewDigest,range,binding,before,after,expiresAt,evidence,layout,rangeId}=x;
+      if(!Number.isSafeInteger(range?.revision)||range.revision<0||range.revision>view.revision||!hex(range.stamp)||range?.edition!==view.edition||range?.generation!==links.generation)
+        return reply(res,409,'STALE');
+      if(!identity(proposalId)||!hex(previewDigest)||typeof before!=='string'||typeof after!=='string'||before===after||
+        typeof range.target!=='string'||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||expiresAt>Date.now()+180000||
+        binding?.documentId!==g.documentId||binding?.workingCopyId!==room||binding?.hostVersion!==String(view.edition)||
+        !hex(evidence?.formatDigest)||sha(before)!==evidence?.sourceSha256||
+        proposals.has(proposalId)||proposals.size>=16)return reply(res,400,'BAD_REQUEST');
+      let computed;
+      try{computed=await digest([proposalId,binding,rangeId,before,after,layout,expiresAt,evidence,range,g.sessionId])}
+      catch{return reply(res,400,'BAD_REQUEST')}
+      if(computed!==previewDigest)return reply(res,403,'DENIED');
+      proposals.set(proposalId,{proposalId,previewDigest,binding,range,before,after,layout,expiresAt});
+      return result({ready:true});
+    }
+    if(!identity(x.operationId))return reply(res,400,'BAD_REQUEST');
+    if(path==='operation')return result(await lookup(g.userId,g.edition,x.operationId));
+    // Some transports retry after a socket closes before response headers.
+    // Only replay a receipt, never resubmit the command or accept a new proof.
+    const completed=g.completed??=new Map();
+    if(path==='apply'&&completed.has(x.operationId)){
+      const prior=completed.get(x.operationId);
+      if(prior.id!==x.proposalId||typeof x.proof!=='string'||!matches(prior.tokenHash,sha(x.proof)))return reply(res,403,'DENIED');
+      return result({status:'committed',revision:prior.revision});
+    }
+    const p=proposals.get(x.proposalId);
+    if(!p)return reply(res,409,'STALE');
+    if(owner&&path==='approve'){
+      if(x.previewDigest!==p.previewDigest)return reply(res,403,'DENIED');
+      if(p.approval)return reply(res,409,'STALE');
+      const prior=await lookup(g.userId,g.edition,x.operationId);
+      if(prior.status!=='unknown')return reply(res,409,'STALE');
+      p.operationId=x.operationId;
+      p.approval={subjectId:p.proposalId,digest:p.previewDigest,binding:p.binding,sessionId:g.sessionId,kind:'edit',
+        expiresAt:Math.min(Date.now()+60000,p.expiresAt,g.expiresAt),proof:token()};
+      return result(p.approval);
+    }
+    if(path==='apply'&&p.approval&&p.operationId===x.operationId&&matches(p.approval.proof,x.proof)){
+      if(!still(socket)||p.approval.expiresAt<=Date.now()||p.range.generation!==links.generation)return reply(res,409,'STALE');
+      proposals.delete(x.proposalId);
+      try{
+        const {entry,length,lengths:all}=await execute({kind:'submit',actor:g.actor,id:g.id,joinedAt:socket.joinedAt,
+          hostEdit:{proposal:{range:p.range,before:p.before,after:p.after,layout:p.layout},receipt:receipt(g.userId,g.edition,x.operationId)},until:p.approval.expiresAt});
+        if(all)lengths=all;else lengths[entry.action.target]=length;
+        broadcast({type:'commit',entry,edition:view.edition});
+        if(completed.size>=128)completed.delete(completed.keys().next().value);
+        completed.set(x.operationId,{id:p.proposalId,tokenHash:sha(x.proof),revision:entry.seq});
+        return result({status:'committed',revision:entry.seq});
+      }catch(e){
+        if(['STALE_TARGET','OP_CONFLICT','EXPIRED'].includes(e.message))return reply(res,409,'STALE');
+        if(['EDIT_REFUSED','CELL_FIT','GRAPHEME'].includes(e.message))return reply(res,422,'EDIT_REFUSED');
+        throw e;
+      }
+    }
+    return reply(res,403,'DENIED');
+  }
+  function seat(t){
+    const g=grants.get(t);if(g?.actor&&validGrant(g))return {actor:g.actor,id:g.id,until:g.expiresAt};
+    if(matches(t,tickets[0]))return {actor:'A'};
+    if(source&&local&&links.generation===0){
+      const i=tickets.findIndex(key=>matches(key,t));
+      if(i>0)return {actor:actorFor(i)};
+    }
+    const id=memberIndex(access,links,t);
+    if(id)return {actor:actorFor(id),id,until:links.expires};
+  }
+  function available(hosted=false){
+    const now=Date.now();
+    for(const [id,until] of reservations)if(now>=until)reservations.delete(id);
+    // Independent links reserve the owner seat. In an embedded room
+    // the host is a server credential, not an additional participant.
+    const reservedOwner=!hosted&&!sockets.has('A')?1:0;
+    return sockets.size+reservations.size+reservedOwner<n;
+  }
+  function broadcast(msg,except){
+    let frame;
+    for(const [actor,s] of sockets)if(actor!==except&&allowed(actor)&&(!s.grant||validGrant(s.grant))){
+      if(held===actor&&msg.type==='commit')heldMessages.push([s,msg]);
+      else if(linkMs&&msg.type==='commit')setTimeout(()=>tx(s,msg),linkMs);
+      else tx(s,msg,frame??=encode(msg));
+    }
+  }
+  function release(){held=undefined;for(const [c,m] of heldMessages)tx(c,m);heldMessages=[]}
+  const presence=()=>broadcast({type:'online',actors:[...sockets.keys()],
+    names:Object.fromEntries([...sockets].map(([actor,p])=>[actor,p.alias||actor]))});
+  function disconnectGuests(reason){
+    for(const g of grants.values())retire(g,'ended');
+    reservations.clear();
+    for(const [actor,s] of sockets)if(actor!=='A'){
+      sockets.delete(actor);tx(s,{type:'closed',reason});s.close(4003,reason);
+    }
+    presence();
+  }
+  function endAccess(){
+    if(!links.closed)links=storeLink(folder,access,{...links,closed:true,at:Date.now(),revision:view.revision});
+    disconnectGuests('End of sharing');
+    const owner=sockets.get('A');if(owner)tx(owner,{type:'sealed',generation:links.generation});
+  }
+  function renewAccess(){
+    const now=Date.now();
+    links=storeLink(folder,access,{generation:links.generation+1,closed:false,
+      at:now,revision:view.revision,expires:now+ttlMs});
+    disconnectGuests('Link replaced');
+    const value={generation:links.generation,invite:currentInvite(),expires:links.expires};
+    const owner=sockets.get('A');if(owner)tx(owner,{type:'renewed',...value});
+    return value;
+  }
+  async function start(req,res){
+    if(!matches(req.headers.authorization,'Bearer '+tickets[0]))return reply(res,403,'DENIED');
+    if(activating||view||existsSync(join(folder,'document.json')))return reply(res,409,'ALREADY_OPEN');
+    const size=Number(req.headers['content-length']);
+    if(!Number.isSafeInteger(size)||size<=0||size>64*1024*1024)return reply(res,413,'OPEN_RESOURCE_LIMIT');
+    let name;
+    try{name=decodeURIComponent(req.headers['x-name']??'')}catch{return reply(res,400,'FILENAME')}
+    if(!/^[^<>:/\\|*?"\x00-\x1f\u202a-\u202e\u2066-\u2069]{1,245}\.hwpx$/iu.test(name))return reply(res,400,'FILENAME');
+    const done=reserve(size);
+    if(!done)return reply(res,503,'CAPACITY');
+    activating=true;
+    try{
+      // Slow uploads never occupy a worker or hold the document's mailbox.
+      const bytes=Buffer.alloc(size);
+      let total=0;
+      for await(const part of req){
+        if(part.length>size-total)return reply(res,413,'OPEN_RESOURCE_LIMIT');
+        part.copy(bytes,total);total+=part.length;
+      }
+      if(total!==size)return reply(res,400,'LENGTH');
+      const digest=req.headers['x-sha'];
+      if(!/^[a-f0-9]{64}$/.test(digest))return reply(res,400,'HASH');
+      await admit(()=>execute({kind:'start',name,sha:digest,bytes}));
+      reply(res,201,currentInvite());
+    }catch(e){
+      if(e.message==='HASH')return reply(res,400,'HASH');
+      if(['OFFLINE','SESSION_STALE','CAPACITY','ALREADY_OPEN'].includes(e.message))return failure(res,e);
+      reply(res,422,/^(OPEN_[A-Z_]+|NO_SAFE_TARGET|ROUNDTRIP_DRIFT|READ_ONLY)$/.test(e.message)?e.message:'OPEN_CHECK_FAILED');
+    }finally{activating=false;done();last=Date.now()}
+  }
+  async function command(path,h,res){
+    if(res.destroyed)return;
+    const owner=matches(h.authorization,'Bearer '+tickets[0]);
+    if(!owner&&expired())return reply(res,410,'EXPIRED');
+    if(path==='shared/document'){
+      if(!owner&&!matches(h.authorization,'Bearer '+currentInvite()))return reply(res,403,'DENIED');
+      const id=h['x-member'];
+      if(!owner&&(typeof id!=='string'||!/^[a-f0-9]{48}$/.test(id)))return reply(res,403,'DENIED');
+      if(owner&&sockets.has('A'))return reply(res,409,'DUPLICATE_WINDOW');
+      if(!view&&!existsSync(join(folder,'document.json')))return reply(res,404,'EMPTY');
+      const copy=await execute({kind:'document',owner,...(owner?{}:{
+        key:sha(JSON.stringify([room,links.generation,id])),occupied:[...sockets.keys()],
+        available:available()||[...reservations.keys()],until:links.expires})});
+      if(!owner&&expired())return reply(res,410,'EXPIRED');
+      const sent=sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),
+        'X-Ticket':owner?tickets[0]:memberToken(access,links,copy.id),
+        ...(owner&&!expired()?{'X-Link':currentInvite()}:{})},reserve);
+      if(sent&&!owner)reservations.set(copy.actor,Date.now()+60000);
+      return;
+    }
+    const who=h.authorization?.startsWith('Bearer ')?seat(h.authorization.slice(7)):null;
+    if(!who||!view||!allowed(who.actor)||!sockets.has(who.actor)||h['x-session']!==room||
+      h['x-source']!==view.fileSha||(!owner&&path!=='shared/save'))return reply(res,403,'DENIED');
+    const current=(h['x-edition']===String(view.edition)||!view.edition&&h['x-edition']===undefined)
+      &&h['x-revision']===String(view.revision);
+    if(path==='shared/save'){
+      if(view.attachment&&!owner)return reply(res,403,'OWNER_ATTACHMENT_ONLY');
+      if(!current)return reply(res,409,'STALE_SAVE');
+      let copy;
+      try{copy=await execute({kind:'save',...who})}
+      catch(e){if(['OFFLINE','SESSION_STALE','CAPACITY','EXPIRED'].includes(e.message))throw e;return reply(res,422,'EXPORT_CHECK_FAILED')}
+      if(!allowed(who.actor))return reply(res,410,'EXPIRED');
+      return sendFile(res,copy,{'X-Source':view.fileSha,'X-Revision':String(copy.seq)},reserve);
+    }
+    if(path==='shared/close'||path==='shared/renew'){
+      if(!current)return reply(res,409,'STALE_SAVE');
+      if(h['x-link-generation']!==String(links.generation))return reply(res,409,'STALE_LINK');
+      if(path==='shared/renew')return reply(res,200,JSON.stringify(renewAccess()));
+      if(!links.closed)endAccess();
+      return reply(res,200,'CLOSED');
+    }
+    if(!['shared/history','shared/version','shared/restore'].includes(path))return reply(res,403,'DENIED');
+    if(!current||h['x-head']!==String(view.head))return reply(res,409,'STALE_HISTORY');
+    const version=Number(h['x-version']);
+    if(!Number.isSafeInteger(version)||String(version)!==h['x-version']||version<0||version>view.head)
+      return reply(res,400,'BAD_VERSION');
+    if(path==='shared/history')return reply(res,200,JSON.stringify(await execute({kind:'history',version})));
+    const restore=path==='shared/restore';
+    if(restore&&(version===view.head||h['x-link-generation']!==String(links.generation)))return reply(res,409,'STALE_HISTORY');
+    let copy;
+    try{copy=await execute({kind:restore?'restore':'version',version,actors:[...sockets.keys()]})}
+    catch(e){if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))throw e;return reply(res,422,'VERSION_CHECK_FAILED')}
+    if(!restore)return sendFile(res,copy,{'X-Source':view.fileSha,'X-Version':String(version)},reserve);
+    for(const g of grants.values())retire(g,'restored');
+    lengths=copy.lengths;
+    for(const [actor,s] of sockets){
+      if(!allowed(actor))continue;
+      s.joinedAt=view.revision;
+      tx(s,{type:'restored',room,edition:view.edition,historyHead:view.head,from:version,
+        head:view.revision,log:copy.log,serial:copy.serials[actor]});
+    }
+    reply(res,200,JSON.stringify({version:view.head,from:version}));
+  }
+  async function share(path,req,res){
+    try{
+      if(['shared/status','shared/admit','shared/revoke','shared/redeem','shared/preview','shared/apply','shared/approve','shared/operation','shared/lookup','shared/export','shared/finish'].includes(path)){
+        const limit=path==='shared/preview'?256*1024:65536;
+        if(+req.headers['content-length']>limit)return reply(res,400,'BAD_REQUEST');
+        let data;try{
+          const chunks=[];let size=0;
+          for await(const part of req){
+            size+=part.length;
+            if(size>limit)throw Error();
+            chunks.push(part);
+          }
+          const raw=Buffer.concat(chunks);
+          if(raw.length>limit)throw Error();
+          data=JSON.parse(raw.toString());
+          if(!data||Array.isArray(data)||typeof data!=='object')throw Error();
+        }catch{return reply(res,400,'BAD_REQUEST')}
+        await admit(()=>embedded(path.slice(7),req.headers,data,res));
+      }else if(path==='shared/start')await start(req,res);
+      else await admit(()=>command(path,req.headers,res));
+    }catch(e){failure(res,e)}
+  }
+  function submit(s,action,edition,weight=0){
+    return admit(async()=>{
+      if(!still(s)||s.grant?.role==='viewer'||edition!==view.edition)return;
+      try{
+        const {entry,duplicate,length,lengths:all}=await execute({kind:'submit',actor:s.actor,joinedAt:s.joinedAt,
+          action,until:s.actor==='A'?0:s.grant?.expiresAt??links.expires});
+        const msg={type:'commit',entry,edition:view.edition};
+        if(duplicate){tx(s,msg);return}
+        if(all)lengths=all;else lengths[action.target]=length;
+        if(dropAck===s.actor){dropAck=null;events.push({event:'ack-lost',actor:s.actor});broadcast(msg,s.actor);s.terminate();return}
+        broadcast(msg);
+      }catch(e){
+        if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message)||!view){s.terminate();return}
+        if(e.message==='EXPIRED'){if(s.grant)retire(s.grant);else endAccess();return}
+        const record={reason:e.message,actor:s.actor,id:action.id};refused.push(record);
+        if(held===s.actor)release();tx(s,{type:'reject',head:view.revision,...record});
+      }
+    },weight).catch(()=>s.terminate());
+  }
+  function connect(s,msg){
+    const first=seat(msg.ticket);
+    if(!first||closed||msg.type!=='enter'||msg.app!==pin.app||!Number.isSafeInteger(msg.last)||
+      msg.last<0||joining.size>=n){s.close(1008,'Denied');return}
+    s.reserve=reserve;joining.add(s);
+    s.on('close',()=>{
+      joining.delete(s);
+      if(s.actor&&sockets.get(s.actor)===s){sockets.delete(s.actor);last=Date.now();presence()}
+    });
+    const early=()=>s.close(1008,'Denied');
+    s.on('message',early);
+    admit(async()=>{
+      if(s.readyState!==1)return;
+      const who=seat(msg.ticket),actor=who?.actor;
+      must(actor&&actor===first.actor&&allowed(actor)&&!sockets.has(actor),'TICKET');
+      must(available(actor==='A'||grants.has(msg.ticket))||reservations.has(actor),'LIMIT');
+      const data=await execute({kind:'enter',...who,last:msg.last,edition:msg.edition??0,fileSha:msg.fileSha});
+      if(s.readyState!==1)return;
+      must(allowed(actor),'EXPIRED');
+      reservations.delete(actor);joining.delete(s);
+      lengths=data.lengths;s.joinedAt=view.revision;s.actor=actor;s.grant=grants.get(msg.ticket);must(seat(msg.ticket)?.actor===actor,'TICKET');s.alias=s.grant?.alias??visualName(msg.alias);
+      sockets.set(actor,s);s.off('message',early);
+      s.on('message',(raw,binary)=>{
+        try{
+          const incoming=binary?unpackBinary(raw,'submit'):JSON.parse(raw.toString());
+          must(still(s)&&incoming.room===room,'SESSION');
+          if(incoming.type==='alias'){if(s.grant)return;s.alias=visualName(incoming.alias);presence();return}
+          if(incoming.type==='blur'){broadcast({type:'blur',actor},actor);return}
+          if((incoming.edition??0)!==view.edition)return;
+          if(incoming.type==='cursor'){
+            const {base,target,offset,anchor=offset}=incoming;
+            if(base!==view.revision||typeof target!=='string'||!Object.hasOwn(lengths,target))return;
+            if(![offset,anchor].every(i=>Number.isSafeInteger(i)&&i>=0&&i<=lengths[target]))return;
+            broadcast({type:'cursor',actor,target,offset,anchor,base},actor);return;
+          }
+          const action=incoming.action;
+          must(s.grant?.role!=='viewer'&&incoming.type==='submit'&&action?.actor===actor,'KIND');
+          must(!Object.hasOwn(action,'batch')&&!Object.hasOwn(action,'fitColumn')&&!Object.hasOwn(action,'members')&&!Object.hasOwn(action,'hostReceipt')&&!Object.hasOwn(action,'committed')&&(action.type!=='edit'||action.record?.v===1),'MISSING_TRANSACTION');
+          // The JSON path must never accept an action which would have to
+          // change its wire representation for the first time after COMMIT.
+          if(!binary&&action.type==='edit')must(!largeCommand(action.command),'PAYLOAD');
+          const weight=binary?Buffer.byteLength(JSON.stringify(action)):raw.length;
+          must(binary?weight<=maxCommandBytes:raw.length<=65536||raw.length<=6*1024*1024+1024&&action.type==='edit'&&
+            ['picture','paste'].includes(action.command?.type)&&Buffer.byteLength(JSON.stringify(action))<=6*1024*1024,'PAYLOAD');
+          received.push({at:performance.now(),action});
+          const entry=[s,action,view.edition,weight];
+          if(queue)queue.push(entry);
+          else if(linkMs)setTimeout(()=>submit(...entry),linkMs);
+          else void submit(...entry);
+        }catch{s.close(1008,'Denied')}
+      });
+      tx(s,{type:'ready',room,actor,fileSha:msg.fileSha,ownerAttachment:view.attachment,keys:data.keys,
+        seed:data.seed,log:data.log,head:view.revision,edition:view.edition,historyHead:view.head,serial:data.serial,
+        expires:links.expires,generation:links.generation,sealed:expired(),...(actor==='A'&&!expired()?{invite:currentInvite()}:{})});
+      events.push({event:'join',actor,last:msg.last,head:view.revision});presence();
+    }).catch(e=>{
+      if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))s.terminate();
+      else s.close(1008,'Denied');
+    }).finally(()=>joining.delete(s));
+  }
+  return {
+    share,connect,reset,hasGrant:key=>grants.has(key)&&validGrant(grants.get(key)),
+    expire(){
+      available();
+      if(view&&!links.closed&&expired()&&!inflight)endAccess();
+    },
+    idle(now,idleMs){return !grants.size&&!activating&&!inflight&&!sockets.size&&!joining.size&&!reservations.size&&last+idleMs<=now},
+    get online(){return sockets.size},
+    get busy(){return !!(grants.size||activating||inflight||sockets.size||joining.size||reservations.size)},
+    get ready(){return !!view},get link(){return view&&!expired()?currentInvite():undefined},
+    get sealed(){return expired()},get fileSha(){return view?.fileSha},
+    close(){closed=true;for(const g of grants.values())retire(g,'ended');for(const s of [...sockets.values(),...joining])s.terminate();return tail},
+    // Test controls are available only inside the in-process regression fixture.
+    ...(local?{controls:{
+      events,refused,received,
+      get head(){return view?.revision},get log(){return local.log},
+      get projection(){return local.index},get texts(){return local.texts},get pending(){return queue?.length??0},
+      pause(){assert.equal(queue,null);queue=[]},flush(desc=false){
+        const pending=queue;queue=null;
+        if(desc)pending.sort(([a],[b])=>b.actor.localeCompare(a.actor));
+        for(const args of pending)void submit(...args);
+      },
+      hold(actor){assert(!held);held=actor},release,
+      revoke(actor){local.revoke(actor);revoked.add(actor)},loseAck(actor){dropAck=actor},
+      repeat(actor,id,changes={}){return submit(sockets.get(actor),{...local.log.find(e=>e.action.id===id).action,...changes},view.edition)},
+      dropLink(actor){const s=sockets.get(actor);assert.ok(s);s.terminate()},
+      failStorageOnce:local.failStorageOnce,restart(){local.restart();view=local.stamp()},verify:local.verify
+    }}:{})
+  };
+}
+
+export function acceptSocket(s,enter){
+  s.alive=true;s.on('pong',()=>{s.alive=true});s.on('error',()=>{});
+  // Chrome can finish the upgrade before its busy main thread runs onopen.
+  // Keep unauthenticated sockets separately bounded at the gateway. They never
+  // acquire a document, session queue, guest reservation or worker.
+  const guard=setTimeout(()=>s.terminate(),15000);
+  s.on('close',()=>clearTimeout(guard));
+  s.once('message',raw=>{
+    clearTimeout(guard);
+    try{
+      const msg=JSON.parse(raw.toString());
+      must(msg?.type==='enter'&&msg.app===pin.app&&typeof msg.ticket==='string','SEED');
+      enter(s,msg);
+    }catch{s.close(1008,'Denied')}
+  });
+}
+export function ping(ws){
+  for(const s of ws.clients)if(s.readyState===1){
+    if(s.alive===false){s.terminate();continue}
+    s.alive=false;s.ping();
+  }
+}
+
+// Direct controller for network faults and synchronized browser fixtures. The
+// launcher always uses createSession with the shared pool, never this listener.
+export async function startRoom(folder,n,{linkMs=0,port=0,credentials=freshCredentials(n),resume=false,
+    crashHook,source,publicOrigin,loopbackOrigin,expires=0,ttlMs=86400000}={}){
+  assert(Number.isInteger(linkMs)&&linkMs>=0&&linkMs<=500);
+  assert(Number.isInteger(n)&&n>=2&&n<=10&&credentials.tickets.length===n);
+  mkdirSync(folder,{recursive:true,mode:0o700});
+  assert.equal(existsSync(join(folder,'changes.db')),resume,'EXISTING_LEDGER_REQUIRED_ON_RESTART');
+  const {createDocument}=await import('./room-engine.mjs');
+  const events=[],local=createDocument(folder,{credentials,expires,source,crashHook,trace:events});
+  const service=createSession(folder,{credentials,expires,ttlMs,linkMs,source,local,events,dispatch:local.run});
+  let host,origin;
+  const files=createRuntimeFiles(),ws=liveSockets();
+  const httpd=http.createServer((req,res)=>{
+    if(req.headers.host!==host)return reply(res,403,'DENIED');
+    if(req.method==='POST'){
+      if(req.headers.origin!==origin||req.headers['x-onedit-room']!=='1')return reply(res,403,'DENIED');
+      return void service.share(req.url.slice(1),req,res);
+    }
+    void files.serveStatic(req,res,origin);
+  });
+  httpd.on('upgrade',(req,socket,head)=>{
+    if(req.headers.host!==host||req.headers.origin!==origin||req.url!=='/live')return socket.destroy();
+    ws.handleUpgrade(req,socket,head,s=>acceptSocket(s,service.connect));
+  });
+  const heartbeat=setInterval(()=>{service.expire();ping(ws)},15000);heartbeat.unref();
+  httpd.listen(port,'127.0.0.1');await once(httpd,'listening');
+  if(publicOrigin){const u=new URL(publicOrigin);must(u.protocol==='https:'&&u.origin===publicOrigin,'REQUIRE_HTTPS');host=u.host;origin=u.origin}
+  else if(loopbackOrigin){const u=new URL(loopbackOrigin);must(u.protocol==='http:'&&u.hostname==='127.0.0.1'&&u.origin===loopbackOrigin,'LOCAL_ONLY');host=u.host;origin=u.origin}
+  else {host='127.0.0.1:'+httpd.address().port;origin='http://'+host}
+  return Object.defineProperties({
+    port:httpd.address().port,urls:source?credentials.tickets.map(secret=>origin+'/#lab='+secret):[],
+    origin,ownerUrl:origin+'/#start='+credentials.tickets[0],
+    get link(){return service.link?origin+'/#share='+service.link:undefined},
+    get fileSha(){return service.fileSha},get sealed(){return service.sealed},get online(){return service.online},
+    async close(){
+      clearInterval(heartbeat);for(const s of ws.clients)s.terminate();
+      ws.close();httpd.closeAllConnections();httpd.close();
+      await service.close();files.clear();
+      if(source)writeFileSync(join(folder,'room.json'),JSON.stringify({pin,seq:service.controls.head,
+        log:local.log,events,received:service.controls.received,refused:service.controls.refused,texts:local.texts},null,2));
+      local.dispose();
+    }
+  },Object.getOwnPropertyDescriptors(service.controls));
+}

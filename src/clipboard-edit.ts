@@ -136,8 +136,8 @@ export function clipboardPasteTarget(
         ),
       );
     },
-    insertText(text: string, markdown?: Markdown) {
-      target.apply((capture) => editor.execute({ type: "paste", text, html: "", markdown }, capture));
+    insertText(text: string, markdown?: Markdown, cellPasteMode?: "content") {
+      target.apply((capture) => editor.execute({ type: "paste", text, html: "", markdown, cellPasteMode }, capture));
     },
     insert(
       plan: PastePlan,

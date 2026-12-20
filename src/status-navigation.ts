@@ -1,3 +1,4 @@
+import { bindLocalFormAction } from "./local-form-action.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset} from "./active-workset.js";
 import { formatInputGuard } from './integration/a-format-input-guard.js';
@@ -65,11 +66,11 @@ export function mountStatusNavigation(doc:Document,focusEditor:()=>void,busy:()=
     else open('page');
   };
   zoomButton.onclick=()=>draft==='zoom'?close(true):open('zoom');
-  form.onsubmit=e=>{e.preventDefault();try{if(!draft||!guard.ready()||captured!==token()||reason())throw Error('문서·입력 상태가 바뀌었습니다. 닫고 다시 선택하세요.');
+  bindLocalFormAction(form,()=>{try{if(!draft||!guard.ready()||captured!==token()||reason())throw Error('문서·입력 상태가 바뀌었습니다. 닫고 다시 선택하세요.');
     const kind=draft,n=viewNumber(input.value,Number(input.min),Number(input.max),kind==='page'?'쪽 번호':'확대율');
     if (kind === 'page') applyEditorPage?.(n);
     const target=kind==='page'?sourcePage!:sourceZoom!;target.value=String(n);source(kind==='page'?'go':'zoom-go')!.click();close(true);
-  }catch(error){note.textContent=editorFeedbackText(error);}};
+  }catch(error){note.textContent=editorFeedbackText(error);}});
   form.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();close(true);}if(e.key==='Enter'&&(e.isComposing||e.keyCode===229||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)){e.preventDefault();}});
   for(const [b,action]of [[minus,'out'],[plus,'in'],[fitPage,'page'],[fitWidth,'width']]as const){b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{if(reason())return;source(action)?.click();focusEditor();};}
   let sliderToken='';slider.addEventListener('focus',()=>{sliderToken=token();});slider.addEventListener('pointerdown',()=>{sliderToken=token();});

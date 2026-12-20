@@ -29,7 +29,17 @@ function exportLosslessHwpx(this: RhwpAdapter) {
 
 function* verifyCheckedReopen(a: RhwpAdapter, bytes: Uint8Array) {
     const reopened = a.openVerificationSibling(bytes);
+    yield* verifyReopenedDocument(a,reopened);
+}
+
+// Also used on the exact desktop-checked bytes returned by a live room.
+// Both the participant export and the shared export must independently
+// match the current content and formatting. Always free the detached handle.
+export function* verifyReopenedDocument(a: RhwpAdapter, reopened: RhwpAdapter) {
     try {
+      if (typeof a.doc.workspaceAttachmentProof === "function" &&
+          a.doc.workspaceAttachmentProof() !== reopened.doc.workspaceAttachmentProof())
+        throw Error("내장 개체가 달라 저장을 중단했습니다.");
       const actual = yield* projectSemanticParts.call(reopened);
       const expected = yield* projectSemanticParts.call(a);
       if (!(yield* compareSemanticRows(actual, expected)))

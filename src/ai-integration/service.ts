@@ -1,5 +1,6 @@
+import type {LiveRange} from '../live-range.js';
 import {captureDocumentVersion,type DocumentVersion} from '../document-version.js';
-import {TargetIndex} from './targets.js';
+import {TargetIndex,selectedCellLocation} from './targets.js';
 import {documentWork} from './document-budget.js';
 import {AIError,need,exact,isBinding,isApproval,isNewBinding,isId,sameBinding,limits,reportBudget,methods,digest,validateValue,contractVersion,
  type Approval,type Binding,type NewBinding,type Envelope,type Method,type Permission,type ErrorBody} from './contract.js';
@@ -31,7 +32,7 @@ type RequestSource={version:DocumentVersion;selection?:string};
 type Snapshot={version:DocumentVersion;binding:Binding;expiresAt:number};
 type Target=Snapshot&{id:string;digest:string};
 type Draft=Target&{report:boolean;bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
-type Proposal=Target&{intent:ReturnType<AiNativeRange['previewDetached']>;captureId:string};
+type Proposal=Target&{intent:ReturnType<AiNativeRange['previewDetached']>;captureId:string;liveRange?:LiveRange};
 type Operation={fingerprint:string;binding:Binding;kind:OperationKind;stage:'pending'|'committed'|'failed'|'cancelled';reply?:Reply};
 type Ticket={binding:Binding;sha256:string;saveId:string};
 const local=['getCapabilities','getState','getCatalog','getOperation','cancelOperation'];
@@ -55,7 +56,7 @@ export class AIService {
  private pending=0;
  private drafts=new Map<string,Draft>();
  private targets=new TargetIndex();
- private captures=new Map<string,Capture&Snapshot>();
+ private captures=new Map<string,Capture&Snapshot&{liveRange?:LiveRange;special?:boolean}>();
  private proposals=new Map<string,Proposal>();
  private operations=new Map<string,Operation>();
  private exports=new Map<string,Ticket>();
@@ -81,6 +82,9 @@ export class AIService {
   if(!record){record={usedDocuments:new Set(),usedCopies:new Set()};hostOpenSessions.set(key,record);}
   return record;
  }
+ live?:import('../live-bridge.js').LiveBridge;
+ liveMethods(){return ['getCapabilities','getState',...(this.live?.hostRole==='editor'?
+   ['captureSelection','readSelection','releaseSelection','previewEdits','applyProposal','discardProposal','getOperation']:[])]}
  binding():Binding{
   const a=this.engine.a,b=this.engine.host.binding;
   return {documentId:b?.documentId??a.documentId,documentInstanceId:a.documentId,
@@ -94,16 +98,18 @@ export class AIService {
  state(){const a=this.engine.a,e=this.engine.editor;return {binding:this.binding(),dirty:a.revision!==a.savedRevision,pageCount:a.pageCount,
   ...(this.hostV1?{selectionRevision:this.observeSelection()}:{}),
   ...(this.openFeature&&this.openedSource()?{source:this.openedSource()}:{}),
-  hasSelection:e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
-  readonly:a.scope!=='edit'||a.documentLocked,canUndo:e.history.undoDepth>0,canRedo:e.history.redoDepth>0};}
+  hasSelection:!!this.live&&(e.selection.kind==='cells'||e.selection.kind==='table')||e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
+   ...(this.live?{live:this.live.hostState()}:{}),
+  readonly:this.live?.hostRole==='viewer'||!!this.live?.terminal||a.scope!=='edit'||a.documentLocked,canUndo:this.live?this.live.canTravel(false):e.history.undoDepth>0,canRedo:this.live?this.live.canTravel(true):e.history.redoDepth>0};}
  close(){this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
  private alive(){need(!this.closed,'SESSION_CLOSED','연결이 종료되었습니다.');}
  private allowed(method:Method){
-  this.alive();need(this.permissions.includes(methods[method]),'PERMISSION_DENIED','이 세션에 해당 권한이 없습니다.');
+  this.alive();need(!this.live||this.liveMethods().includes(method),'UNSUPPORTED_CAPABILITY','공동편집에서 지원하지 않는 명령입니다.');need(this.permissions.includes(methods[method]),'PERMISSION_DENIED','이 세션에 해당 권한이 없습니다.');
  }
  private ready(b:Binding,write=false){
   this.alive();const a=this.engine.a;
   need(!a.transientEdit,'COMPOSITION_IN_PROGRESS','조합 중에는 선택을 읽거나 문서를 바꾸지 않습니다.');
+  this.live?.assertSynced();
   need(!this.busy(),'BUSY','현재 편집기 작업이 끝난 뒤 다시 시도하세요.');
   need(sameBinding(b,this.binding()),'STALE_DOCUMENT','문서 또는 버전이 바뀌었습니다.','recapture');
   need(this.recovery!==a.documentId,'RECOVERY_REQUIRED','복구 확인이 필요한 읽기 전용 작업본입니다.','reopen-copy');
@@ -124,7 +130,9 @@ export class AIService {
  }
  private prune(){
   const now=this.clock(),binding=this.binding();
-  const stale=(target:Snapshot)=>target.expiresAt<=now||!target.version.current(this.engine.a)||!sameBinding(target.binding,binding);
+  const stale=(target:Snapshot)=>target.expiresAt<=now||(this.live?
+    !sameBinding({...target.binding,mutationRevision:binding.mutationRevision},binding):
+    !target.version.current(this.engine.a)||!sameBinding(target.binding,binding));
   for(const [id,c]of this.captures)if(stale(c)){
    this.captures.delete(id);this.native.release(c.rangeId);
   }
@@ -158,7 +166,15 @@ export class AIService {
    if(e.method==='getOperation'||e.method==='cancelOperation'){
     need(exact(p,['operationId'])&&isId(p.operationId),'INVALID_REQUEST','작업 ID가 필요합니다.');
     const id=(p as {operationId:string}).operationId;
-    const op=this.operations.get(id);need(op,'OPERATION_NOT_FOUND','이 세션의 작업이 아닙니다.');
+    const op=this.operations.get(id);
+    if(this.live&&e.method==='getOperation'&&(!op||op.stage==='pending'&&op.reply)){
+     const receipt=await this.live.hostPost('operation',{operationId:id});
+     if(receipt.status==='committed'){
+      if(op)this.commitOperation(op,{applied:true,state:this.state(),displayRefreshed:false});
+      else return {ok:true,result:{operationId:id,status:'committed'}};
+     }
+    }
+    need(op,'OPERATION_NOT_FOUND','이 세션의 작업이 아닙니다.');
     await this.auth(e.method,op!.binding,{operation:{id,kind:op!.kind,phase:e.method==='getOperation'?'read-receipt':'cancel-pending'}});
     if(e.method==='cancelOperation'){
      if(op!.stage==='committed')return {ok:true,result:{code:'ALREADY_COMMITTED',receipt:op!.reply}};
@@ -208,7 +224,10 @@ export class AIService {
    return {ok:true,result:await this.route(e,input,source,op)};
   }catch(x){
    const reply=fail(x);
-   if(op){if(op.stage!=='cancelled')op.stage='failed';op.reply=reply}
+   if(op){
+    if(op.stage!=='cancelled'&&!(this.live&&x instanceof AIError&&x.code==='TIMEOUT'))op.stage='failed';
+    op.reply=reply
+   }
    return reply;
   }
  }
@@ -297,19 +316,24 @@ export class AIService {
    await this.auth(method,method==='getState'?this.binding():undefined);
    if(method==='getState')return this.state();
    if(method==='getCatalog')return catalog;
+   if(this.live)return {contractVersion,methods:this.liveMethods(),formats:{open:[],export:[]},
+     selection:'Live workspace',limits,notes:['live-embed-v1','live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};
    const open=this.openFormats();
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
   const targeting=method==='listTargets'||method==='pinTarget';
   const writing=targeting||['commitPreparedDocument','applyProposal','undo','redo'].includes(method);
   const {version,selection}=source;
+  // A handle keeps its original binding. Only a validated live selection
+  // can outlast a local mutation. Every other operation uses strict equality.
+  const boundLive=this.live&&['readSelection','previewEdits','releaseSelection','applyProposal','discardProposal'].includes(method);
   const checkSource=()=>{
-   this.ready(b,writing);
+   this.ready(boundLive?{...b,mutationRevision:version.revision}:b,writing);
    need(version.current(this.engine.a),'STALE_DOCUMENT','작업 도중 문서가 바뀌었습니다.','recapture');
   };
   checkSource();
@@ -318,7 +342,7 @@ export class AIService {
   const h=this.engine;
   const find=<T extends Target>(map:Map<string,T>,key:unknown):T=>{
    const t=map.get(id(key));need(t&&t.expiresAt>this.clock(),'PREVIEW_EXPIRED','미리보기가 만료됐습니다.','recapture');
-   need(t!.version.current(h.a)&&sameBinding(t!.binding,b),'STALE_DOCUMENT','문서 또는 버전이 바뀌었습니다.','recapture');return t!;
+   need((boundLive||t!.version.current(h.a))&&sameBinding(t!.binding,b),'STALE_DOCUMENT','문서 또는 버전이 바뀌었습니다.','recapture');return t!;
   };
   // For writes with approval, validate the immutable preview before contacting policy.
   if(method==='commitPreparedDocument'||method==='applyProposal'){
@@ -331,6 +355,14 @@ export class AIService {
     need(d.replaceDirty||!this.state().dirty,'UNSAVED_CHANGES','저장되지 않은 문서 교체는 따로 승인해야 합니다.');
     this.adopt(d.bytes,d.destination,true);this.clearHandles();this.exports.clear();
     return this.commitOperation(op,{state:this.state(),...this.refresh()});
+   }
+   if(this.live){
+    need(d.liveRange,'STALE_DOCUMENT','공동 문서를 다시 선택하세요.');
+    await this.live.confirmRange(d.liveRange!);
+    this.ensureLive(op);checkSource();this.approval(proof,d,proof.kind);
+    const displayRefreshed=await this.live.acceptHostEdit(e.idempotencyKey!,d.id,proof.proof);
+    this.proposals.delete(d.id);
+    return this.commitOperation(op,{applied:true,state:this.state(),displayRefreshed});
    }
    let result;
    try{result=this.native.apply(d.intent);}
@@ -465,48 +497,98 @@ export class AIService {
    }
    case 'listTargets':return this.targets.list(h.a,this.native,b,this.clock(),input);
    case 'pinTarget':case 'captureSelection':{
-    const target=method==='pinTarget'?this.targets.resolve(id(fields(['id']).id),b,this.clock()):undefined;
-    if(!target)fields([]);
+    const options=fields(method==='pinTarget'?['id']:[],this.hostV1&&this.live&&method==='captureSelection'?
+      ['includeCellTextParts','tableSteps','combined','includeCellInfo','appendSnapshotId','skipUnavailable','extendedBlock','tableEdit']:this.hostV1?['includeCellInfo']:[]);
+    const target=method==='pinTarget'?this.targets.resolve(id(options.id),b,this.clock()):undefined;
     const checkSelection=()=>need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');
     checkSelection();
     need(this.captures.size<16,'BUSY','선택 핸들 한도입니다.');
-    const c=await captureRange(h,this.native,this.clock(),target?.selection);
-    let details;
+    const s=h.editor.selection;
+    const previous=options.appendSnapshotId===undefined?undefined:this.captures.get(id(options.appendSnapshotId));
+    if(options.appendSnapshotId!==undefined){
+      need(previous&&previous.expiresAt>this.clock(),'PREVIEW_EXPIRED','이전 선택이 만료됐습니다.','recapture');
+      need(previous?.liveRange?.block&&sameBinding(previous.binding,b)&&!previous.liveRange.tableEdit&&!previous.liveRange.tableSteps,
+        'STALE_DOCUMENT','같은 공동 문서의 셀 블록을 다시 선택하세요.','recapture');
+      await this.live!.confirmRange(previous!.liveRange!);
+      checkSource();checkSelection();
+    }
+    const combined=!!(options.combined||previous?.liveRange?.operations);
+    if(options.tableSteps)need(combined&&options.tableEdit&&
+      options.tableEdit!=='row-delete'&&options.tableEdit!=='col-delete',
+      'UNSUPPORTED_SELECTION','마지막 선택에서 셀을 나누거나 병합하거나 행·열을 추가한 뒤 후속 작업을 지정하세요.');
+    if(options.includeCellTextParts)need(!options.tableEdit,'UNSUPPORTED_SELECTION','복합 셀의 문단과 구조 변경은 각각 블록을 선택해 연결하세요.');
+    if(previous||options.tableEdit||options.skipUnavailable||options.extendedBlock||combined||options.includeCellTextParts)
+      need((s.kind==='table'||s.kind==='cells')&&!(options.tableEdit&&(previous&&!combined||options.skipUnavailable&&!combined)),
+        'UNSUPPORTED_SELECTION','셀 블록을 선택하세요. 제외 셀이 있는 구조 변경은 일괄 편집에서 지정하세요.');
+    const special=this.live&&(s.kind==='cells'||s.kind==='table'||s.kind==='text'&&s.focus.kind==='cell'&&s.focus.ancestors?.length)
+      ?await this.live.hostBlock(previous?.liveRange,!!options.skipUnavailable,!!options.extendedBlock,options.tableEdit as LiveRange["tableEdit"],combined,options.tableSteps as LiveRange["tableSteps"],!!options.includeCellTextParts):undefined;
+    const c:Capture=special?{
+      id:crypto.randomUUID(),targetId:crypto.randomUUID(),rangeId:crypto.randomUUID(),
+      source:special.text,sourceHash:await sha256(new TextEncoder().encode(special.text)),formatDigest:special.range.stamp,
+      paragraph:special.text,format:special.format,start:0,end:[...special.text].length,expiresAt:this.clock()+limits.snapshotMs
+    }:await captureRange(h,this.native,this.clock(),target?.selection,!!this.live);
+    let details,liveRange;
     try{
+     liveRange=special?.range??await this.live?.hostRange(c.source);
      checkSource();
      checkSelection();
      if(target)need(target.text===c.source&&target.expiresAt>this.clock(),'STALE_DOCUMENT','조회한 원문이 바뀌었습니다.');
      if(this.hostV1){
-      details={selectionRevision:this.selectionRevision,start:c.start,end:c.end,targetId:c.targetId,sourceSha256:c.sourceHash,formatDigest:c.formatDigest};
+      const cellBlock=special?.range.block?.map(({target,...box})=>box);
+      const cellLocation=!special&&options.includeCellInfo?selectedCellLocation(h.a,target?.selection??h.editor.selection):undefined;
+      const {excludedCells,tableEdit,operations,tableSteps}=special?.range??{};
+      details={...(tableSteps?{tableSteps}:{}),...(operations?{operations}:{}),...(excludedCells?{excludedCells}:{}),...(tableEdit?{tableEdit}:{}),...(cellBlock?{cellBlock}:{}),...(cellLocation?{cellLocation}:{}),selectionRevision:this.selectionRevision,start:c.start,end:c.end,targetId:c.targetId,sourceSha256:c.sourceHash,formatDigest:c.formatDigest};
      }
     }catch(e){this.native.release(c.rangeId);throw e}
-    this.captures.set(c.id,{...c,binding:b,version});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
+    this.captures.set(c.id,{...c,binding:b,version,liveRange,special:!!special});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
    }
    case 'readSelection':case 'releaseSelection':case 'previewEdits':{
     const p=method==='previewEdits'?fields(['selectionSnapshotId',this.hostV1?'targetId':'rangeId','replacement']):fields(['selectionSnapshotId'],method==='readSelection'?['context']:[]);
     const key=id(p.selectionSnapshotId),c=this.captures.get(key);
     need(c&&c.expiresAt>this.clock(),'PREVIEW_EXPIRED','선택 스냅샷이 만료됐습니다.','recapture');
+    if(this.live)need(sameBinding(c!.binding,b),'STALE_DOCUMENT','선택 시점의 바인딩을 사용하세요.','recapture');
     if(method==='releaseSelection'){this.captures.delete(key);this.native.release(c!.rangeId);return{released:true}}
+    if(this.live){
+      need(c!.liveRange,'STALE_DOCUMENT','다시 선택하세요.','recapture');
+      await this.live.confirmRange(c!.liveRange!);
+      checkSource();
+      if(!c!.version.current(h.a)&&!c!.liveRange?.block&&!c!.special)this.native.refreshLive(c!.rangeId);
+    }
     if(method==='readSelection')return readRange(c!,p.context);
     need(this.hostV1?p.targetId===c!.targetId:p.rangeId===c!.rangeId,'SOURCE_MISMATCH','선택의 범위가 다릅니다.');
     need(this.proposals.size<16,'BUSY','수정안 한도입니다.');
-    const replacement=replacementText(p.replacement);
+    const replacement=replacementText(p.replacement,c!.liveRange?.operations?16384:c!.liveRange?.extended?8192:limits.selection);
+    if(this.live)need(replacement!==c!.source,'UNSUPPORTED_SELECTION','변경된 문안을 보내세요.');
     let intent;
-    try{intent=this.native.previewDetached(c!.rangeId,replacement,this.openedSource()?.format==='hwpx')}
+    try{
+      if(this.live&&(c!.special||replacement.split('\n').length!==c!.source.split('\n').length)){
+        const layout=this.live.previewLive(c!.liveRange!,c!.source,replacement);
+        intent={rangeId:c!.rangeId,targetId:c!.targetId,sourceHash:c!.sourceHash,formatDigest:c!.formatDigest,
+          before:c!.source,replacement,layout};
+      }else intent=this.native.previewDetached(c!.rangeId,replacement,this.openedSource()?.format==='hwpx');
+    }
     catch(e){
      if(e instanceof AiNativeError&&map[e.code]&&e.code!=='PRESERVATION_FAILED')throw e;
      throw new AIError('UNSUPPORTED_SELECTION','분리 문서에서 조판과 보존을 확인하지 못했습니다.');
     }
-    const prop:Proposal={version,id:crypto.randomUUID(),binding:b,digest:'',expiresAt:Math.min(c!.expiresAt,this.clock()+limits.proposalMs),intent,captureId:key};
+    const prop:Proposal={version,id:crypto.randomUUID(),binding:b,digest:'',expiresAt:Math.min(c!.expiresAt,this.clock()+limits.proposalMs),intent,captureId:key,liveRange:c!.liveRange};
     const evidence={targetId:intent.targetId,sourceSha256:intent.sourceHash,formatDigest:intent.formatDigest};
     if(this.hostV1)need(intent.rangeId===c!.rangeId&&intent.targetId===c!.targetId&&intent.sourceHash===c!.sourceHash&&intent.formatDigest===c!.formatDigest,
      'SOURCE_MISMATCH','미리보기의 선택 증거가 다릅니다.');
-    prop.digest=await digest([prop.id,b,c!.rangeId,intent.before,replacement,intent.layout,prop.expiresAt,...(this.hostV1?[evidence]:[])]);checkSource();
+    prop.digest=await digest([prop.id,b,c!.rangeId,intent.before,replacement,intent.layout,prop.expiresAt,...(this.hostV1?[evidence]:[]),
+      ...(this.live?[c!.liveRange,this.sessionId]:[])]);checkSource();
+    if(this.live){
+      await this.live.hostPost('preview',{proposalId:prop.id,previewDigest:prop.digest,binding:b,rangeId:c!.rangeId,
+        before:intent.before,after:replacement,layout:intent.layout,expiresAt:prop.expiresAt,evidence,range:c!.liveRange});
+      checkSource();
+    }
     this.proposals.set(prop.id,prop);
     return {proposalId:prop.id,previewDigest:prop.digest,expiresAt:prop.expiresAt,rangeId:c!.rangeId,before:intent.before,after:replacement,layout:intent.layout,
      ...(this.hostV1?evidence:{})};
    }
-   case 'discardProposal':{const p=fields(['proposalId']),t=find(this.proposals,p.proposalId);this.proposals.delete(t.id);return {discarded:true}}
+   case 'discardProposal':{const p=fields(['proposalId']),t=find(this.proposals,p.proposalId);
+    if(this.live)await this.live.hostPost('preview',{discard:t.id});
+    this.proposals.delete(t.id);return {discarded:true}}
    case 'undo':case 'redo':{
     const p=fields([],method==='undo'?['operationId']:[]);
     if(p.operationId!==undefined)need(this.lastEdit&&p.operationId===this.lastEdit.id&&sameBinding(this.lastEdit.binding,b),'UNDO_NOT_LATEST','지정한 AI 편집 이후 다른 변경이 있습니다.');

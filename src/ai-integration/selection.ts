@@ -6,8 +6,8 @@ export type Capture={id:string;rangeId:string;targetId:string;source:string;sour
 export const current=(h:ExternalHost)=>({documentId:h.a.documentId,expectedRevision:h.a.revision});
 /** Host-facing context only. B owns all native owner, shape and Unicode write
  * admission. Verify its sealed source before retaining any adjacent text. */
-export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number,target?:import('../model.js').Selection):Promise<Capture>{
- const r=await native.capture(target);
+export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number,target?:import('../model.js').Selection,live=false):Promise<Capture>{
+ const r=await native.capture(target,live);
  return {id:crypto.randomUUID(),rangeId:r.rangeId,targetId:r.targetId,source:r.source,sourceHash:r.sourceHash,formatDigest:r.formatDigest,paragraph:r.paragraph,format:r.format,expiresAt:now+limits.snapshotMs,start:r.start,end:r.end};
 }
 export function readRange(c:Capture,context?:unknown){
@@ -23,9 +23,9 @@ export function readRange(c:Capture,context?:unknown){
   ...(context!==undefined?{context:{before:s.slice(a,c.start).join(''),after:s.slice(c.end,b).join(''),readOnly:true,
    truncatedBefore:a>0,truncatedAfter:b<s.length}}:{})};
 }
-export function replacementText(v:unknown):string{
+export function replacementText(v:unknown,max:number=limits.selection):string{
  if(typeof v!=='string'||/[\p{Surrogate}\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/u.test(v))throw new AIError('INVALID_SPEC','문단 구분 LF 외 제어문자 없는 수정문만 지원합니다.');
- need([...v].length<=limits.selection,'CONTENT_LIMIT_EXCEEDED','수정문은 4,000 코드포인트까지 가능합니다.');
+ need([...v].length<=max,'CONTENT_LIMIT_EXCEEDED',`수정문은 ${max} 코드포인트까지 가능합니다.`);
  return v;
 }
 

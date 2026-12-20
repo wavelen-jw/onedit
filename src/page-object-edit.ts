@@ -51,7 +51,18 @@ export function preparePageObjectEdit(
       return prepared(command.type, prepareObjectCut(a,s,command.source), "replace");
     case "picture": {
       try {
-        return prepared(command.type, preparePicture(a,s,command.change), "anchor");
+        const apply = preparePicture(a,s,command.change);
+        if (!command.dropped) return prepared(command.type, apply, "anchor");
+        if (!apply || command.change.action !== "insert" || command.change.placement !== "inline" ||
+            s.kind !== "caret" || s.focus.kind !== "body" || a.hasBodyLayoutObject(s.focus))
+          throw Error("그림을 개체 없는 본문 글줄에 놓으세요.");
+        // Keep the original file-drop verification inside the same transaction
+        // as the picture insertion, including on independent journal replay.
+        return prepared("file-picture-drop", () => {
+          const next = apply();
+          a.exportChecked();
+          return next;
+        }, "anchor", {undoSelection: captured?.dropSelectionBefore});
       } catch (pictureError) {
         if (command.change.action !== "delete" || s.kind !== "object" || s.focus.kind !== "body") throw pictureError;
         let apply;

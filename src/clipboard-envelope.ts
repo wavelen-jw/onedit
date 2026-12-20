@@ -13,6 +13,8 @@ export function hasClipboardMarker(html: string) {
 }
 
 export const encodeClipboardBytes = (bytes: Uint8Array) => {
+  const native=(bytes as Uint8Array & {toBase64?:()=>string}).toBase64;
+  if(native)return native.call(bytes);
   let text = "";
   for (let i = 0; i < bytes.length; i += 8192)
     text += String.fromCharCode(...bytes.subarray(i, i + 8192));

@@ -11,6 +11,7 @@ import {collectBuildInputs} from './build-inputs.mjs';
 import {verifyCandidateRuntime} from './candidate-runtime.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));process.chdir(root);
 const sha=b=>createHash('sha256').update(b).digest('hex');
+execFileSync(process.execPath,['scripts/command-contract.mjs'],{stdio:'inherit'});
 const manifest=await readRuntimeSelection(root);
 for(const [name,pin]of Object.entries(manifest.files)){
  const target=path.join(root,'development/core',name);let bytes;

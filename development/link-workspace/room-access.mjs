@@ -1,0 +1,48 @@
+// Keep the invitation separate from the immutable document and edit ledger.
+// Rotating the link retires every old guest token without changing ownership,
+// author IDs, or the hash chain used to rebuild the document.
+import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {openSync,closeSync,fsyncSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+
+export const token=()=>randomBytes(18).toString('hex');
+export const freshCredentials=n=>({room:token(),invite:token(),tickets:Array.from({length:n},token)});
+const mac=(credentials,domain,value)=>createHmac('sha256',credentials.tickets[0])
+  .update(JSON.stringify(['onedit-rooms-v1',credentials.room,domain,value])).digest('hex');
+export function matches(a,b){
+  if(typeof a!=='string'||typeof b!=='string')return false;
+  const x=Buffer.from(a),y=Buffer.from(b);
+  return x.length===y.length&&timingSafeEqual(x,y);
+}
+export function readLink(dir,credentials){
+  const {state,seal}=JSON.parse(readFileSync(join(dir,'link.json'),'utf8'));
+  assert(matches(seal,mac(credentials,'state',state)),'INVALID_LINK_RECORD');
+  return state;
+}
+export function storeLink(dir,credentials,state){
+  const file=join(dir,'link.json'),temporary=file+'.'+randomBytes(12).toString('hex');
+  const data=JSON.stringify({state,seal:mac(credentials,'state',state)});
+  writeFileSync(temporary,data,{flag:'wx',flush:true,mode:0o600});
+  renameSync(temporary,file);
+  if(process.platform!=='win32'){
+    const fd=openSync(dir,'r');
+    try{fsyncSync(fd)}finally{closeSync(fd)}
+  }
+  return state;
+}
+export const ended=state=>state.closed||!!state.expires&&Date.now()>=state.expires;
+export const invitation=(credentials,state)=>state.generation===0?credentials.invite:
+  mac(credentials,'invite',state.generation).slice(0,36);
+// Actor identity belongs to a browser profile for this invitation, never to
+// the seat it happens to occupy. Only connected or loading guests count.
+export const actorFor=id=>String.fromCharCode(66+(id-1)%9)+(id>9?String(1+Math.floor((id-1)/9)):'');
+export function memberToken(credentials,state,id){
+  assert(Number.isSafeInteger(id)&&id>0&&id<=0xffffff);
+  return id.toString(16).padStart(6,'0')+mac(credentials,'member',[state.generation,id]).slice(0,30);
+}
+export function memberIndex(credentials,state,token){
+  if(typeof token!=='string'||!/^[a-f0-9]{36}$/.test(token)||ended(state))return 0;
+  const id=parseInt(token.slice(0,6),16);
+  return id&&matches(token,memberToken(credentials,state,id))?id:0;
+}

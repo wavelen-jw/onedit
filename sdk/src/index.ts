@@ -6,4 +6,4 @@ export type { HostEvent } from './ai-host-v1/client.js';
 export type { Approval, Binding, ErrorCode, ErrorBody, NewBinding } from './ai-integration/contract.js';
 export type { FileFormat, OpenScope, OpenApproval, OpenMetadata, OpenedSource } from './ai-host-v1/open.js';
 export type { GridSpec, HostDocumentSpec } from './ai-integration/document-spec.js';
-export type { TargetEntry, TargetWindow, Input, Output, Method, Scope, Capabilities, Destination, State, Snapshot, Layout, BlockLines, PageFit, Prepared, Proposal, Export, FileTransfer, ReadSelection, Receipt, Operation } from './ai-host-v1/wire.js';
+export type { CellLocation, TargetEntry, TargetWindow, Input, Output, Method, Scope, Capabilities, Destination, State, Snapshot, Layout, BlockLines, PageFit, Prepared, Proposal, Export, FileTransfer, ReadSelection, Receipt, Operation } from './ai-host-v1/wire.js';

@@ -98,7 +98,7 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     const label = state.saving ? "저장 중" : state.busy ? "파일 처리 중"
       : failure ? "저장 실패"
       : pendingCurrent ? "다운로드 요청됨"
-      : state.dirty ? "저장 필요" : state.request?.status === "completed" ? "저장됨" : "변경 없음";
+      : state.dirty ? (files.editor.liveText ? "HWPX 저장 전" : "저장 필요") : state.request?.status === "completed" ? "저장됨" : "변경 없음";
     if (saved.textContent !== label) saved.textContent = label;
     saved.dataset.state = state.busy ? "busy" : failure ? "error"
       : pendingCurrent ? "pending" : state.dirty ? "dirty" : "clean";
@@ -107,7 +107,7 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
       (state.request.status === "awaiting-file" || state.request.status === "completed");
     saved.title = earlierDownload
       ? "다운로드 요청 이후 변경 사항은 파일에 포함되지 않았습니다. 다시 저장하세요."
-      : state.notice || label;
+      : files.editor.liveText && state.dirty && !pendingCurrent && !failure && !state.saving && !state.busy ? "서버의 공동편집 기록과 내 기기의 HWPX 파일은 별도로 저장됩니다. Ctrl+S로 파일을 받으세요." : state.notice || label;
   };
   const observer = new MutationObserver(sync);
   const notice = doc.getElementById("file-status"); if (notice) observer.observe(notice, {subtree:true,childList:true,characterData:true});

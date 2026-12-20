@@ -1,0 +1,402 @@
+// One checked document and its durable lineage. Only a worker (or the in-process
+// single-room test controller) imports this file. Never transfer a native handle.
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {isDeepStrictEqual as same} from 'node:util';
+import assert from 'node:assert/strict';
+import {History,configureLedger,createLedgerTables} from './room-history.mjs';
+import {actorFor,storeLink} from './room-access.mjs';
+import {pin} from './workspace-assets.mjs';
+import {open,inspectFile,sha,checkedExport,validateCopy} from './source.mjs';
+const {advance,affected,enhanced,projectJournal,structural,withTextOrigin}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-edit.js');
+const {Flow}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-flow.js');
+const {locateRange,unchangedHistory,affectedByRange,checkedWrite}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-range.js');
+const {Model,operation,patches,must,value,boundary,actorPattern,submission,anchoredEdit}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-model.js');
+
+export function createDocument(folder,{credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
+  const room=access.room,tickets=access.tickets.map((t,i)=>[t,String.fromCharCode(65+i)]);
+  const dbfile=join(folder,'changes.db');
+  const resume=existsSync(connection?join(folder,'document.json'):dbfile);
+  const events=trace??{push(){}};
+  const writers=new Map();
+  let failNext=false,serialized;
+  let identity,keys,seed,styles,index,fileSha,bytes,edit,texts,checkedContent,initial,filename;
+  let memberBytes,memberSha,attachment,retained=0,historyWeight=0;
+  const editWeight=action=>768+Buffer.byteLength(JSON.stringify(action))+
+    (action.text?.length??0)*240+(action.cut?.length??0)*16;
+  let journal;
+  let model,log,revision,db,doc;
+  const origin=()=>({seed,styles,keys});
+  const baselines=new WeakMap();
+  function guard(d,f,m){
+    const state=checkedContent(d,true,f,m);
+    assert.deepEqual(state.texts,m.texts());
+    if(!baselines.has(f.keys)){
+      const {grid,remaining,sec,para}=state;
+      baselines.set(f.keys,{grid,remaining,sec,para});
+    }
+    for(const k of ['grid','remaining','sec','para'])assert.deepEqual(state[k],baselines.get(f.keys)[k]);
+    return state;
+  }
+  // Near-simultaneous commits need only the original visible atoms of the
+  // requested flow. Never trust a client's reconstructed base interval.
+  // This is a fast path only. validateSource replays from the log for
+  // older bases. Do not retain 128 full arrays from large text fields.
+  const recentLimit=128*1024;
+  let recent=[];
+  function rememberBefore(t,atoms,seq,actor,buffer=recent){
+    buffer.push({t,atoms,seq,actor});
+    let references=0;
+    for(let i=buffer.length-1;i>=0;i--){
+      references+=buffer[i].atoms.length;
+      if(references>recentLimit||buffer.length-i>128){buffer.splice(0,i+1);break}
+    }
+  }
+  let byId=new Map();
+  function boot(create=false){
+    db=connection??new DatabaseSync(dbfile);
+    if(!connection){configureLedger(db);createLedgerTables(db)}
+    journal=new History(db,identity,actorPattern,crashHook,stage,{room,create});
+    for(const row of db.prepare('SELECT actor FROM revoked WHERE room=?').all(room))writers.set(row.actor,false);
+    useVersion(replay(journal.head));
+  }
+  function replay(at){
+    const candidate={model:new Model(seed,styles),doc:open(bytes),index:new Flow(keys,seed),
+      log:[],byId:new Map(),revision:0,recent:[]};
+    const {doc,model,log,byId,recent}=candidate;
+    try{
+      const actions=journal.actions(at);
+      if(actions.some(op=>op.type==='edit'||op.format||op.members)){
+        const frame=projectJournal(doc,origin(),actions);
+        candidate.model=frame.model;candidate.index=frame.flow;
+        for(const action of actions){
+          const entry={action,seq:++candidate.revision};byId.set(action.id,entry);log.push(entry);
+        }
+        guard(doc,frame.flow,frame.model);
+        return candidate;
+      }
+      withTextOrigin(doc,actions,after=>{
+        for(const action of actions){
+          const t=action.target,prev=model.visible(t);
+          validateSource(action,candidate);
+          model.apply(action);
+          const now=model.visible(t);
+          edit(doc,t,patches(prev,now),candidate.index,prev,now);
+          after(action,model);
+          candidate.index=new Flow(keys,seed,model);
+          const seq=++candidate.revision;
+          rememberBefore(t,prev,seq,action.actor,recent);
+          const entry={action,seq};byId.set(action.id,entry);log.push(entry);
+        }
+      });
+      assert.deepEqual(texts(doc,candidate.index),model.texts());
+      return candidate;
+    }catch(error){doc.free();throw error}
+  }
+  function useVersion(next){
+    const prior=doc;
+    ({model,index,doc,log,byId,revision,recent}=next);
+    prior?.free();
+    historyWeight=log.reduce((size,e)=>size+editWeight(e.action),0);
+  }
+  const originFile=join(folder,'original.hwpx');
+  function attach(checked,name){
+    ({keys,seed,styles,fileSha,bytes,edit,texts,checkedContent,initial}=checked);
+    baselines.set(keys,initial);
+    ({memberBytes,attachment}=checked);
+    assert.equal(!!memberBytes,!!attachment,'MISSING_PRESENTATION');
+    memberSha=memberBytes?sha(memberBytes):fileSha;
+    filename=name;
+    // A cache weight, not an RSS measurement. Charge input, projection, scalar
+    // records, native document pages and the separate checked revision buffer.
+    retained=128*1024+bytes.length*3+(memberBytes?.length??0)+
+      Object.values(seed).reduce((n,s)=>n+s.length*240,0)+checked.counts.pages*48*1024;
+    identity=sha(JSON.stringify({pin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
+    if(!resume)storeLink(folder,access,{generation:0,closed:false,expires});
+    boot(!resume);
+  }
+  function validateSource(op,snapshot){
+    const {model,log,revision,recent}=snapshot;
+    // A client has seen all commits through base, plus its own local outstanding changes.
+    // Check the actual original interval again. Coordinates alone are never sufficient.
+    must(op.base<=revision&&op.base>=0&&Number.isSafeInteger(op.base),'BAD_BASE');
+    if(op.reviewAt!==undefined)must(op.type==='write'&&op.base===revision&&op.reviewAt===revision,'STALE_REVIEW');
+    if(op.type==='edit'){
+      if(op.command?.type==='move-grip')must(op.base===revision||log.slice(op.base).every(x=>x.action.actor===op.actor),'STALE_TARGET');
+      // advance performs the identical endpoint/permission check under
+      // rollback. Only stale submissions need an earlier conflict scan.
+      if(op.base===revision)return;
+      let targets;
+      try{({targets}=affected({model,flow:index},op,doc))}
+      catch(e){if(e.message==='STALE_TARGET')throw e;throw Error('EDIT_REFUSED',{cause:e})}
+      // Other flows can commit while a command is en route. Never redirect
+      // an old row/column or a shifted text selection onto its successor.
+      for(let i=op.base;i<revision;i++){
+        const a=log[i].action;
+        if(a.actor===op.actor||!targets.has(a.target)&&!model.batches.get(a.group)?.some(m=>targets.has(m.target)))continue;
+        const c=model.commands.get(a.group);
+        must(c&&!structural(c.record)&&!structural(op.record),'STALE_TARGET');
+      }
+      return;
+    }
+    if(op.type!=='write')return;
+    must(typeof op.target==='string'&&model.fields.has(op.target),'STALE_TARGET');
+    const touched=recent.filter(it=>it.t===op.target&&it.seq>op.base);
+    let v;
+    if(op.base===revision||log.slice(op.base).every(e=>e.action.actor===op.actor)){
+      v=model.visible(op.target);
+    }else if(op.base>=revision-recent.length&&!touched.some(it=>it.actor===op.actor)){
+      v=touched.length?touched[0].atoms:model.visible(op.target);
+    }else{
+      // Reconstruct an in-flight chain of local keys. Only text is needed.
+      if(model.commands.size){
+        // Recover the exact source interval for queued keystrokes. A missing
+        // table generation cannot be reconstructed from the original seed.
+        const actions=log.filter(e=>e.seq<=op.base||e.action.actor===op.actor).map(e=>e.action);
+        const prior=open(bytes);
+        try{v=projectJournal(prior,origin(),actions).model.visible(op.target)}finally{prior.free()}
+      }else{
+        const atSource=new Model(seed);
+        for(const e of log)if(e.seq<=op.base||e.action.actor===op.actor)atSource.apply(e.action);
+        v=atSource.visible(op.target);
+      }
+    }
+    const from=op.left===null?0:v.findIndex(a=>a.id===op.left)+1;
+    const to=op.right===null?v.length:v.findIndex(a=>a.id===op.right);
+    must((op.left===null||from>0)&&from<=to&&same(v.slice(from,to).map(a=>a.id),op.cut),'SOURCE_MISMATCH');
+    must(boundary(v,from)&&boundary(v,to),'GRAPHEME');
+  }
+  // Rebuild a single ordinary scalar replacement from the current authoritative
+  // flow. No action, native coordinates or character style IDs from the host.
+  function approvedWrite(job){
+    const {proposal:p,receipt}=job.hostEdit;
+    const {target,edition,revision:base}=p.range;
+    must(Number.isSafeInteger(base)&&base>=0&&base<=revision&&
+      affectedByRange(p.range).every(k=>log.slice(base).every(e=>unchangedHistory(e.action,model,k))),'STALE_TARGET');
+    must(doc.pageCount()===p.layout?.beforePages,'STALE_TARGET');
+    const {from,to,proof}=locateRange(index,model,p.range);
+    must(sha(JSON.stringify(proof))===p.range.stamp,'STALE_TARGET');
+    must(edition===journal.edition,'STALE_TARGET');
+    must(model.fields.has(target)&&index.byName.has(target),'STALE_TARGET');
+    must(!log.some(e=>e.action.hostReceipt===receipt),'OP_CONFLICT');
+    const id=job.actor+'.'+(journal.serial(job.actor)+1);
+    return checkedWrite(doc,index,model,p.range,p.before,p.after,job.actor,id,revision,receipt);
+  }
+  function handle(op,actor,joinedAt,until,approvedLayout) {
+    must(writers.get(actor)!==false&&op.actor===actor,'ACCESS');
+    must(!Object.hasOwn(op,'committed'),'INVALID_RECEIPT');
+    if(byId.has(op.id)){
+      const seen=byId.get(op.id);must(same(submission(seen.action),op),'OP_CONFLICT');
+      events.push({event:'duplicate',seq:seen.seq,actor});return {entry:seen,duplicate:true};
+    }
+    const rich=enhanced(op,model);
+    if(!model.fields.has(op.target)&&!anchoredEdit(op)&&!(rich&&['undo','redo'].includes(op.type)))throw Error('STALE_TARGET');
+    validateSource(op,{model,log,revision,recent});
+    if(rich){
+      const stale=op.type==='edit'&&op.base<revision&&log.slice(op.base).some(e=>e.action.actor!==actor);
+      if(stale)op={...op};
+      const verifyOrigin=stale?()=>{
+        // Only allocate a temporary copy for a real witness conflict. The
+        // base includes the author's own still-pending FIFO, in original form.
+        const branch=log.filter(e=>e.seq<=op.base||e.action.actor===actor)
+          .map(e=>e.seq<=op.base?e.action:submission(e.action));
+        const original=open(bytes);
+        try{
+          const frame=projectJournal(original,origin(),branch);
+          advance(original,frame,op);
+        }finally{original.free()}
+      }:undefined;
+      const entry={action:op,seq:revision+1},travel=op.type==='undo'||op.type==='redo';
+      const current={model,flow:index},original=doc;
+      const snap=travel?null:doc.saveSnapshot();
+      let f,candidate=doc;
+      try{
+        if(travel)candidate=open(bytes);
+        f=travel?projectJournal(candidate,origin(),[...log.map(e=>e.action),op]):
+          advance(doc,current,op,op.base>=joinedAt,false,false,verifyOrigin);
+        guard(candidate,f.flow,f.model);
+        if(op.hostReceipt){
+          must(candidate.pageCount()===approvedLayout?.afterPages,'STALE_TARGET');
+          verified({doc:candidate,index:f.flow,model:f.model,revision:revision+1});
+        }
+        // Validate resource references, the checked-open budget and the
+        // independent document graph before making a new object durable.
+        const effect=travel?model.commands.get(op.group):op;
+        if(effect?.type==='edit'&&(effect.drawing||effect.record?.checkCopy)){
+          const fresh=open(checkedExport(candidate));
+          try{guard(fresh,f.flow,f.model)}catch(e){fresh.free();throw e}
+          validateCopy(candidate,fresh);
+        }
+        if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
+        checkExpiry(until);journal.append(op);
+      }catch(error){
+        if(candidate!==original)candidate.free();
+        if(snap!==null)original.restoreSnapshot(snap,true);
+        assert.deepEqual(texts(original,index),model.texts());
+        if(['DURABILITY_FAILED','EXPIRED','OVERLAPPING_REPLACE','CELL_FIT','STALE_TARGET'].includes(error?.message))throw error;
+        throw Error('EDIT_REFUSED',{cause:error});
+      }finally{if(snap!==null)original.discardSnapshot(snap)}
+      if(original!==candidate){doc=candidate;original.free()}
+      revision++;serialized=undefined;historyWeight+=editWeight(op);log.push(entry);byId.set(op.id,entry);
+      recent=[];index=f.flow;model=f.model;
+      return {entry,duplicate:false};
+    }
+    const m=model.copy(),t=op.target;
+    m.apply(op,op.base>=joinedAt);
+    const before=model.visible(t),after=m.visible(t),diff=patches(before,after);
+    const advanced=new Flow(index.keys,index.seed,m);
+    const entry={action:op,seq:revision+1};
+    const snap=doc.saveSnapshot();
+    let rewound;
+    try{
+      edit(doc,t,diff,index,before,after);
+      if(op.hostReceipt){
+        must(doc.pageCount()===approvedLayout?.afterPages,'STALE_TARGET');
+        verified({doc,index:advanced,model:m,revision:revision+1});
+      }
+      must(value(after)===advanced.text(doc,t),'CORE_DIVERGED');
+      // Reuse the checked in-memory seed only on the last scalar Undo.
+      // Never retain a second native document or write one per keystroke.
+      if(op.type==='undo'&&m.backAtTextOrigin()){
+        rewound=open(bytes);
+        guard(rewound,advanced,m);
+      }
+      if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
+      checkExpiry(until);
+      journal.append(op);
+    }catch(err){
+      rewound?.free();
+      doc.restoreSnapshot(snap,true);assert.deepEqual(texts(doc,index),model.texts());throw err;
+    }finally{doc.discardSnapshot(snap)}
+    if(rewound){doc.free();doc=rewound}
+    revision++;serialized=undefined;historyWeight+=editWeight(op);log.push(entry);byId.set(op.id,entry);model=m;
+    index=advanced;rememberBefore(t,before,revision,actor);
+    events.push({event:'commit',actor,id:op.id,seq:revision,base:op.base,type:op.type,t,changed:diff});
+    return {entry,duplicate:false};
+  }
+  function verify(){
+    if(serialized?.seq===revision&&sha(serialized.bytes)===serialized.sha)return serialized;
+    return serialized=verified({doc,index,model,revision});
+  }
+  function verified({doc,index,model,revision}){
+    const result=guard(doc,index,model);
+    const b=checkedExport(doc);const verifyDoc=open(b);
+    try{
+      assert.equal(verifyDoc.workspaceAttachmentProof(),attachment,'ROUNDTRIP_DRIFT');
+      assert.deepEqual(checkedContent(verifyDoc,true,index,model),result)
+    }catch(e){verifyDoc.free();throw e}
+    validateCopy(doc,verifyDoc);
+    // The HTTP path only reuses this verified revision's compressed bytes.
+    // Keeping the detached semantic graph would retain another copy of text.
+    return {seq:revision,bytes:b,sha:sha(b),...(trace?{content:result}:{})};
+  }
+  function dispose(){
+    try{doc?.free()}finally{doc=undefined;if(!connection)db?.close();db=undefined;serialized=undefined}
+  }
+  try{
+    if(source)attach(source,'공동 문서.hwpx');
+    else if(resume){
+      const state=JSON.parse(readFileSync(join(folder,'document.json')));
+      const original=readFileSync(originFile);
+      assert.equal(sha(original),state.sha,'ORIGINAL_CHANGED');
+      attach(checked(original,state.sha),state.filename);
+    }
+  }catch(e){dispose();throw e}
+
+  function checkExpiry(until){
+    must(!until||Date.now()<until,'EXPIRED');
+  }
+  function stamp(){
+    return db?{fileSha,memberSha,attachment:!!attachment,revision,edition:journal.edition,
+      head:journal.head,digest:journal.hash}:null;
+  }
+  function lengths(){
+    return Object.fromEntries([...model.fields.keys()].map(k=>[k,model.visible(k).length]));
+  }
+  // The gateway has already checked the invitation MAC and id. Require
+  // that the actor was actually admitted in this document's own ledger.
+  function grant(key,occupied,available){
+    const prev=db.prepare('SELECT id,actor FROM clients WHERE room=? AND client=?').get(room,key);
+    const id=prev?.id??db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM clients WHERE room=?').get(room).id;
+    must(id<=0xffffff,'LIMIT');
+    const actor=actorFor(id);
+    must(!occupied.includes(actor),'DUPLICATE_WINDOW');
+    must((available===true||available.includes(actor))&&writers.get(actor)!==false,'LIMIT');
+    if(!prev)db.prepare('INSERT INTO clients(room,id,client,actor) VALUES (?,?,?,?)').run(room,id,key,actor);
+    else must(prev.actor===actor,'IDENTITY');
+    return {actor,id};
+  }
+  function execute(job){
+    checkExpiry(job.until);
+    if(job.expect&&!same(job.expect,stamp()))throw Error('SESSION_STALE');
+    if(job.kind==='start'){
+      must(!db,'ALREADY_OPEN');
+      const data=job.bytes;
+      must(data.length>0&&data.length<=64*1024*1024,'OPEN_RESOURCE_LIMIT');
+      must(sha(data)===job.sha,'HASH');
+      const original=checked(data,job.sha);
+      writeFileSync(originFile,data,{flag:'wx',mode:0o600,flush:true});
+      attach(original,job.name);
+      writeFileSync(join(folder,'document.json'),JSON.stringify({filename:job.name,sha:original.fileSha}),{flag:'wx',mode:0o600,flush:true});
+      return {};
+    }
+    must(db,'EMPTY');
+    if(job.actor){
+      must(writers.get(job.actor)!==false,'ACCESS');
+      if(job.id)must(db.prepare('SELECT actor FROM clients WHERE room=? AND id=?').get(room,job.id)?.actor===job.actor,'TICKET');
+    }
+    switch(job.kind){
+      case 'lookup':{
+        const e=job.edition===journal.edition&&log.find(row=>row.action.hostReceipt===job.receipt);
+        return e?{status:'committed',revision:e.seq}:{status:'unknown'};
+      }
+      case 'status':return {};
+      case 'document':{
+        const seat=job.owner?{}:grant(job.key,job.occupied,job.available);
+        const audience=!job.owner&&!!attachment;
+        must(!audience||memberBytes,'ACCESS');
+        return {...seat,name:filename,sha:audience?memberSha:fileSha,bytes:audience?memberBytes:bytes};
+      }
+      case 'enter':{
+        const reset=job.edition!==journal.edition;
+        must(job.fileSha===(job.actor==='A'?fileSha:memberSha),'SEED');
+        must(reset||job.last<=revision,'TICKET');
+        return {keys,seed,log:log.slice(reset?0:job.last),serial:journal.serial(job.actor),lengths:lengths()};
+      }
+      case 'submit':{
+        if(job.hostEdit)job.action=approvedWrite(job);
+        const result=handle(job.action,job.actor,job.joinedAt,job.until,job.hostEdit?.proposal.layout);
+        return enhanced(job.action,model)?{...result,lengths:lengths()}:{...result,length:model.visible(job.action.target).length};
+      }
+      case 'save':
+        must(job.actor==='A'||!attachment,'OWNER_ATTACHMENT_ONLY');
+        return verify();
+      case 'history':return journal.page(job.version||journal.head+1);
+      case 'version':
+      case 'restore':{
+        const next=replay(job.version);
+        let adopted=false;
+        try{
+          const copy=verified(next);
+          if(job.kind==='version')return copy;
+          if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
+          journal.append(null,job.version);
+          useVersion(next);adopted=true;serialized=copy;
+          return {log,lengths:lengths(),serials:Object.fromEntries(job.actors.map(a=>[a,journal.serial(a)]))};
+        }finally{if(!adopted)next.doc.free()}
+      }
+      default:throw Error('UNKNOWN_JOB');
+    }
+  }
+  return {
+    run(job){const result=execute(job);return {result,stamp:stamp()}},
+    stamp,dispose,
+    get weight(){return retained+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+r.atoms.length*8,0)},
+    // Local controller only. None of these hooks are dispatched from the network.
+    get log(){return log},get index(){return index},get texts(){return model.texts()},
+    verify,failStorageOnce(){failNext=true},
+    revoke(actor){db.prepare('INSERT OR IGNORE INTO revoked (room,actor) VALUES (?,?)').run(room,actor);writers.set(actor,false)},
+    restart(){serialized=undefined;db.close();boot()}
+  };
+}

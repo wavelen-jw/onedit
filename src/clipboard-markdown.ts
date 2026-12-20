@@ -72,9 +72,13 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
   const refused = plan.diagnostics.find(d =>
     !(literalNotices.has(d.code) || d.code === "BLOCK_LITERAL" && /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\n*$/.test(d.source)));
   if (refused) throw new PasteFormatUnavailable(refused.message, explicit || text);
-  return { ...plan, ready: true };
+  // Keep the original normalized input with this clipboard plan. A peer
+  // parses it again rather than trusting arbitrary runs or a ready flag.
+  return { ...plan, ready: true, clipboardSource: source };
 }
 
+// Numbers and periods alone are ambiguous in official correspondence.
+// Explicit Markdown MIME and fenced GFM still go through the full parser.
 export function hasMarkdownSyntax(text: string) {
   return /^ {0,3}(?:#{1,6}[ \t\u00a0]+\S|(?:`{3,}|~{3,})|>[ \t]*\S|[-+*][ \t]+\S)/m.test(text) ||
     /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*\|/m.test(text) ||
@@ -83,8 +87,7 @@ export function hasMarkdownSyntax(text: string) {
       const first = text.indexOf(marker);
       return first !== -1 && text.indexOf(marker, first + 1) !== -1;
     }) ||
-    /\[[^\]\n]+\]\([^)\n]+\)/u.test(text) ||
-    (text.match(/^ {0,3}\d+[.)][ \t]+\S/gm)?.length ?? 0) >= 2;
+    /\[[^\]\n]+\]\([^)\n]+\)/u.test(text);
 }
 
 /** Insert generated content through the existing body fragment contract.

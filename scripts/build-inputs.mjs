@@ -5,7 +5,7 @@ import {join} from 'node:path';
 const fixed = [
   'tsconfig.json', 'package.json', 'package-lock.json', 'index.html', 'style.css', 'workspace-ui.css',
   'development-runtime.json', 'scripts/build-inputs.mjs', 'scripts/build-development.mjs',
-  'scripts/core-runtime-selection.mjs', 'scripts/bundle-development.mjs', 'scripts/prepare-build-tools.mjs',
+  'scripts/command-contract.mjs', 'scripts/core-runtime-selection.mjs', 'scripts/bundle-development.mjs', 'scripts/prepare-build-tools.mjs',
   'scripts/static-asset-policy.mjs', 'scripts/browser-runtime-inventory.mjs', 'scripts/candidate-runtime.mjs',
   'server/report-collector/interfaces.d.ts', 'build-tools/package.json', 'build-tools/package-lock.json',
 ];

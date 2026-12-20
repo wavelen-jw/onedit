@@ -1,7 +1,7 @@
 import type {FileLifecycle} from './file-lifecycle.js';
 import type {Interaction} from './interaction.js';
 import {withSelectionRollback} from './selection-rollback.js';
-import {copy,type Position} from './model.js';
+import {type Position} from './model.js';
 import {sameFormatTarget} from './integration/a-format-input-guard.js';
 import {pagePoint} from './integration/a-view-menu.js';
 import {clipboardPicture,clipboardPictureSize,pasteFiles} from './clipboard-image.js';
@@ -63,12 +63,9 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
           editor.adapter.assertEditable(position);
           const command={type:'picture' as const,change:{action:'insert' as const,file:fileData,...clipboardPictureSize(fileData),placement:'inline'}};
           withSelectionRollback(editor, before=>{
-            editor.finishSelection(editor.history.atomic('file-picture-drop',before.selection,()=>{
-              editor.point(position); // exact drop owner, inside the same rollback/History boundary
-              editor.execute(command,{documentId:captured.documentId,revision:captured.revision,selection:{kind:'caret',focus:position}});
-              editor.adapter.exportChecked();
-              return copy(editor.selection);
-            }));
+            editor.point(position);
+            editor.execute({...command,dropped:true},{documentId:captured.documentId,revision:captured.revision,
+              selection:{kind:'caret',focus:position},dropSelectionBefore:before.selection});
           });
           doc.getElementById('error')?.setAttribute('hidden','');files.ui.change(true);actions.focus();
         }catch(error){if(image===ticket)files.ui.error(error);}

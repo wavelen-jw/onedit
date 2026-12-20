@@ -146,6 +146,11 @@ export type Props = Record<
   string | number | boolean | number[] | TabStop[]
 >;
 export type Command =
+  | {type:"fit-one-page"; percent:number; source:string; layout:string;
+     marks:boolean; codes:boolean; borders:boolean}
+  | {type:"report-block"; role:"text" | typeof import("./report-block-presets.js").slashReportRoles[number]}
+  | {type:"replace-matches"; mode:"one"|"ranges"|"document"; includeCells:boolean; query:string; text:string; sensitive:boolean;
+     matches:import("./search-edit.js").SearchMatch[]}
   | {type:"textbox-edit";change:import("./textbox-edit.js").TextboxEdit}
   | {type:'remaining-edit';change:import('./remaining-shortcut-commands.js').RemainingEdit}
   | {type:'table-object';action:'transpose'|'format'|'pagination';props?:Props}
@@ -174,7 +179,7 @@ export type Command =
   | {type:"columns";change:import("./columns.js").ColumnChange}
   | { type: "textbox-insert"; change: import("./shapes.js").TextboxInsert }
   | { type: "shape-size"; change: import("./shapes.js").ShapeSize }
-  | { type: "picture"; change: import("./pictures.js").PictureChange }
+  | { type: "picture"; dropped?: true; change: import("./pictures.js").PictureChange }
   | { type: "cut-object"; source: import("./object-clipboard.js").ClipboardObjectSource }
   | { type: "paragraph-relative"; change: import("./paragraph-adjustments.js").ParagraphAdjustment }
   | { type: "paragraph-current-position" }
@@ -214,6 +219,10 @@ export type Command =
       props: Props;
       // UI intent only; lowered to existing cell props before Core consumption.
       borders?: import("./cell-border-plan.js").CellBorderDraft;
+      // One dialog may edit both the selected cells and their owning table.
+      placement?: Props;
+      // Re-resolve and validate the focused 3×1 cell on every replay.
+      mergedVertical?: true;
       cellScope?: 'block' | 'physical'; // UI-only edge scope; never sent to Core.
     }
   | {

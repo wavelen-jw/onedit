@@ -164,7 +164,7 @@ export function relocateInlineObject(editor:Interaction,item:Item,to:Destination
   });
 }
 
-type NestedDrop = {
+export type NestedDrop = {
   position: Extract<Position, {kind:'cell'}>;
   dx: number;
   dy: number;
@@ -296,6 +296,39 @@ function moveFloating(editor:Interaction,item:Item,drop:FloatingDrop,box:Box){
     a.exportChecked();
     return selection;
   }));
+}
+
+// Replay the validated grip gesture using this replica's layout. No wire
+// handle, control index, OS clipboard or client-supplied paper size is trusted.
+export type GripDrop=Destination['position']|{page:number,x:number,y:number}|NestedDrop;
+export function applyGripMove(editor:Interaction,s:Selection,sourcePage:number,drop:GripDrop){
+  const a=editor.adapter;
+  const item=handleObjects(editor).find(it=>it.id===key(s));
+  const box=item?.boxes.find(b=>b.page===sourcePage);
+  if(!item||!box||sourceReason(editor,item))throw Error('STALE_TARGET');
+  if('position' in drop){
+    if(item.name!=='중첩 표')throw Error('STALE_TARGET');
+    moveNested(editor,item,drop);
+    return;
+  }
+  if(item.name==='중첩 표')throw Error('STALE_TARGET');
+  if('kind' in drop){
+    if(!item.inline||drop.sec!==s.focus.sec||drop.para===s.focus.para||a.hasBodyLayoutObject(drop))
+      throw Error('STALE_TARGET');
+    a.validate(drop);a.assertEditable(drop);a.assertTextOnly(drop);
+    relocateInlineObject(editor,item,drop,editor.copyClipboard(item.selection,'relocate'));
+    return;
+  }
+  if(item.inline||drop.page>=a.pageCount)throw Error('STALE_TARGET');
+  const page=a.call('getPageInfo',drop.page);
+  const {width,height}=page;
+  const multi=item.boxes.length>1;
+  const first=multi?Math.min(...item.boxes.map(b=>b.page)):box.page;
+  const {sec,para}=first===drop.page?s.focus:a.call('getFloatingDropAnchor',drop.page);
+  const bounds=multi?bodyPageBounds(page):undefined;
+  moveFloating(editor,item,{page:drop.page,x:drop.x,y:drop.y,width,height,
+    target:{kind:'body',sec,para,offset:0},
+    fragmentTop:bounds?Math.max(fitEdge(drop.y,height,box.h),bounds.top):undefined},box);
 }
 
 export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:{busy:()=>boolean;changed:()=>void;selectionChanged:()=>void;focus:()=>void;properties:()=>void|string;context:(kind:Item['name'],x:number,y:number)=>void;error:(e:unknown)=>void}){
@@ -477,7 +510,7 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
         // table-profile importer, ask its actual admission checks on a detached
         // sibling. Width/height refusal is shown before drop, without deleting
         // anything or rewriting the imported table's dimensions.
-        if(!d.wire){d.wire=editor.copyClipboard(d.item.selection);d.nestedWire=editor.clipboard.isNested(d.wire.html,d.wire.structured);}
+        if(!d.wire){d.wire=editor.copyClipboard(d.item.selection,'relocate');d.nestedWire=editor.clipboard.isNested(d.wire.html,d.wire.structured);}
         if(d.nestedWire){
           const targetKey=JSON.stringify(d.to.position);
           if(!d.fits.has(targetKey)){
@@ -583,7 +616,10 @@ export function mountObjectHandles(pages:HTMLElement,editor:Interaction,actions:
     try{const current=valid(d);if(!d.moved){drag=undefined;choose(current);return;}
       preview(e,d);if(d.reason){drag=undefined;clearPreview();status.hidden=false;status.textContent=d.reason;return;}
       drag=undefined;clearPreview();
-      if(d.nestedDrop)moveNested(editor,d.item,d.nestedDrop);
+      const drop=d.nestedDrop??d.floating??d.to?.position;
+      if(editor.liveText?.moveGrip&&drop){
+        editor.liveText.moveGrip(d.item.selection,d.box.page,drop);
+      }else if(d.nestedDrop)moveNested(editor,d.item,d.nestedDrop);
       else if(d.item.inline){if(!d.to||!d.wire)throw Error('본문 삽입 위치·개체 캡처를 확인할 수 없습니다.');relocateInlineObject(editor,d.item,d.to.position,d.wire);}
       else if(d.floating)moveFloating(editor,d.item,d.floating,d.box);
       signature='';actions.changed();sync();actions.focus();

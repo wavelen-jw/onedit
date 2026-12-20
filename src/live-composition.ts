@@ -1,3 +1,4 @@
+import { usesAtomStream } from "./command-transaction.js";
 import { Interaction } from "./interaction.js";
 import { prepareCharacterDelta } from "./character-count-delta.js";
 import { copy, nested, type Selection } from "./model.js";
@@ -16,6 +17,8 @@ export class LiveComposition {
   private readonly countDelta?: ReturnType<typeof prepareCharacterDelta>;
   private localRangeInvalidated = false;
   private readonly pending: Interaction;
+  private readonly prepareShared;
+  private readonly sharedTransaction;
   private expectedRevision;
   private expectedSelection: string;
   private closed = false;
@@ -28,6 +31,9 @@ export class LiveComposition {
     editor.assertVisibleTextEdit();
     a.assertEditable(editor.selection.focus);
     this.original = editor.capture().selection;
+    this.sharedTransaction = !!editor.liveText?.executeEdit &&
+      !usesAtomStream({type:"insert",text:""},this.original,editor.liveText);
+    this.prepareShared = this.sharedTransaction ? undefined : editor.liveText?.imeStart(this.original);
     try { this.countDelta=prepareCharacterDelta(a,{type:'insert',text:''},this.original); } catch { /* Deferred recount. */ }
     this.doc = a.doc; this.documentId = a.documentId;
     this.revision = this.expectedRevision = a.revision;
@@ -149,10 +155,25 @@ export class LiveComposition {
   commit(text: string): boolean {
     this.assertCurrent();
     try {
+      if (this.sharedTransaction) {
+        // Preview only in the transient native snapshot. Journal exactly one
+        // confirmed edit against the original selection, even across flows.
+        this.restore();
+        this.close();
+        if (text) this.editor.execute({type:"insert",text});
+        this.editor.liveText?.imeEnd(text);
+        return !!text;
+      }
       const changed = this.update(text);
+      // Validate the committed text while the transient snapshot can still
+      // roll back. Composition updates never enter the shared outbox.
+      const change = text ? this.prepareShared?.(text) : undefined;
+      change?.verify(this.editor.selection);
       if (text) this.editor.history.commitComposition(this.pending.history);
       else this.restore();
       this.close();
+      change?.publish();
+      this.editor.liveText?.imeEnd(text);
       if(text)try{this.countDelta?.(this.editor.selection,text);}catch{/* Deferred recount. */}
       return changed;
     } catch (error) {

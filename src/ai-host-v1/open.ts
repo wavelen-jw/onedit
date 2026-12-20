@@ -15,7 +15,7 @@ export function validOpenName(name:unknown,format:FileFormat):name is string{
 }
 export function openRefusalMessage(error:unknown):string{
  switch(error){
-  case 'OPEN_IMAGE_PIXEL_LIMIT':return '그림 한 장이 400만 화소를 넘어 열지 못했습니다. 원본을 보존하고 그림 해상도를 낮춘 사본을 사용해 주세요.';
+  case 'OPEN_IMAGE_PIXEL_LIMIT':return '그림 한 장의 화소 한도를 넘어 열지 못했습니다. HWPX 내장 PNG·JPEG는 500만 화소, 그 밖의 그림은 400만 화소까지 허용됩니다. 원본을 보존하고 그림 해상도를 낮춘 사본을 사용해 주세요.';
   case 'OPEN_IMAGE_TOTAL_LIMIT':return '미리보기를 포함한 그림의 합계가 800만 화소를 넘어 열지 못했습니다. 그림 해상도를 낮춘 사본을 사용해 주세요.';
   case 'OPEN_RESOURCE_LIMIT':return '파일이 안전하게 열 수 있는 크기 또는 복잡도 한도를 넘었습니다.';
   case 'OPEN_FORMAT_MISMATCH':return '파일 내용과 요청 형식이 다릅니다.';

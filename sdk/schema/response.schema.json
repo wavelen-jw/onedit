@@ -56,6 +56,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -351,6 +460,115 @@
         "state": {
           "type": "object",
           "properties": {
+            "live": {
+              "type": "object",
+              "properties": {
+                "room": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "documentId": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "actor": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "generation": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "edition": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "head": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "status": {
+                  "enum": [
+                    "connecting",
+                    "online",
+                    "reconnecting",
+                    "revoked",
+                    "ended",
+                    "restored",
+                    "error"
+                  ]
+                },
+                "role": {
+                  "enum": [
+                    "editor",
+                    "viewer"
+                  ]
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "peers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "actor": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_.:-]+$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 0
+                      },
+                      "cursor": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "actor",
+                      "name",
+                      "cursor"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 10,
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "room",
+                "documentId",
+                "actor",
+                "generation",
+                "edition",
+                "revision",
+                "head",
+                "status",
+                "role",
+                "pending",
+                "peers"
+              ],
+              "additionalProperties": false
+            },
             "binding": {
               "type": "object",
               "properties": {
@@ -994,6 +1212,115 @@
             "result": {
               "type": "object",
               "properties": {
+                "live": {
+                  "type": "object",
+                  "properties": {
+                    "room": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "documentId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "actor": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "edition": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "head": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "status": {
+                      "enum": [
+                        "connecting",
+                        "online",
+                        "reconnecting",
+                        "revoked",
+                        "ended",
+                        "restored",
+                        "error"
+                      ]
+                    },
+                    "role": {
+                      "enum": [
+                        "editor",
+                        "viewer"
+                      ]
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "peers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "actor": {
+                            "type": "string",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_.:-]+$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "minLength": 0
+                          },
+                          "cursor": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "actor",
+                          "name",
+                          "cursor"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 10,
+                      "minItems": 0
+                    }
+                  },
+                  "required": [
+                    "room",
+                    "documentId",
+                    "actor",
+                    "generation",
+                    "edition",
+                    "revision",
+                    "head",
+                    "status",
+                    "role",
+                    "pending",
+                    "peers"
+                  ],
+                  "additionalProperties": false
+                },
                 "binding": {
                   "type": "object",
                   "properties": {
@@ -1288,6 +1615,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -2739,6 +3175,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -3225,6 +3770,274 @@
                             ]
                           },
                           "supported": {
+                            "const": false
+                          },
+                          "cellLocation": {
+                            "type": "object",
+                            "properties": {
+                              "section": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "table": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "row": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "column": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "rowSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "columnSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraph": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraphs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "section",
+                              "table",
+                              "row",
+                              "column",
+                              "rowSpan",
+                              "columnSpan",
+                              "paragraph",
+                              "paragraphs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "readState": {
+                            "const": "unavailable"
+                          }
+                        },
+                        "required": [
+                          "ordinal",
+                          "page",
+                          "cell",
+                          "supported",
+                          "cellLocation",
+                          "readState"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ordinal": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "page": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "cell": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "row": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "rowSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "columnSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "row",
+                                  "column",
+                                  "rowSpan",
+                                  "columnSpan"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "supported": {
+                            "const": false
+                          },
+                          "cellLocation": {
+                            "type": "object",
+                            "properties": {
+                              "section": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "table": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "row": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "column": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "rowSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "columnSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraph": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraphs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "section",
+                              "table",
+                              "row",
+                              "column",
+                              "rowSpan",
+                              "columnSpan",
+                              "paragraph",
+                              "paragraphs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "readState": {
+                            "const": "empty"
+                          },
+                          "text": {
+                            "const": ""
+                          }
+                        },
+                        "required": [
+                          "ordinal",
+                          "page",
+                          "cell",
+                          "supported",
+                          "cellLocation",
+                          "readState",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ordinal": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "page": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "cell": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "row": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "rowSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "columnSpan": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "row",
+                                  "column",
+                                  "rowSpan",
+                                  "columnSpan"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "const": null
+                              }
+                            ]
+                          },
+                          "supported": {
                             "const": true
                           },
                           "id": {
@@ -3268,6 +4081,68 @@
                               "fontSize"
                             ],
                             "additionalProperties": false
+                          },
+                          "cellLocation": {
+                            "type": "object",
+                            "properties": {
+                              "section": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "table": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "row": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "column": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "rowSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "columnSpan": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraph": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "paragraphs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "section",
+                              "table",
+                              "row",
+                              "column",
+                              "rowSpan",
+                              "columnSpan",
+                              "paragraph",
+                              "paragraphs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "readState": {
+                            "enum": [
+                              "value",
+                              "whitespace"
+                            ]
                           }
                         },
                         "required": [
@@ -3462,6 +4337,276 @@
             "result": {
               "type": "object",
               "properties": {
+                "tableSteps": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 256
+                          },
+                          "cell": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          },
+                          "operation": {
+                            "enum": [
+                              "split-row",
+                              "split-col",
+                              "row-add",
+                              "col-add",
+                              "col-add-fit",
+                              "replace"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "cell",
+                          "operation"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 256
+                          },
+                          "cell": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          },
+                          "operation": {
+                            "enum": [
+                              "merge",
+                              "row-delete",
+                              "col-delete"
+                            ]
+                          },
+                          "through": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "cell",
+                          "operation",
+                          "through"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "merge",
+                          "split-row",
+                          "split-col",
+                          "row-add",
+                          "col-add",
+                          "col-add-fit",
+                          "row-delete",
+                          "col-delete"
+                        ]
+                      },
+                      {
+                        "const": null
+                      }
+                    ]
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "cellBlock": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "rowSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "columnSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "group": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "rowSpan",
+                      "columnSpan"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "excludedCells": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "rowSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "columnSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "group": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "rowSpan",
+                      "columnSpan"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "tableEdit": {
+                  "enum": [
+                    "merge",
+                    "split-row",
+                    "split-col",
+                    "row-add",
+                    "col-add",
+                    "col-add-fit",
+                    "row-delete",
+                    "col-delete"
+                  ]
+                },
+                "cellLocation": {
+                  "type": "object",
+                  "properties": {
+                    "section": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "table": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "row": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "column": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "rowSpan": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "columnSpan": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "paragraph": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "paragraphs": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "section",
+                    "table",
+                    "row",
+                    "column",
+                    "rowSpan",
+                    "columnSpan",
+                    "paragraph",
+                    "paragraphs"
+                  ],
+                  "additionalProperties": false
+                },
                 "snapshotId": {
                   "type": "string",
                   "maxLength": 128,
@@ -3729,6 +4874,276 @@
             "result": {
               "type": "object",
               "properties": {
+                "tableSteps": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 256
+                          },
+                          "cell": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          },
+                          "operation": {
+                            "enum": [
+                              "split-row",
+                              "split-col",
+                              "row-add",
+                              "col-add",
+                              "col-add-fit",
+                              "replace"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "cell",
+                          "operation"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 256
+                          },
+                          "cell": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          },
+                          "operation": {
+                            "enum": [
+                              "merge",
+                              "row-delete",
+                              "col-delete"
+                            ]
+                          },
+                          "through": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 256
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "cell",
+                          "operation",
+                          "through"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "operations": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "merge",
+                          "split-row",
+                          "split-col",
+                          "row-add",
+                          "col-add",
+                          "col-add-fit",
+                          "row-delete",
+                          "col-delete"
+                        ]
+                      },
+                      {
+                        "const": null
+                      }
+                    ]
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "cellBlock": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "rowSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "columnSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "group": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "rowSpan",
+                      "columnSpan"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "excludedCells": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "row": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "rowSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "columnSpan": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "group": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "paragraphCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "row",
+                      "column",
+                      "rowSpan",
+                      "columnSpan"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 256,
+                  "minItems": 1
+                },
+                "tableEdit": {
+                  "enum": [
+                    "merge",
+                    "split-row",
+                    "split-col",
+                    "row-add",
+                    "col-add",
+                    "col-add-fit",
+                    "row-delete",
+                    "col-delete"
+                  ]
+                },
+                "cellLocation": {
+                  "type": "object",
+                  "properties": {
+                    "section": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "table": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "row": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "column": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "rowSpan": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "columnSpan": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "paragraph": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "paragraphs": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "section",
+                    "table",
+                    "row",
+                    "column",
+                    "rowSpan",
+                    "columnSpan",
+                    "paragraph",
+                    "paragraphs"
+                  ],
+                  "additionalProperties": false
+                },
                 "snapshotId": {
                   "type": "string",
                   "maxLength": 128,
@@ -4004,7 +5419,7 @@
                 },
                 "text": {
                   "type": "string",
-                  "maxLength": 8000,
+                  "maxLength": 32768,
                   "minLength": 0
                 },
                 "format": {
@@ -4270,12 +5685,12 @@
                 },
                 "before": {
                   "type": "string",
-                  "maxLength": 8000,
+                  "maxLength": 32768,
                   "minLength": 0
                 },
                 "after": {
                   "type": "string",
-                  "maxLength": 8000,
+                  "maxLength": 32768,
                   "minLength": 0
                 },
                 "sourceSha256": {
@@ -4498,6 +5913,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -5187,6 +6711,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -5327,6 +6960,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -5584,6 +7326,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -5724,6 +7575,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -6160,6 +8120,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -6300,6 +8369,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -6557,6 +8735,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -6697,6 +8984,115 @@
                                     "state": {
                                       "type": "object",
                                       "properties": {
+                                        "live": {
+                                          "type": "object",
+                                          "properties": {
+                                            "room": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "documentId": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "actor": {
+                                              "type": "string",
+                                              "maxLength": 128,
+                                              "minLength": 1,
+                                              "pattern": "^[A-Za-z0-9_.:-]+$"
+                                            },
+                                            "generation": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "edition": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "revision": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "head": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "status": {
+                                              "enum": [
+                                                "connecting",
+                                                "online",
+                                                "reconnecting",
+                                                "revoked",
+                                                "ended",
+                                                "restored",
+                                                "error"
+                                              ]
+                                            },
+                                            "role": {
+                                              "enum": [
+                                                "editor",
+                                                "viewer"
+                                              ]
+                                            },
+                                            "pending": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "peers": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "actor": {
+                                                    "type": "string",
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                                                  },
+                                                  "name": {
+                                                    "type": "string",
+                                                    "maxLength": 32,
+                                                    "minLength": 0
+                                                  },
+                                                  "cursor": {
+                                                    "type": "boolean"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "actor",
+                                                  "name",
+                                                  "cursor"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              "maxItems": 10,
+                                              "minItems": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "room",
+                                            "documentId",
+                                            "actor",
+                                            "generation",
+                                            "edition",
+                                            "revision",
+                                            "head",
+                                            "status",
+                                            "role",
+                                            "pending",
+                                            "peers"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "binding": {
                                           "type": "object",
                                           "properties": {
@@ -7107,6 +9503,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -7415,6 +9920,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {
@@ -8156,6 +10770,115 @@
                 "state": {
                   "type": "object",
                   "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
                     "binding": {
                       "type": "object",
                       "properties": {

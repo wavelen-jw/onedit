@@ -1,3 +1,4 @@
+import {tabularPaste} from "./tabular-paste.js";
 import type {Interaction} from "./interaction.js";
 import type {RoutedCommand} from "./command-route.js";
 import {nested, ordered, sameContainer, paraIndex, type Selection} from "./model.js";
@@ -72,6 +73,8 @@ function prepareGrid(editor: Interaction, s: Selection, grid: string, mode: Excl
 function prepareTableOrRange(editor: Interaction, command: Paste, s: Selection): Write | undefined {
   const a = editor.adapter;
   const focus = s.focus;
+  if (command.cellPasteMode === "content" && !command.structured && !command.html && !command.markdown)
+    return tabularPaste(editor,s,command.text).apply;
   if (!command.cellPasteMode && !command.nativeHancomRange && focus.kind === "cell" &&
       (s.kind === "caret" || s.kind === "cells" && s.phase !== 3 && !nested(s.focus) && editor.cells(s).length === 1)) {
     const wire = editor.clipboard.singleCellBlockWire(command.html ?? "", command.structured);

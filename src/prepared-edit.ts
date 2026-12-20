@@ -13,6 +13,7 @@ export type ExecutionCapture = {
   parentTableCut?: ParentTableCut;
   // Drag operation targets may differ from the actual pointerdown selection.
   resizeSelectionBefore?: Selection;
+  dropSelectionBefore?: Selection;
 };
 
 // Preparing is read-only. A missing plan is a no-op. Only the transaction

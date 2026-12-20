@@ -4,6 +4,8 @@ import type {Command} from "./model.js";
 // any captured witnesses still have to pass the checks for the actual target.
 export function routeCommand(command: Command) {
   switch (command.type) {
+    case "report-block": case "replace-matches": case "fit-one-page":
+      return {kind:"compound", command} as const;
     case "paste":
       return {kind:"paste", command} as const;
     case "insert": case "break":

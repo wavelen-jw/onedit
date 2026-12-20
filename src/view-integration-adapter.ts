@@ -212,7 +212,8 @@ export function connectViewIntegration(
     // Keep the original first-visible/last-page rule. The selected page's
     // box also supplies the scale in this synchronous, read-only phase.
     const first = firstPageBelow(pages, top);
-    const visible = first?.page, visibleRect = first?.rect;
+    // The last-page fallback can be unmeasurable in a hidden host panel.
+    const visible = first?.rect.width ? first.page : undefined, visibleRect = first?.rect;
     const selected = location()?.selectionPage ?? null;
     const adapter = connection.files.adapter;
     const selectionPage = selected !== null && adapter.scope === "edit" &&

@@ -1,3 +1,5 @@
+import type {LiveBridge} from '../live-bridge.js';
+import {admitRoom,hostRoom} from '../live-host.js';
 import {AIService,type Adopter,type Authority,type AuthorityRequest} from './service.js';
 import {exact,isId,methods,type Permission} from './contract.js';
 import {ExternalHost} from '../host-v2.js';
@@ -23,12 +25,13 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const origins=new Set(options.origins.filter(validOrigin));
  if(win.parent===win||!origins.size)return ()=>{};
  let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;seq:number;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
+ let shared:LiveBridge|undefined;
  let pending=false,closed=false;
  const used=new Set<string>();
  function stop(){
   const a=active;if(!a)return;active=undefined;
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
-  a.service.close();a.port.close();
+  a.service.close();shared?.disconnectHost();a.port.close();
  }
  function publish(force=false){
   const a=active;if(!a?.read||a.service.isReplacingOpen()||a.service.engine.a.transientEdit)return;
@@ -40,6 +43,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const push=(event:string)=>{a.port.postMessage({type:'event',event:eventName(event),sessionId:a.sessionId,sequence:++a.seq,...wire,state});};
   try{
    if(force||state.binding.documentInstanceId!==last?.binding.documentInstanceId||state.binding.mutationRevision!==last?.binding.mutationRevision)push('documentChanged');
+   if(!force&&state.live&&JSON.stringify(state.live)!==JSON.stringify(last?.live))push('operationProgress');
    if(!force&&selectionChanged)push('selectionChanged');
    if(last&&state.dirty!==last.dirty)push('dirtyChanged');
   }catch{stop();}
@@ -60,10 +64,19 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   if(used.has(sessionId)||used.size>=64){port.close();return;}
   const requested=h.permissions as unknown[];
   const permissions=options.permissions.filter(v=>requested.includes(v)&&(v!=='release-export-v1'||requested.includes('save')&&options.permissions.includes('save'))&&(v!=='targets-v1'||['read','edit'].every(p=>requested.includes(p)))&&Object.values(methods).includes(v));
-  const auth=options.policy(h.sessionProof);
+  const auth:Authority=hostRoom?async()=>!!shared:options.policy(h.sessionProof);
   pending=true;
   let granted=false;
-  try{granted=await auth({method:'connect',sessionId,origin:event.origin,permissions})===true}catch{}
+  try{
+    if(hostRoom){
+      if(!active&&permissions.includes('read')&&!h.feature){
+        shared=await admitRoom(h.sessionProof,event.origin,sessionId,permissions.includes('edit'));
+        const live=shared.hostState();
+        host.binding={documentId:live.documentId,workingCopyId:live.room,baseVersion:String(live.edition)};
+        granted=true;
+      }
+    }else granted=await auth({method:'connect',sessionId,origin:event.origin,permissions})===true;
+  }catch{}
   finally{pending=false;}
   if(closed||!granted){
    if(!closed)answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:false,error:{code:'PERMISSION_DENIED',message:'연결 권한을 확인할 수 없습니다.',retryable:false,recovery:'none'}});
@@ -71,6 +84,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   }
   stop();used.add(sessionId);
   const service=new AIService(new ExternalHost(host),sessionId,event.origin,permissions,auth,options.adopt,options.busy,options.redraw,Date.now,true,h.feature===checkedOpenFeature,options.openGate);
+  service.live=shared;
   const read=permissions.includes('read');
   const connection={port,service,sessionId,read,seq:0,
    ...(read?{last:service.state(),lastSelection:JSON.stringify(service.engine.editor.selection)}:{})};
@@ -114,7 +128,7 @@ export function connectConfiguredAIHost(host:NextHostAdapter,adopt:Adopter,busy:
  const entry=next;
  const origins=entry.content.split(/\s+/).filter(validOrigin);
  if(!origins.length)return ()=>{}; // Explicit opt-in misconfiguration fails closed.
- return connectAIHost(window,host,{origins,permissions:permissionSet,adopt,busy,redraw,observeNative,openGate:configuredHostOpenGate(host.adapter.doc),
+ return connectAIHost(window,host,{origins,permissions:hostRoom?['read','edit']:permissionSet,adopt,busy,redraw,observeNative,openGate:configuredHostOpenGate(host.adapter.doc),
   policy:sessionProof=>async (request:AuthorityRequest)=>{
    const response=await fetch('/api/onedit-ai/authorize',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{'content-type':'application/json'},body:JSON.stringify({...request,...version,sessionProof}),signal:AbortSignal.timeout(5000)});

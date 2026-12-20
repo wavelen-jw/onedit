@@ -1,0 +1,124 @@
+// Run inside the assembled development workspace, without any user document.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {EventEmitter} from 'node:events';
+import {copyFileSync,writeFileSync,readFileSync,mkdtempSync,mkdirSync,rmSync,statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {configureLedger,History} from './room-history.mjs';
+import {runtime,pin,manifest,createRuntimeFiles,sendBytes} from './workspace-assets.mjs';
+import {fileDigest} from './workspace-integrity.mjs';
+
+const wasm=Object.keys(manifest.files).find(k=>manifest.files[k]===pin.wasm);
+function temporary(t){
+ const root=mkdtempSync(join(tmpdir(),'onedit-static-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));return root;
+}
+class Socket extends EventEmitter {
+ hash=createHash('sha256');size=0;ended=false;
+ writeHead(code,headers){this.code=code;this.headers=headers;this.headersSent=true}
+ write(part){
+  assert(part.length<=65536);this.size+=part.length;this.hash.update(part);
+  return !this.slow;
+ }
+ end(){this.ended=true}
+ destroy(){this.destroyed=true;this.emit('close')}
+}
+async function ask(files,key,method='GET'){
+ const socket=new Socket();
+ await files.serveStatic({method,url:'/'+key},socket,'https://localhost');
+ return socket;
+}
+test('one verified read and one compilation for concurrent requests, clear on retirement',async()=>{
+ const files=createRuntimeFiles();
+ assert.equal(files.stats().hasCore,false);
+ const [group,a,b]=await Promise.all([
+   Promise.all(Array.from({length:6},()=>ask(files,wasm))),files.core(),files.core()]);
+ assert.equal(a.module,b.module);assert(a.module instanceof WebAssembly.Module);
+ for(const client of group){
+  assert.equal(client.code,200);assert(client.ended);
+  assert.equal(client.hash.digest('hex'),pin.wasm);
+  assert.equal(client.size,client.headers['Content-Length']);
+  assert.equal(client.headers['Cache-Control'],'no-store');
+ }
+ assert.equal(files.stats().reads,1);assert.equal(files.stats().compileCount,1);
+ assert.equal(files.stats().bytes,group[0].size);assert(files.stats().bytes<=files.stats().limit);
+ files.clear();assert.equal(files.stats().bytes,0);assert(!files.stats().hasCore);
+});
+test('no reads for private files, traversal, invalid URL, or non-GET operations',async()=>{
+ const files=createRuntimeFiles();
+ for(const key of ['private.json','shared/document','shared/save','assets/%2e%2e%2fprivate.json','%zz','public/x.hwpx','runtime-files.json']){
+  assert.equal((await ask(files,key)).code,404);
+ }
+ assert.equal((await ask(files,wasm,'POST')).code,403);assert.equal(files.stats().reads,0);
+ const pending=ask(files,wasm);files.clear();
+ assert.equal((await pending).code,200);assert.equal(files.stats().bytes,0);
+});
+test('slow socket pauses on drain and does not retain a cancelled send',()=>{
+ const bytes=Buffer.alloc(2*65536+91,33);
+ for(const cancel of [false,true]){
+  const socket=new Socket();socket.slow=true;sendBytes(socket,bytes);
+  assert(!socket.ended);assert.equal(socket.size,65536);
+  if(cancel){
+   socket.destroy();assert.equal(socket.listenerCount('drain'),0);
+   socket.emit('drain');assert.equal(socket.size,65536);continue;
+  }
+  socket.emit('drain');assert.equal(socket.size,131072);
+  socket.emit('drain');assert.equal(socket.size,bytes.length);
+  socket.emit('drain');assert(socket.ended);assert.equal(socket.listenerCount('close'),0);
+  assert.equal(socket.hash.digest('hex'),createHash('sha256').update(bytes).digest('hex'));
+ }
+});
+test('corrupt runtime bytes never reach the cache, a subsequent intact read succeeds',t=>{
+ const dir=temporary(t),copy=join(dir,'rt');mkdirSync(copy);
+ writeFileSync(join(dir,'runtime.path'),'rt');
+ for(const k of ['asset-manifest.json','runtime-files.json'])copyFileSync(join(runtime,k),join(copy,k));
+ const original=join(runtime,'index.html');
+ const hash=JSON.parse(readFileSync(join(runtime,'runtime-files.json')))['index.html'];
+ assert.equal(fileDigest(original,Buffer.alloc(4096)),hash);
+ writeFileSync(join(copy,'index.html'),'corrupted');
+ execFileSync(process.execPath,['--input-type=module','-e',`
+   import {createRuntimeFiles} from ${JSON.stringify(new URL('./workspace-assets.mjs',import.meta.url).href)};
+   import {copyFileSync} from 'node:fs';import {EventEmitter} from 'node:events';
+   import assert from 'node:assert/strict';
+   const files=createRuntimeFiles(),res=Object.assign(new EventEmitter(),{
+     writeHead(code){this.code=code},end(){},write(){return true}});
+   const read=()=>files.serveStatic({method:'GET',url:'/'},res,'https://localhost');
+   await read();assert.equal(res.code,404);assert.equal(files.stats().files,0);assert.equal(files.stats().reading,0);
+   copyFileSync(process.argv[1],'rt/index.html');await read();assert.equal(res.code,200);
+ `,resolve(original)],{cwd:dir,env:{...process.env,ONEDIT_BASELINE:'0'}});
+});
+test('a reused journal keeps full sync, every version and a valid restart chain',t=>{
+ const dbpath=join(temporary(t),'changes.db');
+ const db=new DatabaseSync(dbpath);
+ try{
+  configureLedger(db);assert.equal(db.prepare('PRAGMA synchronous').get().synchronous,2);
+  assert.equal(db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint,64);
+  const h=new History(db,'fixture',/^A$/);
+  const ino=statSync(dbpath+'-wal').ino;
+  for(let i=1;i<=256;i++)h.append({actor:'A',id:'A.'+i,type:'write',target:'b0_1',text:'가',cut:[]});
+  assert.equal(statSync(dbpath+'-wal').ino,ino);
+  assert.equal(h.head,256);assert.equal(h.page(257).items.length,25);
+ }finally{db.close()}
+ const after=new DatabaseSync(dbpath);
+ try{
+  configureLedger(after);
+  const h=new History(after,'fixture',/^A$/);
+  assert.equal(h.head,256);assert.deepEqual(h.actions(256).map(a=>a.id),Array.from({length:256},(_,i)=>'A.'+(i+1)));
+ }finally{after.close()}
+});
+
+test('a static-only visit releases the cache without starting a worker',async t=>{
+ const {startWorkspace}=await import('./workspace-server.mjs');
+ const server=await startWorkspace(temporary(t),{idleMs:250});
+ try{
+  const res=await fetch(server.origin+'/'+wasm);assert.equal(res.status,200);
+  assert.equal(createHash('sha256').update(new Uint8Array(await res.arrayBuffer())).digest('hex'),pin.wasm);
+  assert.equal(server.active,0);assert.equal(server.runtimeStats().compileCount,0);
+  for(let i=0;i<40&&server.runtimeStats().bytes;i++)await new Promise(r=>setTimeout(r,25));
+  assert.equal(server.runtimeStats().bytes,0);
+ }finally{await server.close()}
+});

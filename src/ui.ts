@@ -47,7 +47,8 @@ import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-for
 import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
-import { offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
+import {tabularPaste} from "./tabular-paste.js";
+import { confirmTabularPaste, confirmPreviousClipboard, offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
 import { chooseCellPaste, type CellPasteMode } from "./cell-paste-dialog.js";
 import { nestedTablePastePosition } from "./clipboard.js";
 import { invalidatePaintedGlyphs, selectionPaintBoxes } from "./selection-display.js";
@@ -183,6 +184,7 @@ let headerFooter: ReturnType<typeof mountHeaderFooter> | undefined;
 let pageNumber: ReturnType<typeof mountPageNumber> | undefined;
 let columns: ReturnType<typeof mountColumns> | undefined;
 let clipboardBusy = false;
+let clipboardWriteFailed = false;
 let syncFormatAdditions = () => {};
 let renderedDocument: string | undefined;
 let renderedCore: RhwpAdapter['doc'] | undefined;
@@ -1056,7 +1058,11 @@ function visibleSelectionPages(): Set<number> | undefined { return readVisibleSe
 function selectionPageKey(visible: Set<number> | undefined): string {
   return visible ? [...visible].join(",") : "all";
 }
+let selectionPaintDeferred = false;
 function refreshSelectionViewport() {
+  if (selectionPaintDeferred && viewport.clientWidth && viewport.clientHeight) {
+    editor.withViewQueries(paintSelectionGeometry);
+  }
   flushCompositionPages();
   if (editor.selection.kind !== "text") return;
   // Reproject newly exposed pages from current state, synchronously. No stale
@@ -1154,7 +1160,10 @@ function paintSelectionGeometry(owners?:OwnerProjection) {
   const r = withCellDisplayOwner(owners, () => viewEditor.presentationCursorRect() ?? viewEditor.cursorRect());
   const compositionBoxes = composing ? compositionCursorBoxes(viewEditor, composition) : [];
   const page = pages.querySelector<HTMLElement>(`[data-page="${r.pageIndex}"]`);
-  const point = page ? viewportPoint(page, viewport, r.x, r.y) : undefined;
+  // A hidden host iframe has no displayed page scale. The viewport
+  // observer projects the current selection again as soon as it is visible.
+  selectionPaintDeferred = !!page && !page.getBoundingClientRect().width;
+  const point = page && !selectionPaintDeferred ? viewportPoint(page, viewport, r.x, r.y) : undefined;
   clearSelectionMarks(pages);
   paintTableGuides(viewEditor,pages);
   let f5Overlay:SVGSVGElement|undefined;
@@ -1300,7 +1309,7 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
 function revealCursor() {
   const r = editor.presentationCursorRect() ?? editor.cursorRect();
   const page = pages.querySelector<HTMLElement>(`[data-page="${r.pageIndex}"]`);
-  if (!page) return;
+  if (!page || !page.getBoundingClientRect().width) return;
   const projected=viewportPoint(page,viewport,r.x,r.y);
   const top = projected.y;
   const left = projected.x;
@@ -1748,11 +1757,44 @@ async function clipboardAction(
       const dest = captured.selection;
       const source = await prepareClipboardPaste(editor, captured, plain, native, target.assertCurrent);
       target.assertCurrent();
+      if (clipboardWriteFailed) {
+        fallbackDialog = true;
+        if (!await confirmPreviousClipboard(document)) {
+          $("clipboard-status").textContent = "붙여넣기 취소";
+          return;
+        }
+        target.assertCurrent();
+        clipboardWriteFailed = false;
+      }
       let { data, refused } = source;
       let markdown: ReturnType<typeof clipboardMarkdownPlan>;
       let nativeTableApplied = false;
+      let distributed = "";
       if (data?.image) {
         target.insertPicture(data.image);
+      } else if (!plain && data && !data.structured && !data.html && !data.markdown &&
+          dest.focus.kind === "cell" && !dest.focus.textbox && data.text.includes("\t")) {
+        try {
+          const plan = tabularPaste(editor, dest, data.text);
+          if (!plan.changed) {
+            $("clipboard-status").textContent = "붙여넣기 · 같은 값이므로 문서 변경 없음";
+            pasteResult.applied({detail:"같은 값이므로 문서 변경 없음", changed:false, formatted:false, extensionMetadata:false});
+            return;
+          }
+          if (plan.overwrites) {
+            fallbackDialog = true;
+            if (!await confirmTabularPaste(document, plan)) {
+              $("clipboard-status").textContent = "붙여넣기 취소";
+              return;
+            }
+          }
+          target.assertCurrent();
+          target.insertText(data.text, undefined, "content");
+          distributed = `${plan.height}행 ${plan.width}열에 나누어 붙이기 완료`;
+        } catch (error) {
+          if (!(error instanceof PasteFormatUnavailable) || dest.kind !== "caret" && dest.kind !== "text") throw error;
+          refused = error;
+        }
       } else if (data) {
         try {
           markdown = clipboardMarkdownPlan(data, plain);
@@ -1822,10 +1864,14 @@ async function clipboardAction(
       pasteApplied = adapter.revision !== captured.revision;
       if (adapter.doc !== target.nativeDoc) files.ui.change(true);
       else publishBodyPaste(captured, !data.image);
+      // Render preserves the previous scroll position. Follow the committed
+      // caret after a multi-page paste, just as keyboard input does.
+      if (pasteApplied && editor.selection.kind === "caret")
+        document.dispatchEvent(new CustomEvent("rhwp:reveal-selection"));
       const markdownApplied = !!markdown && !plain;
-      const detail = nativeTableApplied ? "셀 안에 표 넣기 완료" : markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
-        : data.mixedPicture ? "한/글 본문과 그림 붙여넣기 완료" : pasteCompletion(data);
-      $("clipboard-status").textContent = pasteApplied ? `${plain ? "텍스트만" : "서식 포함"} 붙이기 · ${detail}` : "붙여넣기 · 문서 변경 없음";
+      const detail = distributed || (nativeTableApplied ? "셀 안에 표 넣기 완료" : markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
+        : data.mixedPicture ? "한/글 본문과 그림 붙여넣기 완료" : pasteCompletion(data));
+      $("clipboard-status").textContent = pasteApplied ? distributed || `${plain ? "텍스트만" : "서식 포함"} 붙이기 · ${detail}` : "붙여넣기 · 문서 변경 없음";
       pasteResult.applied({ detail, changed: pasteApplied, formatted: !!(markdownApplied || data.image || data.structured || data.html),
         extensionMetadata: !nativeTableApplied && !markdownApplied && !data.structured && !hasClipboardMarker(data.html) && /hwpEditorBoardContent|data-hjsonver|hwpjson/i.test(data.html) });
     } else {
@@ -1833,6 +1879,7 @@ async function clipboardAction(
       if (nativeCopy) source.assertCurrent();
       const path = await writeClipboard(source.data, kind, nativeCopy);
       osWriteCompleted = true;
+      clipboardWriteFailed = false;
       source.afterWrite();
       if (kind === "cut") files.ui.change(true);
       $("clipboard-status").textContent =
@@ -1846,6 +1893,7 @@ async function clipboardAction(
       $("error").hidden = !(e instanceof ClippedTextEdit);
       if (e instanceof ClippedTextEdit) $("error").textContent = e.message;
     } else {
+      if (!osWriteCompleted) clipboardWriteFailed = true;
       $("error").textContent = `클립보드 작업 실패: ${editorFeedbackText(e)}`;
       $("error").hidden = false;
     }
@@ -1893,7 +1941,7 @@ connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared)
 },()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),render,
  publish=>{publishHostState=publish;});
 installMarkdownImport(externalHost, files);
-mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy);
+if(!labSession())mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy);
 // D mounts workspace menus in its existing FileLifecycle adapter microtask.
 // Connect only after those exact U24 launchers and toolbar mirrors exist.
 queueMicrotask(() => {
@@ -1953,3 +2001,6 @@ Object.defineProperty(window, "studioNext", {
     }),
   }),
 });
+
+import {installLab,labSession} from "./live-bridge.js";
+installLab(editor, files, input, () => composing || clipboardBusy || files.busy || files.saving || hasOpenDialog(document,'co-versions'));

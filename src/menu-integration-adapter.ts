@@ -684,28 +684,14 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
             cellDialog ? () => ({...read(), ...cellDialog.readInsideBorders()}) : read, readList,
             "paragraphAdjustmentChange" in read ? read.paragraphAdjustmentChange as () => ParagraphAdjustment | undefined : undefined,
             cellBlock, (command, target) => {
-              const applyFormat = () => {
-                if (merged?.draft && command.type === "cell" && "verticalAlign" in command.props)
-                  applyMergedValign(editor, doc, merged.draft, command.props);
-                else if (nestedBorder && cellMode === "border-properties" && command.type === "cell")
-                  executeSearch({ ...command, cellScope: "physical" }, target);
-                else executeSearch(command, target);
-              };
-              if (!placement || command.type === "table-object") { applyFormat(); return; }
-              if (merged?.draft && command.type === "cell" && "verticalAlign" in command.props)
-                throw Error("병합 셀 세로 정렬과 표 배치는 한 항목씩 적용하세요.");
-              const original = editor.selection;
-              const restore = editor.captureDocumentReplacementRollback();
-              try {
-                editor.retarget(editor.history.atomic("표/셀 속성", original, () => {
-                  applyFormat();
-                  editor.execute({type: "table-object", action: "pagination", props: placement}, editor.capture());
-                  return editor.selection;
-                }));
-              } catch (error) {
-                restore();
-                throw error;
+              if (command.type !== "cell") { executeSearch(command,target); return; }
+              if (merged?.draft && "verticalAlign" in command.props) {
+                applyMergedValign(editor, doc, merged.draft, command.props, placement);
+                return;
               }
+              executeSearch({...command,
+                ...(nestedBorder && cellMode === "border-properties" ? {cellScope:"physical"} : {}),
+                ...(placement ? {placement} : {})},target);
             }, localCellSubmit && cellMode === "properties" && !placement,
               placement && {type: "table-object", action: "pagination", props: placement}, cellDialog?.physicalBorders)) return;
           if(f5SliceEnabled&&cellMode&&files.adapter.revision===capture.revision)f5Render.armClose(format);

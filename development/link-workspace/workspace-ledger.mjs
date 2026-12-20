@@ -1,0 +1,28 @@
+// One WAL per private workspace. The original documents and invitation
+// state remain in their private room directories. A missing ledger is never
+// treated as a new, empty session on --resume.
+import {DatabaseSync} from 'node:sqlite';
+import {existsSync,lstatSync,chmodSync} from 'node:fs';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+import {configureLedger,createLedgerTables} from './room-history.mjs';
+export const format='onedit-room-ledger-v1';
+
+export function workspaceLedger(home,identity,create=false){
+  const path=join(home,'..','changes.db');
+  assert.equal(existsSync(path),!create,'LEDGER_STATE');
+  if(!create)assert(lstatSync(path).isFile(),'LEDGER_STATE');
+  const db=new DatabaseSync(path);
+  try{
+    if(create)chmodSync(path,0o600);
+    configureLedger(db);
+    if(create){
+      createLedgerTables(db);
+      db.exec('CREATE TABLE workspace (id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL,identity TEXT NOT NULL)');
+      db.prepare('INSERT INTO workspace VALUES(1,?,?)').run(format,identity);
+    }
+    const meta=db.prepare('SELECT format,identity FROM workspace WHERE id=1').get();
+    assert(meta?.format===format&&meta.identity===identity,'LEDGER_WORKSPACE');
+    return db;
+  }catch(e){db.close();throw e}
+}

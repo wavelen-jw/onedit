@@ -1,3 +1,4 @@
+import {inheritLastGlyph,inputText} from "./command-transaction.js";
 import {type RoutedCommand} from "./command-route.js";
 import {inlineCellTableAt} from "./search-object-safety.js";
 import {externalTextFormat} from "./external-text-format.js";
@@ -61,10 +62,11 @@ export function applyTextEdit(ctx: TextEditor, command: TextCommand, s: Selectio
     // With no surviving character in a paragraph, typed replacement inherits
     // the last selected glyph. Keep Core's normal insertion affinity otherwise.
     let replacementShape: number | undefined;
-    if (command.type === "insert" && s.kind === "text" && command.text && !/[\r\n]/.test(command.text)) {
+    if (s.kind === "text" && command.type === "insert" && command.text) {
       const [from, to] = ordered(s.anchor, s.focus);
-      if (from.offset === 0 && to.offset > 0 && samePosition({...from, offset: to.offset}, to) &&
-          to.offset === a.length(to) && a.textOffset(to) === to.offset) {
+      const whole = from.offset === 0 && to.offset > 0 && samePosition({...from, offset: to.offset}, to) &&
+          to.offset === a.length(to) && a.textOffset(to) === to.offset;
+      if (inheritLastGlyph(command.type, command.text, whole)) {
         const id = a.charProps({...to, offset: to.offset - 1}).charShapeId;
         if (typeof id === "number") replacementShape = id;
       }
@@ -109,8 +111,7 @@ export function applyTextEdit(ctx: TextEditor, command: TextCommand, s: Selectio
       if (!command.text)
         throw Error("외부 HTML은 텍스트 대체 데이터가 필요합니다.");
     }
-    for (const [i, line] of command.text
-      .replace(/\r\n?/g, "\n")
+    for (const [i, line] of inputText(command.text)
       .split("\n")
       .entries()) {
       if (i) p = a.split(p);

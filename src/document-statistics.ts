@@ -33,14 +33,18 @@ class CharacterStatistics {
       const before=this.value,oldUndo=this.undo,oldRedo=this.redo;
       const previousRevision=this.revision;
       this.revision=a.revision;this.undo=u;this.redo=r;this.error='';
-      const travel=a.revision!==previousRevision+1?undefined:r===oldUndo&&r?this.snapshots.get(r)?.before:u===oldRedo&&u?this.snapshots.get(u)?.after:undefined;
+      // Undo exposes an older entry on top of the undo stack. It is not
+      // a new edit: never overwrite that entry's before/after pair, even
+      // when counting was deferred and we need a full rescan.
+      const undoing=!!r && r===oldUndo;
+      const travel=a.revision!==previousRevision+1?undefined:undoing?this.snapshots.get(r)?.before:u===oldRedo&&u?this.snapshots.get(u)?.after:undefined;
       let next=travel;
       const delta=before&&characterDelta(a,previousRevision);
       if(!next&&before&&delta)
         next={total:before.total+delta.total,withoutSpaces:before.withoutSpaces+delta.withoutSpaces};
-      if(!next&&before&&u&&u!==oldUndo&&a.revision===previousRevision+1&&noTextChange.has(u.label))next=before;
+      if(!next&&!undoing&&before&&u&&u!==oldUndo&&a.revision===previousRevision+1&&noTextChange.has(u.label))next=before;
       this.paragraphs.clear();this.tableTargets=undefined;this.value=next;
-      if(next&&before&&u&&u!==oldRedo){
+      if(next&&!undoing&&before&&u&&u!==oldRedo){
         if(u!==oldUndo&&a.revision===previousRevision+1)this.snapshots.set(u,{before,after:next});
         else if(u===oldUndo&&delta){
           const group=this.snapshots.get(u);
@@ -58,7 +62,7 @@ class CharacterStatistics {
         // Coalesce structural edits/key repeats; never scan a document on drag,
         // selection changes, formatting or repeated resize commands.
         this.timer=setTimeout(()=>{this.timer=undefined;if(a.documentId!==id||a.doc!==coreDocument||a.revision!==revision||a.transientEdit)return;
-          try{this.value=countCharacters(a.call('getTextFileUnicode'));this.error='';if(u&&before&&u!==oldUndo&&u!==oldRedo&&revision===previousRevision+1)this.snapshots.set(u,{before,after:this.value});else if(u&&u===oldUndo&&u!==oldRedo){const group=this.snapshots.get(u);if(group)this.snapshots.set(u,{before:group.before,after:this.value});}}
+          try{this.value=countCharacters(a.call('getTextFileUnicode'));this.error='';if(!undoing&&u&&before&&u!==oldUndo&&u!==oldRedo&&revision===previousRevision+1)this.snapshots.set(u,{before,after:this.value});else if(u&&u===oldUndo&&u!==oldRedo){const group=this.snapshots.get(u);if(group)this.snapshots.set(u,{before:group.before,after:this.value});}}
           catch(error){this.error=String(error);console.warn('문서 글자수 조회 실패',error);}
           this.onchange();
         },120);

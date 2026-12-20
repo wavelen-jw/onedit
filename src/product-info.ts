@@ -14,8 +14,10 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   if (brand) h.append(brand.cloneNode(true)); else h.textContent = '온편집';
   const intro = doc.createElement('p'); intro.className = 'product-intro';
   intro.textContent = '브라우저에서 쓰는 한글 문서 편집기';
+  const fontNotice = doc.createElement('p');
+  fontNotice.textContent = '서버에서 제공하는 글꼴은 온편집 테스트 용도로만 사용됩니다.';
   const buildBox = doc.createElement('div'); buildBox.className = 'product-build';
-  const version = doc.createElement('p'); version.textContent = '제품 버전 1.7.0';
+  const version = doc.createElement('p'); version.textContent = '제품 버전 1.8.0';
   const tab = doc.createElement('p'), server = doc.createElement('p');
   // The running module URL belongs to this tab even after the public entry changes.
   const assetDirectory = new URL('./', import.meta.url);
@@ -44,7 +46,7 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   const close = doc.createElement('button'); close.type = 'button'; close.textContent = '닫기';
   close.onclick = () => closeEditorDialog(d);
   const usage = doc.createElement('div');
-  d.append(h, intro, buildBox, technical, usage, productLicense, close); doc.body.append(d);
+  d.append(h, intro, fontNotice, buildBox, technical, usage, productLicense, close); doc.body.append(d);
   mountFeatureUsage(doc, usage, busy);
   d.addEventListener('keydown', event => {
     if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing ||

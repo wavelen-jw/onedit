@@ -266,9 +266,10 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         ...(p.ancestors?.length ? { ancestors: path.slice(0, -1) } : {}),
       };
     };
-    // Retain the former rejection unless Core can independently serialize each
-    // entire owned graph. Compare exact closed-fragment bytes before/after cold;
-    // do not drop inaccessible descendants from exportChecked's proof.
+    // A nonportable shape may still be losslessly writable. Prefer the
+    // closed fragment. For known clipboard constraints on top-level text
+    // boxes, compare the complete native graph and definition/asset pools.
+    // Never substitute visible text or a screenshot for the owned graph.
     let ownedGraphs:unknown[]|undefined;
     if(unaddressable.size){
       try{
@@ -280,11 +281,26 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
           if(!row)throw Error('표를 소유한 전체 개체 그래프를 정확히 연결할 수 없습니다.');
           selected.add(row);
         }
+        const opaqueBoxes: [number, number, number][] = [];
         ownedGraphs=[...selected].map(row=>{
-          const clip=captureFragmentObject(this,row);
-          try{return {owner:semanticPosition(row.focus),fragment:Array.from(clip.toFragmentBytes())};}
-          finally{clip.free();}
+          const owner=semanticPosition(row.focus);
+          try {
+            const clip=captureFragmentObject(this,row);
+            try{return {owner,fragment:Array.from(clip.toFragmentBytes())};}
+            finally{clip.free();}
+          } catch (error) {
+            if (row.focus.kind !== "body" ||
+                !/(?:^|: )(?:unsupported-fragment-control|unsupported-table-properties)$/.test(String(error)) ||
+                typeof this.doc.ownedTextBoxProof !== "function") throw error;
+            opaqueBoxes.push([row.sec,row.para,row.control]);
+            return {owner,control:row.control};
+          }
         });
+        if (opaqueBoxes.length) {
+          const digest=this.doc.ownedTextBoxProof(JSON.stringify(opaqueBoxes));
+          if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("글상자 보존 검사에 실패했습니다.");
+          ownedGraphs.push({opaqueBoxes,digest});
+        }
         if(!ownedGraphs.length)throw Error('닫힌 개체 그래프가 없습니다.');
       }
       catch (error) {

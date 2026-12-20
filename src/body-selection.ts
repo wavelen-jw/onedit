@@ -1,3 +1,4 @@
+import { bodyTableSlots } from "./table-capability.js";
 import { sectionParagraphStart } from "./body-paragraph-owners.js";
 import type {NavigationRect, RhwpAdapter} from './adapter.js';
 import {crossSectionBounds,ordered,type Position,type Selection} from './model.js';
@@ -76,6 +77,17 @@ type RootControl = {
 };
 
 const deletableBodyControls = new Set(['tbl', 'gso', 'eqed', 'fn', 'en', 'atno']);
+
+// Resolve the same zero-text-width logical slot for the confirmation
+// dialog, local commit and replay. A text offset alone cannot identify it.
+export function adjacentBodyObject(a:RhwpAdapter,focus:BodyPosition,backward:boolean){
+  const offset=focus.offset-Number(backward);
+  const start={...focus,offset};
+  if(offset<0||offset>=a.length(start)||a.textOffset(start)!==a.textOffset(start,offset+1))return;
+  const table=bodyTableSlots(a,start).find(t=>t.offset===offset);
+  const owner=table??a.inlinePictures(start).find(t=>t.offset===offset);
+  if(owner)return {start,table,control:owner.controlIndex};
+}
 
 export function assertInlineTableRemoval(a:RhwpAdapter, p:BodyPosition, controlIndex:number) {
   const base=sectionParagraphStart(a,p.sec);

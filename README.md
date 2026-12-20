@@ -13,6 +13,15 @@
 
 - **작업 복구** — 브라우저에 보관한 미저장 작업을 다시 열 수 있습니다.
 
+## 1.8.0
+
+- 초대 링크로 최대 10명이 본문과 표를 함께 편집할 수 있습니다. 같은 셀에 동시에 입력하거나 각자의 작업을 실행 취소하고 다시 실행할 수 있습니다.
+- 표의 여러 행과 열을 연속으로 수정하고 새로 만든 셀에 내용을 입력할 수 있습니다. 보호된 셀과 지원하지 않는 구조는 변경 대상에서 제외합니다.
+- 탭으로 구분한 표 붙여넣기와 여러 구역이 있는 HWPX 취합을 개선했습니다.
+- Host SDK는 기존 API 1.0과 wire 2를 유지합니다. 공동편집 서버에 연결된 편집기의 기능 목록을 확인한 뒤 선택 영역 수정과 승인을 진행하세요.
+
+일반 브라우저 실행본은 개인 편집용입니다. 공동편집은 별도 `onedit-link-workspace.tar.gz`를 새 폴더에 풀어 Node.js 22.23.1에서 `node start-workspace.mjs --new`로 시작하세요. 소유자 주소는 비공개로 보관하고 참여자에게는 편집기의 **공유 링크**만 전달하세요. 다른 컴퓨터에서 연결하려면 전용 HTTPS 주소와 WebSocket 중계가 필요합니다. 기존 방은 생성한 버전에서 마무리하세요.
+
 ## v1.7.0
 
 보고서가 한 쪽을 조금 넘을 때 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택하세요. 현재 문서와 조정 결과를 나란히 확인한 뒤 적용할 수 있습니다.
@@ -63,10 +72,10 @@ node start-ai-editor.mjs 4173
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.7.0/onedit-ai-host-sdk-1.7.0.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v1.8.0/onedit-ai-host-sdk-1.8.0.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-1.7.0.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-1.8.0.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

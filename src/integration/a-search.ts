@@ -1,15 +1,12 @@
 import { sameSelection } from "../selection-identity.js";
 import { isProcessKey, shortcutKeyInput, shortcutLetter } from "../shortcut-letter.js";
-import { shapeRuns, restoreShapeRuns, type ShapeRun } from "../char-shape-runs.js";
+import { isWonAmount, searchMatches, searchPositionOrder, type SearchMatch } from "../search-edit.js";
 import { editorFeedbackText } from "../editor-feedback-text.js";
 import { closeEditorDialog, focusEditorAfterPopup, showDocumentEditingDialog, wrapDialogTab } from "../editor-popup-focus.js";
-import { assertBodySearchEdit, cellTableAnchors, floatingBodyObjectAnchors, searchBodyRange } from "../search-object-safety.js";
 import { formatInputGuard } from "./a-format-input-guard.js";
 import { revealCommandSelection } from "../command-state-integration.js";
-import type { RhwpAdapter } from "../adapter.js";
 import type { Interaction } from "../interaction.js";
 import {
-  cellPath,
   sameContainer,
   samePosition,
   paraIndex,
@@ -28,88 +25,11 @@ export type SearchHit = {
   cellContext?: { parentPara: number; ctrlIdx: number; cellIdx: number; cellPara: number };
   cellPath?: CellPathEntry[];
 };
-type SearchMatch = {start: Position; end: Position};
-type ObjectAdjacentEdit = {insertFirst: boolean} | {cellTable: true};
-
-// Match Core's search order: a body paragraph's hits come before its controls.
-function searchPositionOrder(a: Position, b: Position): number {
-  const key = (p: Position) => [
-    p.sec,
-    p.para,
-    ...(p.kind === "cell" ? cellPath(p).flatMap(({controlIndex, cellIndex, cellParaIndex}) =>
-      [controlIndex, cellIndex, cellParaIndex]) : []),
-    -1,
-    p.offset,
-  ];
-  const first = key(a), second = key(b);
-  for (let i = 0; i < first.length; i++) {
-    if (first[i] !== second[i]) return first[i] - second[i];
-  }
-  return 0;
-}
-
-function assertSearchEdit(a: RhwpAdapter, {start: p, end}: SearchMatch): ObjectAdjacentEdit | undefined {
-  a.assertEditable(p);
-  if (p.kind === "body") {
-    const edit = assertBodySearchEdit(a, p, end);
-    return edit.requiresLogicalRange ? {insertFirst: edit.insertFirst} : undefined;
-  }
-  if (a.cellTableTextSplice(p, end)) return {cellTable: true};
-  if (p.textbox) {
-    const list = a.list(p).listId;
-    if (a.readModel("getControls").some(control => control.list === list))
-      throw Error("내부 개체가 있는 글상자의 텍스트 바꾸기는 지원하지 않습니다.");
-    return;
-  }
-  const path = cellPath(p);
-  // assertEditable already checked the outer cell. Check each deeper owner
-  // before the bulk native command, which edits text without App protection.
-  for (let i = 1; i < path.length; i++) {
-    const props = a.readModel("getCellPropertiesByPath", p.sec, p.para,
-      JSON.stringify(path.slice(0, i + 1)), path[i].cellIndex);
-    if (props.cellProtect !== false || props.fieldName !== "")
-      throw Error("보호된 셀 또는 양식 셀은 바꿀 수 없습니다.");
-  }
-}
-
-function replacementRuns(a: RhwpAdapter, match: { start: Position; end: Position },
-  length: number, shift: number): ShapeRun[] {
-  const from = a.textOffset(match.start), to = a.textOffset(match.end);
-  const original = shapeRuns(a, match.start, from, to);
-  if (original[0]?.startOffset !== from || original.at(-1)?.endOffset !== to)
-    throw Error("바꿀 글자의 원래 서식을 확인할 수 없습니다.");
-  const end = from + length;
-  return original.filter(run => run.startOffset < end).map(run => ({
-    startOffset: run.startOffset + shift,
-    endOffset: (run.endOffset === to ? end : Math.min(end, run.endOffset)) + shift,
-    charShapeId: run.charShapeId,
-  }));
-}
-
-function replaceRange(a: RhwpAdapter, {start, end}: SearchMatch, text: string,
-  edit?: ObjectAdjacentEdit): Position {
-  if (edit && "cellTable" in edit) {
-    const focus = a.tryReplaceCellTableText(start, end, text);
-    if (!focus) throw Error("표가 있는 셀의 글자 바꾸기 범위를 다시 확인하세요.");
-    return focus;
-  }
-  if (edit?.insertFirst && text) {
-    // This text offset cannot distinguish the two sides of the object.
-    // Insert at the far boundary before deleting the original text.
-    const caret = a.insert(end, text);
-    a.remove(start, end);
-    return {...caret, offset: caret.offset - (end.offset - start.offset)};
-  }
-  a.remove(start, end);
-  return text ? a.insert(start, text) : start;
-}
-
 export class TextSearch {
   private token?: ReturnType<Interaction["capture"]>;
   private selected = "";
   private baseline?: ReturnType<Interaction["capture"]>;
   private matches: SearchMatch[] = [];
-  private nativeMatchCount = 0;
   private index = -1;
   private backward = false;
   private traversal?: { origin: Position; wrapped: boolean };
@@ -192,6 +112,8 @@ export class TextSearch {
   }
   get count() { return this.matches.length; }
   get hasSelectedHit() { return this.token !== undefined; }
+  wholeAmount = false;
+  partialAmounts = 0;
   query = "";
   sensitive = false;
   cells = true;
@@ -201,7 +123,6 @@ export class TextSearch {
     this.token = undefined;
     this.index = -1;
     this.matches = [];
-    this.nativeMatchCount = 0;
     this.query = query;
     this.sensitive = sensitive;
     this.cells = cells;
@@ -215,65 +136,9 @@ export class TextSearch {
         this.scopeVersion.revision !== a.revision)
     )
       throw Error("선택 범위가 만료되었습니다. 대화상자를 다시 여세요.");
-    const hits = a.call(
-      "searchAllText",
-      query,
-      sensitive,
-      this.scope !== "body" && cells,
-    );
-    this.nativeMatchCount = hits.length;
-    // Core uses cell index 0 for both the first table cell and a root drawing
-    // text list. The owner model tells them apart without guessing from offsets.
-    const boxOwners = new Set<string>();
-    if (hits.some(h => h.cellContext?.cellIdx === 0)) {
-      for (const owner of a.readCursorModelForLookup().lists) {
-        if (!owner.isCell && owner.hostListId === 0)
-          boxOwners.add(`${owner.sectionIndex}/${owner.hostPara}/${owner.controlIndex}`);
-      }
-    }
-    // Core enumerates hits in document order. Read a paragraph's text once
-    // even when a short query matches many positions in that paragraph.
-    let paragraph: {owner: Position; characters: string[]; anchorBoundaries: number[]} | undefined;
-    const expected = sensitive ? query : query.toLowerCase();
-    this.matches = hits.flatMap<SearchMatch>(h => {
-      if (h.equationControl !== undefined)
-        throw Error("수식의 검색 결과는 바꿀 수 없습니다.");
-      const c = h.cellContext;
-      const p: Position = h.cellPath
-        ? a.fromPath(h.sec, h.para, h.cellPath, 0)
-        : c
-        ? {
-            kind: "cell",
-            sec: h.sec,
-            para: c.parentPara,
-            control: c.ctrlIdx,
-            cell: c.cellIdx,
-            cellPara: c.cellPara,
-            ...(c.cellIdx === 0 && boxOwners.has(`${h.sec}/${c.parentPara}/${c.ctrlIdx}`)
-              ? { textbox: true as const } : {}),
-            offset: 0,
-          }
-        : { kind: "body", sec: h.sec, para: h.para, offset: 0 };
-      if (!paragraph || !samePosition(paragraph.owner, p)) {
-        a.validate(p);
-        paragraph = {
-          owner: p,
-          characters: Array.from(a.text(p)),
-          anchorBoundaries: h.length <= 1 ? [] : p.kind === "body"
-            ? floatingBodyObjectAnchors(a, p) : cellTableAnchors(a, p) ?? [],
-        };
-      }
-      const actual = paragraph.characters.slice(h.charOffset, h.charOffset + h.length).join("");
-      if ((sensitive ? actual : actual.toLowerCase()) !== expected)
-        throw Error("Core 검색 위치를 확인할 수 없습니다.");
-      const end = h.charOffset + h.length;
-      if (paragraph.anchorBoundaries.some(anchor => h.charOffset < anchor && anchor < end)) return [];
-      if (p.kind === "body") {
-        const range = searchBodyRange(a, p, h.charOffset, end);
-        return range ? [range] : [];
-      }
-      return [{start: {...p, offset: h.charOffset}, end: {...p, offset: end}}];
-    });
+    const hits=searchMatches(a, query, sensitive, this.scope !== "body" && cells, this.wholeAmount && isWonAmount(query));
+    this.matches=hits.matches;
+    this.partialAmounts=hits.partialAmounts;
     if (this.scope === "selection")
       this.matches = this.matches.filter((m) =>
         this.inside(m.start, m.end.offset),
@@ -390,14 +255,11 @@ export class TextSearch {
     // Search can report every starting offset. A replacement consumes the
     // original range, so the next occurrence must start after that range.
     const matches: typeof this.matches = [];
-    const objectEdits = new Map<SearchMatch, ObjectAdjacentEdit>();
     for (const m of this.matches) {
       const previous = matches.at(-1);
       if (previous && sameContainer(previous.end, m.start) &&
           paraIndex(previous.end) === paraIndex(m.start) && previous.end.offset > m.start.offset)
         continue;
-      const edit = assertSearchEdit(a, m);
-      if (edit) objectEdits.set(m, edit);
       matches.push(m);
     }
     if (
@@ -411,34 +273,10 @@ export class TextSearch {
     )
       return 0;
     const count = matches.length;
-    const position = { ...matches[0].start };
-    const length = Array.from(text).length;
-    let previous: Position | undefined;
-    let shift = 0;
-    const styles = length ? matches.map(match => {
-      const p = match.start;
-      if (!previous || !sameContainer(previous, p) || paraIndex(previous) !== paraIndex(p))
-        shift = 0;
-      const runs = replacementRuns(a, match, length, shift);
-      shift += length - (a.textOffset(match.end) - a.textOffset(p));
-      previous = p;
-      return { p, runs };
-    }) : [];
-    e.finishSelection(e.history.transact("모두 바꾸기", e.selection, () => {
-      if (this.scope === "document" && this.cells && !objectEdits.size && count === this.nativeMatchCount) {
-        const result = a.call("replaceAll", this.query, text, this.sensitive);
-        if (result.count !== count)
-          throw Error("Core 치환 범위가 검색 결과와 다릅니다.");
-      } else {
-        // Reverse edits apply only the chosen ranges without shifting the earlier offsets.
-        for (const m of [...matches].reverse())
-          replaceRange(a, m, text, objectEdits.get(m));
-      }
-      for (const { p, runs } of styles)
-        restoreShapeRuns(a, p, runs);
-      a.validate(position);
-      return { kind: "caret", focus: position };
-    }));
+    e.execute({
+      type: "replace-matches", matches, includeCells: this.scope !== "body" && this.cells, query: this.query, sensitive: this.sensitive, text,
+      mode: this.scope === "document" && this.cells ? "document" : "ranges",
+    }, e.capture());
     this.adjustScope(matches, text);
     this.refresh(this.query, this.sensitive, this.cells);
     return count;
@@ -457,37 +295,12 @@ export class TextSearch {
       token.revision !== a.revision
     )
       throw Error("만료된 검색 결과입니다.");
-    const edit = assertSearchEdit(a, m);
     const old = Array.from(a.text(m.start))
       .slice(a.textOffset(m.start), a.textOffset(m.end))
       .join("");
-    if (old !== text) {
-      const command = { type: "insert" as const, text };
-      if (edit) {
-        const runs = text ? replacementRuns(a, m, Array.from(text).length, 0) : [];
-        editor.finishSelection(editor.history.transact("바꾸기", editor.selection, () => {
-          const focus = replaceRange(a, m, text, edit);
-          if (runs.length) restoreShapeRuns(a, m.start, runs);
-          a.validate(focus);
-          return {kind: "caret", focus};
-        }));
-      } else if (!text) editor.execute(command, token);
-      else {
-        const runs = replacementRuns(a, m, Array.from(text).length, 0);
-        const rollback = editor.captureDocumentReplacementRollback();
-        try {
-          editor.finishSelection(editor.history.atomic("바꾸기", editor.selection, () => {
-            editor.execute(command, token);
-            a.completeLocalBodyFlow();
-            restoreShapeRuns(a, m.start, runs);
-            return editor.selection;
-          }));
-        } catch (error) {
-          rollback();
-          throw error;
-        }
-      }
-    }
+    if (old !== text)
+      editor.execute({ type:"replace-matches", mode:"one", matches:[m], query:this.query, includeCells:this.scope !== "body" && this.cells,
+        sensitive:this.sensitive, text }, token);
     this.adjustScope([m], text);
     const origin = this.traversal?.origin;
     if (old !== text && origin && sameContainer(origin, m.start) &&
@@ -544,6 +357,7 @@ export function mountSearch(
       <button type="button" data-action="close" aria-label="찾기 닫기" title="닫기 (Esc)">×</button></div>
     <div class="find-body">
       <label class="find-field">찾을 내용<input type="search" name="query" autocomplete="off" placeholder="단어나 문구 입력"></label>
+      <label hidden class="find-amount"><input type="checkbox" name="amount" checked>금액 전체 일치 <span></span></label>
       <div class="find-navigation"><output aria-live="polite" aria-atomic="true"></output>
         <div class="find-steps"><button type="button" data-action="previous" aria-label="이전 결과" title="이전 결과 (Shift+Enter)">이전</button>
         <button type="button" data-action="next" aria-label="다음 결과" title="다음 결과 (Enter)">다음</button></div></div>
@@ -587,16 +401,22 @@ export function mountSearch(
   let scopeSelection = structuredClone(editor.selection);
   let scopeOrigin = editor.capture();
   let expired = "";
-  const optionsKey = () => JSON.stringify([get("scope").value, get("query").value, get("case").checked, get("cells").checked]);
+  const optionsKey = () => JSON.stringify([get("scope").value, get("query").value, get("case").checked, get("cells").checked, get("amount").checked]);
   const currentKey = () => JSON.stringify([optionsKey(), editor.adapter.documentId, editor.adapter.revision]);
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   function stopPreview() { clearTimeout(previewTimer); previewTimer = undefined; }
   function refreshMatches() {
+    search.wholeAmount = get("amount").checked;
     const count = search.refresh(get("query").value, get("case").checked, get("cells").checked);
+    const tip = root.querySelector(".find-amount span")!;
+    tip.textContent = !search.wholeAmount ? "· 부분 일치 포함" :
+      search.partialAmounts && get("scope").value !== "selection" ? "· 부분 일치 "+search.partialAmounts+"건 제외" : "";
     signature = currentKey();
     return count;
   }
   function schedulePreview() {
+    get("amount").closest("label")!.hidden=!isWonAmount(get("query").value);
+    root.querySelector(".find-amount span")!.textContent="";
     stopPreview();
     signature = "";
     clearWrap();
@@ -643,7 +463,29 @@ export function mountSearch(
   function showWrapChoice() {
     pendingWrap = currentKey();
     wrapChoice.hidden = false;
-    wrapChoice.querySelector<HTMLButtonElement>('[data-action="continue-search"]')!.focus();
+
+  }
+  function uncoverMatch() {
+    const doc=root.ownerDocument;
+    doc.defaultView?.requestAnimationFrame(() => {
+      if (!root.open || !search.hasSelectedHit) return;
+      const hit=doc.querySelector("#pages .overlay .highlight")?.getBoundingClientRect();
+      if (!hit || !hit.width) return;
+      const panel=root.getBoundingClientRect();
+      if (panel.left>hit.right+80 || panel.right<hit.left-80 ||
+          panel.top>hit.bottom+8 || panel.bottom<hit.top-8) return;
+      const viewport=doc.defaultView!.visualViewport;
+      const top=(viewport?.offsetTop??0)+8;
+      const bottom=top+(viewport?.height??doc.documentElement.clientHeight)-16;
+      // Preserve the width and keyboard focus. Dock on the free side of the
+      // actual highlight, including when the software keyboard is visible.
+      const below=bottom-hit.bottom>=hit.top-top;
+      const room=(below?bottom-hit.bottom:hit.top-top)-10;
+      if (room<120) return;
+      root.style.maxHeight=room+"px";
+      root.style.top=below?"auto":top+"px";
+      root.style.bottom=below?Math.max(8,doc.documentElement.clientHeight-bottom)+"px":"auto";
+    });
   }
   function act(action: string) {
     try {
@@ -702,9 +544,14 @@ export function mountSearch(
         lastSearch = { query: search.query, sensitive: search.sensitive, cells: search.cells };
       const prior = dialogTarget;
       dialogTarget = editor.capture();
+      // Focusing the wrap prompt synchronously publishes the selection in an
+      // embedded editor. Capture our new selection before that notification.
+      if (pendingWrap) wrapChoice.querySelector<HTMLButtonElement>('[data-action="continue-search"]')!.focus();
       changed();
-      if (reveal)
+      if (reveal) {
         revealCommandSelection(root.ownerDocument, prior, dialogTarget);
+        uncoverMatch();
+      }
     } catch (e) {
       status.textContent = editorFeedbackText(e);
     } finally {
@@ -785,7 +632,7 @@ export function mountSearch(
     if (get("case").checked) conditions.push("대소문자 구분");
     root.querySelector(".find-option-state")!.textContent = conditions.join(" · ");
   }
-  for (const name of ["case", "cells"])
+  for (const name of ["case", "cells","amount"])
     get(name).addEventListener("change", schedulePreview);
   get("query").addEventListener("input", schedulePreview);
   get("query").addEventListener("compositionstart", stopPreview);
@@ -799,7 +646,7 @@ export function mountSearch(
       if (expired) throw Error(expired);
       if (
         scopeOrigin.documentId !== editor.adapter.documentId ||
-        scopeOrigin.revision !== editor.adapter.revision
+        (get("scope").value === "selection" && scopeOrigin.revision !== editor.adapter.revision)
       )
         throw Error("원래 선택 범위가 만료되었습니다. 다시 여세요.");
       search.setScope(
@@ -838,8 +685,12 @@ export function mountSearch(
     get("scope").value = "document";
     search.setScope("document");
     get("query").value = lastSearch?.query || selectedQuery(editor) || "";
+    get("amount").checked = true;
     mode(replace);
     root.querySelector("details")!.open = false;
+    root.style.removeProperty("top");
+    root.style.removeProperty("bottom");
+    root.style.removeProperty("max-height");
     showDocumentEditingDialog(root);
     get("query").focus();
     get("query").select();

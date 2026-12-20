@@ -113,14 +113,15 @@ function* uniform(a: RhwpAdapter, percent: number) {
   a.completeLocalBodyFlow();
 }
 
-function verify(a: RhwpAdapter, expected: Candidate) {
+function verifyContent(a: RhwpAdapter, expected: Pick<Candidate, 'contents' | 'percent'>) {
   const { percent, reason } = inspect(a);
-  if (
-    reason ||
-    percent !== expected.percent ||
-    contents(a) !== expected.contents ||
-    geometry(a) !== expected.geometry
-  )
+  if (reason || percent !== expected.percent || contents(a) !== expected.contents)
+    throw Error('미리보기와 조판 또는 문서 내용이 달라 원본을 유지했습니다.');
+}
+
+function verify(a: RhwpAdapter, expected: Omit<Candidate,'bytes'>) {
+  verifyContent(a, expected);
+  if (geometry(a) !== expected.geometry)
     throw Error('미리보기와 조판 또는 문서 내용이 달라 원본을 유지했습니다.');
 }
 
@@ -173,22 +174,48 @@ async function trial(
   }
 }
 
-function applyReviewed(editor: Interaction, candidate: Candidate, current: () => void) {
-  current();
-  const a = editor.adapter;
+type FitCommand = Extract<import('./model.js').Command, {type:'fit-one-page'}>;
+
+// Nothing from the preview document is transferred. The same command is
+// checked against the original content, the chosen spacing, and the actual
+// approved rendering. Display-only flags belong to each participant.
+function fitSource(a: RhwpAdapter, stable: string, percent: number) {
+  return a.doc.workspaceChangeDigest(JSON.stringify([a.pageCount, percent, stable]));
+}
+
+export function applyPageFitCommand(editor: Interaction, command: FitCommand) {
+  const a = editor.adapter, {percent: original, reason} = inspect(a);
+  const {percent, marks, codes, borders} = command;
+  if (reason || !original || a.pageCount < 2 || !Number.isSafeInteger(percent) ||
+      percent < pageFitMinimum || percent >= original)
+    throw Error('한 쪽 맞춤 대상과 줄 간격을 확인하세요.');
+  const stable = contents(a);
+  if (fitSource(a, stable, original) !== command.source)
+    throw Error('문서가 바뀌었습니다. 한 쪽 맞춤을 다시 실행하세요.');
   for (let pi = 0; pi < a.doc.getParagraphCount(0); pi++)
     a.assertEditable({ kind: 'body', sec: 0, para: pi, offset: 0 });
   withSelectionRollback(editor, ({ selection }) => {
     editor.retarget(
       editor.history.atomic('fit-one-page', selection, () => {
-        // Live history owns a single synchronous transaction, including validation.
-        for (const _ of uniform(a, candidate.percent)) {
-          /* no yield to the UI */
+        for (const _ of uniform(a, percent)) {
+          /* keep the full change and both checks in the same transaction */
         }
-        verify(a, candidate);
+        verifyContent(a, { percent, contents: stable });
+        const local = { percent, geometry: geometry(a), contents: stable };
         const reopened = openPageFitCopy(a, a.exportChecked().bytes);
         try {
-          verify(reopened, candidate);
+          verify(reopened, local);
+          // Never change the live editor's marks to compare another view.
+          let reviewed = local.geometry;
+          if (marks !== a.doc.getShowParagraphMarks() || codes !== a.doc.getShowControlCodes() ||
+              borders !== a.doc.getShowTransparentBorders()) {
+            reopened.doc.setShowParagraphMarks(marks);
+            reopened.doc.setShowControlCodes(codes);
+            reopened.doc.setShowTransparentBorders(borders);
+            reviewed = geometry(reopened);
+          }
+          if (a.doc.workspaceChangeDigest(reviewed) !== command.layout)
+            throw Error('검토한 조판이 달라 원본을 유지했습니다.');
         } finally {
           reopened.doc.free();
         }
@@ -227,13 +254,21 @@ export async function previewPageFit(
       resultPercent: candidate?.percent ?? originalPercent,
       minPercent: pageFitMinimum,
     };
-    if (!candidate) return { report };
+    if (!candidate || originalPercent === null) return { report };
+    const command: FitCommand = {
+      type:'fit-one-page', percent:candidate.percent,
+      source:fitSource(source, candidate.contents, originalPercent),
+      layout:source.doc.workspaceChangeDigest(candidate.geometry),
+      marks:source.doc.getShowParagraphMarks(), codes:source.doc.getShowControlCodes(),
+      borders:source.doc.getShowTransparentBorders(),
+    };
     return {
       report,
       bytes: candidate.bytes,
       apply(editor) {
         if (editor.adapter !== source) throw Error('다른 문서에 적용할 수 없습니다.');
-        applyReviewed(editor, candidate, current);
+        current();
+        editor.execute(command, editor.capture());
       },
     };
   }

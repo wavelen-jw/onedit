@@ -1,3 +1,4 @@
+import { styleSources } from "./live-replacement.js";
 import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { digest, limits } from "./ai-integration/contract.js";
 import { RhwpAdapter } from "./adapter.js";
@@ -51,6 +52,7 @@ type Range = {
   paragraph: string;
   text: string;
   charShapeId: number;
+  shapes?: number[];
   properties: unknown;
   nativeOwner: unknown;
   semanticControl: number | undefined;
@@ -136,10 +138,12 @@ function effectiveProperties(v: unknown): unknown {
   const r = v as {
     character: Record<string, unknown>;
     paragraph: Record<string, unknown>;
+    runs?: {offset:number;character:Record<string, unknown>}[];
   };
-  return { character: strip(r.character), paragraph: strip(r.paragraph) };
+  return { character: strip(r.character), paragraph: strip(r.paragraph),
+    ...(r.runs ? {runs:r.runs.map(run=>[run.offset,strip(run.character)])} : {}) };
 }
-function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
+function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): Range {
   editable(a);
   need(selection.kind !== "caret", "NO_SELECTION");
   need(selection.kind === "text", "UNSUPPORTED_RANGE", selection.kind);
@@ -296,11 +300,20 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
           scalarStart,
           scalarEnd,
         );
-  need(runs.length === 1, "UNSUPPORTED_RANGE", "MIXED_CHARACTER_STYLES");
+  need(runs.length === 1 || (mixed && runs.length > 0), "UNSUPPORTED_RANGE", "MIXED_CHARACTER_STYLES");
+  const shapes:number[]=[];
+  const summaries=runs.map(item=>{
+    const character=copy(a.charProps({...start,offset:item.startOffset}));
+    need(item.startOffset===scalarStart+shapes.length&&item.endOffset>item.startOffset&&
+      item.endOffset<=scalarEnd&&Number.isSafeInteger(item.charShapeId)&&
+      item.charShapeId===character.charShapeId,"TARGET_CONFLICT");
+    for(let i=item.startOffset;i<item.endOffset;i++)shapes.push(item.charShapeId);
+    return {offset:item.startOffset-scalarStart,character};
+  });
   const run = runs[0];
   need(
     run.startOffset === scalarStart &&
-      run.endOffset === scalarEnd &&
+      runs.at(-1)!.endOffset === scalarEnd &&
       Number.isSafeInteger(run.charShapeId) &&
       run.charShapeId === a.charProps(start).charShapeId,
     "TARGET_CONFLICT",
@@ -314,7 +327,9 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
     paragraph,
     text: scalars.slice(scalarStart, scalarEnd).join(""),
     charShapeId: run.charShapeId,
+    ...(runs.length>1 ? {shapes} : {}),
     properties: {
+      ...(runs.length>1 ? {runs:summaries} : {}),
       character: copy(a.charProps(start)),
       paragraph: copy(a.paraProps(start)),
     },
@@ -326,7 +341,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection): Range {
 /** Continuous text in one native body/cell owner. Paragraph boundaries are
  * immutable: each replacement line maps to one sealed paragraph. No text search,
  * cross-cell addressing or implicit formatting reconstruction is permitted. */
-function inspect(a: RhwpAdapter, selection: Selection): CapturedRange {
+function inspect(a: RhwpAdapter, selection: Selection, mixed = false): CapturedRange {
   editable(a);
   need(selection.kind !== "caret", "NO_SELECTION");
   need(selection.kind === "text", "UNSUPPORTED_RANGE");
@@ -337,7 +352,7 @@ function inspect(a: RhwpAdapter, selection: Selection): CapturedRange {
   );
   const [start, end] = ordered(selection.anchor, selection.focus);
   if (paraIndex(start) === paraIndex(end))
-    return inspectParagraph(a, selection);
+    return inspectParagraph(a, selection, mixed);
   need(paraIndex(end) - paraIndex(start) < 64, "CONTENT_LIMIT_EXCEEDED");
   const segments: Range[] = [];
   for (let n = paraIndex(start); n <= paraIndex(end); n++) {
@@ -354,7 +369,7 @@ function inspect(a: RhwpAdapter, selection: Selection): CapturedRange {
       "EMPTY_PARAGRAPH_SEGMENT",
     );
     segments.push(
-      inspectParagraph(a, { kind: "text", anchor: from, focus: to }),
+      inspectParagraph(a, { kind: "text", anchor: from, focus: to }, mixed),
     );
   }
   const first = segments[0],
@@ -605,7 +620,17 @@ export class AiNativeRange {
     const r = inspectParagraph(this.editor.adapter, selection);
     return { text: r.text, format: r.properties };
   }
-  async capture(target?: Selection) {
+  // Only a live room with a matching paragraph witness may refresh a handle.
+  // Never relocate by searching for the text or reading the current caret.
+  refreshLive(rangeId:string){
+    const old=this.#ranges.get(rangeId),a=this.editor.adapter;
+    need(old && old.version.documentInstanceId===a.documentId,"STALE_DOCUMENT");
+    const now=inspect(a,{kind:"text",anchor:old.start,focus:old.end},true);
+    need(now.text===old.text && now.paragraph===old.paragraph &&
+      equal(now.properties,old.properties),"STALE_DOCUMENT");
+    this.#ranges.set(rangeId,{...old,...now,doc:a.doc});
+  }
+  async capture(target?: Selection, live=false) {
     const a = this.editor.adapter,
       doc = a.doc,
       lifetime = this.#lifetime;
@@ -623,7 +648,7 @@ export class AiNativeRange {
       s.kind === "text" && !nested(s.focus) && !nested(s.anchor)
         ? this.editor.capture().selection
         : s);
-    const range = inspect(a, selection);
+    const range = inspect(a, selection, live);
     const encoder = new TextEncoder();
     const [sourceHash, formatDigest] = await Promise.all([
       sha(encoder.encode(range.text)),
@@ -632,7 +657,7 @@ export class AiNativeRange {
     need(lifetime === this.#lifetime, "STALE_DOCUMENT");
     this.#current(doc, range.version);
     for (const [id, r] of this.#ranges)
-      if (r.doc !== doc || !equal(r.version, range.version))
+      if (!live && (r.doc !== doc || !equal(r.version, range.version)))
         this.#ranges.delete(id);
     need(this.#ranges.size < 32, "RANGE_LIMIT");
     const rangeId = crypto.randomUUID();
@@ -710,7 +735,7 @@ export class AiNativeRange {
         end = { ...end, control } as Position;
       }
       editor.retarget({ kind: "text", anchor: start, focus: end });
-      const cold = inspect(a, editor.capture().selection);
+      const cold = inspect(a, editor.capture().selection, !!r.shapes || !!r.segments?.some(s=>s.shapes));
       need(
         cold.text === r.text &&
           cold.paragraph === r.paragraph &&
@@ -766,7 +791,7 @@ export class AiNativeRange {
     const r = this.#get(intent.rangeId),
       a = this.editor.adapter,
       doc = a.doc;
-    const current = inspect(a, { kind: "text", anchor: r.start, focus: r.end });
+    const current = inspect(a, { kind: "text", anchor: r.start, focus: r.end }, !!r.shapes || !!r.segments?.some(s=>s.shapes));
     const {
       doc: _doc,
       rangeId: _id,
@@ -825,27 +850,17 @@ export class AiNativeRange {
               );
               if (size) {
                 const p = r.start;
-                if (p.kind === "body")
-                  a.call(
-                    "setCharShapeId",
-                    p.sec,
-                    p.para,
-                    r.scalarStart,
-                    r.scalarStart + size,
-                    r.charShapeId,
-                  );
-                else
-                  a.call(
-                    "setCharShapeIdInCell",
-                    p.sec,
-                    p.para,
-                    p.control,
-                    p.cell,
-                    p.cellPara,
-                    r.scalarStart,
-                    r.scalarStart + size,
-                    r.charShapeId,
-                  );
+                const projected=r.shapes?
+                  styleSources(r.text,replacement).map(i=>r.shapes![i]):
+                  Array<number>(size).fill(r.charShapeId);
+                for(let i=0;i<size;){
+                  let j=i+1;
+                  while(j<size&&projected[j]===projected[i])j++;
+                  const lo=r.scalarStart+i,hi=r.scalarStart+j;
+                  if(p.kind==="body") a.call("setCharShapeId",p.sec,p.para,lo,hi,projected[i]);
+                  else a.call("setCharShapeIdInCell",p.sec,p.para,p.control,p.cell,p.cellPara,lo,hi,projected[i]);
+                  i=j;
+                }
                 const formatted: any[] =
                   p.kind === "body"
                     ? a.readModel(
@@ -863,14 +878,15 @@ export class AiNativeRange {
                         r.scalarStart,
                         r.scalarStart + size,
                       );
-                need(
-                  formatted.length === 1 &&
-                    formatted[0].startOffset === r.scalarStart &&
-                    formatted[0].endOffset === r.scalarStart + size &&
-                    formatted[0].charShapeId === r.charShapeId,
-                  "PRESERVATION_FAILED",
-                  "TARGET_FORMAT",
-                );
+                let cursor=0;
+                for(const run of formatted){
+                  const stop=run.endOffset-r.scalarStart;
+                  need(run.startOffset===r.scalarStart+cursor && stop>cursor && stop<=size &&
+                    projected.slice(cursor,stop).every(shape=>shape===run.charShapeId),
+                    "PRESERVATION_FAILED","TARGET_FORMAT");
+                  cursor=stop;
+                }
+                need(cursor===size,"PRESERVATION_FAILED","TARGET_FORMAT");
               }
               compareMutation(beforeStep, a.semantic(), r, expected, size);
             }

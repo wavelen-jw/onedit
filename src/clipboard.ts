@@ -271,6 +271,7 @@ export class StructuredClipboard {
       colSpan: number;
     }[] = [],
     textFragment?: { text: string; paragraphMode?: ClipboardParagraphMode },
+    purpose: 'clipboard'|'relocate' = 'clipboard',
   ): ClipboardData {
     if (!this.supportsNested(a) || s.focus.kind !== "cell")
       throw Error("Core API 미지원: 중첩 구조화 클립보드");
@@ -340,7 +341,11 @@ export class StructuredClipboard {
     );
     try {
       const bytes = fragment.toFragmentBytes();
-      const external = fragmentExternalHTML(a, bytes);
+      // A drag remains inside this document. Only the native fragment is
+      // consumed; generating HTML here would depend on a browser DOM even
+      // for the headless replay of the exact same transaction.
+      const external = purpose==='relocate' && s.kind==='table'
+        ? {text:'',html:''} : fragmentExternalHTML(a, bytes);
       let metadata: ClipboardFragmentMetadata | undefined;
       if (s.kind === "cells" || s.kind === "table")
         metadata = tableMetadata(s.kind, bodyObject);

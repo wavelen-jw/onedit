@@ -4,6 +4,18 @@ import {editNestedTable} from "./nested-table-structure.js";
 import {type Selection, type Position, type Command, copy, start, sameTable, nested} from "./model.js";
 import type {Interaction} from "./interaction.js";
 
+// A single unmerged track has one edit contract. The shortcut supplies
+// the dialog defaults and only changes the final caret for Tab/Ctrl+Enter.
+// Both standalone and replay enter through Interaction and History.
+export function trackDefaults(a:Interaction['adapter'],cmd:Extract<Command,{type:'table-edit'}>,s:Selection){
+  const p=s.focus;
+  if(p.kind!=='cell'||p.textbox||nested(p)||cmd.count!==undefined||cmd.after!==undefined||cmd.fromCellBlock||
+    !(s.kind==='caret'||s.kind==='cells'&&s.phase===1&&s.anchor.cell===p.cell)||
+    !/^(row|col)-(add|delete)$/.test(cmd.operation))return cmd;
+  if(!a.cells(p).every(c=>c.rowSpan===1&&c.colSpan===1))return cmd;
+  return {...cmd,count:1,...(cmd.operation.endsWith('-add')?{after:true}:{})};
+}
+
 export function applyTableStructure(
   ctx: Pick<Interaction, "adapter" | "tableTrackDraftProfile" | "cells">,
   command: Extract<Command, {type:"table-edit"}>, s: Selection, p: Extract<Position, {kind:"cell"}>,
@@ -164,6 +176,14 @@ export function applyTableStructure(
       if(destination.kind!=='cell'||!sameTable(p,destination))
         throw Error('추가 후 기존 셀의 소유자가 일치하지 않습니다.');
       a.validate(destination);
+      if (command.operation==='row-add'&&(command.fromTableKey||command.fromTableTab)){
+        const col=command.fromTableKey?first.col:0;
+        const added=a.cells(destination).find(c=>c.row===at+1&&c.col===col);
+        if(!added)throw Error('줄 변경 뒤 도착 셀을 확인할 수 없습니다.');
+        const next={...destination,cell:added.cellIdx,cellPara:0,offset:0};
+        a.validate(next);
+        return collapse(next);
+      }
       if (singleBlock)
         return {kind: 'cells', phase: 1, anchor: copy(destination), focus: destination};
       return collapse(destination);

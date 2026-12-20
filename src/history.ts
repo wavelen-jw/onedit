@@ -1,3 +1,5 @@
+import {assertSharedCommand, type PendingChange, type Reconcile, type SharedSession} from "./command-transaction.js";
+import type {Command} from "./model.js";
 import { sameSelection } from "./selection-identity.js";
 import { type Selection, type SelectionReference, copy, samePosition } from "./model.js";
 import { RhwpAdapter } from "./adapter.js";
@@ -53,8 +55,23 @@ export class History {
   get lastTransaction() { return this.lastAttempt; }
   private undoStack: Entry[] = [];
   private redoStack: Entry[] = [];
-  get undoDepth() { return this.undoStack.length; }
-  get redoDepth() { return this.redoStack.length; }
+  private live?: SharedSession;
+  get session() { return this.live; }
+  private applyingShared = false;
+  // Keep the capability for remote reconciliation in the attached session.
+  // A busy flag must never admit arbitrary editor commands into that scope.
+  attachSession(session: SharedSession): Reconcile {
+    this.admit();
+    if (this.live || this.transient || this.grouped) throw Error("공동편집을 시작할 수 없는 상태입니다.");
+    this.endTypingRun();
+    this.live = session;
+    return (selection, apply, unchanged) => {
+      if (this.live !== session) throw Error("공동 문서가 변경되었습니다.");
+      this.sharedTransaction("공동 문서 조정", selection, apply, unchanged);
+    };
+  }
+  get undoDepth() { return this.live?.depth(false) ?? this.undoStack.length; }
+  get redoDepth() { return this.live?.depth(true) ?? this.redoStack.length; }
   // A key follows an entry across travel but holds no native resources.
   get undoTop() { return this.undoStack.at(-1)?.key; }
   get redoTop() { return this.redoStack.at(-1)?.key; }
@@ -74,6 +91,7 @@ export class History {
   /** UI native input only. Keep each command's validation/rollback, but retain
    * the first snapshot for adjacent typing in one paragraph. No time heuristic. */
   recordTyping(before: {documentId:string;revision:number;selection:Selection}, undoCount:number) {
+    if (this.live) return;
     const current = this.undoStack.at(-1), prior = this.typingRun;
     if (prior && prior.entry === current && prior.revision === this.adapter.revision &&
         before.revision + 1 === prior.revision && this.undoStack.length === undoCount) return;
@@ -118,7 +136,7 @@ export class History {
   adoptPreparedPaste(replacement: NativeDocument, before: Selection, after: Selection): Selection {
     this.admit();
     const a=this.adapter, current=a.doc;
-    if(this.transient||this.grouped||a.scope!=="edit"||a.documentLocked||
+    if(this.live||this.transient||this.grouped||a.scope!=="edit"||a.documentLocked||
        a.revision!==0||this.undoStack.length||this.redoStack.length||
        replacement===current||!wasCreatedBlank(current)||!current.isEmptyDocument()||
        replacement.snapshotCapacity()!==current.snapshotCapacity())
@@ -154,7 +172,7 @@ export class History {
   }
   commandReason(redo = false, busy = false) {
     if (busy) return "입력 또는 클립보드 처리 중";
-    return this.travelBlockReason() || ((redo ? this.redoStack : this.undoStack).length
+    return this.travelBlockReason() || ((redo ? this.redoDepth : this.undoDepth)
       ? "" : redo ? "다시 실행할 작업 없음" : "되돌릴 작업 없음");
   }
   // Transfer the already-applied single IME transaction; never apply it twice.
@@ -166,6 +184,8 @@ export class History {
     this.discard(this.redoStack);
     this.redoStack = [];
     const entry = pending.undoStack.pop()!;
+    // A shared IME transaction already has an actor-specific inverse.
+    if (this.live) { this.discard([entry]); return; }
     // The transient History knows the starting revision. Only the parent
     // knows whether it was a restored save point.
     entry.contentRevision = this.contentAt(entry.contentRevision);
@@ -216,6 +236,29 @@ export class History {
     this.redoStack = [];
   }
   transact(command: Transaction, selection: Selection, run: () => Selection, options: TransactionOptions = {}): Selection {
+    if (this.live) throw Error("공동편집에서 이 변경을 안전하게 반영할 수 없습니다.");
+    return this.runTransaction(command, selection, run, options);
+  }
+  commitCommand(command: Command, target: Selection, before: Selection, apply: () => Selection,
+      options: TransactionOptions): {selection: Selection; change?: PendingChange} {
+    if (!this.live) return {selection:this.transact(command.type, before, apply, options)};
+    assertSharedCommand(command, target);
+    const change = this.live.prepare(command, target);
+    const next = this.sharedTransaction(command.type, before, () => {
+      const result = apply();
+      this.adapter.completeLocalBodyFlow();
+      change.verify(result);
+      return result;
+    });
+    return {selection:next, change};
+  }
+  private sharedTransaction(label: string, before: Selection, run: () => Selection, unchanged?: () => boolean) {
+    if (this.applyingShared) throw Error("공동 문서 변경을 처리 중입니다.");
+    this.applyingShared = true;
+    try { return this.runTransaction(label, before, run, {unchanged}); }
+    finally { this.applyingShared = false; }
+  }
+  private runTransaction(command: Transaction, selection: Selection, run: () => Selection, options: TransactionOptions) {
     const attempt: Attempt = {status:"refused", rollback:"none", nested:this.grouped};
     try {
       const next = this.applyTransaction(command, selection, run, options, attempt);
@@ -310,6 +353,13 @@ export class History {
       // The immediate UI selection can differ from the selection restored by Redo.
       const restored = typeof redoSelection === "function" ? redoSelection(next) : redoSelection ?? next;
       const referenceAfter = this.adapter.captureSelection(restored);
+      if (this.live) {
+        // Snapshot is for failure rollback only. A document-wide undo would
+        // also undo other participants, so keep no second stack of snapshots.
+        doc.discardSnapshot(before);
+        this.adapter.revision++;
+        return next;
+      }
       this.discard(this.redoStack);
       this.redoStack = [];
       this.undoStack.push({
@@ -354,6 +404,13 @@ export class History {
     this.endTypingRun();
     const reason = this.travelBlockReason();
     if (reason) throw Error(reason);
+    if (this.live) {
+      if (this.live.depth(redo)) {
+        this.live.travel(redo);
+        this.completedTravels++;
+      }
+      return;
+    }
     const from = redo ? this.redoStack : this.undoStack;
     const e = from.at(-1);
     if (!e) return;

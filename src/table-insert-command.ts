@@ -25,6 +25,11 @@ export function applyTableInsertion(
     throw Error("본문의 글자처럼 취급하는 표에 유효한 너비를 지정하세요.");
   if(p.kind==='cell')return collapse(insertCellTable(a,p,command.rows,command.cols));
   if (p.kind !== "body") throw Error("새 표는 본문에 삽입하세요.");
+  // Both local and shared insertion use the same rollback boundary. Check
+  // the actual text left on both sides of a new, plain body host here, not
+  // in a collaboration-only reconstruction of the paragraph list.
+  const original = !object && !useEmptyBodyHost && a.textOffset(p) === p.offset ? a.text(p) : undefined;
+  const count = a.count(p);
   let host: Position = p;
   let colWidths: number[] | undefined;
   let frameWidth = 0;
@@ -85,6 +90,11 @@ export function applyTableInsertion(
         command.rows,
         command.cols,
       );
+  if (original !== undefined && a.count(p) === count + 2 && r.paraIdx === p.para + 1) {
+    const prefix=a.text({...p,offset:0}),suffix=a.text({...p,para:p.para+2,offset:0});
+    if (prefix+suffix !== original || [...prefix].length !== p.offset)
+      throw Error("표 앞뒤의 원문을 보존할 수 없습니다.");
+  }
   if (colWidths) {
     const table = a.readModel("getTableProperties",p.sec,r.paraIdx,r.controlIdx);
     if (table.tableWidth!==width ||

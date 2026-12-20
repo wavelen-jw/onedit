@@ -2,8 +2,7 @@ import { editTarget } from "./edit-target.js";
 import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { Interaction } from "./interaction.js";
 import type { Command } from "./model.js";
-import { bodyTableSlots } from "./table-capability.js";
-import { assertInlineTableRemoval } from "./body-selection.js";
+import { adjacentBodyObject, assertInlineTableRemoval } from "./body-selection.js";
 
 export function mountObjectDeleteConfirmation(document: Document, editor: Interaction, ports: {
   busy(): boolean;
@@ -75,15 +74,10 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
       return true;
     }
     const a = editor.adapter;
-    const start = {...selection.focus, offset: selection.focus.offset - Number(backward)};
     try {
-      if (start.offset < 0 || start.offset >= a.length(start)) return false;
-      // Text advances the physical text offset. A zero-advance logical
-      // position must resolve to the adjacent object before confirmation.
-      const offset = start.offset;
-      if (a.textOffset(start) !== a.textOffset(start, offset + 1)) return false;
-      const table = bodyTableSlots(a,start).find(t=>t.offset===offset);
-      if (!table && !a.inlinePictures(start).some(picture => picture.offset === offset)) return false;
+      const adjacent = adjacentBodyObject(a, selection.focus, backward);
+      if (!adjacent) return false;
+      const { start, table } = adjacent;
       if (repeat || dialog.open || ports.busy()) return true;
       a.assertEditable(start);
       if (table) assertInlineTableRemoval(a,start,table.controlIndex);

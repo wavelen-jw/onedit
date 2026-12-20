@@ -4,7 +4,7 @@ import { pixelsToHu } from "./layout-units.js";
 import {reportBlockFormat} from './report-block-presets.js';
 import {initializeBlankDocument} from './blank-document-defaults.js';
 import {analyzeMarkdown,type MarkdownRequest,type MarkdownRun} from './markdown-import.js';
-import {alignReportPrefix,executeReportBlockSteps,formatEmptyCommandParagraph} from './slash-commands.js';
+import {alignReportPrefix,executeReportBlockSteps,formatEmptyCommandParagraph} from './report-block-command.js';
 import {RhwpAdapter} from './adapter.js';
 import type {Interaction} from './interaction.js';
 import {headerFooterCatalog} from './header-footer.js';

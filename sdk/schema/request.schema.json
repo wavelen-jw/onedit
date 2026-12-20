@@ -1358,6 +1358,9 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 8
+            },
+            "includeCellInfo": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1461,6 +1464,9 @@
               "maxLength": 128,
               "minLength": 1,
               "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "includeCellInfo": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1556,7 +1562,115 @@
         },
         "params": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "includeCellTextParts": {
+              "type": "boolean"
+            },
+            "tableSteps": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "from": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 256
+                      },
+                      "cell": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "operation": {
+                        "enum": [
+                          "split-row",
+                          "split-col",
+                          "row-add",
+                          "col-add",
+                          "col-add-fit",
+                          "replace"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "cell",
+                      "operation"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "from": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 256
+                      },
+                      "cell": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "operation": {
+                        "enum": [
+                          "merge",
+                          "row-delete",
+                          "col-delete"
+                        ]
+                      },
+                      "through": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "cell",
+                      "operation",
+                      "through"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "maxItems": 256,
+              "minItems": 1
+            },
+            "combined": {
+              "type": "boolean"
+            },
+            "includeCellInfo": {
+              "type": "boolean"
+            },
+            "appendSnapshotId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "skipUnavailable": {
+              "type": "boolean"
+            },
+            "extendedBlock": {
+              "type": "boolean"
+            },
+            "tableEdit": {
+              "enum": [
+                "merge",
+                "split-row",
+                "split-col",
+                "row-add",
+                "col-add",
+                "col-add-fit",
+                "row-delete",
+                "col-delete"
+              ]
+            }
+          },
           "required": [],
           "additionalProperties": false
         },
@@ -1784,7 +1898,7 @@
             },
             "replacement": {
               "type": "string",
-              "maxLength": 8000,
+              "maxLength": 32768,
               "minLength": 0
             }
           },

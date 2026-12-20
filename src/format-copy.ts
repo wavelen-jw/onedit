@@ -19,6 +19,7 @@ const MAX_FORMAT_TRANSFER_BYTES = 64 * 1024;
 
 export type FormatCopySample = {
   documentId: string; revision: number; mode: FormatCopyMode;
+  source?: Readonly<{position:Position; cell?: CellCopyParts}>;
   character?: Props; paragraph?: Props;
   transfer?: TextFormatTransfer;
   snapshot?: Readonly<{ native: HwpDocument; transfer?: HwpBodyClipboard; value?: OneditPrivateFormatSnapshotV1;
@@ -76,14 +77,20 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode, cel
   if (!["char", "paragraph", "both", "cell"].includes(mode)) throw Error("지원하지 않는 모양 복사 항목입니다.");
   const reason = formatCopySelectionReason(editor); if (reason) throw Error(reason);
   if (editor.selection.kind !== "caret") throw Error("원본 글자 바로 뒤에 커서를 두세요.");
-  const a = editor.adapter, p = editor.selection.focus;
+  return captureFormatAt(editor.adapter,editor.selection.focus,mode,cell,formatSnapshotOptIn());
+}
+
+// A shared command carries the identity of an admitted source, never a
+// process-local shape id, a native handle, or a foreign document snapshot.
+export function captureFormatAt(a:RhwpAdapter,p:Position,mode:FormatCopyMode,cell:CellCopyParts|undefined,snapshot:boolean) {
   a.validate(p);
   if (mode !== "cell") a.assertTextOnly(p);
-  if ((mode === "cell" && !cell) || (cell && (p.kind !== "cell" || !allowsFormatSnapshot(editor))))
+  if ((mode === "cell" && !cell) || (cell && (p.kind !== "cell" || !snapshot)))
     throw Error("셀 모양을 복사할 수 있는 표 셀에 커서를 두세요.");
   if (cell && !Object.values(cell).some(Boolean))
     throw Error("복사할 셀 모양을 하나 이상 선택하세요.");
-  const sample: FormatCopySample = { documentId: a.documentId, revision: a.revision, mode };
+  const sample: FormatCopySample = { documentId: a.documentId, revision: a.revision, mode,
+    source:{position:structuredClone(p),...(cell?{cell:{...cell}}:{})} };
   if (mode === "char" || mode === "both") {
     // At the paragraph start, use its first character (or the existing empty
     // paragraph insertion format). Else keep the preceding-character rule.
@@ -97,7 +104,7 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode, cel
     sample.paragraph = structuredClone(a.paraProps(p));
     if (!Number.isSafeInteger(sample.paragraph.paraShapeId)) throw Error("문단 모양 참조 조회 실패");
   }
-  if (formatSnapshotOptIn()) {
+  if (snapshot) {
     if (coreRuntimeIdentity(a.doc)?.sha256 !== formatSnapshotCoreSha256) throw Error("이 버전에서는 모양을 보관할 수 없습니다.");
     const request = {
       target: formatAddress(a, p),

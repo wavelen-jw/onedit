@@ -14,7 +14,7 @@ import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
 export const coreRuntimeSha256 = rootEditorCoreSha256;
 type Identity = Readonly<{ sha256: string }>;
 type ExternalConstructor = (bytes: Uint8Array, format: 'hwp' | 'hwpx') => HwpDocument;
-type Binding = { identity: Identity; create: (bytes?: Uint8Array) => HwpDocument; fragment: (bytes:Uint8Array)=>HwpBodyClipboard; openExternal?: ExternalConstructor };
+type Binding = { identity: Identity; create: (bytes?: Uint8Array) => HwpDocument; fragment: (bytes:Uint8Array)=>HwpBodyClipboard; openExternal?: ExternalConstructor; openDesktopHwpx?: (bytes:Uint8Array,owner:boolean)=>HwpDocument };
 const documents = new WeakMap<HwpDocument, Binding>();
 const checkedDocuments = new WeakSet<HwpDocument>();
 // Only this verified factory can grant admission. Installing a fence on a
@@ -217,14 +217,65 @@ export async function loadCoreRuntime() {
   const stage=startupNow();
   await api.default({ module_or_path: module });
   startupStage('core-private-init',stage);
+  const binding = bindRuntime(api,window.parent === window,true);
+  return Object.freeze({
+    createDocument: binding.create,
+    ownerBatchPortFor: undefined as ((doc: HwpDocument) => PassiveOwnerBatchPort | undefined) | undefined,
+    focusedCellPortFor: undefined as ((doc: HwpDocument) => FocusedCellPort | undefined) | undefined,
+  });
+}
+
+// The local collaboration worker consumes the same pinned WASM and binding
+// as the root editor, without UI fences or external Host privileges. This
+// factory accepts neither document instances nor caller-provided identities.
+const workspaceOwners=new WeakSet<HwpDocument>();
+export const isWorkspaceOwner=(doc:HwpDocument)=>workspaceOwners.has(doc);
+export async function loadWorkspaceCore() {
+  if (typeof window !== 'undefined' || !import.meta.url.startsWith('file:'))
+    throw Error('WORKSPACE_RUNTIME_ONLY');
+  const node = (globalThis as any).process;
+  const {isMainThread,workerData} = node.getBuiltinModule('worker_threads');
+  const glue = new URL('../development/core/rhwp.js',import.meta.url);
+  glue.hash='workspace-runtime='+crypto.randomUUID();
+  const api = await import(glue.href) as typeof import('../development/core/rhwp.js');
+  if (api.HwpDocument===HwpDocument || initializedGlue.has(api.HwpDocument)) throw Error('WORKSPACE_RUNTIME_REUSED');
+  initializedGlue.add(api.HwpDocument);
+  let module: WebAssembly.Module;
+  if (!isMainThread && workerData?.pooled) {
+    // Transferred once from the launcher's verified module cache.
+    const core=workerData.core;
+    if (!(core?.module instanceof WebAssembly.Module) || core.sha!==coreRuntimeSha256) throw Error('MISSING_CHECKED_CORE');
+    module=core.module;
+  } else {
+    const file=new URL('../assets/'+coreRuntimeSha256+'-rhwp_bg.wasm',import.meta.url);
+    const data=node.getBuiltinModule('fs').readFileSync(file);
+    if (node.getBuiltinModule('crypto').createHash('sha256').update(data).digest('hex')!==coreRuntimeSha256)
+      throw Error('CORE_WASM');
+    module=await WebAssembly.compile(data);
+  }
+  const instance=api.initSync({module});
+  const binding=bindRuntime(api,false,false);
+  return Object.freeze({
+    open(bytes:Uint8Array,owner:boolean){
+      const doc=binding.openDesktopHwpx!(bytes,owner);
+      workspaceOwners.add(doc);
+      return doc;
+    },
+    guest:(bytes:Uint8Array)=>api.HwpDocument.workspaceGuestBytes(bytes),
+    capacity:()=>instance.memory.buffer.byteLength,
+  });
+}
+
+function bindRuntime(api:typeof import('../development/core/rhwp.js'),inEditor:boolean,host:boolean) {
+  const sha256=coreRuntimeSha256;
   // Observe caret-only layout reads for drags of the verified Core in the
   // root editor. Ownership and resize scope are still checked per command.
-  const observeTableTrackCaret = window.parent === window && sha256 === formatSnapshotCoreSha256 &&
+  const observeTableTrackCaret = inEditor && sha256 === formatSnapshotCoreSha256 &&
     typeof api.HwpDocument.prototype.oneditResizeTableTracksV1 === "function";
-  const enrollFence = window.parent === window
+  const enrollFence = inEditor
     ? installCursorMemoFence(api.HwpDocument.prototype, 'observe', observeTableTrackCaret) : undefined;
   const ctor = api.HwpDocument;
-  const openExternal = hasReviewedCheckedOpenCore(sha256) && typeof ctor.openExternalDocument === 'function'
+  const openExternal = host && hasReviewedCheckedOpenCore(sha256) && typeof ctor.openExternalDocument === 'function'
     ? ctor.openExternalDocument.bind(ctor) : undefined;
   const bind = (doc: HwpDocument) => {
     try {
@@ -246,22 +297,39 @@ export async function loadCoreRuntime() {
   };
   const binding: Binding = {
     ...(openExternal ? {openExternal: (bytes, format) => bind(openExternal(bytes, format))} : {}),
+    ...(sha256 === rootEditorCoreSha256 && typeof ctor.openWorkspaceHwpx === 'function'
+      ? {openDesktopHwpx: (bytes:Uint8Array,owner:boolean) => bind(owner?ctor.openWorkspaceOwnerHwpx(bytes):ctor.openWorkspaceHwpx(bytes, true))} : {}),
     identity: Object.freeze({ sha256 }),
     fragment: bytes => api.HwpBodyClipboard.fromFragmentBytes(bytes),
     create: input => input === undefined ? blank(ctor, bind) : bind(new ctor(input)),
   };
   Object.freeze(binding);
-  return Object.freeze({
-    createDocument: binding.create,
-    ownerBatchPortFor: undefined as ((doc: HwpDocument) => PassiveOwnerBatchPort | undefined) | undefined,
-    focusedCellPortFor: undefined as ((doc: HwpDocument) => FocusedCellPort | undefined) | undefined,
-  });
+  return binding;
 }
 
 export function coreRuntimeIdentity(doc: HwpDocument): Identity | undefined {
   return documents.get(doc)?.identity;
 }
 
+// Explicit file selection in the standalone editor only. The resulting
+// document is NOT marked as a checked Host sibling and grants no Host rights.
+export function largeDesktopHwpx(source:HwpDocument, bytes:Uint8Array, owner=false) {
+  const binding = documents.get(source);
+  if (!binding?.openDesktopHwpx) throw Error('이 버전에서는 공동편집 또는 대용량 문서 검사를 지원하지 않습니다.');
+  let next:HwpDocument | undefined;
+  try {
+    next = binding.openDesktopHwpx(bytes,owner);
+    if (next.getDpi() !== source.getDpi()) next.setDpi(source.getDpi());
+    return next;
+  } catch (error) {
+    next?.free();
+    const reason=String(error);
+    const detail=reason==='OPEN_RESOURCE_LIMIT'?'압축 해제 크기 또는 그림 처리 한도를 넘었습니다.':
+      reason==='OPEN_UNSUPPORTED_CONTENT'?'안전하게 처리할 수 없는 개체가 있습니다.':
+      reason==='OPEN_INVALID_IMAGE'?'내장 그림을 읽을 수 없습니다.':'문서 구조 또는 형식을 확인할 수 없습니다.';
+    throw Error('HWPX 검사 중 '+detail+' 현재 문서는 유지됩니다.');
+  }
+}
 export function hasCheckedExternalOpen(source: HwpDocument): boolean {
   return !!documents.get(source)?.openExternal;
 }

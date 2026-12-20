@@ -1,0 +1,124 @@
+// In the assembled workspace: ONEDIT_FILE=<synthetic 공동작성.hwpx> node editor-test.mjs
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {freshCredentials} from './room-access.mjs';
+import {createDocument} from './room-engine.mjs';
+import {open,inspectFile} from './source.mjs';
+const bytes=readFileSync(process.env.ONEDIT_FILE||'공동작성.hwpx');
+const body='b0_6',cell='c0_5_0_4',next='c0_5_0_5';
+const data=JSON.parse;
+function lab(t){
+  const folder=mkdtempSync(join(tmpdir(),'editing-'));
+  const source=inspectFile(bytes);
+  const room=createDocument(folder,{credentials:freshCredentials(2),source,expires:Date.now()+60000});
+  t.after(()=>{room.dispose();rmSync(folder,{recursive:true,force:true})});
+  const seq=()=>room.log.length;
+  function submit(part,actor='A'){
+    const id=actor+'.'+(seq()+1);
+    const action={actor,id,base:seq(),group:id,...part};
+    const {result}=room.run({kind:'submit',joinedAt:0,actor,action});
+    return result.entry.action;
+  }
+  const edit=(command,target=cell,extra={},actor)=>submit({type:'edit',target,kind:'caret',offset:0,command,...extra},actor);
+  const travel=(op,type='undo',actor=op.actor)=>submit({type,target:op.target,group:op.id},actor);
+  const verify=(check=()=>{})=>{
+    const copy=room.verify(),d=open(copy.bytes);
+    try{check(d)}finally{d.free()}
+    const before=room.texts;
+    room.restart();
+    assert.deepEqual(room.texts,before);
+    assert.equal(room.verify().sha,copy.sha);
+  };
+  return {room,edit,submit,travel,verify,seed:source.seed};
+}
+const range=target=>({kind:'text',anchor:{target,offset:0},offset:2});
+const bold={type:'char',props:{bold:true}};
+const merge={type:'table-edit',operation:'merge'};
+const block={kind:'cells',anchor:{target:cell,offset:0},phase:2};
+const dim=d=>data(d.getTableDimensions(0,5,0));
+test('different authors, format spans, line spacing, selective undo, redo and cold replay',t=>{
+  const {edit,room,travel,verify,seed}=lab(t);
+  const a=edit({type:'char',props:{fontSize:1500,bold:false,textColor:'#336699'}},body,range(body));
+  const b=edit({type:'paragraph',props:{alignment:'right',lineSpacingType:'Percent',lineSpacing:145}},cell,{},'B');
+  const check=d=>{
+    const p=data(d.getCellParaPropertiesAt(0,5,0,4,0));
+    assert.equal(p.alignment,'right');assert.equal(p.lineSpacing,145);
+  };
+  travel(a);
+  verify(d=>{check(d);assert(data(d.getCharPropertiesAt(0,6,0)).bold)});
+  travel(a,'redo');
+  verify(d=>{check(d);const c=data(d.getCharPropertiesAt(0,6,0));assert.equal(c.fontSize,1500);assert.equal(c.bold,false)});
+  assert.deepEqual(room.texts,seed);
+  assert.throws(()=>travel(b,'undo','A'));
+});
+for(const [operation,rows,cols] of [['row-add',6,3],['row-delete',4,3],['col-add',5,4],['col-delete',5,2]]){
+  test(operation+' changes the full grid, invalidates stale cell addresses and reverses',t=>{
+    const {edit,room,travel,verify,seed}=lab(t);
+    const op=edit({type:'table-edit',operation,count:1,...(operation.endsWith('add')?{after:true}:{})});
+    assert.throws(()=>edit(bold,next,range(next),'B'),/STALE_TARGET/);
+    assert.equal(room.log.length,1);
+    verify(d=>{const g=dim(d);assert.equal(g.rowCount,rows);assert.equal(g.colCount,cols)});
+    travel(op);assert.deepEqual(room.texts,seed);verify();
+    travel(op,'redo');verify(d=>assert.equal(dim(d).cellCount,rows*cols));
+  });
+}
+test('merge and unmerge, dependencies and protected undo',t=>{
+  const {edit,room,travel,verify,seed,submit}=lab(t);
+  const op=edit(merge,next,block);
+  const key='c~A.1~4';
+  assert.equal(room.texts[key],seed[cell]+'\n'+seed[next]);
+  const added=submit({type:'write',target:key,left:null,right:key+'@0',text:'한',cut:[]},'B');
+  assert.throws(()=>travel(op),/EDIT_REFUSED/);
+  assert.equal(room.texts[key][0],'한');verify();
+  travel(added);travel(op);assert.deepEqual(room.texts,seed);verify();
+  travel(op,'redo');
+  edit({type:'table-edit',operation:'split'},key);
+  verify(d=>assert.equal(dim(d).cellCount,15));
+});
+test('split an ordinary cell into columns',t=>{
+  const {edit,verify,travel}=lab(t);
+  const op=edit({type:'table-split',rows:1,cols:2,equalHeight:false});
+  verify(d=>assert.equal(dim(d).cellCount,16));
+  travel(op);verify(d=>assert.equal(dim(d).cellCount,15));
+});
+test('insert a table, edit a fresh cell and preserve original flow after undo',t=>{
+  const {edit,room,travel,verify,seed,submit}=lab(t);
+  const op=edit({type:'insert-table',rows:2,cols:3,inline:true},body,{offset:3});
+  const key='c~A.1~2';
+  const add=submit({type:'write',target:key,left:null,right:null,text:'작성',cut:[]},'B');
+  assert.equal(room.texts[key],'작성');verify();
+  travel(add);travel(op);assert.deepEqual(room.texts,seed);verify();
+});
+test('invalid native ID, stale range, forged undo and storage failure leave no partial changes',t=>{
+  const {edit,room,submit,verify,seed}=lab(t);
+  const first=room.verify().sha;
+  assert.throws(()=>edit({type:'char',props:{charShapeId:4}},body,range(body)));
+  assert.throws(()=>edit({type:'insert-table',rows:1000,cols:1000,inline:true},body));
+  assert.throws(()=>submit({type:'undo',target:cell,group:'B.1'}));
+  room.failStorageOnce();assert.throws(()=>edit(merge,next,block),/DURABILITY_FAILED/);
+  assert.deepEqual(room.texts,seed);assert.equal(room.log.length,0);
+  verify();assert.equal(room.verify().sha,first);
+  submit({type:'write',target:cell,left:null,right:cell+'@0',text:'가',cut:[]},'B');
+  assert.throws(()=>edit(bold,cell,{...range(cell),base:0}),/STALE_TARGET/);
+  assert.throws(()=>edit(merge,next,{...block,base:0}),/STALE_TARGET/);
+  assert.equal(room.log.length,1);verify();
+});
+
+test('Auto-height split preserves text and a centered table grows at the margin',t=>{
+  const {edit,room,travel,verify,seed}=lab(t);
+  const split={type:'table-split',rows:2,cols:1,equalHeight:true};
+  const divided=edit(split);verify(d=>assert.equal(dim(d).cellCount,16));travel(divided);
+  assert.equal(room.log.length,2);assert.deepEqual(room.texts,seed);edit({type:'paragraph',props:{alignment:'center'}},body);
+  const table=edit({type:'insert-table',rows:2,cols:2,inline:true},body,{offset:3});
+  const target='c~'+table.id+'~1',at={kind:'cells',phase:1,anchor:{target,offset:0}};
+  const size=d=>data(d.getCellProperties(0,7,0,1)).width;
+  let before;verify(d=>{before=size(d)});
+  const width=edit({type:'resize',nativeTrackKeys:true,trackBoundary:true,nativeTrackStepKey:true,width:300,height:0},target,at,'B');
+  verify(d=>assert.equal(size(d),before+283));travel(width);
+  const vertical=edit(split,target,at,'B');
+  verify(d=>assert.equal(data(d.getTableDimensions(0,7,0)).cellCount,5));
+  travel(vertical);travel(table);verify();assert.deepEqual(room.texts,seed);
+});

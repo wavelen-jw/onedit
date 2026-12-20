@@ -1,6 +1,11 @@
+import {assertSharedCommand,bodyRangeInput,plainPaste,usesAtomStream} from "./command-transaction.js";
+import {applyMergedAlignmentCommand} from "./merged-valign-command.js";
+import {applyPageFitCommand} from "./page-fit.js";
+import {applyReportBlock} from "./report-block-command.js";
+import {applySearchReplacement} from "./search-edit.js";
 import {applyTextEdit} from "./text-edit-command.js";
 import {applyTableInsertion} from "./table-insert-command.js";
-import {applyTableStructure} from "./table-structure-command.js";
+import {applyTableStructure,trackDefaults} from "./table-structure-command.js";
 import {applyCellResize, redistribution, resizeCells, tryNativeTrackResize} from "./table-resize-command.js";
 import {routeCommand, type RoutedCommand} from "./command-route.js";
 import {executePreparedPasteCommand} from "./paste-command.js";
@@ -1283,6 +1288,7 @@ export class Interaction {
     }
     this.point(focus);
   }
+  get liveText() { return this.history.session; }
   undo(redo = false) {
     const command = redo ? "redo" : "undo", revision = this.adapter.revision;
     try {
@@ -2890,13 +2896,66 @@ export class Interaction {
       ((command.type === "insert" || command.type === "break") &&
         samePosition(initialSelection.anchor, initialSelection.focus) && !wholeBodySection(a, initialSelection)))
       ? { kind: "caret", focus: initialSelection.focus } : initialSelection;
+    // Check the captured visual side before delegating. The replaying
+    // editor checks the actual child index and its protection again.
+    const confirmed = !this.liveText || !!this.liveText.executeEdit;
+    const removal = confirmed && command.type === "delete" && command.confirmedCellTable !== undefined
+      ? this.inlineCellTableDeleteTarget(command.backward, s) : undefined;
+    if (confirmed && command.type === "delete" && command.confirmedCellTable !== undefined &&
+        (!captured || !removal || removal.table.controlIndex !== command.confirmedCellTable))
+      throw Error('지울 셀 안의 표가 변경되었습니다. 다시 확인하세요.');
+    if (this.liveText) {
+      if(this.liveText.executeEdit && !usesAtomStream(command,initialSelection,this.liveText)){
+        if(command.type==="resize"&&captured?.resizeSelectionBefore){
+          this.assertLiveTarget(captured.resizeSelectionBefore,{...captured,selection:captured.resizeSelectionBefore});
+          this.validateSelection(initialSelection);
+        }else this.assertLiveTarget(initialSelection, captured);
+        return this.liveText.executeEdit(command,initialSelection,
+          captured?.parentTableCut?'parent':captured?.cellBlockCut?'block':undefined);
+      }
+      assertSharedCommand(command, initialSelection);
+      if (captured?.cellBlockCut || captured?.parentTableCut || crossSectionBounds(s))
+        throw Error("공동편집 중에는 같은 본문 영역 또는 같은 셀 안에서 입력하세요.");
+      this.assertLiveTarget(initialSelection, captured);
+    }
+    if(command.type==='table-edit'){
+      command=trackDefaults(a,command,s);
+      route=routeCommand(command);
+    }
+    if (command.type === "cell" && command.placement) {
+      this.assertLiveTarget(initialSelection, captured);
+      const {placement, ...cell} = command;
+      const restore = this.captureDocumentReplacementRollback();
+      try {
+        this.retarget(this.history.atomic("표/셀 속성", initialSelection, () => {
+          this.execute(cell, captured);
+          this.execute({type:"table-object", action:"pagination", props:placement}, this.capture());
+          return this.selection;
+        }));
+      } catch (error) {
+        restore();
+        throw error;
+      }
+      return;
+    }
+    if (command.type === "cell" && command.mergedVertical) {
+      this.assertLiveTarget(initialSelection, captured);
+      if (command.borders || command.cellScope) throw Error("병합 셀 한 개를 선택하세요.");
+      return applyMergedAlignmentCommand(this, command.props);
+    }
+    if (route.kind === "compound") {
+      this.assertLiveTarget(initialSelection, captured);
+      const edit = route.command;
+      if (edit.type === "fit-one-page") return applyPageFitCommand(this, edit);
+      if (edit.type === "report-block") return applyReportBlock(this, edit.role);
+      return applySearchReplacement(this, edit);
+    }
     if (command.type === "delete-line-end" && s.kind === "text") {
       this.validateSelection(s);
       return;
     }
     const crossSection = crossSectionBounds(s);
-    const plainTextPaste = command.type === "paste" && command.text.length > 0 &&
-      !command.html && !command.structured && !command.markdown && !command.mixedPicture ? command : undefined;
+    const plainTextPaste = plainPaste(command);
     if (route.kind === "convert") {
       const {command} = route;
       this.validateSelection(s);
@@ -2997,17 +3056,14 @@ export class Interaction {
         throw Error('표가 포함된 셀 문단은 현재 명령으로 바꿀 수 없습니다.');
     }
     if (command.type === 'delete') {
-      if (command.confirmedCellTable !== undefined) {
-        const target = this.inlineCellTableDeleteTarget(command.backward, s);
-        if (!captured || !target || target.table.controlIndex !== command.confirmedCellTable)
-          throw Error('지울 셀 안의 표가 변경되었습니다. 다시 확인하세요.');
+      if (removal) {
         this.selection = this.history.transact('delete', s,
-          prepareInlineCellTableRemoval(a, target.from, target.table));
+          prepareInlineCellTableRemoval(a, removal.from, removal.table));
         this.typing = {}; this.preferredX = undefined; this.block = false;
         return;
       }
       if (this.executeBodyBlockEdit(s, a)) return;
-    } else if ((command.type === 'break' || (command.type === 'insert' && command.text)) && this.hasFloatingBodyTable(s)) {
+    } else if ((command.type === 'break' || command.type === 'insert') && bodyRangeInput(command) && this.hasFloatingBodyTable(s)) {
       if (this.executeBodyBlockEdit(s, a, command)) return;
     } else if (!crossSection) this.assertSupportedSelection(s);
     if (route.kind === "position") {
@@ -3698,7 +3754,7 @@ export class Interaction {
     // Statistics are advisory; a failed observation must never stop a valid edit.
     let countDelta: ReturnType<typeof prepareCharacterDelta>;
     try { if (!a.transientEdit) countDelta = prepareCharacterDelta(a, command, s); } catch { /* Recount on the idle path. */ }
-    this.selection = this.history.transact(command.type, before, () => {
+    const committed = this.history.commitCommand(command, s, before, () => {
       const finishBorders = command.type === "table-edit" && (command.operation === "row-add" || command.operation === "col-add") &&
         s.focus.kind === "cell" && !nested(s.focus)
         ? prepareInsertedTrackBorders(a, s.focus, s.kind === "cells" ? this.cells(s)[0]?.cellIdx : s.focus.cell, command.operation, command.count ?? 1, command.after ?? true) : undefined;
@@ -3713,9 +3769,13 @@ export class Interaction {
         !/[\x00-\x1f]/u.test(command.text) && !Object.keys(this.typing).length,
       },
     );
+    this.selection = committed.selection;
     try { countDelta?.(this.selection); } catch { /* Recount on the idle path. */ }
     this.preferredX = undefined;
     if (this.selection.kind === "caret") this.block = false;
+    // The native change is committed. An outbox error must leave the caret
+    // on that same revision, not pointing at the old, possibly deleted range.
+    committed.change?.publish();
   }
 
   private apply(
@@ -3930,7 +3990,7 @@ export class Interaction {
       !!this.allSelectionFocus() && !!wholeBodySection(this.adapter, s) &&
       this.adapter.hasBodyLayoutObject(s.focus);
   }
-  copyClipboard(s:Selection = this.selection) {
+  copyClipboard(s:Selection = this.selection,purpose:'clipboard'|'relocate'='clipboard') {
     this.validateSelection(s);
     if(selectsCellParagraphTable(s))throw Error('부동 중첩 표가 포함된 문단의 복사는 지원하지 않습니다.');
     if(s.kind==='object')return this.clipboard.captureObject(this.adapter,s);
@@ -3976,7 +4036,7 @@ export class Interaction {
     }
     // A table handle identifies a control, even if the host owns multiple
     // inline/floating tables. Do not derive a second selection from its offset.
-    if (s.kind === "table") return this.clipboard.captureNested(this.adapter, s);
+    if (s.kind === "table") return this.clipboard.captureNested(this.adapter, s, [], undefined, purpose);
     return { text: this.copyText(s), html: "" };
   }
   copyText(s:Selection = this.selection) {

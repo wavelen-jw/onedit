@@ -22,9 +22,12 @@ function alignmentScope(editor: Interaction, doc: Document) {
   if (digest === rootEditorCoreSha256) return "3x1";
 }
 
-function target(editor: Interaction, doc: Document, capture: Capture) {
+function target(editor: Interaction, doc: Document | undefined, capture: Capture) {
   const a = editor.adapter, s = capture.selection, p = s.focus, ref = capture.paths.focus;
-  const scope = alignmentScope(editor, doc);
+  // The UI draft also binds screen readiness and fonts. A replay binds
+  // native owner IDs, geometry and protection on its own synchronized copy.
+  // Only the production 3×1 scope is transferable, never the local QA scope.
+  const scope = doc ? alignmentScope(editor, doc) : "3x1";
   if (!scope || p.kind !== "cell" || nested(p) || !ref ||
       capture.documentId !== a.documentId || capture.revision !== a.revision ||
       capture.paths.documentId !== a.documentId || ref.offset !== p.offset)
@@ -42,7 +45,7 @@ function target(editor: Interaction, doc: Document, capture: Capture) {
       s.anchor.kind === "cell" && sameTable(s.anchor,p) && s.anchor.cell === p.cell && capture.paths.anchor))
     throw Error("병합 셀 한 개를 선택하세요.");
   const env = a.localBodyEnvironmentToken();
-  if (a.transientEdit || a.hasPendingLocalBodyFlow() || doc.fonts.status !== "loaded" || env === undefined)
+  if (a.transientEdit || a.hasPendingLocalBodyFlow() || (doc && (doc.fonts.status !== "loaded" || env === undefined)))
     throw Error("글꼴 또는 입력·쪽 배치가 끝난 뒤 다시 시도하세요.");
   // Keep actual command admission and native reference re-resolution live.
   a.assertEditable(p);
@@ -74,8 +77,8 @@ function target(editor: Interaction, doc: Document, capture: Capture) {
       !Number.isSafeInteger(box.pageIndex) || box.pageIndex < 0 ||
       ![box.x,box.y,box.w,box.h].every(Number.isFinite) || box.w <= 0 || box.h <= 0)
     throw Error("한 쪽에 온전히 표시된 병합 셀만 변경할 수 있습니다.");
-  const page = doc.querySelector(`#pages [data-page="${box.pageIndex}"]`);
-  if (!page?.querySelector(":scope > svg") || page.hasAttribute("data-render-pending"))
+  const page = doc?.querySelector(`#pages [data-page="${box.pageIndex}"]`);
+  if (doc && (!page?.querySelector(":scope > svg") || page.hasAttribute("data-render-pending")))
     throw Error("현재 셀의 화면 배치가 끝난 뒤 다시 시도하세요.");
   if (s.kind === "cells") {
     const selected = editor.cells(s);
@@ -86,7 +89,7 @@ function target(editor: Interaction, doc: Document, capture: Capture) {
     a.documentId,a.revision,generation,s,capture.paths.focus,capture.paths.anchor,
     owner.owner.instance,owner.owner.documentEpoch,owner.owner.sectionRevision,owner.owner.ownerIds,
     m.cellId,m.row,m.col,m.rowSpan,m.colSpan,values.verticalAlign,box,
-    env,fontSupplyRevision(),doc.defaultView?.devicePixelRatio,
+    env,doc && fontSupplyRevision(),doc?.defaultView?.devicePixelRatio,
   ]);
   return {native:a.doc,key,position:p,paths:capture.paths,verticalAlign:values.verticalAlign,
     mutationGeneration:a.nativeMutationGeneration()};
@@ -100,7 +103,22 @@ export function prepareMergedValign(editor: Interaction, doc: Document, capture:
   catch (e) { return {reason:e instanceof Error ? e.message : "현재 병합 셀을 확인할 수 없습니다."}; }
 }
 
-export function applyMergedValign(editor: Interaction, doc: Document, draft: MergedValignDraft, delta: Props) {
+export function applyMergedValign(editor: Interaction, doc: Document, draft: MergedValignDraft, delta: Props, placement?: Props) {
+  const capture = editor.capture();
+  const current = target(editor, doc, capture);
+  if (current.native !== draft.native || current.key !== draft.key ||
+      current.mutationGeneration !== draft.mutationGeneration) throw Error(stale);
+  if (alignmentScope(editor, doc) === "trial" && !placement)
+    return applyValidatedAlignment(editor, doc, draft, delta);
+  editor.execute({type:"cell", props:delta, mergedVertical:true, ...(placement ? {placement} : {})}, capture);
+}
+
+export function applyMergedAlignmentCommand(editor: Interaction, delta: Props) {
+  const draft = target(editor, undefined, editor.capture());
+  applyValidatedAlignment(editor, undefined, draft, delta);
+}
+
+function applyValidatedAlignment(editor: Interaction, doc: Document | undefined, draft: MergedValignDraft, delta: Props) {
   if (Object.keys(delta).length !== 1 || !alignment(delta.verticalAlign))
     throw Error("병합 셀 세로 정렬은 다른 속성과 따로 적용하세요.");
   const next = delta.verticalAlign, a = editor.adapter;
@@ -133,7 +151,7 @@ export function applyMergedValign(editor: Interaction, doc: Document, draft: Mer
         (before.kind === "cells" && (resolved.kind !== "cells" || !samePosition(resolved.anchor,before.anchor))))
       throw Error(stale);
     return resolved;
-  }, { unchanged: () => refused !== undefined, nativeVerifiedNoop: true });
+  }, { unchanged: () => refused !== undefined, nativeVerifiedNoop: !!doc });
   if (refused) throw refused.error;
   editor.finishSelection(selected, editor.typing);
   editor.history.endTypingRun();
