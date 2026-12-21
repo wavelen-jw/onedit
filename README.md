@@ -94,7 +94,7 @@ Host가 iframe의 온편집과 연결해 승인된 파일을 `openDocument`로 �
 
 ## 소스 빌드
 
-같은 버전의 소스와 실행 패키지를 사용합니다. 아래 명령은 제공된 Core WASM과 바인딩으로 브라우저 자산을 재현합니다.
+브라우저 자산을 재현하려면 실행 패키지와 일치하는 릴리스 소스를 사용하세요. v2.0.0은 라이선스 변경 전의 패키지 정보와 글꼴 고지까지 검사하므로 [v2.0.0 태그](https://github.com/wavelen-jw/onedit/tree/v2.0.0)의 소스에서 아래 명령을 실행합니다.
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
@@ -108,6 +108,16 @@ npm --prefix sdk test
 
 ## 라이선스와 공개 범위
 
-- **편집기와 Host SDK**의 공개 소스에는 [MIT 라이선스](LICENSE)가 적용됩니다.
-- **온편집 Core**는 MIT 라이선스인 [RHWP](https://github.com/edwardkim/rhwp)를 기반으로 합니다. 온편집에서 수정한 Rust 소스와 패치 이력은 비공개로 관리합니다. 공개 릴리스는 컴파일된 WASM과 실행에 필요한 바인딩을 제공합니다. [Core 고지](THIRD_PARTY_CORE_NOTICE.md)
-- **Core 바이너리와 브라우저 실행 패키지**에는 RHWP와 Rust 표준 라이브러리의 저작권 및 라이선스 고지가 포함됩니다. 의존성과 글꼴에는 각 구성 요소의 조건이 적용됩니다. [제3자 고지](THIRD_PARTY_NOTICES.md)
+이 이용허락서가 포함된 판본의 자체 개발 부분에는 [Onedit Source Available License 1.0](LICENSE)을 적용합니다. [Host SDK](sdk/LICENSE)도 같은 조건을 따릅니다.
+
+| 이용자 | 허용 범위 |
+|---|---|
+| 누구나 | 공개 코드 열람·분석, GitHub 약관에 따른 포크 |
+| 개인 | 비영리 학습·연구 목적의 시험용 복제·수정·실행 |
+| 대한민국 중앙행정기관·지방자치단체·지정 공공기관 | 제공받은 버전의 영구 무상 사용, 자체 수정, 기관 간 공유 및 공동 운영 |
+| 위탁사업자 | 계약기간 중 해당 기관을 위한 유상 구축·운영·유지보수 |
+| 민간기업 | 자체 업무 사용, 제품 탑재, 서비스 제공 및 재판매에는 사전 서면 허락 필요 |
+
+이미 MIT로 제공한 코드에는 기존 권리가 유지됩니다. [v2.0.0](https://github.com/wavelen-jw/onedit/tree/v2.0.0)의 MIT 적용 부분과 이 판본에 포함된 기존 MIT 코드는 라이선스 부록을 참고하세요.
+
+온편집 Core는 MIT 조건의 [RHWP](https://github.com/edwardkim/rhwp)를 기반으로 합니다. 자체 변경한 Rust 소스와 패치 이력은 비공개로 유지하고 WASM과 바인딩을 제공합니다. 글꼴과 라이브러리에는 개별 조건이 적용됩니다. [Core 고지](THIRD_PARTY_CORE_NOTICE.md) · [제3자 고지](THIRD_PARTY_NOTICES.md)

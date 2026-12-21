@@ -1,5 +1,5 @@
 {
-  "description": "MIT source workspace for the Onedit Host SDK",
+  "description": "Source workspace for the Onedit Host SDK",
   "engines": {
     "node": ">=22"
   },
@@ -13,7 +13,7 @@
     "./schema/response.schema.json": "./schema/response.schema.json",
     "./schema/surface.json": "./schema/surface.json"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "name": "onedit-ai-host-sdk",
   "private": true,
   "scripts": {

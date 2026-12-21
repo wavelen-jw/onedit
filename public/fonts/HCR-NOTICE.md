@@ -1,6 +1,6 @@
 # HCR Batang and HCR Dotum — separate font terms
 
-Copyright © 2010–2017 Hancom Inc. Both Regular files identify font version 2.100, build 20170117; the original binaries are unchanged. These fonts are **not** licensed under the Onedit MIT license.
+Copyright © 2010–2017 Hancom Inc. Both Regular files identify font version 2.100, build 20170117; the original binaries are unchanged. These fonts are **not** licensed under the Onedit application license.
 
 - [Hancom's official usage FAQ](https://www.hancom.com/support/faqCenter/faq/detail/2427) describes free use in works and for print/screen, restricts unauthorized modifications and commercial redistribution of the font itself, and recommends crediting the source.
 - [Hancom's font ownership list](https://www.hancom.co.kr/support/faqCenter/faq/detail/2462) identifies Hancom as the copyright holder. The FAQ is the source text, not a newly drafted or relicensed agreement.
