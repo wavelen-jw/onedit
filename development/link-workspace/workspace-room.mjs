@@ -8,7 +8,7 @@ import {createDocument} from './room-engine.mjs';
 import {inspectFile,nativeCapacity} from './source.mjs';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {pin} from './workspace-assets.mjs';
-const {home,maxDocs,maxBytes}=workerData;
+const {home,maxDocs,maxBytes,storagePin=pin}=workerData;
 const connection=workspaceLedger(home,workerData.identity);
 const documents=new Map();
 let weight=0;
@@ -33,7 +33,7 @@ function acquire(id){
   if(documents.size>=maxDocs)release(documents.keys().next().value);
   const folder=join(home,id);
   const info=JSON.parse(readFileSync(join(folder,'private.json'),'utf8'));
-  assert.equal(info.credentials.room,id);assert.deepEqual(info.pin,pin);
+  assert.equal(info.credentials.room,id);assert.deepEqual(info.pin,storagePin);
   const item={weight:0};
   // Only immutable analysis of identical, already checked bytes can be reused.
   // It is scoped to this worker and disappears with its last resident owner.
@@ -46,7 +46,7 @@ function acquire(id){
     const {control,roundtrip,meta,skipped,...input}=inspectFile(bytes);
     return item.input=input;
   }
-  item.engine=createDocument(folder,{...info,connection,checked,stage:record=>{
+  item.engine=createDocument(folder,{...info,storagePin,connection,checked,stage:record=>{
     assert(!item.record,'MULTIPLE_WRITERS');
     item.record=record;
   }});

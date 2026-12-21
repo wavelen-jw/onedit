@@ -31,7 +31,7 @@ export function checkEnvelope(op){
     for(const m of op.members){must(m?.type==='write'&&!m.members,'INVALID_OPERATION');checkEnvelope(m)}
   }
 }
-export function createDocument(folder,{credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
+export function createDocument(folder,{storagePin=pin,credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
   const room=access.room,tickets=access.tickets.map((t,i)=>[t,String.fromCharCode(65+i)]);
   const dbfile=join(folder,'changes.db');
   const documentFile=join(folder,'document.json'),originFile=join(folder,'original.hwpx');
@@ -159,7 +159,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     // records, native document pages and the separate checked revision buffer.
     retained=128*1024+bytes.length*3+(memberBytes?.length??0)+
       Object.values(seed).reduce((n,s)=>n+s.length*240,0)+checked.counts.pages*48*1024;
-    identity=sha(JSON.stringify({pin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
+    identity=sha(JSON.stringify({pin:storagePin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
     if(!resume&&source)storeLink(folder,access,{generation:0,closed:false,expires},false);
     boot(!resume);
   }

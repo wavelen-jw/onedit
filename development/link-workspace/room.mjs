@@ -70,7 +70,7 @@ const failure=(res,e)=>{
 
 // A single ordered mailbox per document, shared by HTTP and WebSocket.
 // Presence and cursor updates never enqueue engine jobs or wake sleeping editors.
-export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,hostOnly=false,onLink=()=>{},dispatch,local,
+export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,hostOnly=false,acceptsApp=app=>app===pin.app,onLink=()=>{},dispatch,local,
     linkMs=0,source,events={push(){}},reserve=reserved,download=bytes=>reserve(bytes,'download')}){
   const {room,tickets}=access,n=tickets.length;
   const reservations=new Map(),sockets=new Map(),joining=new Set(),revoked=new Set();
@@ -571,7 +571,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   }
   function connect(s,msg){
     const first=seat(msg.ticket);
-    if(!first||closed||msg.type!=='enter'||msg.app!==pin.app||!Number.isSafeInteger(msg.last)||
+    if(!first||closed||msg.type!=='enter'||!acceptsApp(msg.app)||!Number.isSafeInteger(msg.last)||
       msg.last<0||joining.size>=n){s.close(1008,'Denied');return}
     s.reserve=reserve;joining.add(s);
     s.on('close',()=>{
@@ -684,7 +684,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   };
 }
 
-export function acceptSocket(s,enter){
+export function acceptSocket(s,enter,acceptsApp=app=>app===pin.app){
   s.alive=true;s.on('pong',()=>{s.alive=true});s.on('error',()=>{});
   // Chrome can finish the upgrade before its busy main thread runs onopen.
   // Keep unauthenticated sockets separately bounded at the gateway. They never
@@ -696,7 +696,7 @@ export function acceptSocket(s,enter){
     try{
       must(raw.length<=65536,'SEED');
       const msg=JSON.parse(raw.toString());
-      must(msg?.type==='enter'&&msg.app===pin.app&&typeof msg.ticket==='string','SEED');
+      must(msg?.type==='enter'&&acceptsApp(msg.app)&&typeof msg.ticket==='string','SEED');
       enter(s,msg);
     }catch{s.close(1008,'Denied');const timer=setTimeout(()=>s.terminate(),500);timer.unref();s.once('close',()=>clearTimeout(timer))}
   });

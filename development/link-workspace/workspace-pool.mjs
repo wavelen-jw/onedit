@@ -4,7 +4,7 @@ import {Worker} from 'node:worker_threads';
 import {createCommitter} from './workspace-commits.mjs';
 import assert from 'node:assert/strict';
 
-export function createPool({home,identity,reserveMiB,files,workers,maxDocs,maxBytes,idleMs,limit}){
+export function createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,maxBytes,idleMs,limit}){
   const lanes=Array.from({length:workers},(_,i)=>({
     limit:Math.floor(maxDocs/workers)+(i<maxDocs%workers?1:0),
     rooms:new Set(),cache:new Map(),jobs:[],active:null,worker:null,starting:false,retiring:false,
@@ -80,7 +80,7 @@ export function createPool({home,identity,reserveMiB,files,workers,maxDocs,maxBy
       const core=await files.core();
       if(stopping||!w.jobs.length)return;
       const worker=new Worker(new URL('./workspace-room.mjs',import.meta.url),{
-        workerData:{home,identity,pooled:true,core,maxDocs:w.limit,maxBytes}
+        workerData:{home,identity,storagePin,pooled:true,core,maxDocs:w.limit,maxBytes}
       });
       w.worker=worker;totals.starts++;
       // An exit, including an intentional fault test, fences the old thread.

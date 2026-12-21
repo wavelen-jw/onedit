@@ -29,7 +29,7 @@ function reply(res,status,body){
     'Cross-Origin-Resource-Policy':'same-origin'});
   res.end(json?JSON.stringify(body):body);
 }
-export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibraries=false,tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
+export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibraries=false,release,tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
     slots,maxDocs=slots??512,workers=Math.min(4,availableParallelism(),maxDocs),roomLimit=600,cacheMiB=Math.ceil(1024/workers),
     idleMs=90_000,reserveMiB=64,pruneArchived=false,resume=false}={}){
   // 'slots' remains an optional bound on resident documents. A socket
@@ -63,8 +63,13 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   mkdirSync(home,{recursive:true,mode:0o700});
   for(const p of [root,home])assert(lstatSync(p).isDirectory()&&(lstatSync(p).mode&0o077)===0,'Private directory required');
   assert.equal(existsSync(config),resume,'Existing workspace requires --resume');
-  const state=resume?read(config):{token:token(),format,publicOrigin,tls:!!tls,n,pin,ttlMs};
-  assert.deepEqual(state.pin,pin,'Use the same checked build for resume');
+  // Only the dedicated direct-editor supervisor supplies a checked release.
+  // A workspace record or browser message cannot declare its own compatibility.
+  if(release)assert(browserLibraries&&release.owner===pin,'RELEASE_SCOPE');
+  const storagePin=release?.storagePin??pin;
+  const acceptsApp=release?.acceptsApp;
+  const state=resume?read(config):{token:token(),format,publicOrigin,tls:!!tls,n,pin:storagePin,ttlMs};
+  assert.deepEqual(state.pin,storagePin,'Use the same checked build for resume');
   assert.equal(state.publicOrigin,publicOrigin);
   assert.equal(state.tls,!!tls);
   if(resume) {
@@ -75,10 +80,10 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   // A public instance must never resume a single-owner or Host workspace.
   if(resume)assert.equal(!!state.browserLibraries,browserLibraries);
   if(browserLibraries)state.browserLibraries=true;
-  const identity=sha(JSON.stringify([format,state.token,pin]));
+  const identity=sha(JSON.stringify([format,state.token,storagePin]));
   const files=createRuntimeFiles();
   const live=new Map(),known=new Map(),handshakes=new Map(),ws=liveSockets();
-  const pool=createPool({home,identity,reserveMiB,files,workers,maxDocs,maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit});
+  const pool=createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit});
   // Global bounds complement the per-room mailbox and per-socket limits.
   // Count buffers through transfer completion, including slow HTTP readers.
   const limits={upload:128<<20,download:128<<20,edits:64<<20,frames:64<<20};
@@ -96,7 +101,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     const path=join(home,id,'private.json');
     if(!existsSync(path))continue;
     const info=read(path);
-    assert.equal(info.credentials.room,id);assert.deepEqual(info.pin,pin);
+    assert.equal(info.credentials.room,id);assert.deepEqual(info.pin,storagePin);
     known.set(id,info);
   }
   function reclaim(id,session){
@@ -113,7 +118,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     if(entry)return entry;
     if(!makeSpace())throw Error('CAPACITY');
     const info=known.get(id);
-    entry=createSession(join(home,id),{...info,ttlMs:state.ttlMs,
+    entry=createSession(join(home,id),{...info,acceptsApp,ttlMs:state.ttlMs,
       reserve,download:(bytes,actor)=>reserveDownload(id,actor,bytes),onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job)});
     live.set(id,entry);
     return entry;
@@ -161,6 +166,10 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   const same=req=>req.headers.host===host&&req.headers.origin===origin;
   async function request(req,res){
     if(stopping||req.headers.host!==host)return reply(res,403,'DENIED');
+    if(release&&(req.method==='GET'||req.method==='HEAD')){
+      lastStatic=Date.now();
+      return release.serve(req,res,files,origin);
+    }
     if(req.method==='GET'){lastStatic=Date.now();return files.serveStatic(req,res,origin)}
     if(req.method!=='POST'||!same(req))return reply(res,403,'DENIED');
     if(req.url==='/api/feature-usage')return reply(res,204,'');
@@ -199,7 +208,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       if(space(home)<reserveMiB*1048576){storageRefusals++;return reply(res,507,'LOW_STORAGE')}
       if(!makeSpace())return reply(res,503,'CAPACITY');
       const credentials=freshCredentials(state.n),id=credentials.room,dir=join(home,id);
-      const created=Date.now(),info={credentials,created,...scope,expires:created+state.ttlMs,pin};
+      const created=Date.now(),info={credentials,created,...scope,expires:created+state.ttlMs,pin:storagePin};
       mkdirSync(dir,{mode:0o700});save(join(dir,'private.json'),info);
       known.set(id,info);
       return reply(res,201,{id,owner:credentials.tickets[0],...(info.hostOnly?{hostOnly:true}:{})});
@@ -258,10 +267,11 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
         }
         session(id).connect(socket,msg);
         if(socket.readyState===1)release();
-      });
+      },acceptsApp);
     });
   });
-  httpd.listen(port,listenHost);await once(httpd,'listening');
+  try{httpd.listen(port,listenHost);await once(httpd,'listening')}
+  catch(error){clearInterval(heartbeat);clearInterval(sweep);ws.close();throw error}
   // Binding the original port fences a second instance before maintenance.
   if(resume){
     try{
