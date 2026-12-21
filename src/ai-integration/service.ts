@@ -1,3 +1,4 @@
+import {publishView,takeView} from './view-transfer.js';
 import type {LiveRange} from '../live-range.js';
 import {captureDocumentVersion,type DocumentVersion} from '../document-version.js';
 import {TargetIndex,selectedCellLocation} from './targets.js';
@@ -101,7 +102,48 @@ export class AIService {
   hasSelection:!!this.live&&(e.selection.kind==='cells'||e.selection.kind==='table')||e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
    ...(this.live?{live:this.live.hostState()}:{}),
   readonly:this.live?.hostRole==='viewer'||!!this.live?.terminal||a.scope!=='edit'||a.documentLocked,canUndo:this.live?this.live.canTravel(false):e.history.undoDepth>0,canRedo:this.live?this.live.canTravel(true):e.history.redoDepth>0};}
- close(){this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
+ private savedView?:{binding:Binding;sha256:string};
+ private revokeView?:()=>void;
+ private transfer(input:unknown){
+  need(exact(input,['binding','version','sha256'],['token'])&&isBinding(input.binding)&&isId(input.version)&&
+   typeof input.sha256==='string'&&/^[a-f0-9]{64}$/.test(input.sha256)&&
+   (input.token===undefined||isId(input.token)),'INVALID_REQUEST','위치 전달 정보가 올바르지 않습니다.');
+  const {binding,version,sha256,token}=input as {binding:Binding;version:string;sha256:string;token?:string};
+  const check=()=>{
+   this.alive();
+   need(!this.engine.a.transientEdit,'COMPOSITION_IN_PROGRESS','조합을 완료하세요.');
+   need(!this.busy()&&!this.replacingOpen,'BUSY','진행 중인 작업이 있습니다.');
+   need(sameBinding(binding,this.binding())&&this.recovery!==binding.documentInstanceId,'STALE_DOCUMENT','작업본이 변경되었습니다.');
+   if(this.live){
+    need(this.live.hostDocument===binding.documentId&&this.live.transferSource()===sha256,'STALE_DOCUMENT','공동 원본이 다릅니다.');
+   }else{
+    need(!this.state().dirty,'UNSAVED_CHANGES','먼저 저장하세요.');
+    need(this.savedView&&sameBinding(this.savedView.binding,binding)&&this.savedView.sha256===sha256&&
+      binding.hostVersion===version,'STALE_DOCUMENT','저장 확인 정보가 다릅니다.');
+   }
+   return this.observeSelection();
+  };
+  const revision=check(),ticket={origin:this.origin,live:!!this.live,documentId:binding.documentId,version,sha256};
+  const editor=this.engine.editor;
+  this.revokeView?.();
+  if(typeof token==='string'){
+   const restored=takeView(token,ticket,s=>{
+    if((s.kind!=='caret'&&s.kind!=='text')||Object.keys(s).some(k=>!['kind','anchor','focus'].includes(k)))return false;
+    try{
+     for(const p of s.kind==='text'?[s.focus,s.anchor]:[s.focus]){
+      if(p.kind==='cell'&&(p.ancestors||p.textbox))return false;
+      this.engine.a.rect(p);
+     }
+    }catch{return false}
+    editor.retarget(s);this.redraw();return true;
+   });
+   return {...this.state(),handoff:{restored}};
+  }
+  const handle=publishView(ticket,editor.selection,()=>check()===revision);
+  this.revokeView=handle.clear;
+  return {...this.state(),handoff:{token:handle.token}};
+ }
+ close(){this.revokeView?.();this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
  private alive(){need(!this.closed,'SESSION_CLOSED','연결이 종료되었습니다.');}
  private allowed(method:Method){
   this.alive();need(!this.live||this.liveMethods().includes(method),'UNSUPPORTED_CAPABILITY','공동편집에서 지원하지 않는 명령입니다.');need(this.permissions.includes(methods[method]),'PERMISSION_DENIED','이 세션에 해당 권한이 없습니다.');
@@ -303,6 +345,7 @@ export class AIService {
     this.adopt(bytes,file.destination,false,source,owned);
     state.usedDocuments.add(file.destination.documentId);state.usedCopies.add(file.destination.workingCopyId);
     state.source=source;state.instance=this.engine.a.documentId;
+    this.savedView=file.format==='hwpx'?{binding:this.binding(),sha256:file.sha256}:undefined;
     this.lastEdit=undefined;this.clearHandles();this.exports.clear();
    }catch{throw new AIError('UNSUPPORTED_UNSAFE_FILE','문서를 안전하게 준비하거나 적용하지 못했습니다.');}
    finally{this.replacingOpen=false;}
@@ -312,17 +355,21 @@ export class AIService {
  private async route(e:Envelope,input:unknown,source:RequestSource,op?:Operation):Promise<unknown>{
   const method=e.method;
   if(local.includes(method)){
+   if(this.hostV1&&method==='getState'&&exact(input,['handoff'])){
+    await this.auth(method,this.binding());
+    return this.transfer(input.handoff);
+   }
    need(exact(input,[]),'INVALID_REQUEST','이 명령에는 인자가 없습니다.');
    await this.auth(method,method==='getState'?this.binding():undefined);
    if(method==='getState')return this.state();
    if(method==='getCatalog')return catalog;
    if(this.live)return {contractVersion,methods:this.liveMethods(),formats:{open:[],export:[]},
-     selection:'Live workspace',limits,notes:['live-embed-v1','live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};
+     selection:'Live workspace',limits,notes:['view-handoff-v1','live-embed-v1','live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};
    const open=this.openFormats();
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:[...(this.hostV1?['public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+    notes:[...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -402,6 +449,7 @@ export class AIService {
     'SAVE_CONFLICT','현재 내보내기와 서버 저장 확인이 다릅니다.');
    await this.auth(method,b,{receipt:{exportId:p.exportId as string,binding:t!.binding,sha256:t!.sha256,newVersion:p.hostVersion as string,proof:p.proof as string}});
    checkSource();await h.route('completeSave',{saveId:t!.saveId,success:true,sha256:t!.sha256,version:p.hostVersion});
+   this.savedView={binding:{...t!.binding,hostVersion:p.hostVersion as string},sha256:t!.sha256};
    this.exports.delete(p.exportId as string);void h.route('releaseExport',{saveId:t!.saveId});
    return {state:this.state(),savedRevision:t!.binding.mutationRevision,...this.refresh()};
   }

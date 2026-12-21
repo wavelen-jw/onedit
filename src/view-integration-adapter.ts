@@ -1,3 +1,4 @@
+import {registerTransferView} from "./ai-integration/view-transfer.js";
 import { editorSequencePrefix, editorSequenceTakesKey } from "./editor-key-sequence.js";
 import {firstPageBelow} from './active-workset.js';
 import { StalePointerTarget } from "./interaction.js";
@@ -182,6 +183,7 @@ export function connectViewIntegration(
         ? readLocation()?.selectionPage : undefined;
     },
   );
+  registerTransferView({viewport,zoom:()=>view.zoom(),setZoom:value=>view.setZoom(value)});
   // Browser pinch/modified wheel is document zoom only while over its surface.
   // Regular wheel scroll and gestures outside the viewport remain browser-owned.
   viewport.addEventListener("wheel", event => {

@@ -52,6 +52,12 @@ export class LiveBridge implements SharedSession{
     return !!(this.hostRole==='editor'&&this.active&&!this.issue&&this.actor&&this.model.stack(this.actor,redo).length);
   }
   private accepting=false;
+  transferSource(){
+    const s=this.hostState();
+    need(s.status==="online" && !s.pending && !this.unsent.length && !this.held() && !this.busy && !this.composing && !this.accepting,"BUSY","공동 작업본의 연결과 동기화를 확인하세요.");
+    need(!s.edition && !s.revision && !s.head,"STALE_DOCUMENT","공동 작업본이 최초 저장본에서 변경되었습니다.");
+    return this.fileSha;
+  }
   assertSynced(){
     need(this.hostRole==='editor'&&!this.issue&&!this.terminal,'PERMISSION_DENIED','공동편집 권한이 없습니다.');
     need(!this.composing&&!this.a.transientEdit,'COMPOSITION_IN_PROGRESS','한글 입력을 마치세요.');

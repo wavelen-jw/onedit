@@ -1,4 +1,4 @@
-# Host SDK 2.0.6 빠른 시작
+# Host SDK 2.0.7 빠른 시작
 
 한 쪽이 필요한 공공보고서를 작성하는 경우 [한 쪽 맞춤 예제](API_REFERENCE.md#한-쪽-맞춤으로-공공보고서-생성하기)를 참고하세요. `fitPage`를 생략하면 기존 생성 방식을 유지합니다.
 
@@ -8,7 +8,7 @@
 
 ```sh
 npm init -y
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.0.6.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.0.7.tgz
 SDK=node_modules/onedit-ai-host-sdk
 node "$SDK/tests/contract.test.mjs"
 node "$SDK/sample/stage-editor.mjs" ./sdk-runtime/runtime ./editor

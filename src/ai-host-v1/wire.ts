@@ -58,7 +58,7 @@ export type TargetEntry={cellLocation?:CellLocation;ordinal:number;page:number|n
  {supported:true;readState?:'value'|'whitespace';id:string;text:string;format:ReadSelection['format']}|{supported:false;readState?:'empty'|'unavailable';text?:''});
 export type Input={
  listTargets:TargetWindow;pinTarget:{id:string;includeCellInfo?:boolean};
- getCapabilities:{};getState:{};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
+ getCapabilities:{};getState:{handoff?:{binding:Binding;version:string;sha256:string;token?:string}};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
  prepareDocument:({spec:HostDocumentSpec;fitPage?:never}|{markdown:string;reportMode?:'public-report-v1';supersedesPreparedId?:string;fitPage?:never}|
   {markdown:string;reportMode:'public-report-v1';supersedesPreparedId?:string;fitPage:'uniform-line-spacing'})&{destination:Destination;replaceDirty?:boolean};
@@ -71,7 +71,7 @@ export type Input={
 };
 export type Output={
  listTargets:{binding:Binding;expiresAt:number;entries:TargetEntry[];more:boolean};pinTarget:Snapshot;
- getCapabilities:Capabilities;getState:State;openDocument:{state:State;displayRefreshed:boolean};getLayoutReport:Layout;
+ getCapabilities:Capabilities;getState:State&{handoff?:{token:string}|{restored:boolean}};openDocument:{state:State;displayRefreshed:boolean};getLayoutReport:Layout;
  listTemplates:{templates:DestinationTemplate[]};getStyleCatalog:DestinationTemplate&{styles:('title'|'subtitle'|'body'|'bullet'|'table')[]};
  prepareDocument:Prepared;commitPreparedDocument:{state:State;displayRefreshed:boolean};captureSelection:Snapshot;
  readSelection:ReadSelection;previewEdits:Proposal;applyProposal:{applied:boolean;state:State;displayRefreshed:boolean};
@@ -137,7 +137,7 @@ const tableSteps=arr(one(
  obj({...stepRef,operation:pick('merge','row-delete','col-delete'),through:positive(256)})),256,1);
 const methodFields:Record<Method,Schema>={
  listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8),includeCellInfo:b},['includeCellInfo']),pinTarget:obj({id,includeCellInfo:b},['includeCellInfo']),
- getCapabilities:none,getState:none,openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
+ getCapabilities:none,getState:one(none,obj({handoff:obj({binding,version:id,sha256:sha,token:id},['token'])})),openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
  prepareDocument:one(obj({...prepareBase,spec},['replaceDirty']),obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1')},['replaceDirty','reportMode']),
   obj({...prepareBase,markdown:str(reportBudget.utf8Bytes,1),reportMode:literal('public-report-v1'),supersedesPreparedId:id},['replaceDirty']),
@@ -164,7 +164,7 @@ const resultFields:Record<Method,Schema>={
   obj({...position,supported:literal(false),cellLocation,readState:literal('empty'),text:literal('')}),
   obj({...position,supported:literal(true),id,text:str(2*limits.selection,1),format:character,cellLocation,readState:pick('value','whitespace')},['cellLocation','readState'])),8)}),pinTarget:snapshot,
  getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),23),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
-  selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:state,openDocument:adopt,getLayoutReport:layout,
+  selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:obj({...state.properties,handoff:one(obj({token:id}),obj({restored:b}))},['source','live','handoff']),openDocument:adopt,getLayoutReport:layout,
  listTemplates:obj({templates:arr(obj(template),16)}),getStyleCatalog:obj({...template,styles:arr(styles,16)}),
  prepareDocument:obj({candidateId:id,previewDigest:sha,expiresAt:int(),bytesHash:sha,layout:preparedLayout,warnings:warning,blocks:arr(one(
   obj({kind:literal('paragraph'),text:documentText}),obj({kind:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
