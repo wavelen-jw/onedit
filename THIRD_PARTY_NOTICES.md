@@ -1,6 +1,6 @@
 # Onedit — third-party notices
 
-The [editor license](LICENSE) and [Host SDK license](sdk/LICENSE) contain Onedit Source Available License 1.0. Previously MIT-licensed material remains available under MIT, with the original notice reproduced in the appendix. The [Core distribution notice](THIRD_PARTY_CORE_NOTICE.md) explains the scope of the binary release and the terms that accompany it. Bundled fonts and other third-party material retain their respective licenses.
+The [editor license](LICENSE) and [Host SDK license](sdk/LICENSE) contain Onedit Source Available License 1.0. The [Core distribution notice](THIRD_PARTY_CORE_NOTICE.md) explains the scope of the binary release and the terms that accompany it. Bundled fonts and other third-party material retain their respective licenses.
 
 | File | Internal family and style | Copyright / terms | SHA256 |
 |---|---|---|---|

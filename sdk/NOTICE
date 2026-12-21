@@ -1,11 +1,7 @@
 Onedit Host SDK
 
-The enclosed LICENSE contains Onedit Source Available License 1.0 and
-the original MIT notice for previously MIT-licensed SDK code. Existing
-MIT grants remain in effect for that code, including the MIT portions
-of the v2.0.0 SDK. New first-party changes are subject to the enclosed
-Onedit terms. Standalone commercial use of those changes requires
-prior written permission, subject to the public-sector contractor grant.
+Onedit Source Available License 1.0 applies to this SDK. See LICENSE for
+public-sector use, contractor permissions and uses requiring written consent.
 
 The SDK modules, examples and schemas are first-party.
 No npm dependency code, editor/WebAssembly,

@@ -1,6 +1,6 @@
 # Build Onedit from the release source
 
-Download the source, browser runtime and Host SDK archives plus the release checksum file. Verify all three archives against checksums obtained through the release page before extracting. The [app](LICENSE) and [SDK](sdk/LICENSE) include separate notices for previously MIT-licensed code. To reproduce a release, use the source archive or Git tag published with that release. The v2.0.0 build recipe pins the original package and font metadata, so use the [v2.0.0 source](https://github.com/wavelen-jw/onedit/tree/v2.0.0) to replay it. The runtime archive carries the separately licensed Core binaries, browser assets, local launcher and fonts. The SDK archive is the ready-to-install distribution; its code and public types can also be built from `sdk/`.
+Download the source, browser runtime and Host SDK archives plus the release checksum file. Verify all three archives against checksums obtained through the release page before extracting. The [editor](LICENSE) and [Host SDK](sdk/LICENSE) use Onedit Source Available License 1.0. Use the source archive or Git tag that matches the runtime you are reproducing. The runtime archive carries the separately licensed Core binaries, browser assets, local launcher and fonts. The SDK archive is the ready-to-install distribution; its code and public types can also be built from `sdk/`.
 
 ## Run without building
 

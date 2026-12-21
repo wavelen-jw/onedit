@@ -6,13 +6,11 @@ Copyright © 2026 wavelen-jw
 
 ## 제1조 적용 범위
 
-이 이용허락서는 저작권자(wavelen-jw)가 이 조건으로 제공하는 온편집(Onedit)의 편집기, Host SDK, 공동편집 도구, Core 바이너리 및 문서 중 저작권자가 권리를 보유하는 자체 개발 부분에 적용한다. 이하 이를 통틀어 “온편집”이라 한다. 이 이용허락으로 저작권이 이전되지는 않는다.
+이 이용허락서는 온편집(Onedit) 편집기, Host SDK, 공동편집 도구, Core 바이너리 및 문서 중 저작권자(wavelen-jw)가 자체 개발한 부분에 적용한다. 이하 이를 통틀어 “온편집”이라 한다. 이 이용허락으로 저작권이 이전되지는 않는다.
 
 RHWP 원본, 글꼴, 외부 라이브러리 등 별도의 이용 조건이 있는 구성요소에는 각각 해당 조건이 적용된다. 이 이용허락서는 해당 조건이나 관계 법령에 따라 이용자가 갖는 권리를 제한하지 않는다.
 
-이 조건은 이 이용허락서를 포함하는 판본부터 적용한다. 기존에 MIT로 제공한 편집기 및 Host SDK 코드(공개 릴리스 v2.0.0의 MIT 적용 부분 포함)는 계속 MIT 조건으로 이용할 수 있다. 이 판본에도 포함된 기존 MIT 코드의 권리는 그대로 유지된다. 아래 부록은 그 코드에 관한 고지다.
-
-온편집 Core의 원본 RHWP에는 Edward Kim의 MIT 라이선스가 적용된다. 저작권자가 별도로 개발한 Core 변경분은 제공되는 WASM 및 바인딩에 한하여 이 조건으로 이용할 수 있다. 이 허락은 비공개 Rust 소스와 패치 이력의 제공을 포함하지 않는다.
+온편집 Core는 Edward Kim이 MIT 라이선스로 제공하는 RHWP를 기반으로 한다. 저작권자가 자체 개발한 Core 부분은 이 이용허락서에 따라 WASM과 바인딩 형태로 제공한다. 자체 변경한 Rust 소스와 패치 이력은 공개하지 않는다.
 
 ## 제2조 공개 소스의 열람과 연구
 
@@ -30,7 +28,7 @@ GitHub에 공개된 자료에는 GitHub 이용약관에 따라 부여되는 권�
 2. 소스코드를 검토·수정·빌드하고 기관의 업무시스템과 연계하는 일
 3. 다른 이용기관과 공동으로 서비스를 운영하거나 원본과 수정본을 다른 이용기관에 제공하는 일
 
-기관 간 제공 시 이 이용허락서와 기존 저작권 및 제3자 고지를 함께 전달한다. 각 이용기관은 이 이용허락서에 따라 저작권자로부터 직접 이용권을 받는다.
+기관 간 제공 시 이 이용허락서와 저작권 및 제3자 고지를 함께 전달한다. 각 이용기관은 이 이용허락서에 따라 저작권자로부터 직접 이용권을 받는다.
 
 ## 제4조 위탁사업자의 업무 수행
 
@@ -48,34 +46,10 @@ GitHub에 공개된 자료에는 GitHub 이용약관에 따라 부여되는 권�
 2. 제품에 포함하거나 호스팅, 구독형 서비스, API 등의 형태로 제3자에게 제공하는 행위
 3. 소스코드나 실행 파일을 별도로 공개·배포·판매하거나 제3자에게 이용을 허락하는 행위
 
-## 제6조 버전 및 조건 변경
+## 제6조 이용 조건의 적용
 
-저작권자는 향후 배포본의 이용 조건을 변경하거나 같은 버전을 다른 조건으로도 제공할 수 있다. 변경 전에 적법하게 제공받은 버전에는 당시의 이용 조건이 계속 적용된다. 이용 조건의 변경만으로 기존 이용권이 축소되거나 소멸하지 않는다.
+이 이용허락서는 함께 제공된 배포본에 적용한다. 저작권자는 다른 배포본에 별도의 이용 조건을 정하거나 같은 배포본을 다른 조건으로도 제공할 수 있다.
 
 ## 제7조 무상 이용의 범위
 
 무상 이용은 온편집 자체의 사용료에 적용된다. 별도 계약이 없는 한 저작권자에게 향후 버전 제공, 기술지원 또는 유지보수 의무가 발생하지 않는다. 서버, 외부 모델, API 및 위탁 용역 비용은 이 이용허락에 포함되지 않는다.
-
-## 부록 — 기존 MIT 코드의 저작권 및 이용허락 고지
-
-MIT License
-
-Copyright (c) 2026 RHWP Studio Next contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
