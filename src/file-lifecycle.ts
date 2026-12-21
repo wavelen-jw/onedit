@@ -1,4 +1,4 @@
-import {withoutInvalidThumbnail, normalizeLocalWmf} from "./clipboard-section-zip.js";
+import {withoutInvalidThumbnail, normalizeLocalWmf, partialLocalView} from "./clipboard-section-zip.js";
 import {OpenWork} from "./open-work.js";
 import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
@@ -454,28 +454,38 @@ export class FileLifecycle {
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
       }
+      // A repair is confined to a detached local display copy. All attempts
+      // pass the same native gate. Keep the original for read-only downloads.
+      const localCopy = this.ui.standalone && !shared && !recovered;
+      let partial: number | undefined;
       let doc;
-      try {
-        doc = shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)
-          ? largeDesktopHwpx(this.adapter.doc, bytes, !shared || owner)
-          : localHwp(this.adapter.doc, bytes);
-      } catch (error) {
-        if (shared || !this.ui.standalone || !(error instanceof Error) ||
-            !["OPEN_INVALID_IMAGE","OPEN_UNSUPPORTED_CONTENT"].includes(String(error.cause))) throw error;
-        const copy = await normalizeLocalWmf(bytes).catch(() => bytes!);
-        if (!current()) throw error;
-        try {
-          if (copy === bytes) throw error;
-          doc = largeDesktopHwpx(this.adapter.doc, copy, true);
-          bytes = copy;
-        } catch (retry) {
-          if (!(retry instanceof Error) || retry.cause !== "OPEN_INVALID_IMAGE") throw retry;
-          const repaired = await withoutInvalidThumbnail(copy).catch(() => { throw retry; });
-          if (!current()) throw error;
-          doc = largeDesktopHwpx(this.adapter.doc, repaired, true);
-          bytes = repaired;
+      if (shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)) {
+        let copy = bytes;
+        let masks = false, thumbnail = false;
+        for (;;) {
+          try {
+            doc = largeDesktopHwpx(this.adapter.doc, copy, !shared || owner);
+            break;
+          } catch (error) {
+            if (!localCopy || !(error instanceof Error)) throw error;
+            if (!masks && (error.cause==="OPEN_INVALID_IMAGE" || error.cause==="OPEN_UNSUPPORTED_CONTENT")) {
+              masks = true;
+              const normalized = await normalizeLocalWmf(copy).catch(() => copy);
+              if (!current()) throw error;
+              if (normalized !== copy) { copy=normalized; continue; }
+            }
+            if (!thumbnail && error.cause==="OPEN_INVALID_IMAGE") {
+              thumbnail = true;
+              copy = await withoutInvalidThumbnail(copy).catch(() => { throw error; });
+            } else if (!partial && error.cause==="OPEN_INVALID_XML") {
+              const view = await partialLocalView(copy).catch(() => { throw error; });
+              copy = view.display;
+              partial = view.section;
+            } else throw error;
+            if (!current()) throw error;
+          }
         }
-      }
+      } else doc = localHwp(this.adapter.doc, bytes);
       try { candidate = new RhwpAdapter(doc); }
       catch (error) { doc.free(); throw error; }
       const work = new OpenWork(current);
@@ -487,7 +497,10 @@ export class FileLifecycle {
       this.ui.prepareDisplay?.(candidate, true);
       // Reject malformed structure before asking about the old document.
       await this.validateLocalReplacement(candidate,work);
-      if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes);
+      if (partial) {
+        candidate.scope = "readonly";
+        candidate.viewerOnlyReason = `${partial}번 구역을 읽지 못했습니다. 읽을 수 있는 내용만 표시합니다`;
+      } else if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes);
       if (recovered && candidate.scope !== "edit")
         throw Error("이 복구본을 편집 가능한 문서로 열 수 없습니다.");
       if (!current())

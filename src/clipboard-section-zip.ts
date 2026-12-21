@@ -107,7 +107,26 @@ export async function normalizeLocalWmf(bytes: Uint8Array) {
   },false);
 }
 
-async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png" | "wmf" | "Contents/content.hpf",
+// Only an isolated, read-only view may substitute an unreadable later
+// section. Never decode the corrupt XML in Core or persist the placeholder.
+type PartialView = { unreadable?: number };
+export async function partialLocalView(bytes: Uint8Array) {
+  const view: PartialView = {};
+  const display = await processMember(bytes, view, () => false, false);
+  if (!view.unreadable) invalid();
+  return { display, section: view.unreadable };
+}
+function sectionPlaceholder(view: PartialView, name: string, data: Uint8Array) {
+  const text=decoder.decode(data);
+  if (/<!DOCTYPE|<!ENTITY/i.test(text) || text.length>2*1024*1024) invalid();
+  const xml=new DOMParser().parseFromString(text,"application/xml");
+  if (!xml.querySelector("parsererror")) return;
+  if (view.unreadable || !/^<\?xml[^>]*\?>\s*<hs:sec\b/.test(text)) invalid();
+  view.unreadable=Number(name.slice("Contents/section".length,-4))+1;
+  return new TextEncoder().encode('<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:p><hp:run><hp:t/></hp:run></hp:p></hs:sec>');
+}
+
+async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png" | "wmf" | "Contents/content.hpf" | PartialView,
   edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
   if (bytes.length>archiveLimit || bytes.length<22) invalid();
   const input=view(bytes), eocd=bytes.length-22;
@@ -135,7 +154,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
     if (end>centralAt || decoder.decode(bytes.subarray(local+30,local+30+n))!==name) invalid();
     const header=bytes.slice(c,record), h=view(header);
     h.setUint32(42,outputAt,true);
-    if (member==="wmf" ? /^BinData\/[^/]+\.wmf$/i.test(name) : name===member) {
+    if (typeof member==="object" ? /^Contents\/section[1-9]\d{0,2}\.xml$/.test(name) : member==="wmf" ? /^BinData\/[^/]+\.wmf$/i.test(name) : name===member) {
       foundMember=true;
       if (member === "Preview/PrvImage.png") {
         changed=true;
@@ -160,7 +179,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         } finally { await reader.cancel(); }
       }
       if (data.length!==size || crc(data)!==u32(c+16)) invalid();
-      const replacement = member==="wmf" ? explicitMaskPalette(data) : editXml(decoder.decode(data), edit);
+      const replacement = typeof member==="object" ? sectionPlaceholder(member,name,data) : member==="wmf" ? explicitMaskPalette(data) : editXml(decoder.decode(data), edit);
       if (!replacement) {
         chunks.push(bytes.subarray(local,end));
         outputAt+=end-local;
