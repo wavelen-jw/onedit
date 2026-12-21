@@ -200,16 +200,18 @@ test('a missing descriptor cannot reset a committed room after worker loss',asyn
   verified(await c.save(r,1),{[body]:'전'+expected.seed[body]});
 });
 
-test('nine existing reservations can join together after the worker goes cold',async t=>{
+test('uncompleted downloads cannot reserve seats, ten active users still fill a room',async t=>{
   const {c,stats}=await lab(t,{workers:2,n:10,idleMs:120});
   const r=await c.create(input),a=(await c.join(r)).s;
   const accepted=await Promise.all(Array.from({length:9},()=>c.ticket(r)));
   assert.equal(new Set(accepted.map(x=>x.ticket)).size,9);
-  const denied=await c.shared(r,'document',r.invite,{'x-member':'f'.repeat(48)});
-  assert.equal(denied.status,409);
+  const extra=await c.ticket(r);
+  assert(extra.ticket);
   await until(()=>stats().workers===0);
   const members=await Promise.all(accepted.map(t=>c.join(r,t)));
   assert.equal(new Set(members.map(x=>x.msg.actor)).size,9);
+  const denied=await c.shared(r,'document',r.invite,{'x-member':'f'.repeat(48)});
+  assert.equal(denied.status,409);
   const peers=[a,...members.map(m=>m.s)];
   await commit(c,a,peers,write('A',1,0,body,'열'),1);
 });
@@ -332,4 +334,16 @@ test('embedded requests share the global edit budget until completion, including
   assert.equal(held,0);
   assert.equal(await request(Buffer.from('invalid')),400);
   assert.equal(held,0);
+});
+
+test('silent handshakes do not displace a joined editor or prevent owner entry',async t=>{
+  const {c,server}=await lab(t,{workers:1,n:2});
+  const room=await c.create(input);
+  const peer=await c.join(room,await c.ticket(room));
+  const idle=[];
+  for(let i=0;i<5;i++)idle.push(await c.socket(room));
+  const owner=await c.join(room);
+  assert.equal(owner.msg.actor,'A');
+  assert.equal(peer.s.readyState,1);
+  await delay(5100);await until(()=>server.runtimeStats().connections===2);
 });

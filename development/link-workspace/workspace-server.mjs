@@ -225,11 +225,17 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       loadLink:()=>readLink(join(home,id),info.credentials)
     });
     if(status!==200)return reply(res,status,status===410?'EXPIRED':'DENIED');
+    if(browserLibraries&&path==='shared/document'&&req.headers['x-member']&&
+       !admit(req,'member',120,60000))return reply(res,429,'CAPACITY');
     if(path==='shared/start'&&space(home)<reserveMiB*1048576+buffers.upload+len){
       storageRefusals++;return reply(res,507,'LOW_STORAGE');
     }
     if(!res.destroyed)await session(id).share(path,req,res);
   }
+  // Pending upgrades are a separate, replaceable queue. A quiet socket
+  // never displaces an authenticated peer or reserves a document worker.
+  const pending=new Set();
+  const maxPending=Math.min(256,Math.max(16,roomLimit*2));
   const httpd=tls?https.createServer({...tls,minVersion:'TLSv1.2'}):http.createServer();
   httpd.requestTimeout=120000;httpd.headersTimeout=10000;
   httpd.on('request',(req,res)=>request(req,res).catch(e=>reply(res,503,e.message==='CAPACITY'?'CAPACITY':'OFFLINE')));
@@ -240,16 +246,21 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
        req.headers.upgrade?.toLowerCase()!=='websocket'||!req.headers['sec-websocket-key']||
        req.headers['sec-websocket-version']!=='13')return bad();
     if(browserLibraries&&!admit(req,'ws',300,60000))return bad();
-    if(stopping||ws.clients.size>=roomLimit*(state.n+1))return bad();
+    if(stopping||ws.clients.size-pending.size>=roomLimit*(state.n+1))return bad();
     const id=match.id,info=known.get(id);
-    if((handshakes.get(id)||0)>=state.n+1)return bad();
     ws.handleUpgrade(req,sock,head,s=>{
-      handshakes.set(id,(handshakes.get(id)||0)+1);
-      const release=()=>{
+      const line=handshakes.get(id)??new Set();
+      const oldest=set=>set.values().next().value;
+      if(line.size>=state.n+1)oldest(line).evict();
+      if(pending.size>=maxPending)oldest(pending).evict();
+      const entry={evict(){release();s.terminate()}};
+      function release(){
+        if(!pending.delete(entry))return;
         s.off('message',release);s.off('close',release);
-        const remaining=handshakes.get(id)-1;
-        if(!remaining)handshakes.delete(id);else handshakes.set(id,remaining);
-      };
+        line.delete(entry);
+        if(!line.size)handshakes.delete(id);
+      }
+      line.add(entry);pending.add(entry);handshakes.set(id,line);
       s.once('message',release);s.once('close',release);
       acceptSocket(s,(socket,msg)=>{
         // Reject guesses before creating a room, compiling Core or opening a file.

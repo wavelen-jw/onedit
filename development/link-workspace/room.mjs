@@ -467,10 +467,10 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
         available:available()||[...reservations.keys()],until:links.expires})});
       if(hostOnly)return reply(res,403,'DENIED');
     if(!owner&&expired())return reply(res,410,'EXPIRED');
-      const sent=sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),
+      sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),
         'X-Ticket':owner?tickets[0]:memberToken(access,links,copy.id),
         ...(owner&&!expired()?{'X-Link':currentInvite()}:{})},download,owner?'A':copy.actor);
-      if(sent&&!owner)reservations.set(copy.actor,Date.now()+60000);
+      // Anonymous downloads convey no seat. The serialized enter checks actual occupancy.
       return;
     }
     const who=h.authorization?.startsWith('Bearer ')?seat(h.authorization.slice(7)):null;
@@ -629,7 +629,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
           if(queue)queue.push(entry);
           else if(linkMs)setTimeout(()=>submit(...entry),linkMs);
           else void submit(...entry);
-        }catch{s.close(1008,'Denied')}
+        }catch{s.close(1008,'Denied');const timer=setTimeout(()=>s.terminate(),500);timer.unref();s.once('close',()=>clearTimeout(timer))}
       });
       // Only a freshly authenticated editor receives the in-memory draft key.
       // It has no admission authority. Never include it in broadcasts or events.
@@ -685,7 +685,7 @@ export function acceptSocket(s,enter){
   // Chrome can finish the upgrade before its busy main thread runs onopen.
   // Keep unauthenticated sockets separately bounded at the gateway. They never
   // acquire a document, session queue, guest reservation or worker.
-  const guard=setTimeout(()=>s.terminate(),15000);
+  const guard=setTimeout(()=>s.terminate(),5000);
   s.on('close',()=>clearTimeout(guard));
   s.once('message',raw=>{
     clearTimeout(guard);
@@ -694,7 +694,7 @@ export function acceptSocket(s,enter){
       const msg=JSON.parse(raw.toString());
       must(msg?.type==='enter'&&msg.app===pin.app&&typeof msg.ticket==='string','SEED');
       enter(s,msg);
-    }catch{s.close(1008,'Denied')}
+    }catch{s.close(1008,'Denied');const timer=setTimeout(()=>s.terminate(),500);timer.unref();s.once('close',()=>clearTimeout(timer))}
   });
 }
 export function ping(ws){
