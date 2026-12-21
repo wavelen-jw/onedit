@@ -1,3 +1,4 @@
+import {documentFilename} from "./document-filename.js";
 import { exportDocumentHwpx } from "./adapter-save.js";
 import { captureDocumentVersion } from "./document-version.js";
 import { editorChanged } from "./editor-state-adapter.js";
@@ -212,7 +213,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
       const label = doc.createElement("div");
       const name = doc.createElement("strong");
       const time = doc.createElement("time");
-      name.textContent = copy.name;
+      name.textContent = documentFilename(copy.name);
       time.dateTime = new Date(copy.updatedAt).toISOString();
       time.textContent = new Date(copy.updatedAt).toLocaleString("ko-KR");
       label.append(name, time);
@@ -220,10 +221,10 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
       restore.type = discard.type = "button";
       restore.textContent = "복구";
       discard.textContent = "삭제";
-      restore.setAttribute("aria-label", `${copy.name} 복구`);
-      discard.setAttribute("aria-label", `${copy.name} 삭제`);
+      restore.setAttribute("aria-label", `${documentFilename(copy.name)} 복구`);
+      discard.setAttribute("aria-label", `${documentFilename(copy.name)} 삭제`);
       restore.onclick = () => void restoreCopy(copy);
-      discard.onclick = () => void discardCopies([copy], `‘${copy.name}’의 복구본을 삭제하시겠습니까?`);
+      discard.onclick = () => void discardCopies([copy], `‘${documentFilename(copy.name)}’의 복구본을 삭제하시겠습니까?`);
       row.append(label, restore, discard);
       return row;
     });
@@ -245,7 +246,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
       if (!dialog.open || blocked() || !current()) return;
       if (!bytes) throw Error("복구본이 다른 창에서 변경되었거나 지워졌습니다.");
       closeEditorDialog(dialog, false);
-      await files.openRecovery(copy.name, bytes, () => {
+      await files.openRecovery(documentFilename(copy.name), bytes, () => {
         active = {
           id: adapter.documentId, savedRevision: adapter.savedRevision,
           checkpoint: { copy, revision: adapter.revision },

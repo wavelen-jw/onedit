@@ -1,3 +1,4 @@
+import {checkPasteWork} from "./paste-work.js";
 import {inheritLastGlyph,inputText} from "./command-transaction.js";
 import {type RoutedCommand} from "./command-route.js";
 import {inlineCellTableAt} from "./search-object-safety.js";
@@ -10,6 +11,7 @@ type TextCommand = RoutedCommand<"input" | "paste" | "delete"> | Extract<Command
 type TextEditor = Pick<Interaction, "adapter" | "cells" | "typing" | "clipboard" | "clear">;
 
 export function applyTextEdit(ctx: TextEditor, command: TextCommand, s: Selection, position: Position): Selection {
+  if(command.type==="paste")checkPasteWork(command);
   const a = ctx.adapter;
   let p = position;
   const collapse = (p: Position): Selection => ({ kind: "caret", focus: p });

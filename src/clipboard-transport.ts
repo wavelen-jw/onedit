@@ -1,3 +1,4 @@
+import {checkPasteWork} from "./paste-work.js";
 import { clipboardPicture, hancomMixedPicture, imageOnly, type HancomMixedPicture } from "./clipboard-image.js";
 import { hasHancomClipboardMetadata } from "./external-text-format.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
@@ -148,6 +149,7 @@ async function choosePasteFormat(
   readMarkdown: () => string | undefined | Promise<string | undefined>,
   missingImageReason?: string,
 ): Promise<ClipboardRead> {
+  checkPasteWork({html,text});
   // An RHWP envelope is the authoritative fragment even when the browser
   // supplies an alternate thumbnail. The paste command validates the envelope.
   if (hasClipboardMarker(html)) return { html, text };
@@ -166,6 +168,7 @@ async function choosePasteFormat(
   if (missingImageReason) throw new PasteFormatUnavailable(missingImageReason, text);
 
   const markdown = await readMarkdown();
+  if(markdown)checkPasteWork({text:markdown});
   if (!html && !text && !markdown)
     throw new PasteFormatUnavailable("붙일 수 있는 클립보드 내용이 없습니다.");
   const responseSpacing: ResponseTableSpacing[] = [];
@@ -202,6 +205,7 @@ async function matchingMarkdown(data: NativePastePayload) {
 
 // The browser paste event owns these synchronously captured strings and files.
 export async function readNativePaste(data: NativePastePayload, plainOnly = false): Promise<ClipboardRead> {
+  checkPasteWork(data);
   requireReadableFlavors(data.html, data.text, data.structured, data.markdown);
   if (plainOnly) return plainPaste(data.text || data.markdown);
   if (data.structured) return { text: data.text, html: data.html, structured: data.structured };
@@ -212,6 +216,7 @@ export async function readNativePaste(data: NativePastePayload, plainOnly = fals
 }
 function plainPaste(text?: string): ClipboardRead {
   if (!text) throw Error("클립보드에 붙일 일반 텍스트가 없습니다.");
+  checkPasteWork({text});
   return { text, html: "" };
 }
 

@@ -1,3 +1,4 @@
+import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
 import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
 import { composeDocumentPlan, applyDocumentPlan } from "./markdown-compose.js";
@@ -59,7 +60,7 @@ type UI = {
   error: (error: unknown) => void;
 };
 export function hwpxName(name: string) {
-  const value = name.trim();
+  const value = documentFilename(name).trim();
   if (!value || /^\.(hwpx|hwp)$/i.test(value))
     throw Error("파일 이름을 입력하세요.");
   if (/[<>:"\\/|?*\x00-\x1f\x7f]/.test(value))
@@ -77,7 +78,9 @@ export function hwpxName(name: string) {
 /** Standalone file metadata only. Core and the existing History own all content. */
 export class FileLifecycle {
   onRoomOpen?: (id:string,bytes?:Uint8Array) => void;
-  filename = "새 문서.hwpx";
+  private displayName = "새 문서.hwpx";
+  get filename(){return this.displayName}
+  set filename(name:string){this.displayName=documentFilename(name)||"새 문서.hwpx"}
   busy = false;
   saving = false;
   private sequence = 0;
@@ -787,7 +790,7 @@ export function downloadHwpx(bytes: Uint8Array, filename: string) {
   try {
     const link = document.createElement("a");
     link.href = url;
-    link.download = filename;
+    link.download = hwpxName(filename);
     link.click();
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 1000);

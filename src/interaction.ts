@@ -1,3 +1,4 @@
+import {checkPasteWork} from "./paste-work.js";
 import {assertSharedCommand,bodyRangeInput,plainPaste,usesAtomStream} from "./command-transaction.js";
 import {applyMergedAlignmentCommand} from "./merged-valign-command.js";
 import {applyPageFitCommand} from "./page-fit.js";
@@ -2885,6 +2886,7 @@ export class Interaction {
     command: Command,
     captured?: ExecutionCapture,
   ) {
+    if(command.type==="paste")checkPasteWork(command);
     const { a, s: initialSelection } = this.prepareCommandExecution(command, captured);
     let route = routeCommand(command);
     // A spacing control is inserted at the active end of a text block in Hancom.
