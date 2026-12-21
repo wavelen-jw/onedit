@@ -1,3 +1,4 @@
+import {withoutInvalidThumbnail} from "./clipboard-section-zip.js";
 import {OpenWork} from "./open-work.js";
 import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
@@ -453,9 +454,18 @@ export class FileLifecycle {
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
       }
-      const doc = shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)
-        ? largeDesktopHwpx(this.adapter.doc, bytes, !shared || owner)
-        : localHwp(this.adapter.doc, bytes);
+      let doc;
+      try {
+        doc = shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)
+          ? largeDesktopHwpx(this.adapter.doc, bytes, !shared || owner)
+          : localHwp(this.adapter.doc, bytes);
+      } catch (error) {
+        if (shared || !this.ui.standalone || !(error instanceof Error) || error.cause !== "OPEN_INVALID_IMAGE") throw error;
+        const copy = await withoutInvalidThumbnail(bytes).catch(() => { throw error; });
+        if (!current()) throw error;
+        doc = largeDesktopHwpx(this.adapter.doc, copy, true);
+        bytes = copy;
+      }
       try { candidate = new RhwpAdapter(doc); }
       catch (error) { doc.free(); throw error; }
       const work = new OpenWork(current);

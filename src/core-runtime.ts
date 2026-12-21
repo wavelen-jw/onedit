@@ -327,7 +327,7 @@ export function largeDesktopHwpx(source:HwpDocument, bytes:Uint8Array, owner=fal
     const detail=reason==='OPEN_RESOURCE_LIMIT'?'압축 해제 크기 또는 그림 처리 한도를 넘었습니다.':
       reason==='OPEN_UNSUPPORTED_CONTENT'?'안전하게 처리할 수 없는 개체가 있습니다.':
       reason==='OPEN_INVALID_IMAGE'?'내장 그림을 읽을 수 없습니다.':'문서 구조 또는 형식을 확인할 수 없습니다.';
-    throw Error('HWPX 검사 중 '+detail+' 현재 문서는 유지됩니다.');
+    throw Error('HWPX 검사 중 '+detail+' 현재 문서는 유지됩니다.', {cause:reason});
   }
 }
 // Native resource gate for a local HWP. Do not enroll it as a Host sibling.

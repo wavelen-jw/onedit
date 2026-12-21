@@ -48,7 +48,13 @@ export async function readHwpxXmlMember(bytes: Uint8Array, member: XmlMember): P
   return parsed;
 }
 
-async function processMember(bytes: Uint8Array, member: XmlMember,
+// Local recovery for an invalid optional thumbnail only. Copy all other
+// entries verbatim, never inflate the image, and revalidate the whole copy.
+export function withoutInvalidThumbnail(bytes: Uint8Array) {
+  return processMember(bytes, "Preview/PrvImage.png", () => false, false);
+}
+
+async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png",
   edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
   if (bytes.length>archiveLimit || bytes.length<22) invalid();
   const input=view(bytes), eocd=bytes.length-22;
@@ -78,6 +84,11 @@ async function processMember(bytes: Uint8Array, member: XmlMember,
     h.setUint32(42,outputAt,true);
     if (name===member) {
       foundMember=true;
+      if (member === "Preview/PrvImage.png") {
+        changed=true;
+        c=record; inputAt=end;
+        continue;
+      }
       const compressed=bytes.slice(content,end), size=u32(c+24);
       if (size>(member==="settings.xml" ? 16384 : archiveLimit) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
       let data: Uint8Array = compressed;
@@ -118,7 +129,11 @@ async function processMember(bytes: Uint8Array, member: XmlMember,
   if (!foundMember || c!==eocd || inputAt!==centralAt || outputAt+eocd-centralAt+22>archiveLimit) invalid();
   if (!changed) return bytes;
   const tail=bytes.slice(eocd);view(tail).setUint32(16,outputAt,true);
-  const out=new Uint8Array(outputAt+eocd-centralAt+22);
+  const directorySize=central.reduce((total, entry)=>total+entry.length,0);
+  view(tail).setUint16(8,central.length,true);
+  view(tail).setUint16(10,central.length,true);
+  view(tail).setUint32(12,directorySize,true);
+  const out=new Uint8Array(outputAt+directorySize+22);
   let at=0;
   for (const chunk of [...chunks,...central,tail]){out.set(chunk,at);at+=chunk.length;}
   return out;
