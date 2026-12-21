@@ -1983,7 +1983,10 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .workspace-modern[data-editor-layout=sheet] header.workspace-main-titlebar { padding:0 8px;gap:8px; }
 .workspace-modern[data-editor-layout=sheet] #print-preview-button { display:none; }
 .workspace-modern[data-editor-layout=sheet] #main-menu { height:auto;min-height:32px;flex-wrap:wrap;padding:0 4px; }
-.workspace-modern[data-editor-layout=sheet] #main-menu > details > summary { padding-inline:6px; }
+.workspace-modern[data-editor-layout=sheet] #main-menu > details > summary,
+.workspace-modern[data-editor-layout=sheet] #main-menu #file-menu > summary {
+  padding-inline:clamp(6px, 6vw - 14px, 15px);
+}
 .workspace-modern[data-editor-layout=sheet] #format-bar .quick-format-icons { flex-wrap:wrap;min-width:0;max-width:100%; }
 .workspace-modern[data-editor-layout=sheet] #page-navigation { max-width:100%; }
 .workspace-modern[data-editor-layout=sheet] #workspace-status-notices > summary { font-size:11px; }
@@ -2426,7 +2429,6 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 }
 /* Keep document stats and view controls in a single compact row. */
 .workspace-modern[data-editor-layout=sheet] footer.workspace-main-status { flex-wrap:nowrap; gap:4px; padding:3px 7px; }
-.workspace-modern[data-editor-layout=sheet] #status-build-version { display:none; }
 .workspace-modern[data-editor-layout=sheet] #workspace-status-line { gap:4px; font-size:11px; overflow:hidden; }
 .workspace-modern[data-editor-layout=sheet] #workspace-status-line :is(#status-character-count,#selection,#status) {
   min-width:0;
@@ -2496,7 +2498,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 .ui2-slash-inline .slash-key { margin-left:auto; flex:0 0 20px; text-align:right; font:11px/20px system-ui; color:var(--floating-muted); }
 
 /* One baseline for all menu tabs, including File. */
-.workspace-modern #main-menu { height:34px; min-height:34px; align-items:center; gap:3px; padding:0 10px; }
+.workspace-modern #main-menu { height:34px; min-height:34px; align-items:center; gap:3px clamp(4px, 2vw - 2px, 12px); padding:0 10px; }
 .workspace-modern #main-menu > details > summary,
 .workspace-modern #main-menu #file-menu > summary {
   display:flex; align-items:center; box-sizing:border-box; min-width:0; height:30px;

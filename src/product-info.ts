@@ -1,5 +1,6 @@
 import { closeEditorDialog, showUtilityDialog } from "./editor-popup-focus.js";
 import { mountFeatureUsage } from "./feature-usage.js";
+declare const __ONEDIT_VERSION__: string;
 const sha256 = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -17,7 +18,7 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   const fontNotice = doc.createElement('p');
   fontNotice.textContent = '서버에서 제공하는 글꼴은 온편집 테스트 용도로만 사용됩니다.';
   const buildBox = doc.createElement('div'); buildBox.className = 'product-build';
-  const version = doc.createElement('p'); version.textContent = '제품 버전 2.0.1';
+  const version = doc.createElement('p'); version.textContent = '온편집 버전 ' + (typeof __ONEDIT_VERSION__ === 'string' ? __ONEDIT_VERSION__ : '확인 불가');
   const tab = doc.createElement('p'), server = doc.createElement('p');
   // The running module URL belongs to this tab even after the public entry changes.
   const assetDirectory = new URL('./', import.meta.url);

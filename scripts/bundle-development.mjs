@@ -14,7 +14,9 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  // esbuild records outdir in output names and inter-chunk edges. Plan for
  // the final directory, but write exclusively to this build's staging tree.
  const publishedAssets=path.join(published,'assets');
- const result=await esbuild.build({absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
+ const {version}=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
+ if(typeof version!=='string'||!version.trim())throw Error('Missing Onedit release version');
+ const result=await esbuild.build({define:{__ONEDIT_VERSION__:JSON.stringify(version)},absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
   name:'exact-private-core',setup(build){
    // A canonical virtual module path keeps chunk identities independent of the
    // temporary tsc/output directory while consuming the exact checked JS emit.

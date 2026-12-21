@@ -81,12 +81,6 @@ export function installReportUI(doc: Document, transport: ReportTransport = firs
   installed.add(doc);
 
   const loadedProduct = /\/assets\/([a-f0-9]{64})-[^/]+\.js$/.exec(new URL(import.meta.url).pathname)?.[1];
-  const version = doc.createElement("span");
-  version.id = "status-build-version";
-  version.textContent = loadedProduct ? "버전 " + loadedProduct.slice(0, 4) : "버전 미확인";
-  if (loadedProduct) version.title = "현재 탭 빌드 " + loadedProduct;
-  footer.append(version);
-
   const environment = coarseEnvironment(win.navigator.userAgent);
   if (win.parent !== win || environment.os === "android" || environment.os === "ios" ||
       environment.os === "macos" && win.navigator.maxTouchPoints > 1) return;
@@ -102,7 +96,7 @@ export function installReportUI(doc: Document, transport: ReportTransport = firs
   status.id = "reporting-status";
   status.setAttribute("role", "status");
   control.append(button, status);
-  version.after(control);
+  footer.append(control);
 
   let sessionId: string | undefined;
   const buildMeta = doc.querySelector<HTMLMetaElement>('meta[name="onedit-report-build"]');
