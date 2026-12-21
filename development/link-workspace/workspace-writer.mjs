@@ -4,7 +4,7 @@ import {parentPort,workerData} from 'node:worker_threads';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {ledgerWriter} from './room-history.mjs';
 const db=workspaceLedger(workerData.home,workerData.identity);
-const write=ledgerWriter(db);
+const write=ledgerWriter(db,workerData.reserveMiB);
 parentPort.on('message',m=>{
   if(m.stop){db.close();parentPort.close();return}
   const start=performance.now(),results=[];
@@ -16,7 +16,7 @@ parentPort.on('message',m=>{
     }catch(e){
       // Only split after a known rollback of an invalid row. Storage failure
       // or unknown COMMIT status fences this batch and requires re-entry.
-      if(!['EXPIRED','STALE_HISTORY','LEDGER_DIGEST'].includes(e.message)&&
+      if(!['LOW_STORAGE','EXPIRED','STALE_HISTORY','LEDGER_DIGEST'].includes(e.message)&&
         ![1555,2067].includes(e.errcode))throw e;
       if(rows.length>1){
         const k=rows.length>>1;

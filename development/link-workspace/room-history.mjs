@@ -2,6 +2,8 @@
 // parent is the selected version. Sequence numbers in the active editing
 // model stay contiguous. Journal numbers and actor serials never rewind.
 import assert from 'node:assert/strict';
+import {statfsSync} from 'node:fs';
+import {dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -33,11 +35,17 @@ export function createLedgerTables(db){
 
 // Same transaction for local edits, restores and batches of distinct rooms.
 // The previous digest is rooted in a room-specific document and ACL binding.
-export function ledgerWriter(db){
+export function ledgerWriter(db,reserveMiB=64){
+  const file=db.prepare('PRAGMA database_list').get().file;
   const insert=db.prepare('INSERT INTO edits(room,seq,op,data,digest,at,parent) VALUES(?,?,?,?,?,?,?)');
   const advance=db.prepare('UPDATE anchor SET head=?,digest=? WHERE room=? AND head=? AND digest=?');
   return (records,hook)=>{
     assert(records.length&&new Set(records.map(r=>r.room)).size===records.length,'MULTIPLE_WRITERS');
+    if(file){
+      const disk=statfsSync(dirname(file));
+      const needed=records.reduce((n,r)=>n+65536+4*Buffer.byteLength(r.row.data),0);
+      if(disk.bavail*disk.bsize<reserveMiB*1048576+needed)throw Error('LOW_STORAGE');
+    }
     db.exec('BEGIN IMMEDIATE');
     try{
       for(const {room,row,previous,next} of records){
@@ -64,7 +72,15 @@ export class History {
   head=0;
   edition=0;
   #serials=new Map();
-  constructor(db,binding,actorPattern,crashHook,stage,{room='',create}={}){
+  #total=0;#actors=new Map();
+  #charge(row,actor,check){
+    const cost=Buffer.byteLength(row.data)+Buffer.byteLength(row.op)+256;
+    const used=this.#actors.get(actor)??0;
+    if(check&&(used+cost>this.actorBytes||this.#total+cost>this.roomBytes))throw Error('HISTORY_LIMIT');
+    if(!check){this.#total+=cost;this.#actors.set(actor,used+cost)}
+  }
+  constructor(db,binding,actorPattern,crashHook,stage,{room='',create,actorBytes=256*1048576,roomBytes=1024*1048576}={}){
+    this.actorBytes=actorBytes;this.roomBytes=roomBytes;
     this.room=room;this.stage=stage;
     this.db=db;this.crashHook=crashHook;this.binding=binding;
     if(create===undefined)createLedgerTables(db);
@@ -84,11 +100,11 @@ export class History {
       assert(row.parent>=0&&row.parent<row.seq,'LEDGER_PARENT');
       if(row.op==='@'+row.seq){
         assert(row.data==='null'&&row.parent<this.head,'LEDGER_RESTORE');
-        this.edition=row.seq;
+        this.#charge(row,'A',false);this.edition=row.seq;
       }else{
         const action=parse(row);
         assert(row.parent===this.head&&action.id===row.op&&actorPattern.test(action.actor),'LEDGER_EDIT');
-        this.note(action);
+        this.#charge(row,action.actor,false);this.note(action);
       }
       this.head=row.seq;this.hash=row.digest;
     }
@@ -106,13 +122,14 @@ export class History {
     const seq=this.head+1;
     assert(Number.isSafeInteger(parent)&&parent>=0&&(action?parent===this.head:parent<this.head),'STALE_HISTORY');
     const row={seq,op:action?action.id:'@'+seq,data:JSON.stringify(action),at:Date.now(),parent};
+    this.#charge(row,action?.actor??'A',true);
     const next=digest(this.hash,row);
     const receipt={room:this.room,row,previous:this.hash,next};
     // A staged head belongs exclusively to this room's outstanding request.
     // The gateway discards its entire resident document on a failed write.
     if(action&&this.stage)this.stage(receipt);
     else this.write([receipt],this.crashHook);
-    this.head=seq;this.hash=next;
+    this.#charge(row,action?.actor??'A',false);this.head=seq;this.hash=next;
     if(action)this.note(action);else this.edition=seq;
   }
   #row(at){

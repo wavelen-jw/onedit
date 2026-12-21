@@ -16,6 +16,21 @@ const {Flow}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/
 const {locateRange,unchangedHistory,affectedByRange,checkedWrite}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-range.js');
 const {Model,operation,patches,must,value,boundary,actorPattern,submission,anchoredEdit}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-model.js');
 
+const baseKeys='type actor id base target group reviewAt';
+const keys=extra=>new Set((baseKeys+' '+extra).split(' '));
+const envelopes=new Map([
+  ['write',keys('inputAt left right cut text format paste hostReceipt members')],
+  ['edit',keys('hostReceipt fitColumn batch command cut kind drawing offset anchor phase typing record pin edge')],
+  ['undo',keys('')],['redo',keys('')]
+]);
+export function checkEnvelope(op){
+  const schema=envelopes.get(op?.type);
+  must(schema&&Object.keys(op).every(k=>schema.has(k)),'INVALID_OPERATION');
+  if(op.type==='write'&&op.members){
+    must(Array.isArray(op.members),'INVALID_OPERATION');
+    for(const m of op.members){must(m?.type==='write'&&!m.members,'INVALID_OPERATION');checkEnvelope(m)}
+  }
+}
 export function createDocument(folder,{credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
   const room=access.room,tickets=access.tickets.map((t,i)=>[t,String.fromCharCode(65+i)]);
   const dbfile=join(folder,'changes.db');
@@ -219,6 +234,8 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   }
   function handle(op,actor,joinedAt,until,approvedLayout) {
     must(writers.get(actor)!==false&&op.actor===actor,'ACCESS');
+    // Validate the client envelope before duplicate comparison and journalling.
+    checkEnvelope(op);
     must(!Object.hasOwn(op,'committed'),'INVALID_RECEIPT');
     if(byId.has(op.id)){
       const seen=byId.get(op.id);must(same(submission(seen.action),op),'OP_CONFLICT');

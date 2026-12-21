@@ -78,11 +78,24 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   const identity=sha(JSON.stringify([format,state.token,pin]));
   const files=createRuntimeFiles();
   const live=new Map(),known=new Map(),handshakes=new Map(),ws=liveSockets();
-  const pool=createPool({home,identity,files,workers,maxDocs,maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit});
+  const pool=createPool({home,identity,reserveMiB,files,workers,maxDocs,maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit});
   // Global bounds complement the per-room mailbox and per-socket limits.
   // Count buffers through transfer completion, including slow HTTP readers.
   const limits={upload:128<<20,download:128<<20,edits:64<<20,frames:64<<20};
   const buffers={upload:0,download:0,edits:0,frames:0};
+  const downloads=new Map();
+  function reserveDownload(id,actor,bytes){
+    const bucket=downloads.get(id)??{bytes:0,actors:new Set()};
+    if(bucket.actors.has(actor)||bucket.actors.size>=10||bucket.bytes+bytes>Math.max(64<<20,bytes))return null;
+    const release=reserve(bytes,'download');
+    if(!release)return null;
+    downloads.set(id,bucket);bucket.actors.add(actor);bucket.bytes+=bytes;
+    return ()=>{
+      if(!bucket.actors.delete(actor))return;
+      bucket.bytes-=bytes;release();
+      if(!bucket.actors.size)downloads.delete(id);
+    };
+  }
   function reserve(bytes,kind='upload'){
     if(buffers[kind]+bytes>limits[kind])return null;
     buffers[kind]+=bytes;
@@ -113,7 +126,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     if(!makeSpace())throw Error('CAPACITY');
     const info=known.get(id);
     entry=createSession(join(home,id),{...info,ttlMs:state.ttlMs,
-      reserve,onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job)});
+      reserve,download:(bytes,actor)=>reserveDownload(id,actor,bytes),onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job)});
     live.set(id,entry);
     return entry;
   }

@@ -2,7 +2,7 @@ import {Worker} from 'node:worker_threads';
 
 // A fixed-size window for distinct rooms. No second operation from a room
 // can enter this queue until the previous FULL transaction has been confirmed.
-export function createCommitter(home,identity){
+export function createCommitter(home,identity,reserveMiB){
   const queue=[];
   const batchSize=32,windowMs=4;
   let worker,active,timer,stopping,failed,done;
@@ -14,7 +14,7 @@ export function createCommitter(home,identity){
   }
   function launch(){
     const instance=worker=new Worker(new URL('./workspace-writer.mjs',import.meta.url),{
-      workerData:{home,identity,writer:true}
+      workerData:{home,identity,reserveMiB,writer:true}
     });
     totals.starts++;
     instance.on('message',m=>{

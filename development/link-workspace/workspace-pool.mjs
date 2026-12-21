@@ -4,13 +4,13 @@ import {Worker} from 'node:worker_threads';
 import {createCommitter} from './workspace-commits.mjs';
 import assert from 'node:assert/strict';
 
-export function createPool({home,identity,files,workers,maxDocs,maxBytes,idleMs,limit}){
+export function createPool({home,identity,reserveMiB,files,workers,maxDocs,maxBytes,idleMs,limit}){
   const lanes=Array.from({length:workers},(_,i)=>({
     limit:Math.floor(maxDocs/workers)+(i<maxDocs%workers?1:0),
     rooms:new Set(),cache:new Map(),jobs:[],active:null,worker:null,starting:false,retiring:false,
     last:0,ahead:0,weight:0,wasmBytes:0,heapBytes:0
   }));
-  const commits=createCommitter(home,identity);
+  const commits=createCommitter(home,identity,reserveMiB);
   const affinity=new Map(),pending=new Set();
   let stopping=false,turn=0;
   const totals={rerouted:0,starts:0,exits:0,failures:0,evictions:0,warm:0,cold:0,completed:0,

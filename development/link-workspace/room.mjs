@@ -34,15 +34,23 @@ export const reply=(res,status,code)=>{
     'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
   res.end(code);
 };
-const sendFile=(res,copy,headers,reserve)=>{
+export const sendFile=(res,copy,headers,download,actor,timeout=30000)=>{
   if(res.destroyed)return;
-  const release=reserve(copy.bytes.length,'download');
+  const release=download(copy.bytes.length,actor);
   if(!release){reply(res,503,'CAPACITY');return}
-  res.once('close',release);
+  let done=false;
+  const finish=()=>{
+    if(done)return;
+    done=true;res.setTimeout(0);release();
+  };
+  res.once('close',finish);res.once('finish',finish);res.once('error',finish);
+  res.setTimeout(timeout,()=>{if(!done){res.destroy();finish()}});
+  try{
   res.writeHead(200,{'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff',
     'Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin','Content-Length':copy.bytes.length,
     'X-Sha':copy.sha,...headers});
   sendBytes(res,copy.bytes);
+  }catch(e){finish();throw e}
   return true;
 };
 const reserved=()=>()=>{};
@@ -59,7 +67,7 @@ const failure=(res,e)=>{
 // A single ordered mailbox per document, shared by HTTP and WebSocket.
 // Presence and cursor updates never enqueue engine jobs or wake sleeping editors.
 export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,hostOnly=false,onLink=()=>{},dispatch,local,
-    linkMs=0,source,events={push(){}},reserve=reserved}){
+    linkMs=0,source,events={push(){}},reserve=reserved,download=bytes=>reserve(bytes,'download')}){
   const {room,tickets}=access,n=tickets.length;
   const reservations=new Map(),sockets=new Map(),joining=new Set(),revoked=new Set();
   let links=existsSync(join(folder,'link.json'))?readLink(folder,access):{generation:0,closed:false,expires};
@@ -226,7 +234,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       if(copy.seq!==x.revision||view.head!==x.head||(recovery?!roomStatus().recoverable:expired()))return reply(res,409,'STALE');
       lastExport={head:view.head,edition:view.edition,sha:copy.sha};
       return sendFile(res,copy,{'X-Source':view.fileSha,'X-Room':room,'X-Generation':String(links.generation),
-        'X-Edition':String(view.edition),'X-Revision':String(copy.seq),'X-Head':String(view.head),'X-Original':'1'},reserve);
+        'X-Edition':String(view.edition),'X-Revision':String(copy.seq),'X-Head':String(view.head),'X-Original':'1'},download,'A');
     }
     if(owner&&path==='admit'){
       if(!current)return reply(res,409,'STALE');
@@ -258,7 +266,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       grants.delete(key);grant.key=token();grant.actor=copy.actor;grant.id=copy.id;grant.draftEpoch=copy.draftEpoch;
       grants.set(grant.key,grant);arm(grant,grant.expiresAt);
       const sent=sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),'X-Ticket':grant.key,
-        'X-Role':grant.role,'X-Document':grant.documentId},reserve);
+        'X-Role':grant.role,'X-Document':grant.documentId},download,copy.actor);
       if(sent)reservations.set(copy.actor,grant.joinUntil);
       return;
     }
@@ -461,7 +469,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     if(!owner&&expired())return reply(res,410,'EXPIRED');
       const sent=sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),
         'X-Ticket':owner?tickets[0]:memberToken(access,links,copy.id),
-        ...(owner&&!expired()?{'X-Link':currentInvite()}:{})},reserve);
+        ...(owner&&!expired()?{'X-Link':currentInvite()}:{})},download,owner?'A':copy.actor);
       if(sent&&!owner)reservations.set(copy.actor,Date.now()+60000);
       return;
     }
@@ -477,7 +485,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       try{copy=await execute({kind:'save',...who})}
       catch(e){if(['OFFLINE','SESSION_STALE','CAPACITY','EXPIRED'].includes(e.message))throw e;return reply(res,422,'EXPORT_CHECK_FAILED')}
       if(!allowed(who.actor))return reply(res,410,'EXPIRED');
-      return sendFile(res,copy,{'X-Source':view.fileSha,'X-Revision':String(copy.seq)},reserve);
+      return sendFile(res,copy,{'X-Source':view.fileSha,'X-Revision':String(copy.seq)},download,who.actor);
     }
     if(path==='shared/close'||path==='shared/renew'){
       if(!current)return reply(res,409,'STALE_SAVE');
@@ -498,7 +506,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     let copy;
     try{copy=await execute({kind:restore?'restore':'version',version,actors:[...sockets.keys()],paged:[...sockets.values()].every(s=>s.paged)})}
     catch(e){if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))throw e;return reply(res,422,'VERSION_CHECK_FAILED')}
-    if(!restore)return sendFile(res,copy,{'X-Source':view.fileSha,'X-Version':String(version)},reserve);
+    if(!restore)return sendFile(res,copy,{'X-Source':view.fileSha,'X-Version':String(version)},download,who.actor);
     for(const g of grants.values())retire(g,'restored');
     lengths=copy.lengths;
     for(const [actor,s] of sockets){
