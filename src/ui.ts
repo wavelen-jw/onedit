@@ -91,6 +91,7 @@ import { mountPageNumber } from "./page-number-ui.js";
 import { mountColumns } from "./columns-ui.js";
 import { formatMenuState as settingsCommandState } from "./integration/a-format-menu.js";
 import { type Props, type Run, copy, nested, sameContainer, samePosition } from "./model.js";
+import {hostRoom} from "./live-host.js";
 import { startFontSupply, loadOpenFonts, prepareLocalOpenDisplay, refreshLocalOpenDisplay, requestPageFonts, hasPendingFontSupply, applyFontEnvironment, requestedFontDescriptions, requestedFontFailures, fontSupplyRevision, unverifiedSymbolFonts } from "./font-provider.js";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -100,13 +101,14 @@ const input = $<HTMLTextAreaElement>("input"),
   dialog = $<HTMLDialogElement>("format");
 mountCaretVisibility(input,pages);
 startupMark('ui-start');
-startFontSupply();
+startFontSupply(!hostRoom);
 declareReportingRuntime(coreRuntimeSha256);
 const core = await loadCoreRuntime();
 // Private local-edit/IME trial only; adoption depends on the fixed Core proof.
 const adapter = new RhwpAdapter(core.createDocument(), {localBodyText: true, passiveOwnerBatchFor:core.ownerBatchPortFor, focusedCellPortFor:core.focusedCellPortFor,
   localBodyEnvironment: () => `${fontSupplyRevision()}:${devicePixelRatio}`});
-initializeBlankDocument(adapter);
+if(!hostRoom)initializeBlankDocument(adapter);
+const inertPlaceholderId=hostRoom ? adapter.documentId : undefined;
 const editor = new Interaction(adapter);
 let tableNoticeOwner:{id:string;revision:number}|undefined;
 document.addEventListener("rhwp:table-track-resize", event => {
@@ -389,6 +391,7 @@ function syncFontNotice() {
   },fontNoticeVisibleMs) : undefined;
 }
 function scheduleFontRefresh(source: FontRefreshSource) {
+  if(hostRoom && adapter.documentId===inertPlaceholderId)return;
   if (fontRefreshTask !== undefined) { qaRenderCause?.("font-coalesced", source); return; }
   qaRenderCause?.("font-queued", source);
   fontRefreshTask = window.setTimeout(() => {
@@ -996,6 +999,8 @@ function publishCellInsert(): boolean {
 }
 
 function paint(changedCellClose?: () => void, rangeRendered = false) {
+  // The shared frame cannot select or edit its startup placeholder.
+  if(hostRoom && adapter.documentId===inertPlaceholderId)return;
   adapter.completeLocalBodyFlow();
   return adapter.withUpdateReads(() => {
   // The zoom-aware pointer capture path can bypass the legacy handler. Restore

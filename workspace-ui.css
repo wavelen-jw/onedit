@@ -531,7 +531,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
   display: none !important;
 }
 @media (max-width: 1000px) {
-  .workspace-classic aside:not([hidden]) {
+  .workspace-classic aside:not([hidden]):not([popover]) {
     display: block; position: fixed; right: 8px; top: 110px; bottom: 42px;
     width: min(300px, calc(100vw - 16px)); z-index: 8; box-shadow: 0 3px 15px #23364d44;
   }

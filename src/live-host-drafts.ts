@@ -20,13 +20,17 @@ export class HostDrafts {
   private oversize=false;
   state:'empty'|'saving'|'saved'|'unavailable'='empty';
   private constructor(private db:IDBDatabase,private slot:string,private key:CryptoKey,private changed:()=>void){}
-  static async connect(secret:string,changed:()=>void){
+  // Open just the connection. Access to slots still requires the admitted
+  // actor secret, and the ownership transaction remains on the ordered path.
+  static warm(){return database().catch(()=>undefined)}
+  static async connect(secret:string,changed:()=>void,warm?:Promise<IDBDatabase|undefined>){
     if(!/^[a-f0-9]{64}$/.test(secret))throw Error('KEY');
     const raw=new Uint8Array(secret.match(/../g)!.map(x=>parseInt(x,16)));
-    const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
-    const slot=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
-    raw.fill(0);
-    const vault=new HostDrafts(await database(),slot,key,changed);
+    const cryptoReady=Promise.all([crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']),
+      crypto.subtle.digest('SHA-256',raw)]).finally(()=>raw.fill(0));
+    const [[key,digest],db]=await Promise.all([cryptoReady,warm ? warm.then(db=>db??database()) : database()]);
+    const slot=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+    const vault=new HostDrafts(db,slot,key,changed);
     const old=await vault.update();
     let saved='';
     if(old?.bytes&&old.iv){

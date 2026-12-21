@@ -109,6 +109,12 @@ export class Model{
   private readonly familyByOwner=new Map<string,string>();
   private readonly versions=new Map<string,{base:string[],owners:string[]}>();
   private readonly entered=new Map<string,number>();
+  previousOwner(group:string){
+    const family=this.familyByOwner.get(group);
+    if(!family||this.latest.get(family)!==group)return;
+    const owners=this.versions.get(family)?.owners??[];
+    for(let i=owners.length-2;i>=0;i--)if(!this.inactive.has(owners[i]))return owners[i];
+  }
   private readonly latest=new Map<string,string>();
   readonly seen=new Set<string>();
   // One journal sequence and one undo entry for a checked block of cells.

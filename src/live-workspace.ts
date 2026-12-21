@@ -1,3 +1,4 @@
+import {mountHostView} from './live-host-view.js';
 import {mountWorkspacePanel} from './live-panel.js';
 // One installation per editor. The same event listeners follow the current
 // bridge as an owner moves between private editing and successive rooms.
@@ -270,7 +271,7 @@ export function installWorkspace(
   }
   if (hostRoom) {
     css.textContent +=
-      'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}@media(max-width:670px){#co-bar #co-status{display:block}}';
+      'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}[data-viewer-disabled]{opacity:.42!important;cursor:not-allowed!important}#co-help{top:auto;bottom:calc(var(--co-height,60px) + 42px);max-width:min(460px,calc(100vw - 48px))}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}@media(max-width:670px){#co-bar #co-status{display:block}}';
     mountAdmission(async (proof, origin, sessionId, edit) => {
       if (!/^[a-f0-9]{36}\.[a-f0-9]{36}$/.test(proof) || location.hash || location.search)
         throw Error('DENIED');
@@ -280,7 +281,15 @@ export function installWorkspace(
       const end = Date.now() + 9000;
       const wait = async () => {
         if (Date.now() >= end || live.terminal) throw Error('OFFLINE');
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise<void>((resolve) => {
+          const finish=()=>{
+            clearTimeout(timer);
+            document.removeEventListener('rhwp:editor-state',finish);
+            resolve();
+          };
+          const timer=setTimeout(finish,30);
+          document.addEventListener('rhwp:editor-state',finish,{once:true});
+        });
       };
       connecting = true;
       try {
@@ -308,6 +317,7 @@ export function installWorkspace(
           await wait();
         live.hostDocument = res.headers.get('X-Document')!;
         live.hostRole = role;
+        live.warmHostTransport();
         if (!(await files.openAdmittedRoom(new File([b], decodeURIComponent(res.headers.get('X-Name')!)))))
           throw Error('LOCAL_CHANGED');
         await prepared;
@@ -317,6 +327,9 @@ export function installWorkspace(
           if (live.hostState().status === 'error') throw Error('DENIED');
           await wait();
         }
+        mountHostView(live,origin,digest);
+        const bar=document.getElementById("co-bar")!;
+        new ResizeObserver(()=>document.body.style.setProperty("--co-height",bar.offsetHeight+"px")).observe(bar);
         document.body.inert = false;
         live.showRecovery();
         return live;

@@ -1,4 +1,5 @@
 import {withoutInvalidThumbnail, normalizeLocalWmf, partialLocalView} from "./clipboard-section-zip.js";
+import {openLimits} from "./hwpx-open-boundary.js";
 import {OpenWork} from "./open-work.js";
 import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
@@ -441,10 +442,10 @@ export class FileLifecycle {
       if (!bytes) {
         const checkSize = (size: number) => {
           if (!Number.isSafeInteger(size) || size <= 0) throw Error("파일 크기를 확인할 수 없습니다.");
-          if (size <= 30 * 1024 * 1024) return;
+          if (size <= openLimits.standardBytes) return;
           if (recovered || !this.ui.standalone || typeof window === "undefined" || window.parent !== window || !/\.hwpx$/i.test(file.name))
             throw Error("30 MB를 넘는 파일입니다. 현재 문서는 그대로 유지했습니다.");
-          if (size > 64 * 1024 * 1024)
+          if (size > openLimits.desktopBytes)
             throw Error("64 MiB를 넘는 HWPX입니다. 현재 문서는 그대로 유지했습니다.");
         };
         checkSize(file.size);
@@ -459,7 +460,7 @@ export class FileLifecycle {
       const localCopy = this.ui.standalone && !shared && !recovered;
       let partial: number | undefined;
       let doc;
-      if (shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)) {
+      if (shared || bytes.length > openLimits.standardBytes || (bytes[0]===0x50&&bytes[1]===0x4b)) {
         let copy = bytes;
         let masks = false, thumbnail = false;
         for (;;) {
@@ -540,7 +541,7 @@ export class FileLifecycle {
     const validate=()=>{
       if (!this.ui.standalone || this.adapter.scope !== "edit") throw Error("새 문서는 편집 가능한 독립 창에서 여세요.");
       if (this.adapter.documentId !== expected.documentId || this.adapter.revision !== expected.expectedRevision) throw Error("생성 중 문서가 변경되었습니다. 다시 가져오세요.");
-      if (!(bytes instanceof Uint8Array) || bytes.length > 30 * 1024 * 1024) throw Error("유효한 HWPX 크기가 아닙니다.");
+      if (!(bytes instanceof Uint8Array) || bytes.length > openLimits.standardBytes) throw Error("유효한 HWPX 크기가 아닙니다.");
       assertSafeHwpxEntryNames(bytes);
     };
     return this.transition("현재 문서의 변경을 저장하고 Markdown 문서를 여시겠습니까?", () => {

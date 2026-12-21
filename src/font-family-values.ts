@@ -1,13 +1,13 @@
 // Raw DOM font-family attributes only, never source font identity, availability,
 // glyph coverage, Core measurements or a document/revision receipt.
 const SVG = 'http://www.w3.org/2000/svg';
-type FamilyUse = { value: string; basicRegularText: boolean };
+type FamilyUse = { value: string; basicRegularText: boolean; basicGlyphs:boolean };
 type Summary = { values: FamilyUse[]; dirty: boolean; observer: MutationObserver; regularGlyph?: Element };
 const summaries = new WeakMap<Element, Summary>();
-function append(values: FamilyUse[], value: string, basicRegularText: boolean) {
+function append(values: FamilyUse[], value: string, basicRegularText: boolean, basicGlyphs=basicRegularText) {
   const previous = values[values.length - 1];
-  if (previous?.value === value) previous.basicRegularText &&= basicRegularText;
-  else values.push({value, basicRegularText});
+  if (previous?.value === value) { previous.basicRegularText &&= basicRegularText; previous.basicGlyphs &&= basicGlyphs; }
+  else values.push({value, basicRegularText, basicGlyphs});
 }
 
 const fontAttributes = ['font-family', 'font-weight', 'font-style', 'font-stretch', 'class', 'style'];
@@ -59,7 +59,11 @@ function svgValues(svg: Element): readonly FamilyUse[] {
       // Both pinned regular HCR files cover printable ASCII and modern Hangul syllables.
       const basic = plainSvg && basicText.test(text) &&
         (!mayHaveStyledText || !node.closest(styledText));
-      append(values, node.getAttribute('font-family')!, basic);
+      // Weight alone does not affect coverage of the pinned Korean faces.
+      // Keep regular-only loading and the mutation fast path stricter.
+      const covered=basic || (plainSvg && basicText.test(text) &&
+        !node.closest('svg [style],svg [class],svg [font-style],svg [font-stretch]'));
+      append(values, node.getAttribute('font-family')!, basic, covered);
     }
     entry.regularGlyph = !mayHaveStyledText && values.length === 1 && values[0].basicRegularText
       ? members[0] : undefined;
@@ -74,7 +78,7 @@ export function fontFamilyValues(root: Element): readonly FamilyUse[] {
   const values: FamilyUse[] = [];
   const visit = (node: Element) => {
     if (node.namespaceURI === SVG && node.localName === 'svg') {
-      for (const value of svgValues(node)) append(values, value.value, value.basicRegularText);
+      for (const value of svgValues(node)) append(values, value.value, value.basicRegularText, value.basicGlyphs);
       return;
     }
     if (node.matches('[font-family]')) append(values, node.getAttribute('font-family') ?? '', false);

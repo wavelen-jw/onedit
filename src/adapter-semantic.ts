@@ -117,16 +117,21 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         ? JSON.parse(this.doc.getBodyInlineTableOffsets(sec, para))
         : this.inline({kind: "body", sec, para, offset: 0});
     const body = [];
+    let bodyIndex = 0;
     for (let sec = 0; sec < this.doc.getSectionCount(); sec++)
       for (let para = 0; para < this.doc.getParagraphCount(sec); para++) {
-        body.push({
+        const row = {
           sec,
           para,
           ...paragraph({ kind: "body", sec, para, offset: 0 }),
-          inlineTables: inlineTableParagraphs.has(body.length)
+          inlineTables: inlineTableParagraphs.has(bodyIndex++)
             ? inlineOffsets(sec, para).map(t => ({control: t.controlIndex, offset: t.offset}))
             : [],
-        });
+        };
+        // Validation still resolves every shape and owner, but only needs
+        // inline addresses until ordinal() is available below.
+        if (use === "compare") body.push(row);
+        else if (row.inlineTables.length) body.push({sec, para, inlineTables: row.inlineTables});
         yield;
       }
     const model = this.readModel("getCursorModel");
@@ -152,7 +157,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     const cells = [];
     for (const l of model.lists.filter((l: any) => l.isCell && l.hostListId === 0)) {
       work?.charge(1024+l.paraCount*8);
-      cells.push({
+      const cell = {
         sec: l.sectionIndex,
         para: l.hostPara,
         control: l.controlIndex,
@@ -181,7 +186,8 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
             offset: 0,
           }),
         ),
-      });
+      };
+      cells.push(use === "compare" ? cell : {sec:cell.sec,para:cell.para,control:cell.control});
       yield;
     }
     const tables = [];
@@ -197,7 +203,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     for (const l of tableLists.filter((l: any) => l.hostListId !== 0 && !unaddressable.has(l.listId))) {
         const p = this.listPosition(l, model.lists);
         work?.charge(1024+this.count(p)*8);
-        nestedCells.push({
+        const nested = {
           position: p,
           row: l.row,
           col: l.col,
@@ -212,7 +218,8 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
           paragraphs: Array.from({ length: this.count(p) }, (_, n) =>
             paragraph(withPara(p, n)),
           ),
-        });
+        };
+        nestedCells.push(use === "compare" ? nested : {position:p});
         yield;
     }
     // Control array indices are transient addresses: export may prepend
@@ -320,6 +327,12 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     }
     const captions=captionCatalog(this,objects).map(v=>({...v,paragraphs:v.paragraphs.map(p=>({...p,properties:strip(p.properties),chars:p.chars.map(strip)}))}));
     const notes=noteCatalog(this).map(v=>({...v,properties:v.properties.map(strip)}));
+    if (use === "validate-open") {
+      for (const row of body) for (const t of row.inlineTables) ordinal(row.sec,0,row.para,t.control);
+      for (const t of tables) ordinal(t.sec,0,t.para,t.control);
+      for (const cell of nestedCells) semanticPosition(cell.position);
+      return {body:[],tables:[],cells:[]};
+    }
     return {
       ...(notes.length?{notes}:{}),
       ...(captions.length?{captions}:{}),

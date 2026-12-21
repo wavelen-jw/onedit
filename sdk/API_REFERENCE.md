@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.0.2`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.0.6`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -79,7 +79,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.0.2`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.0.6`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -146,4 +146,9 @@ checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.2/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.6/development/link-workspace/EMBED.md)
+
+
+### Optional shared editor sync details (2.0.6)
+With matching SDK and runtime, pass `liveSync:true` to OneditHostClient.connect for a shared frame.
+getState and state events then include `live.sync`. queued counts local operations awaiting dispatch or retry, awaitingAck counts dispatched operations awaiting acknowledgement (0 or 1), receiving counts inbound entries awaiting replay. These are local observations and do not prove delivery. reviewRequired indicates unresolved review, recoveryPending indicates a local recovery decision, parked counts locally retained drafts. Continue to require online status, correct binding, editor authority and pending === 0 before exporting. A confirmed same-range replacement is informational and does not block saving. Older clients omit the flag and receive the original shape.

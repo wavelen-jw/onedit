@@ -1,5 +1,5 @@
 // A bounded ZIP32 editor for one XML member in a Core-generated HWPX.
-const archiveLimit = 16 * 1024 * 1024;
+import {openLimits, assertSafeHwpxEntryNames} from "./hwpx-open-boundary.js";
 const decoder = new TextDecoder("utf-8", {fatal:true});
 function invalid(): never { throw Error("한/글 붙여넣기용 HWPX 구조를 확인하지 못했습니다."); }
 function view(b: Uint8Array) { return new DataView(b.buffer,b.byteOffset,b.byteLength); }
@@ -128,21 +128,28 @@ function sectionPlaceholder(view: PartialView, name: string, data: Uint8Array) {
 
 async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png" | "wmf" | "Contents/content.hpf" | PartialView,
   edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
+  // Only private repair operations can take desktop archives. The amount we
+  // actually inflate stays bounded independently of untouched binary members.
+  const repair = typeof member === "object" || member === "wmf" ||
+    member === "Contents/content.hpf" || member === "Preview/PrvImage.png";
+  const archiveLimit = repair ? openLimits.desktopBytes : openLimits.clipboardBytes;
   if (bytes.length>archiveLimit || bytes.length<22) invalid();
+  if (repair) assertSafeHwpxEntryNames(bytes);
   const input=view(bytes), eocd=bytes.length-22;
   const u16=(p:number)=>input.getUint16(p,true),u32=(p:number)=>input.getUint32(p,true);
   if (u32(eocd)!==0x06054b50 || u16(eocd+20)!==0 || u16(eocd+4)!==0 || u16(eocd+6)!==0 ||
       u16(eocd+8)!==u16(eocd+10)) invalid();
   const count=u16(eocd+10), centralAt=u32(eocd+16);
-  if (count===0 || count>100 || centralAt+u32(eocd+12)!==eocd) invalid();
+  if (count===0 || count>(repair ? openLimits.members : openLimits.clipboardMembers) || centralAt+u32(eocd+12)!==eocd) invalid();
   const chunks:Uint8Array[] = [], central:Uint8Array[] = [];
   const names=new Set<string>();
   let c=centralAt, outputAt=0, inputAt=0, changed=false;
-  let foundMember=false, remaining=archiveLimit;
+  let foundMember=false, remaining:number=openLimits.repairInflatedBytes;
   for (let i=0;i<count;i++) {
     if (c+46>eocd || u32(c)!==0x02014b50 || u16(c+34)!==0) invalid();
     const flags=u16(c+8);
-    if (flags && !(readOnly && u16(c+10)===8 && (flags & ~6)===0)) invalid();
+    const allowed = (repair ? 0x800 : 0) | ((repair || readOnly) && u16(c+10)===8 ? 6 : 0);
+    if (flags & ~allowed) invalid();
     const n=u16(c+28), f=u16(c+30), comment=u16(c+32), record=c+46+n+f+comment;
     if (record>eocd) invalid();
     const name=decoder.decode(bytes.subarray(c+46,c+46+n)), local=u32(c+42), packed=u32(c+20);
@@ -161,8 +168,10 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         c=record; inputAt=end;
         continue;
       }
-      const compressed=bytes.slice(content,end), size=u32(c+24);
-      if ((remaining-=size)<0 || size>(member==="settings.xml" ? 16384 : archiveLimit) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
+      const size=u32(c+24);
+      if ((remaining-=size)<0 || size>(member==="settings.xml" ? 16384 : openLimits.repairInflatedBytes) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
+      if (packed > openLimits.repairInflatedBytes) invalid();
+      const compressed=bytes.slice(content,end);
       let data: Uint8Array = compressed;
       if (u16(c+10)===8) {
         const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -187,6 +196,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         continue;
       }
       const localHeader=bytes.slice(local,content),l=view(localHeader), sum=crc(replacement);
+      l.setUint16(6,flags & ~6,true); h.setUint16(8,flags & ~6,true);
       l.setUint16(8,0,true); l.setUint32(14,sum,true);
       l.setUint32(18,replacement.length,true);l.setUint32(22,replacement.length,true);
       h.setUint16(10,0,true);h.setUint32(16,sum,true);

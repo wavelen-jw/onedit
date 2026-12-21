@@ -38,3 +38,17 @@ for(const [kind,sql] of [['missing end','DELETE FROM edits WHERE seq=3'],['damag
   h.db.exec(sql);assert.throws(()=>create(h.db),/LEDGER/);h.db.close();
  });
 }
+test('invalid serial never reaches disk or a staged writer',()=>{
+ const h=create();h.append(entry(1));
+ for(const id of ['A.0','A.10000000','A.NaN']){
+   assert.throws(()=>h.append({...entry(2),id}),/LEDGER_SERIAL/);
+   assert.equal(create(h.db).head,1);
+ }
+ h.append(entry(2));assert.deepEqual(create(h.db).actions(2),[entry(1),entry(2)]);
+ h.db.close();
+});
+test('history reads validate previous digest across restore branches',()=>{
+ const h=create(); h.append(entry(1));h.append(entry(2));h.append(null,1);
+ h.db.exec("UPDATE edits SET digest='bad' WHERE seq=2");
+ assert.throws(()=>h.actions(3),/LEDGER_CORRUPT/);h.db.close();
+});

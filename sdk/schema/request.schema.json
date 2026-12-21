@@ -52,6 +52,9 @@
         },
         "feature": {
           "const": "checked-open-v1"
+        },
+        "liveSync": {
+          "type": "boolean"
         }
       },
       "required": [

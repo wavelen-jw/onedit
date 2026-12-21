@@ -148,6 +148,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -552,6 +592,46 @@
                   },
                   "maxItems": 10,
                   "minItems": 0
+                },
+                "sync": {
+                  "type": "object",
+                  "properties": {
+                    "queued": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "awaitingAck": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "receiving": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewRequired": {
+                      "type": "boolean"
+                    },
+                    "recoveryPending": {
+                      "type": "boolean"
+                    },
+                    "parked": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "queued",
+                    "awaitingAck",
+                    "receiving",
+                    "reviewRequired",
+                    "recoveryPending",
+                    "parked"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1304,6 +1384,46 @@
                       },
                       "maxItems": 10,
                       "minItems": 0
+                    },
+                    "sync": {
+                      "type": "object",
+                      "properties": {
+                        "queued": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "awaitingAck": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "receiving": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reviewRequired": {
+                          "type": "boolean"
+                        },
+                        "recoveryPending": {
+                          "type": "boolean"
+                        },
+                        "parked": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "queued",
+                        "awaitingAck",
+                        "receiving",
+                        "reviewRequired",
+                        "recoveryPending",
+                        "parked"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -1707,6 +1827,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -3267,6 +3427,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -6005,6 +6205,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -6803,6 +7043,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -7052,6 +7332,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -7418,6 +7738,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -7667,6 +8027,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -8212,6 +8612,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -8461,6 +8901,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -8827,6 +9307,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -9076,6 +9596,46 @@
                                               },
                                               "maxItems": 10,
                                               "minItems": 0
+                                            },
+                                            "sync": {
+                                              "type": "object",
+                                              "properties": {
+                                                "queued": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "awaitingAck": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "receiving": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "reviewRequired": {
+                                                  "type": "boolean"
+                                                },
+                                                "recoveryPending": {
+                                                  "type": "boolean"
+                                                },
+                                                "parked": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                }
+                                              },
+                                              "required": [
+                                                "queued",
+                                                "awaitingAck",
+                                                "receiving",
+                                                "reviewRequired",
+                                                "recoveryPending",
+                                                "parked"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -9595,6 +10155,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -10012,6 +10612,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -10862,6 +11502,46 @@
                           },
                           "maxItems": 10,
                           "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

@@ -77,6 +77,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
     if(hostRoom){
       if(!active&&permissions.includes('read')&&!h.feature){
         shared=await admitRoom(h.sessionProof,event.origin,sessionId,permissions.includes('edit'));
+        shared.syncDetails=h.liveSync===true;
         const live=shared.hostState();
         host.binding={documentId:live.documentId,workingCopyId:live.room,baseVersion:String(live.edition)};
         granted=true;
@@ -124,8 +125,8 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   };
   port.onmessageerror=()=>{if(active===connection)stop()};
   port.start();
-  answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:true,result:{permissions,...(connection.read?{state:service.state()}:{})}});
-  answer({type:'event',event:'ready',sequence:++connection.seq,sessionId,...wire,...(connection.read?{state:service.state()}:{})});
+  answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:true,result:{permissions,...(connection.read?{state:connection.last}:{})}});
+  answer({type:'event',event:'ready',sequence:++connection.seq,sessionId,...wire,...(connection.read?{state:connection.last}:{})});
  };
  win.addEventListener('message',receive);
  // Reuse current UI notification for native edits without logging content.

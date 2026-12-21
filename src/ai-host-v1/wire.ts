@@ -20,7 +20,7 @@ export type Method=keyof typeof methods;
 export type LiveState={
  room:string;documentId:string;actor:string;generation:number;edition:number;revision:number;head:number;
  status:'connecting'|'online'|'reconnecting'|'revoked'|'ended'|'restored'|'error';
- role:'editor'|'viewer';pending:number;peers:{actor:string;name:string;cursor:boolean}[]
+ role:'editor'|'viewer';pending:number;sync?:{queued:number;awaitingAck:number;receiving:number;reviewRequired:boolean;recoveryPending:boolean;parked:number};peers:{actor:string;name:string;cursor:boolean}[]
 };
 export type State={live?:LiveState;binding:Binding;selectionRevision:number;dirty:boolean;pageCount:number;hasSelection:boolean;composition:boolean;readonly:boolean;canUndo:boolean;canRedo:boolean;source?:OpenedSource};
 export type CellLocation={section:number;table:number;row:number;column:number;rowSpan:number;columnSpan:number;paragraph:number;paragraphs:number};
@@ -99,7 +99,8 @@ const fileName=str(255,5);
 const source=obj({format,scope:openScope,exportFormats:arr(literal('hwpx'),1),conversionRequired:b,fileName},['fileName']);
 const live=obj({room:id,documentId:id,actor:id,generation:int(),edition:int(),revision:int(),head:int(),
  status:pick('connecting','online','reconnecting','revoked','ended','restored','error'),
- role:pick('editor','viewer'),pending:int(),peers:arr(obj({actor:id,name:str(32),cursor:b}),10)});
+ role:pick('editor','viewer'),pending:int(),peers:arr(obj({actor:id,name:str(32),cursor:b}),10),
+ sync:obj({queued:int(),awaitingAck:int(),receiving:int(),reviewRequired:b,recoveryPending:b,parked:int()})},['sync']);
 const state=obj({live,binding,selectionRevision:int(),dirty:b,pageCount:int(),hasSelection:b,composition:b,readonly:b,canUndo:b,canRedo:b,source},['source','live']);
 const openApproval=obj({digest:sha,sessionId:id,expiresAt:int(),proof:str(2048,1)});
 const openPolicy=obj({availability:pick('guarded','unavailable'),scopes:arr(openScope,2),editRequiresCheckedExport:literal(true),hwpOverwrite:literal(false)});
@@ -181,7 +182,7 @@ const resultFields:Record<Method,Schema>={
 };
 const header=Object.fromEntries(Object.entries(version).map(([k,v])=>[k,literal(v)]));
 const ids={sessionId:id,requestId:id};
-export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,6),sessionProof:str(2048,1),feature:literal(checkedOpenFeature)},['feature']);
+export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,6),sessionProof:str(2048,1),feature:literal(checkedOpenFeature),liveSync:b},['feature','liveSync']);
 export const disconnectSchema=obj({...header,sessionId:id,type:literal('disconnect')});
 const connected=obj({permissions:arr(scope,6),state},['state']);
 export const connectedSchema=one(obj({...header,...ids,type:literal('connected'),ok:literal(true),result:connected}),

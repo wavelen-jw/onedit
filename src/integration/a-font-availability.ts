@@ -31,7 +31,7 @@ export function fontStatus(
 ): FontStatus {
   const supply = fontSupply(family);
   if (supply) return {status:supply.status,label:supply.label};
-  if (typeof document !== "undefined") void ensureFont(family);
+  if (typeof document !== "undefined" && !document.body?.inert) void ensureFont(family);
   const found = fonts.filter(
     (f) => f.family.toLowerCase() === unquote(family).toLowerCase(),
   );

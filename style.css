@@ -280,7 +280,7 @@ menu {
   margin-bottom: 0;
 }
 @media (max-width: 900px) {
-  aside {
+  aside:not([popover]) {
     display: none;
   }
   header {

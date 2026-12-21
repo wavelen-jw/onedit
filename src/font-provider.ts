@@ -11,6 +11,28 @@ import {bundledWebFonts} from './bundled-web-fonts.js';
 import {TEST_FONT_ACCESS_PATH,testServiceFonts} from './test-service-fonts.js';
 // Byte-backed FontFace construction can decode synchronously. Separate
 // adjacent faces so queued font completions do not monopolize one task.
+// Prefer input, socket and storage tasks to speculative CSS fallback decoding.
+// Authored faces keep their original priority.
+async function decodeFallback(family:string,bytes:Uint8Array<ArrayBuffer>,weight:string){
+  // Chrome can spend about 30 ms synchronously decoding a Korean face.
+  // For a secondary face behind an available primary, prefer a long idle
+  // slice over blocking an animation frame. Bound starvation during edits.
+  if(typeof requestIdleCallback==='function' && !document.hidden){
+    await new Promise<void>(resolve=>{
+      const deadline=performance.now()+250;
+      const check=(idle:IdleDeadline)=>{
+        const left=deadline-performance.now();
+        if(idle.didTimeout||left<=0||idle.timeRemaining()>=32)resolve();
+        else requestIdleCallback(check,{timeout:Math.ceil(left)});
+      };
+      requestIdleCallback(check,{timeout:250});
+    });
+  }
+  const scheduler=(globalThis as typeof globalThis & {scheduler?:{postTask?:(f:()=>Promise<FontFace>,o:{priority:'background'})=>Promise<FontFace>}}).scheduler;
+  const options={weight,style:'normal',display:'swap' as const};
+  return scheduler?.postTask?.(()=>new FontFace(family,bytes,options).load(),{priority:'background'})
+    ?? decodeFont(family,bytes,options);
+}
 async function decodeFont(...args: ConstructorParameters<typeof FontFace>) {
   await yieldToBrowser();
   return new FontFace(...args).load();
@@ -20,6 +42,7 @@ const bundledHCR = [
   {file:'HANBatang.woff',SHA256:'b3192018e3bd4da76b29b0530f71c79fb6f465a2b7cd41308bc38f9a4ae09a6c'},
   {file:'HCRDotum.woff',SHA256:'49bf312aec309ba88c3eb612c591c2d8e28b765c156c808691850137431bb1bf'},
 ];
+const verifiedBasicWeb = new WeakSet<FontFace>();
 const verifiedHcrRegular = new WeakSet<FontFace>();
 const fontBytes=new Map<string,Promise<Uint8Array<ArrayBuffer>>>();
 const failedFontFiles=new Set<string>();
@@ -335,7 +358,14 @@ function authoredFonts(a:RhwpAdapter){
   }
   return originalNames.get(a.doc)!;
 }
+// The bundled regular HCR faces are presentation-only. A verified empty
+// style inventory is not sufficient: fall back to eager loading on ambiguity.
+function optionalBundledFace(name:string){
+  return !pending.has(name)&&!localFaceFor(name,'400')&&
+    aliases.slice(0,bundledHCR.length).some(group=>group.includes(name));
+}
 export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js").OpenWork){
+  awaitingSharedDocument=false;
   const authored=[...authoredFonts(a)];
 
   try{
@@ -351,7 +381,7 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
   // Reuse the source-backed style query on a cold server-font decision.
   // A missing or incomplete inventory keeps the existing preload behavior.
   let usage: Map<string, boolean> | undefined;
-  if (names.some(name=>serviceFont(name)&&!pending.has(name)) &&
+  if (names.some(name=>(serviceFont(name)&&!pending.has(name))||optionalBundledFace(name)) &&
       typeof a.doc.getVisibleFontStyles==='function') {
     try {
       const styles: BindingStyle[]|null=JSON.parse(a.doc.getVisibleFontStyles(
@@ -374,6 +404,8 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
   await Promise.all(names.map(async name=>{
     const service=serviceFont(name);
     const usesBold=usage?.get(familyKey(name));
+    if(usage&&usesBold===undefined&&optionalBundledFace(name)&&!service&&!alternates?.has(name)&&
+       ![...usage.keys()].some(key=>nominalFamily(key)===nominalFamily(name)))return;
     if(service&&usage&&usesBold===undefined&&!localFaceFor(name,'400'))return;
     const regular=service?.files.find(file=>file.weight==='400');
     const bold=service?.files.find(file=>file.weight==='700');
@@ -583,8 +615,8 @@ const regularOnlyPending=new Set<string>();
 export function ensureFont(family:string):Promise<void>{
   return ensureFontFaces(family,false);
 }
-function ensureFontFaces(family:string,regularOnly:boolean,retry=false):Promise<void>{
-  if(!safe(family))return Promise.resolve();
+function ensureFontFaces(family:string,regularOnly:boolean,retry=false,fallback=false):Promise<void>{
+  if(awaitingSharedDocument||!safe(family))return Promise.resolve();
   const previous=pending.get(family);
   const upgrade=!!previous&&regularOnlyPending.has(family)&&!regularOnly;
   if(previous&&!upgrade)return previous;
@@ -612,8 +644,9 @@ function ensureFontFaces(family:string,regularOnly:boolean,retry=false):Promise<
           if(weights.includes(weight))continue;
           try{
             stage='다운로드';const bytes=await verifiedFont(file,SHA256);stage='브라우저 글꼴 디코딩';
-            const face=await decodeFont(family,bytes,{weight,style:'normal',display:'swap'});
+            const face=await (fallback?decodeFallback(family,bytes,weight):decodeFont(family,bytes,{weight,style:'normal',display:'swap'}));
             registerManagedFace(family,weight,face,{bytes,format:'woff2'});
+            if(web.family==='Noto Sans KR'||web.family==='Noto Serif KR')verifiedBasicWeb.add(face);
             weights.push(weight);
           }catch(error){
             problems.push({weight,reason:fontFailure(error,stage+' 실패')});
@@ -690,9 +723,13 @@ export function retryFailedFontSupply():Promise<void>{
   ]).then(()=>{}).finally(()=>{recovery=undefined;});
   return recovery;
 }
-export function startFontSupply(){
+let awaitingSharedDocument=false;
+export function startFontSupply(blankEditable=true){
   if(started)return;started=true;
-  for(const family of startupFamilies)void ensureFont(family);
+  // An inert shared frame never edits its placeholder. The admitted
+  // document requests its own fonts during the normal checked open.
+  for(const family of blankEditable?startupFamilies:startupFamilies.slice(1))void ensureFont(family);
+  awaitingSharedDocument=!blankEditable;
   document.addEventListener('rhwp:local-fonts-updated',()=>{
     // A failed lookup must not permanently mask a subsequently permitted face.
     // Successful supplied faces and document-owned sources stay untouched.
@@ -741,12 +778,12 @@ export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=f
   // order below, but resolve/request each family only once per synchronous scan.
   // This set never survives a render, edit, font transition or document change.
   const requested=new Map<string,boolean>();
-  const request=(name:string,regularText=false)=>{
+  const request=(name:string,regularText=false,fallback=false)=>{
     const regularOnly=regularText&&regularOnlyPending.has(name);
     const previous=requested.get(name);
     if(previous===undefined||previous&&!regularOnly){
       requested.set(name,regularOnly);
-      void ensureFontFaces(name,regularOnly);
+      void ensureFontFaces(name,regularOnly,false,fallback);
     }
   };
   const fallbackRequests=new Set<string>();
@@ -755,8 +792,8 @@ export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=f
     if(!primaryCoverage.has(name)){
       const key=familyKey(name);
       const matches=[...document.fonts].filter(f=>familyKey(f.family)===key);
-      primaryCoverage.set(name,matches.length===1 && matches[0].status==='loaded' &&
-        verifiedHcrRegular.has(matches[0]));
+      primaryCoverage.set(name,matches.length>0 && matches.every(face=>face.status==='loaded' &&
+        (verifiedHcrRegular.has(face)||verifiedBasicWeb.has(face))));
     }
     return primaryCoverage.get(name);
   }
@@ -782,18 +819,39 @@ export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=f
     return previous && (previous.length !== chain.fallbacks.length ||
       previous.some((item, i) => item !== chain.fallbacks[i]));
   })) fontValues = fontFamilyValues(pages);
-  for (const {value,basicRegularText} of fontValues) {
+  const pendingCoverage=new Set<string>();
+  const requestFallbacks=(names:string[],basic:boolean,secondary=false)=>{
+    for(const [i,n] of names.entries()){
+      if(basic && hasVerifiedBasicCoverage(n))break;
+      if(!fallbackRequests.has(n)){
+        fallbackRequests.add(n);
+        if(catalog.some(f=>f.family===n||(f.aliases as readonly string[]).includes(n))||aliases.some(group=>group.some(a=>a.toLowerCase()===n.toLowerCase())))request(n,false,secondary);
+      }
+      // A pinned fallback may still be decoding on the first paint. Retain
+      // every following candidate if it fails, including on a cold cache.
+      if(basic && (n==='Noto Sans KR'||n==='Noto Serif KR')){
+        const job=pending.get(n);
+        if(!job)continue;
+        const tail=names.slice(i+1),key=JSON.stringify([n,tail]);
+        if(!pendingCoverage.has(key)){
+          pendingCoverage.add(key);
+          void job.then(()=>{
+            primaryCoverage.delete(n);
+            if(!hasVerifiedBasicCoverage(n))requestFallbacks(tail,false);
+          });
+        }
+        break;
+      }
+    }
+  };
+  for (const {value,basicRegularText,basicGlyphs} of fontValues) {
     const chain = fontUse(value);
     if(chain){
       cssFallbacks.set(chain.name,chain.fallbacks);
       request(chain.name,basicRegularText);
       // The loaded primary already supplies every character of this plain run.
-      if(basicRegularText && hasVerifiedBasicCoverage(chain.name))continue;
-      for(const n of chain.fallbacks){
-        if(fallbackRequests.has(n))continue;
-        fallbackRequests.add(n);
-        if(catalog.some(f=>f.family===n||(f.aliases as readonly string[]).includes(n))||aliases.some(group=>group.some(a=>a.toLowerCase()===n.toLowerCase())))request(n);
-      }
+      if(basicGlyphs && hasVerifiedBasicCoverage(chain.name))continue;
+      requestFallbacks(chain.fallbacks,basicGlyphs,basicGlyphs && records.get(chain.name)?.status==='loaded');
     }
   }
   const scopedLocalOpen=localOpenDocs.has(a.doc);

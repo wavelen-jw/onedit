@@ -1,6 +1,11 @@
 /** D standalone input admission policy only; Core owns ZIP/XML decoding.
  * Never extracts files, normalizes manifest hrefs or repairs document data.
  */
+// These outer bounds never grant access to the desktop native loader.
+export const openLimits = Object.freeze({
+  standardBytes: 30 << 20, desktopBytes: 64 << 20, members: 4096,
+  clipboardBytes: 16 << 20, clipboardMembers: 100, repairInflatedBytes: 16 << 20
+});
 export function assertSafeHwpxEntryNames(bytes: Uint8Array) {
   if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -12,7 +17,7 @@ export function assertSafeHwpxEntryNames(bytes: Uint8Array) {
   if (end < 0) return fail();
   if (view.getUint16(end + 4, true) || view.getUint16(end + 6, true)) return fail();
   const count = view.getUint16(end + 10, true), size = view.getUint32(end + 12, true), start = view.getUint32(end + 16, true);
-  if (count > 4096 || count !== view.getUint16(end + 8, true) || start + size !== end || count === 65535 || start === 0xffffffff) return fail();
+  if (count > openLimits.members || count !== view.getUint16(end + 8, true) || start + size !== end || count === 65535 || start === 0xffffffff) return fail();
   let p = start;
   for (let n = 0; n < count; n++) {
     if (p + 46 > end || view.getUint32(p, true) !== 0x02014b50) return fail();

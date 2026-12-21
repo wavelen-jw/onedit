@@ -109,18 +109,27 @@ export class History {
       this.head=row.seq;this.hash=row.digest;
     }
     assert(tip.head===this.head&&this.hash===tip.digest,'LEDGER_TRUNCATED');
-    this.get=db.prepare('SELECT * FROM edits WHERE room=? AND seq=?');
+    // Fetch only the previous digest. A previous edit can contain a large
+    // attachment and need not be materialized again to verify this receipt.
+    this.get=db.prepare(`SELECT e.*, p.digest AS prior FROM edits e
+      LEFT JOIN edits p ON p.room=e.room AND p.seq=e.seq-1
+      WHERE e.room=? AND e.seq=?`);
     this.write=ledgerWriter(db);
   }
   serial(actor){return this.#serials.get(actor)??0}
-  note(action){
+  #serial(action){
     const n=Number(action.id.split('.')[1]);
     assert(Number.isSafeInteger(n)&&n>0&&n<=9999999,'LEDGER_SERIAL');
+    return n;
+  }
+  note(action){
+    const n=this.#serial(action);
     this.#serials.set(action.actor,Math.max(this.serial(action.actor),n));
   }
   append(action,parent=this.head){
     const seq=this.head+1;
     assert(Number.isSafeInteger(parent)&&parent>=0&&(action?parent===this.head:parent<this.head),'STALE_HISTORY');
+    if(action)this.#serial(action); // Never discover invalid input after COMMIT.
     const row={seq,op:action?action.id:'@'+seq,data:JSON.stringify(action),at:Date.now(),parent};
     this.#charge(row,action?.actor??'A',true);
     const next=digest(this.hash,row);
@@ -135,7 +144,7 @@ export class History {
   #row(at){
     const row=this.get.get(this.room,at);
     assert(row&&row.parent>=0&&row.parent<at,'HISTORY_TARGET');
-    const previous=at===1?this.binding:this.get.get(this.room,at-1)?.digest;
+    const previous=at===1?this.binding:row.prior;
     assert(previous&&digest(previous,row)===row.digest,'LEDGER_CORRUPT');
     return row;
   }

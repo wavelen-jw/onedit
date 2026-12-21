@@ -112,6 +112,10 @@ export function mountWorkspacePanel(current: () => LiveBridge) {
    #co-link,#co-start[open]{box-sizing:border-box;background:#fff;color:#192e4d;box-shadow:0 12px 38px #12365926;border:1px solid #c9d6ed;padding:20px 22px;border-radius:12px;font:14px/1.65 sans-serif;width:min(420px,95vw)}
    #co-link{position:fixed;right:12px;top:50px;z-index:62}#co-link[hidden]{display:none}#co-link strong{font-size:18px}
    #co-link input{box-sizing:border-box;width:100%;border:1px solid #c6d6ef;background:#f7faff;padding:9px;border-radius:6px;font-size:13px;margin-bottom:14px}
+   #co-replacement{padding:14px;background:white;width:min(380px,80vw);border:1px solid #bbcde2;border-radius:10px;color:#1c3550;overflow-wrap:anywhere}
+   #co-replacement textarea{display:block;box-sizing:border-box;width:100%;margin:5px 0 10px}
+   #co-replacement output{display:block}#co-replacement button{margin:4px;padding:6px}
+   #co-bar #co-replaced{background:#fff1ce;color:#693900}
    #co-link button,#co-start button{font:600 13px/24px sans-serif;cursor:pointer;padding:5px 14px;border-radius:6px;background:#fff;color:#254272;border:1px solid #bdcce5;margin-right:8px}
    #co-link #co-recopy,#co-start #co-confirm{background:#194fa6;color:#fff;border-color:#194fa6}#co-link span{color:#135a43}
    #co-start h2{font-size:20px;letter-spacing:-.3px}#co-start form{display:flex;justify-content:flex-end;padding-top:8px}#co-start::backdrop{background:#132d5340}

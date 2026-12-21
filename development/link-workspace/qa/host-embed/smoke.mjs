@@ -1,3 +1,4 @@
+import {directory} from './directory.mjs';
 import http from 'node:http'
 import {once} from 'node:events'
 import {readFileSync,writeFileSync,mkdirSync,mkdtempSync} from 'node:fs'
@@ -53,7 +54,7 @@ async function enter(userId,alias,role='editor'){
    const {OneditHostClient}=await import('/sdk/index.js')
    const {client,connected}=await OneditHostClient.connect(document.querySelector('iframe'),args.ed,args.opts)
    window.client=client;window.states=[];client.subscribe(e=>{if(e.state?.live)states.push(e.state.live)})
- },{ed,opts:{sessionId,sessionProof:t.sessionProof,permissions:role==='editor'?['read','edit']:['read']}})
+ },{ed,opts:{...(process.env.REPLACEMENT?{liveSync:true}:{}),sessionId,sessionProof:t.sessionProof,permissions:role==='editor'?['read','edit']:['read']}})
  const req=(m,a={},o={})=>p.evaluate(([m,a,o])=>client.request(m,a,o).catch(e=>({error:e.code,msg:e.message})),[m,a,o])
  const info=()=>f.evaluate(()=>window.studioNext.inspect())
  const state=()=>req('getState'),live=async()=>(await state()).live
@@ -119,7 +120,7 @@ try{
  ok('Chrome',browser.version())
  const a=await enter('alice','가람'),b=await enter('bob','나리')
  await until(async()=>(await a.live()).peers.length===2,'peer')
- if(!process.env.DEEP){
+ if(!process.env.DEEP&&!process.env.REPLACEMENT){
  await title(a);await write(a,'Alpha')
  await until(async()=>(await text(b)).includes('Alpha'),'Alice to Bob')
  await title(b);await keys(b,'End');await write(b,'Beta')
@@ -127,8 +128,9 @@ try{
  await sync(a,b);assert.equal(await text(a),await text(b))
  ok('two editors',(await a.live()))
  await shot(a,'two');await shot(b,'second')
+ for(const width of [1340,1001,1000,900,390])await directory(b,width);
  }
- await (await import(process.env.TEN?'./ten.mjs':'./full.mjs')).run({a,b,drop:()=>{dropNext=true},url,req:call,post,room,owner,status,enter,host,ed,clients,sockets,tickets,ok,wait,until,focus,title,write,sync,keys,text,shot,ev,sha,fixture,workspace,restart:async()=>{await workspace.close();workspace=await startWorkspace(base,{workers:1,resume:true})}})
+ await (await import(process.env.REPLACEMENT?'./replacement.mjs':process.env.TEN?'./ten.mjs':'./full.mjs')).run({a,b,drop:()=>{dropNext=true},url,req:call,post,room,owner,status,enter,host,ed,clients,sockets,tickets,ok,wait,until,focus,title,write,sync,keys,text,shot,ev,sha,fixture,workspace,restart:async()=>{await workspace.close();workspace=await startWorkspace(base,{workers:1,resume:true})}})
  assert.deepEqual(pageErrors,[])
 }catch(e){
  console.error(e.stack)

@@ -1,3 +1,4 @@
+import {ReplacementInbox,displaced} from './live-replacements.js';
 import {paintStatus,statusView} from './live-status.js';
 import {baseKey,memberPath,sessionKey,channel,roomPost} from './live-connection.js';
 import {validRestoreHead,HistoryInbox,collectReceipts,acknowledged,type ReplayBatch,type Rejection} from './live-replay.js';
@@ -201,12 +202,18 @@ export class LiveBridge implements SharedSession{
   hostRole?:LiveState['role'];
   hostDocument='';
   terminal?:LiveState['status'];
+  syncDetails=false;
+  private readonly replacements=new ReplacementInbox();
+  private initialHead=0;
   private hostStamp='';
   hostState():LiveState{
     return {room:this.room,documentId:this.hostDocument,generation:this.generation,edition:this.edition,
       revision:this.seq,head:this.version,actor:this.actor,role:this.hostRole!,
       status:this.terminal??(this.issue?'error':this.active?'online':this.ever?'reconnecting':'connecting'),
       pending:this.pending.length+this.received.length+Number(this.staging||!!this.replacing||!!this.review||!!this.offer||this.needsSync),
+      ...(this.syncDetails?{sync:{queued:this.pending.length-Number(!!this.inflight&&this.pending.length>0),
+        awaitingAck:Number(!!this.inflight),receiving:this.received.length,
+        reviewRequired:!!this.review,recoveryPending:!!this.offer,parked:this.unsent.length}}:{}),
       peers:this.others.map(actor=>({actor,name:this.aliases[actor]||actor,cursor:this.peers.has(actor)}))};
   }
   private notifyHost(){
@@ -439,10 +446,11 @@ export class LiveBridge implements SharedSession{
   private async restore(head:number,edition:number,secret?:string){
     const scope={room:this.room,actor:this.actor,file:this.fileSha,edition,head,fields:this.fields,embedded:!!this.hostRole};
     if(this.hostRole){
-      if(this.hostRole!=='editor'||!secret)return;
+      if(this.hostRole!=='editor'||!secret){this.releaseDraftDb();return}
+      const db=this.draftDb;this.draftDb=undefined;
       try{
         const {vault,saved}=await Promise.race([
-          HostDrafts.connect(secret,()=>this.status()),
+          HostDrafts.connect(secret,()=>this.status(),db),
           new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('STORAGE')),1800))
         ]);
         if(this.issue||this.terminal)return;
@@ -575,6 +583,7 @@ export class LiveBridge implements SharedSession{
     this.inflight=op.id;this.sentAt=Date.now();
     const message={type:'submit' as const,room:this.room,action:op,edition:this.edition};
     this.socket.send(packBinary(message)??JSON.stringify(message));
+    if(this.syncDetails)this.notifyHost();
   }
   private proposal(op:Action,draft:Draft,now:Atom[]){
     // Retain changes to text outside the original interval, including a
@@ -638,7 +647,7 @@ export class LiveBridge implements SharedSession{
     byId('co-candidate').textContent=!fit&&r.proposed!==undefined&&r.proposed!==r.mine?'내 수정 반영 결과　'+(r.proposed||'(빈칸)'):'';
   }
   downloadUnsent(){
-    const waiting=this.active?[]:draftText(this.pending,this.drafts,this.review);
+    const waiting=this.active&&!this.lagging()?[]:draftText(this.pending,this.drafts,this.review);
     if(!waiting.length&&!this.unsent.length)return;
     this.downloadText([...this.unsent,...waiting]);
   }
@@ -710,6 +719,9 @@ export class LiveBridge implements SharedSession{
     for(const k of names)must(flow.text(this.a.doc,k)===value(m.visible(k)),'MISMATCH_'+k);
   }
   private stop(e:unknown){
+    this.releaseDraftDb();
+    this.warming?.close();this.warming=undefined;
+    this.replacements.clear();
     this.issue=e instanceof Error?e.message:String(e);this.active=false;
     clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
     const socket=this.socket;this.socket=undefined;socket?.close();
@@ -858,7 +870,7 @@ export class LiveBridge implements SharedSession{
       staging:this.staging,review:this.review?.reason,lag:this.lagging(),host:!!this.hostRole,
       saved:this.savedStatus(!!this.name(this.editor.selection.focus)),backup:this.savedLocally(),vault:this.vault?.state??'none',
       warning:this.storageWarning||(this.vault?.state==='unavailable'?'임시 보관에 실패했습니다. 창을 닫기 전에 미반영 입력을 백업하세요.':''),
-      ownerAttachment:this.ownerAttachment,count:this.unsent.length+(this.active?0:draftCount(this.pending,this.drafts,this.review)),
+      ownerAttachment:this.ownerAttachment,count:this.unsent.length+(this.active&&!this.lagging()?0:draftCount(this.pending,this.drafts,this.review)),
       resume:!!(this.deferred&&this.offer),wanted:this.connectionWanted(),socket:!!this.socket,joining:!!this.joiningSource,
       sealed:this.sealed,version:this.version,ever:this.ever
     };
@@ -868,6 +880,22 @@ export class LiveBridge implements SharedSession{
     this.historyNotice?.();
     if(this.review)this.show();
   }
+  // Overlap just the transport handshake with local layout. No credentials
+  // or messages until enter() validates the actual adopted document.
+  private transport(){
+    return new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+channel('/live'));
+  }
+  private warming?:WebSocket;
+  private draftDb?:ReturnType<typeof HostDrafts.warm>;
+  private releaseDraftDb(){
+    void this.draftDb?.then(db=>db?.close());
+    this.draftDb=undefined;
+  }
+  warmHostTransport(){
+    if(!this.hostRole||this.connectionWanted()||this.socket||this.warming)return;
+    if(this.hostRole==="editor")this.draftDb=HostDrafts.warm();
+    try{this.warming=this.transport()}catch{/* connect retries normally */}
+  }
   connect(manual=false){
     if(this.issue||this.socket)return;
     if(!this.connectionWanted())return;
@@ -876,12 +904,13 @@ export class LiveBridge implements SharedSession{
     this.joiningSince=Date.now();
     clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
     let s:WebSocket;
-    try{s=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+channel('/live'))}
+    const warm=this.warming;this.warming=undefined;
+    try{s=warm&&warm.readyState<=1?warm:this.transport()}
     catch(e){return this.stop(e)}
     this.socket=s;this.offline=false;this.status();
     const inbox=new HistoryInbox();
     let last=0,edition=0;
-    s.onopen=()=>{
+    const authenticate=()=>{
       if(s!==this.socket||this.issue)return;
       if(!this.ever&&!this.sameSource())return this.stop(Error('LOCAL_CHANGED'));
       let alias:string|null='';
@@ -889,6 +918,7 @@ export class LiveBridge implements SharedSession{
       last=this.seq;edition=this.edition;
       this.send({type:'enter',historyPages:1,drafts:this.hostRole==='editor'?1:undefined,resuming:this.ever||this.attempts>0,windowProof:this.windowProof,alias,ticket:this.ticket,fileSha:this.fileSha,last:this.seq,app:document.querySelector<HTMLMetaElement>('meta[name=onedit-report-build]')?.dataset.product});
     };
+    if(s.readyState===1)authenticate();else s.onopen=authenticate;
     s.onclose=event=>this.disconnected(s,event.code);
     s.binaryType='arraybuffer';
     // Preserve message order when a reload has to rehydrate a large draft.
@@ -923,12 +953,14 @@ export class LiveBridge implements SharedSession{
             this.documentId=this.a.documentId;this.fields=msg.keys;this.room=msg.room;this.actor=msg.actor;
             this.flow=new Flow(this.fields,msg.seed as Seed);
             this.model=this.official=new Model(msg.seed as Seed,rich(this.a.doc,this.fields,msg.seed));
-            this.verify(this.model);
+            // rich() already compared every native paragraph and boundary
+            // to the seed. Verify the constructed atoms without reading WASM twice.
+            for(const k of Object.keys(this.fields))must(value(this.model.visible(k))===msg.seed[k],'MISMATCH_'+k);
             this.origin={keys:this.fields,seed:msg.seed,styles:this.model.styles};
             this.firstSnapshot=this.a.doc.saveSnapshot();
             try{this.reconcile=this.editor.history.attachSession(this)}
             catch(e){this.a.doc.discardSnapshot(this.firstSnapshot);throw e}
-            this.ever=true;
+            this.initialHead=msg.head;this.ever=true;
             this.joiningSource=undefined;
             this.edition=msg.edition;
             this.restoring=this.restore(msg.head,msg.edition,msg.privateDraft);
@@ -952,7 +984,11 @@ export class LiveBridge implements SharedSession{
             this.edition=msg.edition;this.versionOffset=offset;
             this.serial=Math.max(this.serial,msg.serial);
           }else this.replacing={edition:msg.edition,offset,serial:msg.serial};
-          this.needsSync=true;this.received=msg.log;this.drain();
+          // Only the newly attached, pristine model has no speculative
+          // operations or undo state to reconcile. Reconnects still replay.
+          if(!first||msg.head||msg.log.length||this.pending.length||this.review||this.reject||this.replacing){
+            this.needsSync=true;this.received=msg.log;this.drain();
+          }
           this.generation=msg.generation??0;
           if(msg.sealed)this.lockInvite();
           else if(msg.invite)this.updateInvite(msg);
@@ -1190,13 +1226,31 @@ export class LiveBridge implements SharedSession{
     const reset=this.replacing;
     const count=batch.head-(reset?0:this.seq);
     if(reset){
-      this.journal=[];
+      this.replacements.clear();this.initialHead=batch.head;this.journal=[];
       this.edition=reset.edition;this.versionOffset=reset.offset;this.replacing=undefined;
       this.revisionNotice=this.hostRole||reset.from===undefined?'복원본 동기화됨':(reset.from?'버전 '+reset.from:'시작본')+' 복원됨';
       this.trace('restored-version',{version:this.version,from:reset.from});
     }else if(count)this.revisionNotice='';
     if(refused)this.revisionNotice='다른 편집과 겹치거나 저장할 수 없는 변경입니다. 위치를 다시 확인하세요.';
-    for(const e of batch.entries)this.journal.push(e.action);
+    for(const e of batch.entries){
+      this.journal.push(e.action);
+      if(this.journal.length<=this.initialHead||reset||this.hostRole==='viewer')continue;
+      const notice=displaced(this.journal,official,this.actor,batch.head);
+      if(notice)this.replacements.add(notice,n=>{
+        if(!this.active||this.issue||this.terminal||this.busy||this.held()||this.composing||
+          this.seq!==n.revision||this.hostState().pending||n.mine.includes('\n'))return false;
+        try{
+          const atoms=this.model.visible(n.target);
+          if(n.ids.length>1024||!n.ids.every((id,i)=>atoms[n.offset+i]?.id===id))return false;
+          const anchor=this.flow.point(n.target,n.offset),focus=this.flow.point(n.target,n.offset+n.ids.length);
+          this.endTypingRun();
+          this.editor.finishSelection({kind:'text',anchor,focus});
+          this.editor.execute({type:'insert',text:n.mine});
+          this.refresh();
+          return true;
+        }catch{return false}
+      });
+    }
     this.official=official;this.seq=batch.head;this.serial=Math.max(this.serial,batch.serial);
     if(this.review?.submitting&&(batch.mine.has(this.review.submitting)||batch.reject?.id===this.review.submitting)){
       this.trace('resolved',{id:this.review.submitting});this.review=undefined;this.input.focus({preventScroll:true});
@@ -1512,7 +1566,7 @@ export class LiveBridge implements SharedSession{
     }
     let outstanding=batch.remaining;
     if(reject)outstanding=this.collision(outstanding[0],outstanding,next,head,reject.reason);
-    let local=next.copy();
+    let local=outstanding.length?next.copy():next;
     for(const op of outstanding){
       if(this.review?.submitting===op.id)continue;
       try{local.apply(op,op.base>=this.joinedAt)}
