@@ -244,12 +244,12 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       const entry={evict(){release();s.terminate()}};
       function release(){
         if(!pending.delete(entry))return;
-        s.off('message',release);s.off('close',release);
+        s.off('close',release);
         line.delete(entry);
         if(!line.size)handshakes.delete(id);
       }
       line.add(entry);pending.add(entry);handshakes.set(id,line);
-      s.once('message',release);s.once('close',release);
+      s.once('close',release);
       acceptSocket(s,(socket,msg)=>{
         // Reject guesses before creating a room, compiling Core or opening a file.
         if(!matches(msg.ticket,info.credentials.tickets[0])){
@@ -257,6 +257,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
           if(!live.get(id)?.hasGrant(msg.ticket)&&!memberIndex(info.credentials,link,msg.ticket))throw Error('DENIED');
         }
         session(id).connect(socket,msg);
+        if(socket.readyState===1)release();
       });
     });
   });
