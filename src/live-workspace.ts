@@ -270,7 +270,7 @@ export function installWorkspace(
   }
   if (hostRoom) {
     css.textContent +=
-      'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}';
+      'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}@media(max-width:670px){#co-bar #co-status{display:block}}';
     mountAdmission(async (proof, origin, sessionId, edit) => {
       if (!/^[a-f0-9]{36}\.[a-f0-9]{36}$/.test(proof) || location.hash || location.search)
         throw Error('DENIED');
