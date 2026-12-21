@@ -83,19 +83,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   // Count buffers through transfer completion, including slow HTTP readers.
   const limits={upload:128<<20,download:128<<20,edits:64<<20,frames:64<<20};
   const buffers={upload:0,download:0,edits:0,frames:0};
-  const downloads=new Map();
-  function reserveDownload(id,actor,bytes){
-    const bucket=downloads.get(id)??{bytes:0,actors:new Set()};
-    if(bucket.actors.has(actor)||bucket.actors.size>=10||bucket.bytes+bytes>Math.max(64<<20,bytes))return null;
-    const release=reserve(bytes,'download');
-    if(!release)return null;
-    downloads.set(id,bucket);bucket.actors.add(actor);bucket.bytes+=bytes;
-    return ()=>{
-      if(!bucket.actors.delete(actor))return;
-      bucket.bytes-=bytes;release();
-      if(!bucket.actors.size)downloads.delete(id);
-    };
-  }
+  const reserveDownload=downloadBudget(reserve);
   function reserve(bytes,kind='upload'){
     if(buffers[kind]+bytes>limits[kind])return null;
     buffers[kind]+=bytes;
@@ -300,4 +288,21 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       await Promise.all([complete,...[...live.values()].map(room=>room.close())]);
       await pool.close();live.clear();files.clear();
     }};
+}
+
+// A document and its verified export are each limited to 64 MiB by source.mjs.
+export function downloadBudget(reserve){
+  const downloads=new Map();
+  return function reserveDownload(id,actor,bytes){
+    const bucket=downloads.get(id)??{bytes:0,actors:new Set()};
+    if(bucket.actors.has(actor)||bucket.actors.size>=10||bucket.bytes+bytes>(64<<20))return null;
+    const release=reserve(bytes,'download');
+    if(!release)return null;
+    downloads.set(id,bucket);bucket.actors.add(actor);bucket.bytes+=bytes;
+    return ()=>{
+      if(!bucket.actors.delete(actor))return;
+      bucket.bytes-=bytes;release();
+      if(!bucket.actors.size)downloads.delete(id);
+    };
+  }
 }

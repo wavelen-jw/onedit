@@ -39,12 +39,16 @@ export const sendFile=(res,copy,headers,download,actor,timeout=30000)=>{
   const release=download(copy.bytes.length,actor);
   if(!release){reply(res,503,'CAPACITY');return}
   let done=false;
+  const expire=()=>{if(!done){res.destroy();finish()}};
+  // A slow but active reader gets a full minute plus 1s per 32 KiB.
+  const deadline=setTimeout(expire,60000+Math.ceil(copy.bytes.length/32768)*1000);
+  deadline.unref();
   const finish=()=>{
     if(done)return;
-    done=true;res.setTimeout(0);release();
+    done=true;clearTimeout(deadline);res.setTimeout(0);release();
   };
   res.once('close',finish);res.once('finish',finish);res.once('error',finish);
-  res.setTimeout(timeout,()=>{if(!done){res.destroy();finish()}});
+  res.setTimeout(timeout,expire);
   try{
   res.writeHead(200,{'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff',
     'Cache-Control':'no-store','Cross-Origin-Resource-Policy':'same-origin','Content-Length':copy.bytes.length,

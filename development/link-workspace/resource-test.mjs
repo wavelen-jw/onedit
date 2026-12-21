@@ -27,3 +27,35 @@ test('stalled download releases exactly once',()=>{
  sendFile(r,{bytes:new Uint8Array(5)}, {},()=>()=>released++,'A');
  r.fire();r.emit('finish');assert.equal(released,1);
 });
+
+import {downloadBudget} from './workspace-server.mjs';
+import {ledgerWriter} from './room-history.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+test('one maximum export per room leaves room for an unrelated download',()=>{
+  let used=0;
+  const take=downloadBudget(n=>{
+    if(used+n>128<<20)return null;
+    used+=n;return ()=>{used-=n};
+  });
+  const first=take('r','A',16<<20);
+  assert.equal(take('r','A',1),null);
+  const second=take('r','B',48<<20);
+  assert.equal(take('r','C',1),null);
+  const other=take('s','A',64<<20);
+  assert.equal(take('t','C',1),null);
+  first();first();second();other();assert.equal(used,0);
+});
+test('storage floor refuses before any mutation, then the same operation commits',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'onedit-ledger-'));
+  const db=new DatabaseSync(join(dir,'ledger.db'));
+  t.after(()=>{db.close();rmSync(dir,{recursive:true})});
+  const h=new History(db,'one',/^A$/);
+  h.write=ledgerWriter(db,Number.MAX_SAFE_INTEGER);
+  const op={id:'A.1',actor:'A',type:'undo'};
+  assert.throws(()=>h.append(op),/LOW_STORAGE/);
+  assert.equal(h.head,0);assert.equal(new History(db,'one',/^A$/).head,0);
+  h.write=ledgerWriter(db,0);h.append(op);
+  assert.equal(new History(db,'one',/^A$/).head,1);
+});
