@@ -128,7 +128,14 @@ export function paintStatus(s: Display, view: ReturnType<typeof statusView>, res
     help.textContent = s.issue
       ? '이 창의 미확정 입력은 공유되지 않았습니다. 다른 참여자와 내용을 확인하세요.'
       : s.warning;
-  byId('co-revision').textContent = s.actor ? '버전 ' + s.version : '';
+  // The collaborative head counts operations, independently of Host saves.
+  const revision = byId('co-revision');
+  revision.hidden = s.host;
+  revision.textContent = !s.host && s.actor ? '버전 ' + s.version : '';
+  const sync = byId('co-sync-number');
+  sync.hidden = !s.host || !s.actor;
+  const label = sync.hidden ? '' : '공동 작업본 동기화 번호 ' + s.version;
+  if (sync.textContent !== label) sync.textContent = label;
   const history = byId('co-history') as HTMLButtonElement;
   history.hidden = !view.owner;
   history.disabled = !view.history;

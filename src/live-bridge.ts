@@ -1192,7 +1192,7 @@ export class LiveBridge implements SharedSession{
     if(reset){
       this.journal=[];
       this.edition=reset.edition;this.versionOffset=reset.offset;this.replacing=undefined;
-      this.revisionNotice=reset.from===undefined?'복원본 동기화됨':(reset.from?'버전 '+reset.from:'시작본')+' 복원됨';
+      this.revisionNotice=this.hostRole||reset.from===undefined?'복원본 동기화됨':(reset.from?'버전 '+reset.from:'시작본')+' 복원됨';
       this.trace('restored-version',{version:this.version,from:reset.from});
     }else if(count)this.revisionNotice='';
     if(refused)this.revisionNotice='다른 편집과 겹치거나 저장할 수 없는 변경입니다. 위치를 다시 확인하세요.';

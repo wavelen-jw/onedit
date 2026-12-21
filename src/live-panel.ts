@@ -25,7 +25,7 @@ export function mountWorkspacePanel(current: () => LiveBridge) {
   const directory = document.createElement('aside');
   directory.id = 'co-directory';
   directory.setAttribute('popover', 'auto');
-  directory.innerHTML = '<strong>이름을 눌러 위치로 이동</strong><section></section><output></output>';
+  directory.innerHTML = '<strong>이름을 눌러 위치로 이동</strong><section></section><output></output><div id="co-sync-number" hidden></div>';
   document.body.append(panel, help, directory);
   byId('co-stop-follow').onclick = () => current().stopFollowing();
   for (const name of ['pointerdown', 'wheel', 'keydown', 'compositionstart', 'beforeinput']) {
