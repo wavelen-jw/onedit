@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {EventEmitter} from 'node:events';
 import {History} from './room-history.mjs';
 import {checkEnvelope} from './room-engine.mjs';
-import {sendFile} from './room.mjs';
+import {acceptSocket,sendFile} from './room.mjs';
 test('bounded history replays charges and isolates rooms',()=>{
  const db=new DatabaseSync(':memory:');
  const load=room=>new History(db,room,/^A$/,null,null,{room,actorBytes:500});
@@ -58,4 +58,26 @@ test('storage floor refuses before any mutation, then the same operation commits
   assert.equal(h.head,0);assert.equal(new History(db,'one',/^A$/).head,0);
   h.write=ledgerWriter(db,0);h.append(op);
   assert.equal(new History(db,'one',/^A$/).head,1);
+});
+
+test('pending socket deadline and rejection grace are cancelled on close',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const socket=()=>{
+    const s=new EventEmitter();
+    s.close=code=>{s.code=code};
+    s.terminate=()=>{s.ended=(s.ended??0)+1;s.emit('close')};
+    acceptSocket(s,()=>assert.fail('not authenticated'));
+    return s;
+  };
+  const early=socket(), silent=socket(), invalid=socket();
+  early.emit('close');
+  invalid.emit('message',Buffer.from('{}'));
+  assert.equal(invalid.code,1008);
+  t.mock.timers.tick(500);
+  assert.equal(invalid.ended,1);
+  assert.equal(silent.ended,undefined);
+  t.mock.timers.tick(4500);
+  assert.equal(silent.ended,1);
+  assert.equal(invalid.ended,1);
+  assert.equal(early.ended,undefined);
 });
