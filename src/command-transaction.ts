@@ -70,6 +70,7 @@ export interface PendingChange {
 export type Reconcile = (selection: Selection, apply: () => Selection, unchanged?: () => boolean) => void;
 
 export interface SharedSession {
+  endTypingRun?():void;
   requiresTransaction?(command:SharedCommand,selection:Selection):boolean;
   executeEdit?(command:Command,selection:Selection,cut?:'block'|'parent'):void;
   moveGrip?(selection:Selection,page:number,drop:import('./object-handles.js').GripDrop):void;

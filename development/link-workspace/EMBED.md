@@ -1,5 +1,5 @@
 # 온편집 공동편집 임베드 v1
-온편집 2.0.0, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
+온편집 2.0.1, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
 
 ## Host 프록시
 전용 편집기 origin의 /ai/live/ 에 runtime index를 제공한다. URL 인자와 fragment 없음. 개인판과 같은 절대 정적 자산 경로를 유지하고 meta onedit-host-origins 에 정확한 부모 origin 하나, onedit-embed-chrome 에 modern-v1을 넣는다. 이 경로만 CSP frame-ancestors에 그 부모를 허용하며 connect-src에는 self와 이 편집기 wss origin을 허용한다. 독립판 frame-ancestors 'none' 유지. HTTPS 또는 개발용 127.0.0.1. iframe load 뒤 example.ts의 connect를 한 번만 호출한다. 패널 숨김 시 iframe 유지, 문서 교체 시 미전송 입력 확인 후 client.close()와 iframe 제거. 같은 iframe 재인증 금지. 접속 실패 시 새 입장권과 새 iframe 사용. 미지원이면 별도 탭 또는 저장본 열람.

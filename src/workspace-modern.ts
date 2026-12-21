@@ -112,6 +112,7 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
       ? "다운로드 요청 이후 변경 사항은 파일에 포함되지 않았습니다. 다시 저장하세요."
       : files.editor.liveText && state.dirty && !pendingCurrent && !failure && !state.saving && !state.busy ? "서버의 공동편집 기록과 내 기기의 HWPX 파일은 별도로 저장됩니다. Ctrl+S로 파일을 받으세요." : state.notice || label;
   };
+  doc.addEventListener('onedit:session-change',sync);
   const observer = new MutationObserver(sync);
   const notice = doc.getElementById("file-status"); if (notice) observer.observe(notice, {subtree:true,childList:true,characterData:true});
   doc.addEventListener("rhwp:editor-state", event => { if (editorChanged(event, "storage")) sync(); });

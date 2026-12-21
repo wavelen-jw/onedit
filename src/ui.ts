@@ -1941,7 +1941,10 @@ connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared)
 },()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),render,
  publish=>{publishHostState=publish;});
 installMarkdownImport(externalHost, files);
-if(!labSession())mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy);
+// A room can open directly from a link and later become a private document.
+let sharedRecovery = !!workspaceSession();
+document.addEventListener('onedit:session-change', () => { sharedRecovery = !!editor.liveText; });
+mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy, () => sharedRecovery || !!editor.liveText);
 // D mounts workspace menus in its existing FileLifecycle adapter microtask.
 // Connect only after those exact U24 launchers and toolbar mirrors exist.
 queueMicrotask(() => {
@@ -2002,5 +2005,6 @@ Object.defineProperty(window, "studioNext", {
   }),
 });
 
-import {installLab,labSession} from "./live-bridge.js";
-installLab(editor, files, input, () => composing || clipboardBusy || files.busy || files.saving || hasOpenDialog(document,'co-versions'));
+import {installWorkspace} from "./live-workspace.js";
+import {workspaceSession} from "./live-connection.js";
+installWorkspace(editor, files, input, () => composing || clipboardBusy || files.busy || files.saving || hasOpenDialog(document,'co-versions'));

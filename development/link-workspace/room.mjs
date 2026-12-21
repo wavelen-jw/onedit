@@ -1,6 +1,8 @@
+import {sendFrame,streamHistory} from './room-delivery.mjs';
 // Same invitation, version and editing protocol for the pooled gateway and the
 // local single-room controller. This module loads no WASM or document by itself.
 import http from 'node:http';
+import {isHostRequest} from './workspace-routes.mjs';
 import {createHmac} from 'node:crypto';
 import {freshCredentials,token,matches,readLink,storeLink,ended,invitation,actorFor,memberToken,memberIndex} from './room-access.mjs';
 import {createRequire} from 'node:module';
@@ -14,23 +16,16 @@ import {join} from 'node:path';
 import assert from 'node:assert/strict';
 
 const {wsServer:Server}=createRequire(import.meta.url)('./app/node_modules/playwright-core/lib/utilsBundle.js');
+const {clientSubmission}=await import('./'+runtime+'/src/live-model.js');
 const {packBinary,unpackBinary,maxFrame,maxCommandBytes,largeCommand}=await import('./'+runtime+'/src/command-payload.js');
 const {digest}=await import('./'+runtime+'/src/ai-integration/contract.js');
 const encode=msg=>msg.type==='commit'&&packBinary(msg)||JSON.stringify(msg);
 export const liveSockets=()=>new Server({noServer:true,perMessageDeflate:false,maxPayload:maxFrame});
 const must=(ok,reason)=>{if(!ok)throw Error(reason)};
 const visualName=name=>typeof name==='string'&&/^[\p{L}\p{N} ._-]{0,14}$/u.test(name)?name.trim():'';
-const transient=new Set(['cursor','blur','online']);
 function tx(s,msg,encoded){
-  if(s.readyState!==1)return;
-  if(s.bufferedAmount>128*1024&&transient.has(msg.type))return;
-  // A slow reader resynchronizes from its last confirmed sequence. Never skip
-  // editing events in the middle of a connection or grow an unbounded buffer.
-  if(s.bufferedAmount>2*1024*1024){s.terminate();return}
-  const frame=encoded??encode(msg);
-  const done=s.reserve(Buffer.byteLength(frame),'frames');
-  if(!done){if(!transient.has(msg.type))s.terminate();return}
-  try{s.send(frame,done)}catch{done();s.terminate()}
+  if(s.catchingUp&&['commit','online','cursor','blur'].includes(msg.type))return;
+  sendFrame(s,encoded??encode(msg),msg.type);
 }
 export const reply=(res,status,code)=>{
   if(res.destroyed||res.writableEnded)return;
@@ -273,7 +268,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       return result(await lookup(x.userId,x.edition,x.operationId));
     const g=owner&&path==='approve'?[...grants.values()].find(a=>a.userId===x.userId&&a.sessionId===x.sessionId):grant;
     const socket=g&&sockets.get(g.actor);
-    if(!g||!validGrant(g)||!socket||socket.grant!==g||!still(socket)||g.role!=='editor')return reply(res,403,'DENIED');
+    if(!g||!validGrant(g)||!socket||socket.catchingUp||socket.grant!==g||!still(socket)||g.role!=='editor')return reply(res,403,'DENIED');
     const proposals=g.proposals??=new Map();
     for(const [id,p] of proposals)if(p.expiresAt<=Date.now())proposals.delete(id);
     const hex=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
@@ -424,6 +419,30 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       reply(res,422,/^(OPEN_[A-Z_]+|NO_SAFE_TARGET|ROUNDTRIP_DRIFT|READ_ONLY)$/.test(e.message)?e.message:'OPEN_CHECK_FAILED');
     }finally{activating=false;done();last=Date.now()}
   }
+  function synchronize(s,from,message){
+    if(!s.paged||from===view.revision){
+      if(s.catchingUp){s.terminate();return}
+      tx(s,s.paged?{...message,logFrom:from}:message);
+      return;
+    }
+    streamHistory(s,from,view.edition,{
+      admit,
+      current:(socket,edition)=>still(socket)&&edition===view?.edition,
+      read:(socket,from)=>execute({kind:'historyPage',actor:socket.actor,edition:view.edition,from}),
+      finish(serial){
+        s.joinedAt=view.revision;
+        if(message.type==='ready'){
+          message.serverNow=Date.now();
+          message.expires=links.expires;message.generation=links.generation;
+          message.sealed=expired();
+          message.invite=s.actor==='A'&&!expired()?currentInvite():undefined;
+        }
+        tx(s,{...message,log:undefined,logFrom:from,head:view.revision,historyHead:view.head,serial,
+          ...(message.type==='restored'?{restoredAt:message.head}:{})});
+        presence();
+      }
+    });
+  }
   async function command(path,h,res){
     if(res.destroyed)return;
     const owner=matches(h.authorization,'Bearer '+tickets[0]);
@@ -477,7 +496,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     const restore=path==='shared/restore';
     if(restore&&(version===view.head||h['x-link-generation']!==String(links.generation)))return reply(res,409,'STALE_HISTORY');
     let copy;
-    try{copy=await execute({kind:restore?'restore':'version',version,actors:[...sockets.keys()]})}
+    try{copy=await execute({kind:restore?'restore':'version',version,actors:[...sockets.keys()],paged:[...sockets.values()].every(s=>s.paged)})}
     catch(e){if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))throw e;return reply(res,422,'VERSION_CHECK_FAILED')}
     if(!restore)return sendFile(res,copy,{'X-Source':view.fileSha,'X-Version':String(version)},reserve);
     for(const g of grants.values())retire(g,'restored');
@@ -485,21 +504,27 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     for(const [actor,s] of sockets){
       if(!allowed(actor))continue;
       s.joinedAt=view.revision;
-      tx(s,{type:'restored',room,edition:view.edition,historyHead:view.head,from:version,
-        head:view.revision,log:copy.log,serial:copy.serials[actor]});
+      synchronize(s,0,{type:'restored',room,edition:view.edition,historyHead:view.head,from:version,
+        head:view.revision,log:s.paged?undefined:copy.log,serial:copy.serials[actor]});
     }
     reply(res,200,JSON.stringify({version:view.head,from:version}));
   }
   async function share(path,req,res){
     try{
-      if(['shared/status','shared/admit','shared/refresh','shared/revoke','shared/redeem','shared/preview','shared/apply','shared/approve','shared/operation','shared/lookup','shared/export','shared/finish'].includes(path)){
+      if(isHostRequest(path)){
         const limit=path==='shared/preview'?256*1024:65536;
         if(+req.headers['content-length']>limit)return reply(res,400,'BAD_REQUEST');
-        let data;try{
-          const chunks=[];let size=0;
+        const declared=Number(req.headers['content-length']);
+        const budget=Number.isSafeInteger(declared)&&declared>0?declared:limit;
+        // Reserve before reading, then transfer the exact byte charge to
+        // the same mailbox used by WebSocket edits before yielding again.
+        const received=reserve(budget,'edits');
+        if(!received)return reply(res,503,'CAPACITY');
+        let data,size=0;try{
+          const chunks=[];
           for await(const part of req){
             size+=part.length;
-            if(size>limit)throw Error();
+            if(size>budget)throw Error();
             chunks.push(part);
           }
           const raw=Buffer.concat(chunks);
@@ -507,7 +532,8 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
           data=JSON.parse(raw.toString());
           if(!data||Array.isArray(data)||typeof data!=='object')throw Error();
         }catch{return reply(res,400,'BAD_REQUEST')}
-        await admit(()=>embedded(path.slice(7),req.headers,data,res));
+        finally{received()}
+        await admit(()=>embedded(path.slice(7),req.headers,data,res),size);
       }else if(path==='shared/start')await start(req,res);
       else await admit(()=>command(path,req.headers,res));
     }catch(e){failure(res,e)}
@@ -553,7 +579,8 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       if(prior){
         must(msg.resuming===true&&matches(windowProof,prior.windowProof)&&prior.grant===grants.get(msg.ticket),'TICKET');
       }else must(available(actor==='A'||grants.has(msg.ticket))||reservations.has(actor),'LIMIT');
-      const data=await execute({kind:'enter',...who,last:msg.last,edition:msg.edition??0,fileSha:msg.fileSha});
+      s.paged=msg.historyPages===1;
+      const data=await execute({kind:'enter',paged:s.paged,...who,last:msg.last,edition:msg.edition??0,fileSha:msg.fileSha});
       if(s.readyState!==1)return;
       must(allowed(actor),'EXPIRED');
       reservations.delete(actor);joining.delete(s);
@@ -570,6 +597,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
             must(Number.isSafeInteger(incoming.nonce),'PROBE');
             tx(s,{type:'awake',nonce:incoming.nonce});return;
           }
+          if(s.catchingUp)return;
           if(incoming.type==='alias'){if(s.grant)return;s.alias=visualName(incoming.alias);presence();return}
           if(incoming.type==='blur'){broadcast({type:'blur',actor},actor);return}
           if((incoming.edition??0)!==view.edition)return;
@@ -581,7 +609,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
           }
           const action=incoming.action;
           must(s.grant?.role!=='viewer'&&incoming.type==='submit'&&action?.actor===actor,'KIND');
-          must(!Object.hasOwn(action,'batch')&&!Object.hasOwn(action,'fitColumn')&&!Object.hasOwn(action,'members')&&!Object.hasOwn(action,'hostReceipt')&&!Object.hasOwn(action,'committed')&&(action.type!=='edit'||action.record?.v===1),'MISSING_TRANSACTION');
+          must(clientSubmission(action,actor),'MISSING_TRANSACTION');
           // The JSON path must never accept an action which would have to
           // change its wire representation for the first time after COMMIT.
           if(!binary&&action.type==='edit')must(!largeCommand(action.command),'PAYLOAD');
@@ -602,7 +630,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
         ?createHmac('sha256',tickets[0]).update(JSON.stringify(['onedit/drafts/v1',pin.app,
           room,g.generation,g.edition,g.source,g.origin,g.documentId,g.userId,actor,g.draftEpoch])).digest('hex')
         :undefined;
-      tx(s,{type:'ready',serverNow:Date.now(),privateDraft,probe:true,room,actor,fileSha:msg.fileSha,ownerAttachment:view.attachment,keys:data.keys,
+      synchronize(s,data.from,{type:'ready',serverNow:Date.now(),privateDraft,probe:true,room,actor,fileSha:msg.fileSha,ownerAttachment:view.attachment,keys:data.keys,
         seed:data.seed,log:data.log,head:view.revision,edition:view.edition,historyHead:view.head,serial:data.serial,
         expires:links.expires,generation:links.generation,sealed:expired(),...(actor==='A'&&!expired()?{invite:currentInvite()}:{})});
       events.push({event:'join',actor,last:msg.last,head:view.revision});presence();
@@ -654,6 +682,7 @@ export function acceptSocket(s,enter){
   s.once('message',raw=>{
     clearTimeout(guard);
     try{
+      must(raw.length<=65536,'SEED');
       const msg=JSON.parse(raw.toString());
       must(msg?.type==='enter'&&msg.app===pin.app&&typeof msg.ticket==='string','SEED');
       enter(s,msg);

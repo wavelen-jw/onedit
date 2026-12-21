@@ -176,8 +176,7 @@ export class Model{
   }
   private applyPart(op:Action,live:boolean,retired:boolean,member=false){
     const {actor,id,target,group}=op;
-    must(typeof actor==='string'&&actorPattern.test(actor)&&typeof id==='string'&&
-      id.startsWith(actor+'.')&&(member?/^[1-9][0-9]{0,6}#\d+$/:/^[1-9][0-9]{0,6}$/).test(id.slice(actor.length+1))&&!this.seen.has(id),'OP_ID');
+    must(validId(actor,id,member)&&!this.seen.has(id),'OP_ID');
     must(Number.isSafeInteger(op.base)&&op.base>=0&&op.base<=this.seen.size,'STALE_BASE');
     must(retired||this.fields.has(target)||anchoredEdit(op),'UNKNOWN_TARGET');
     const u=this.stack(actor).slice(),r=this.stack(actor,true).slice();
@@ -400,4 +399,17 @@ export function project(offset:number,from:Atom[],to:Atom[],right=false){
     const n=visible.get(from[i].id);if(n!==undefined)return n+1;
   }
   return 0;
+}
+
+function validId(actor:string,id:string,member=false){
+  return typeof actor==='string'&&actorPattern.test(actor)&&typeof id==='string'&&
+      id.startsWith(actor+'.')&&(member?/^[1-9][0-9]{0,6}#\d+$/:/^[1-9][0-9]{0,6}$/).test(id.slice(actor.length+1));
+}
+
+// Browser outboxes and the gateway admit the same kind of submission.
+// Host-approved children and server witnesses may occur only in the journal.
+export function clientSubmission(op:Action,actor:string){
+  if(!op||op.actor!==actor||!validId(actor,op.id))return false;
+  if(['batch','fitColumn','members','hostReceipt','committed'].some(k=>Object.hasOwn(op,k)))return false;
+  return op.type==='edit'?op.record?.v===1:['write','undo','redo'].includes(op.type);
 }

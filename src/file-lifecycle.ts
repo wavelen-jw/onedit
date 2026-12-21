@@ -76,7 +76,7 @@ export function hwpxName(name: string) {
 
 /** Standalone file metadata only. Core and the existing History own all content. */
 export class FileLifecycle {
-  onRoomOpen?: (id:string,bytes:Uint8Array) => void;
+  onRoomOpen?: (id:string,bytes?:Uint8Array) => void;
   filename = "새 문서.hwpx";
   busy = false;
   saving = false;
@@ -337,6 +337,7 @@ export class FileLifecycle {
         },
         cleanupError: error => this.reportError(error),
       });
+      this.onRoomOpen?.(this.adapter.documentId,originalBytes);
     } finally {
       this.localOpenPaint = false;
     }
@@ -472,7 +473,6 @@ export class FileLifecycle {
           candidate = undefined; // adoptCandidate now owns the handle, including rollback.
           const initial = caret;
           this.adoptCandidate(next, file.name, !!recovered, initial ? () => this.editor.point(initial) : undefined, true, bytes);
-          if(bytes)this.onRoomOpen?.(this.adapter.documentId,bytes);
           recordDiagnosticCommand("open", "ok");
           recovered?.();
           return true;

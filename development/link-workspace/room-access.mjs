@@ -38,9 +38,10 @@ function persist(file,data,replace=false){
     try{fsyncSync(fd)}finally{closeSync(fd)}
   }
 }
-export function createRecord(file,value){persist(file,JSON.stringify(value))}
-export function storeLink(dir,credentials,state){
-  persist(join(dir,'link.json'),JSON.stringify({state,seal:mac(credentials,'state',state)}),true);
+export function createFile(file,data){persist(file,data)}
+export function createRecord(file,value){createFile(file,JSON.stringify(value))}
+export function storeLink(dir,credentials,state,replace=true){
+  persist(join(dir,'link.json'),JSON.stringify({state,seal:mac(credentials,'state',state)}),replace);
   return state;
 }
 export const ended=state=>state.closed||!!state.expires&&Date.now()>=state.expires;

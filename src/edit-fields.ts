@@ -209,7 +209,7 @@ export function reconcileFields(d:Doc,f:FrameView,before:EditGraph,after:EditGra
   const stable=keep.size===flow.byName.size&&!born.fields.size&&after.nodes.length===before.nodes.length&&
     after.nodes.every((e,i)=>e.id===before.nodes[i].id&&e.slot===before.nodes[i].slot&&
       e.parent?.id===before.nodes[i].parent?.id);
-  if(stable)f.flow=new Flow(flow.keys,flow.seed,model);
+  if(stable)f.flow=flow.updated(model,rebased);
   else {
     const keys=Object.fromEntries(Object.entries({...map,...add}).sort(([,a],[,b])=>a.sec-b.sec||a.para-b.para));
     // A new physical grid takes a new, independently verified baseline.

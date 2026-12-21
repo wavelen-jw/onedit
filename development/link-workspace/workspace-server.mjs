@@ -2,7 +2,8 @@
 // here for tests, or on a trusted TLS proxy which preserves Host and Origin.
 import http from 'node:http';
 import {collect,inventory,space} from './workspace-retention.mjs';
-import {createRecord as save,freshCredentials,token,readLink,ended,invitation,memberIndex} from './room-access.mjs';
+import {createRecord as save,freshCredentials,token,readLink,ended,matches,memberIndex} from './room-access.mjs';
+import {parseRoomRoute,admissionStatus,libraryScope,listedIn,libraryFull} from './workspace-routes.mjs';
 import https from 'node:https';
 import {workspaceLedger,format} from './workspace-ledger.mjs';
 import {sha} from './workspace-integrity.mjs';
@@ -11,20 +12,15 @@ import {createSession,acceptSocket,liveSockets,ping} from './room.mjs';
 import {once} from 'node:events';
 import {isIP} from 'node:net';
 import {availableParallelism} from 'node:os';
-import {timingSafeEqual,X509Certificate,createPrivateKey} from 'node:crypto';
+import {X509Certificate,createPrivateKey} from 'node:crypto';
 import {readFileSync,mkdirSync,existsSync,readdirSync,lstatSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pin,createRuntimeFiles} from './workspace-assets.mjs';
 import assert from 'node:assert/strict';
 
 const idPattern=/^[0-9a-f]{36}$/;
-const route=/^\/r\/([0-9a-f]{36})\/(live|shared\/(?:document|save|start|close|renew|history|version|restore|status|admit|refresh|revoke|redeem|preview|apply|approve|operation|lookup|export|finish))$/;
 const read=f=>JSON.parse(readFileSync(f,'utf8'));
 
-const valid=(raw,secret)=>{
-  const a=Buffer.from(raw||''),b=Buffer.from('Bearer '+secret);
-  return a.length===b.length&&timingSafeEqual(a,b);
-};
 function reply(res,status,body){
   if(res.headersSent){res.destroy();return}
   const json=typeof body!=='string';
@@ -33,7 +29,7 @@ function reply(res,status,body){
     'Cross-Origin-Resource-Policy':'same-origin'});
   res.end(json?JSON.stringify(body):body);
 }
-export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
+export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibraries=false,tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
     slots,maxDocs=slots??512,workers=Math.min(4,availableParallelism(),maxDocs),roomLimit=600,cacheMiB=Math.ceil(1024/workers),
     idleMs=90_000,reserveMiB=64,pruneArchived=false,resume=false}={}){
   // 'slots' remains an optional bound on resident documents. A socket
@@ -76,6 +72,9 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     port=state.port;
   } else state.listenHost=listenHost;
   assert.equal(state.format,format,'Use the original workspace storage format');
+  // A public instance must never resume a single-owner or Host workspace.
+  if(resume)assert.equal(!!state.browserLibraries,browserLibraries);
+  if(browserLibraries)state.browserLibraries=true;
   const identity=sha(JSON.stringify([format,state.token,pin]));
   const files=createRuntimeFiles();
   const live=new Map(),known=new Map(),handshakes=new Map(),ws=liveSockets();
@@ -142,6 +141,22 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     }
   },Math.max(25,Math.min(idleMs,15000)));
   sweep.unref();
+  // Bound anonymous creation and handshake bursts independently from active edits.
+  const buckets=new Map();
+  function admit(req,kind,max,ms){
+    const now=Date.now();
+    const ip=req.headers['cf-connecting-ip'];
+    const key=kind+':'+(typeof ip==='string'&&isIP(ip)?ip:req.socket.remoteAddress);
+    let row=buckets.get(key);
+    if(!row||row.until<=now){
+      if(buckets.size>=4096){
+        for(const [k,v] of buckets)if(v.until<=now)buckets.delete(k);
+        if(buckets.size>=4096)return false;
+      }
+      row={count:0,until:now+ms};buckets.set(key,row);
+    }
+    return ++row.count<=max;
+  }
   const same=req=>req.headers.host===host&&req.headers.origin===origin;
   async function request(req,res){
     if(stopping||req.headers.host!==host)return reply(res,403,'DENIED');
@@ -153,7 +168,8 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
     if(req.headers['transfer-encoding']||!Number.isSafeInteger(len)||len<0||len>64*1024*1024)
       return reply(res,413,'OPEN_RESOURCE_LIMIT');
     if(req.url==='/workspace/metrics'){
-      if(len||!valid(req.headers.authorization,state.token))return reply(res,403,'DENIED');
+      if(browserLibraries)return reply(res,403,'DENIED');
+      if(len||!matches(req.headers.authorization,'Bearer '+state.token))return reply(res,403,'DENIED');
       const entries=[...live.values()];
       return reply(res,200,{rooms:inventory(home,known),reclaimed,storageRefusals,
         participants:entries.reduce((n,e)=>n+e.online,0),inflight:entries.reduce((n,e)=>n+e.queued,0),
@@ -161,11 +177,17 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
         rss:process.memoryUsage.rss(),buffers:{...buffers},pool:pool.stats()});
     }
     if(req.url==='/workspace/new'||req.url==='/workspace/rooms'){
-      if(len||!valid(req.headers.authorization,state.token))return reply(res,403,'DENIED');
+      const scope=libraryScope(req.headers,browserLibraries,state.token);
+      if(len||!scope)return reply(res,403,'DENIED');
+      if(browserLibraries){
+        if(!admit(req,'library',120,60000))return reply(res,429,'CAPACITY');
+        if(req.url==='/workspace/new'&&(!admit(req,'new',30,60000)||libraryFull(known,scope.library)))
+          return reply(res,429,'CAPACITY');
+      }
       if(req.url==='/workspace/rooms'){
         const rows=[];
         for(const [id,info] of known){
-          if(info.hostOnly)continue;
+          if(!listedIn(info,scope))continue;
           const d=join(home,id);
           if(!existsSync(join(d,'document.json')))continue;
           rows.push({id,owner:info.credentials.tickets[0],created:info.created,
@@ -176,28 +198,20 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
       if(space(home)<reserveMiB*1048576){storageRefusals++;return reply(res,507,'LOW_STORAGE')}
       if(!makeSpace())return reply(res,503,'CAPACITY');
       const credentials=freshCredentials(state.n),id=credentials.room,dir=join(home,id);
-      const created=Date.now(),info={credentials,created,hostOnly:req.headers['x-onedit-mode']==='host-only-v1',expires:created+state.ttlMs,pin};
+      const created=Date.now(),info={credentials,created,...scope,expires:created+state.ttlMs,pin};
       mkdirSync(dir,{mode:0o700});save(join(dir,'private.json'),info);
       known.set(id,info);
       return reply(res,201,{id,owner:credentials.tickets[0],...(info.hostOnly?{hostOnly:true}:{})});
     }
-    const match=route.exec(req.url);
-    if(!match||match[2]==='live')return reply(res,404,'DENIED');
-    const [,id,path]=match,info=known.get(id);
-    if(!info)return reply(res,403,'DENIED');
-    const auth=req.headers.authorization;
-    if(['shared/redeem','shared/preview','shared/apply','shared/operation'].includes(path)){
-      if(!live.get(id)?.hasGrant(auth?.slice(7)))return reply(res,403,'DENIED');
-    }else if(!valid(auth,info.credentials.tickets[0])){
-      if(!['shared/document','shared/save'].includes(path))return reply(res,403,'DENIED');
-      const link=readLink(join(home,id),info.credentials);
-      if(ended(link))return reply(res,410,'EXPIRED');
-      if(path==='shared/document'?!valid(auth,invitation(info.credentials,link)):
-         !auth?.startsWith('Bearer ')||!memberIndex(info.credentials,link,auth.slice(7)))
-        return reply(res,403,'DENIED');
-    }
-    if(!['shared/start','shared/status','shared/admit','shared/refresh','shared/revoke','shared/redeem','shared/preview','shared/apply','shared/approve','shared/operation','shared/lookup','shared/export','shared/finish'].includes(path)&&len)return reply(res,400,'DENIED');
-    if(path==='shared/start'&&(!len||!valid(req.headers.authorization,info.credentials.tickets[0])))return reply(res,403,'DENIED');
+    const match=parseRoomRoute(req.url);
+    if(!match||match.path==='live')return reply(res,404,'DENIED');
+    const {id,path}=match,info=known.get(id);
+    if(browserLibraries&&path==='shared/start'&&!admit(req,'upload',40,60000))return reply(res,429,'CAPACITY');
+    const status=admissionStatus(path,{
+      browserLibraries,auth:req.headers.authorization,info,len,session:live.get(id),
+      loadLink:()=>readLink(join(home,id),info.credentials)
+    });
+    if(status!==200)return reply(res,status,status===410?'EXPIRED':'DENIED');
     if(path==='shared/start'&&space(home)<reserveMiB*1048576+buffers.upload+len){
       storageRefusals++;return reply(res,507,'LOW_STORAGE');
     }
@@ -208,12 +222,13 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
   httpd.on('request',(req,res)=>request(req,res).catch(e=>reply(res,503,e.message==='CAPACITY'?'CAPACITY':'OFFLINE')));
   httpd.on('upgrade',(req,sock,head)=>{
     sock.on('error',()=>sock.destroy());
-    const match=route.exec(req.url),bad=()=>sock.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    if(req.method!=='GET'||!same(req)||!match||match[2]!=='live'||!known.has(match[1])||
+    const match=parseRoomRoute(req.url),bad=()=>sock.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    if(req.method!=='GET'||!same(req)||!match||match.path!=='live'||!known.has(match.id)||
        req.headers.upgrade?.toLowerCase()!=='websocket'||!req.headers['sec-websocket-key']||
        req.headers['sec-websocket-version']!=='13')return bad();
+    if(browserLibraries&&!admit(req,'ws',300,60000))return bad();
     if(stopping||ws.clients.size>=roomLimit*(state.n+1))return bad();
-    const id=match[1],info=known.get(id);
+    const id=match.id,info=known.get(id);
     if((handshakes.get(id)||0)>=state.n+1)return bad();
     ws.handleUpgrade(req,sock,head,s=>{
       handshakes.set(id,(handshakes.get(id)||0)+1);
@@ -225,7 +240,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',tls,listenHo
       s.once('message',release);s.once('close',release);
       acceptSocket(s,(socket,msg)=>{
         // Reject guesses before creating a room, compiling Core or opening a file.
-        if(!valid('Bearer '+msg.ticket,info.credentials.tickets[0])){
+        if(!matches(msg.ticket,info.credentials.tickets[0])){
           const link=readLink(join(home,id),info.credentials);
           if(!live.get(id)?.hasGrant(msg.ticket)&&!memberIndex(info.credentials,link,msg.ticket))throw Error('DENIED');
         }

@@ -20,7 +20,7 @@ type ActiveDocument = {
   discarded?: boolean;
 };
 
-export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, editingBusy: () => boolean) {
+export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, editingBusy: () => boolean, shared = () => false) {
   const view = doc.defaultView;
   if (!view || view.top !== view || !files.ui.standalone) return;
   const button = doc.getElementById("working-copy-open") as HTMLButtonElement;
@@ -43,7 +43,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   let listGeneration = 0;
   let listed: WorkingCopy[] = [];
   const setNotice = (message: string) => { if (notice.textContent !== message) notice.textContent = message; };
-  const blocked = () => files.busy || adapter.transientEdit || editingBusy();
+  const blocked = () => shared() || files.busy || adapter.transientEdit || editingBusy();
 
   function resetTimer() {
     view!.clearTimeout(timer);
@@ -60,6 +60,15 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   }
 
   function observe(soon = false) {
+    // The shared outbox owns recovery until detach. Keep an existing private
+    // checkpoint intact, but never export a shared session into this store.
+    if (shared()) {
+      resetTimer();
+      firstPending = undefined;
+      button.hidden = retry.hidden = true;
+      setNotice("");
+      return;
+    }
     if (active?.id !== adapter.documentId) {
       active = { id: adapter.documentId, savedRevision: adapter.savedRevision };
       resetTimer();
@@ -128,7 +137,7 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     const name = files.filename;
     const current = () => active === state && state.id === version.documentId && version.current() &&
       (trigger !== "timer" || !deferForGesture(state)) && files.dirty && !state.clearing &&
-      (transition || !files.busy) && !adapter.transientEdit && !editingBusy() &&
+      (transition || !files.busy) && !adapter.transientEdit && !shared() && !editingBusy() &&
       adapter.scope === "edit" && !adapter.documentLocked && !adapter.viewerOnlyReason;
     if (!current()) return false;
     try {
@@ -180,11 +189,12 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   }
 
   async function refresh() {
+    if (shared()) return;
     const generation = ++listGeneration;
     try {
       const entries = (await listWorkingCopies())
         .filter(copy => copy.id !== active?.id && copy.id !== active?.checkpoint?.copy.id);
-      if (generation !== listGeneration) return;
+      if (generation !== listGeneration || shared()) return;
       const label = `작업 복구 · ${entries.length}개`;
       if (button.textContent !== label) button.textContent = label;
       button.hidden = entries.length === 0 && !dialog.open;
@@ -329,6 +339,10 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
   close.onclick = () => closeEditorDialog(dialog, false);
   dialog.addEventListener("keydown", event => wrapDialogTab(event, dialog));
   dialog.addEventListener("close", () => void refresh());
+  doc.addEventListener("onedit:session-change", () => {
+    observe();
+    if (!shared()) void refresh();
+  });
   doc.addEventListener("rhwp:editor-state", event => {
     if (editorChanged(event, "document", "storage", "admission")) observe();
   });

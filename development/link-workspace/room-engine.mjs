@@ -1,12 +1,14 @@
+import {historyPages} from './room-delivery.mjs';
 // One checked document and its durable lineage. Only a worker (or the in-process
 // single-room test controller) imports this file. Never transfer a native handle.
-import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {isDeepStrictEqual as same} from 'node:util';
 import assert from 'node:assert/strict';
 import {History,configureLedger,createLedgerTables} from './room-history.mjs';
-import {actorFor,storeLink,createRecord} from './room-access.mjs';
+import {actorFor,readLink,storeLink,createFile,createRecord} from './room-access.mjs';
+import {fileDigest} from './workspace-integrity.mjs';
 import {pin} from './workspace-assets.mjs';
 import {open,inspectFile,sha,checkedExport,validateCopy} from './source.mjs';
 const {advance,affected,enhanced,projectJournal,structural,withTextOrigin}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-edit.js');
@@ -17,7 +19,9 @@ const {Model,operation,patches,must,value,boundary,actorPattern,submission,ancho
 export function createDocument(folder,{credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
   const room=access.room,tickets=access.tickets.map((t,i)=>[t,String.fromCharCode(65+i)]);
   const dbfile=join(folder,'changes.db');
-  const resume=existsSync(connection?join(folder,'document.json'):dbfile);
+  const documentFile=join(folder,'document.json'),originFile=join(folder,'original.hwpx');
+  const resume=existsSync(source&&!connection?dbfile:documentFile);
+  if(resume&&!connection)assert(existsSync(dbfile),'LEDGER_STATE');
   const events=trace??{push(){}};
   const writers=new Map();
   let failNext=false,serialized;
@@ -26,6 +30,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   const editWeight=action=>768+Buffer.byteLength(JSON.stringify(action))+
     (action.text?.length??0)*240+(action.cut?.length??0)*16;
   let journal;
+  const pages=historyPages();
   let model,log,revision,db,doc;
   const origin=()=>({seed,styles,keys});
   const baselines=new WeakMap();
@@ -60,9 +65,28 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     byId.set(entry.action.id,entry);
     if(entry.action.hostReceipt)receipts.set(entry.action.hostReceipt,entry);
   }
+  // document.json is published last. A retry may complete the prefix left
+  // by a stopped worker, but must never replace an original or reset access.
+  function prepareUpload(){
+    const original=lstatSync(originFile,{throwIfNoEntry:false});
+    const link=lstatSync(join(folder,'link.json'),{throwIfNoEntry:false});
+    const state={generation:0,closed:false,expires};
+    const previous=db.prepare('SELECT head FROM anchor WHERE room=?').get(room);
+    if(original)must(original.isFile()&&original.size===bytes.length&&
+      fileDigest(originFile,Buffer.alloc(65536))===fileSha,'ALREADY_OPEN');
+    if(link)must(original&&link.isFile()&&same(readLink(folder,access),state),'ALREADY_OPEN');
+    if(previous)must(link&&previous.head===0,'ALREADY_OPEN');
+    for(const table of ['edits','clients','revoked','host_decisions'])
+      must(!db.prepare('SELECT 1 FROM '+table+' WHERE room=? LIMIT 1').get(room),'ALREADY_OPEN');
+    if(!original)createFile(originFile,bytes);
+    if(!link)storeLink(folder,access,state,false);
+    // History checks an existing anchor's full document, filename and ACL binding.
+    return !previous;
+  }
   function boot(create=false){
     db=connection??new DatabaseSync(dbfile);
     if(!connection){configureLedger(db);createLedgerTables(db)}
+    if(create&&!source)create=prepareUpload();
     journal=new History(db,identity,actorPattern,crashHook,stage,{room,create});
     for(const row of db.prepare('SELECT actor FROM revoked WHERE room=?').all(room))writers.set(row.actor,false);
     useVersion(replay(journal.head));
@@ -90,7 +114,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
           const now=model.visible(t);
           edit(doc,t,patches(prev,now),candidate.index,prev,now);
           after(action,model);
-          candidate.index=new Flow(keys,seed,model);
+          candidate.index=candidate.index.updated(model,[t]);
           const seq=++candidate.revision;
           rememberBefore(t,prev,seq,action.actor,recent);
           const entry={action,seq};byId.set(action.id,entry);log.push(entry);
@@ -101,6 +125,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     }catch(error){doc.free();throw error}
   }
   function useVersion(next){
+    pages.clear();
     const prior=doc;
     ({model,index,doc,log,byId,revision,recent}=next);
     prior?.free();
@@ -108,7 +133,6 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     for(const e of log)if(e.action.hostReceipt)receipts.set(e.action.hostReceipt,e);
     historyWeight=log.reduce((size,e)=>size+editWeight(e.action),0);
   }
-  const originFile=join(folder,'original.hwpx');
   function attach(checked,name){
     ({keys,seed,styles,fileSha,bytes,edit,texts,checkedContent,initial}=checked);
     baselines.set(keys,initial);
@@ -121,7 +145,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     retained=128*1024+bytes.length*3+(memberBytes?.length??0)+
       Object.values(seed).reduce((n,s)=>n+s.length*240,0)+checked.counts.pages*48*1024;
     identity=sha(JSON.stringify({pin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
-    if(!resume)storeLink(folder,access,{generation:0,closed:false,expires});
+    if(!resume&&source)storeLink(folder,access,{generation:0,closed:false,expires},false);
     boot(!resume);
   }
   function validateSource(op,snapshot){
@@ -256,7 +280,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     const m=model.copy(),t=op.target;
     m.apply(op,op.base>=joinedAt);
     const before=model.visible(t),after=m.visible(t),diff=patches(before,after);
-    const advanced=new Flow(index.keys,index.seed,m);
+    const advanced=index.updated(m,[t]);
     const entry={action:op,seq:revision+1};
     const snap=doc.saveSnapshot();
     let rewound;
@@ -308,7 +332,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   try{
     if(source)attach(source,'공동 문서.hwpx');
     else if(resume){
-      const state=JSON.parse(readFileSync(join(folder,'document.json')));
+      const state=JSON.parse(readFileSync(documentFile));
       const original=readFileSync(originFile);
       assert.equal(sha(original),state.sha,'ORIGINAL_CHANGED');
       attach(checked(original,state.sha),state.filename);
@@ -342,14 +366,15 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
     checkExpiry(job.until);
     if(job.expect&&!same(job.expect,stamp()))throw Error('SESSION_STALE');
     if(job.kind==='start'){
-      must(!db,'ALREADY_OPEN');
+      must(!db&&!lstatSync(documentFile,{throwIfNoEntry:false}),'ALREADY_OPEN');
       const data=job.bytes;
       must(data.length>0&&data.length<=64*1024*1024,'OPEN_RESOURCE_LIMIT');
       must(sha(data)===job.sha,'HASH');
       const original=checked(data,job.sha);
-      writeFileSync(originFile,data,{flag:'wx',mode:0o600,flush:true});
-      attach(original,job.name);
-      createRecord(join(folder,'document.json'),{filename:job.name,sha:original.fileSha});
+      try{
+        attach(original,job.name);
+        createRecord(documentFile,{filename:job.name,sha:original.fileSha});
+      }catch(e){dispose();throw e}
       return {};
     }
     must(db,'EMPTY');
@@ -405,7 +430,12 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
         const reset=job.edition!==journal.edition;
         must(job.fileSha===(job.actor==='A'?fileSha:memberSha),'SEED');
         must(reset||job.last<=revision,'TICKET');
-        return {keys,seed,log:log.slice(reset?0:job.last),serial:journal.serial(job.actor),lengths:lengths()};
+        const from=reset?0:job.last;
+        return {keys,seed,...(job.paged?{from}:{log:log.slice(from)}),serial:journal.serial(job.actor),lengths:lengths()};
+      }
+      case 'historyPage':{
+        must(job.edition===journal.edition&&job.from<=revision,'STALE_TARGET');
+        return job.from===revision?{serial:journal.serial(job.actor)}:{page:pages.read(log,journal.edition,job.from)};
       }
       case 'submit':{
         if(job.hostEdit)job.action=approvedWrite(job);
@@ -426,7 +456,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
           if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
           journal.append(null,job.version);
           useVersion(next);adopted=true;serialized=copy;
-          return {log,lengths:lengths(),serials:Object.fromEntries(job.actors.map(a=>[a,journal.serial(a)]))};
+          return {...(job.paged?{}:{log}),lengths:lengths(),serials:Object.fromEntries(job.actors.map(a=>[a,journal.serial(a)]))};
         }finally{if(!adopted)next.doc.free()}
       }
       default:throw Error('UNKNOWN_JOB');
@@ -435,7 +465,7 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   return {
     run(job){const result=execute(job);return {result,stamp:stamp()}},
     stamp,dispose,
-    get weight(){return retained+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+r.atoms.length*8,0)},
+    get weight(){return retained+pages.weight+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+r.atoms.length*8,0)},
     // Local controller only. None of these hooks are dispatched from the network.
     get log(){return log},get index(){return index},get texts(){return model.texts()},
     verify,failStorageOnce(){failNext=true},

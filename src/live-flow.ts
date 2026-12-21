@@ -153,30 +153,69 @@ export function cellTextGaps(d:Doc) {
 }
 export const paragraphAddress=(p:Position)=>p.kind==='body'?fieldKey(p):fieldKey(p)+'.'+p.cellPara;
 
+function measure(position:Position,fragment:boolean,initial:number,text:string):Field{
+  const lengths=text.split('\n').map(textLength),starts:number[]=[];
+  let n=0;
+  for(const len of lengths){starts.push(n);n+=len+1}
+  // A newline changing the relative position of a nested host requires
+  // a structural editor transaction, never a scalar write.
+  must(!fragment||initial===starts.length,'CELL_ANCHOR');
+  return {position,fragment,initial,starts,lengths};
+}
+function register(addresses:Map<string,string>,name:string,field:Field){
+  for(let i=0;i<field.starts.length;i++){
+    const key=paragraphAddress(row(field.position,i));
+    must(!addresses.has(key),'OVERLAP');
+    addresses.set(key,name);
+  }
+}
+
 // Original anchors never change. Newlines shift subsequent body paragraphs
 // and their table hosts. Cell line breaks cannot affect any other cell.
 export class Flow {
   readonly byName=new Map<string,Field>();
   readonly byAddress=new Map<string,string>();
   private changes=new Map<number,Array<{origin:number,here:number,diff:number}>>();
-  constructor(readonly keys:Keys,readonly seed:Seed, model?:Model) {
-    const lines=(name:string)=>!model||model.fields.get(name)?.every(a=>!a.owner&&!a.cuts.length)?
+  // Targets come from the applied transaction or a verified model delta,
+  // never from a peer-provided list of supposedly unaffected fields.
+  updated(model:Model,targets:Iterable<string>):Flow{
+    const changed=new Map<string,Field>();
+    for(const k of targets){
+      const field=this.byName.get(k);
+      must(field&&model.fields.has(k),'UNKNOWN_TARGET');
+      const {position,fragment,initial,lengths}=field;
+      const next=measure(position,fragment,initial,value(model.visible(k)));
+      // A body break may renumber later text, every table host and nested
+      // descendant. Use the reference builder whenever those anchors move.
+      if(position.kind==='body'&&lengths.length!==next.lengths.length)
+        return new Flow(this.keys,this.seed,model);
+      if(lengths.length!==next.lengths.length||lengths.some((n,i)=>n!==next.lengths[i]))
+        changed.set(k,next);
+    }
+    return changed.size?new Flow(this.keys,this.seed,undefined,{base:this,changed}):this;
+  }
+  constructor(readonly keys:Keys,readonly seed:Seed, model?:Model, patch?:{base:Flow,changed:Map<string,Field>}) {
+    if(patch){
+      const {base,changed}=patch;
+      this.byName=new Map(base.byName);
+      this.byAddress=base.byAddress;
+      this.changes=base.changes;
+      for(const [name,item] of changed){
+        const old=base.byName.get(name)!;
+        this.byName.set(name,item);
+        if(item.starts.length===old.starts.length)continue;
+        if(this.byAddress===base.byAddress)this.byAddress=new Map(base.byAddress);
+        for(let i=0;i<old.starts.length;i++)this.byAddress.delete(paragraphAddress(row(old.position,i)));
+        register(this.byAddress,name,item);
+      }
+      return;
+    }
+    const lines=(name:string)=>!model||(!model.reordered.has(name)&&model.fields.get(name)?.every(a=>!a.owner&&!a.cuts.length))?
       seed[name]:value(model.visible(name));
     const add=(name:string,p:Position)=>{
-      const t=lines(name),initial=size(seed[name]),lengths=t.split('\n').map(textLength),starts:number[]=[];
-      let n=0;
-      for(const len of lengths){starts.push(n);n+=len+1;}
-      const fragment=keys[name].fragment===true;
-      // A newline changing the relative position of a nested host is always
-      // an editor transaction. Never shift an anchor via a scalar write.
-      must(!fragment||initial===starts.length,'CELL_ANCHOR');
-      const item={position:p,fragment,initial,starts,lengths};
+      const item=measure(p,keys[name].fragment===true,size(seed[name]),lines(name));
       this.byName.set(name,item);
-      for(let i=0;i<starts.length;i++){
-        const key=paragraphAddress(row(p,i));
-        must(!this.byAddress.has(key),'OVERLAP');
-        this.byAddress.set(key,name);
-      }
+      register(this.byAddress,name,item);
       return item;
     };
     for(const [k,p] of Object.entries(keys)){
@@ -305,10 +344,12 @@ export function change(d:Doc,flow:Flow,key:string,before:Atom[],after:Atom[]){
 
 export function differences(old:Model,now:Model){
   const result:{t:string,was:Atom[],now:Atom[]}[]=[];
+  // Undo changes visibility even when the field shares its atom array.
+  // The inactive groups are document-wide, so compare them once per batch.
+  const sameHistory=now.inactive.size===old.inactive.size&&
+    [...old.inactive].every(g=>now.inactive.has(g));
   for(const k of old.fields.keys()){
-    // Undo changes visibility with the same atom array.
-    if(now.fields.get(k)===old.fields.get(k)&&now.inactive.size===old.inactive.size&&
-        [...old.inactive].every(g=>now.inactive.has(g)))continue;
+    if(sameHistory&&now.fields.get(k)===old.fields.get(k))continue;
     const a=old.visible(k), b=now.visible(k);
     if(a.length!==b.length||a.some((x,i)=>x.id!==b[i].id))result.push({t:k,was:a,now:b});
   }

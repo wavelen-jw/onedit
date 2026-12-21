@@ -56,9 +56,11 @@ export function mountCompositionInput(context: CompositionInputContext) {
   let typingStart: {target: ReturnType<Interaction['capture']>; count:number} | undefined;
   // An explicit navigation/edit boundary ends the native input run even if
   // the user later returns to the identical caret. IME letters are not breaks.
-  document.addEventListener('pointerdown', () => editor.history.endTypingRun(), true);
+  document.addEventListener('pointerdown', () => {
+    editor.history.endTypingRun();
+    if (!context.composing) resetNative();
+  }, true);
   input.addEventListener('blur', () => { editor.history.endTypingRun(); if (!context.composing) resetNative(); });
-  document.addEventListener('pointerdown', () => { if (!context.composing) resetNative(); }, true);
   document.defaultView?.addEventListener('blur', () => editor.history.endTypingRun());
   input.addEventListener('keydown', e => {
     const ime = e.isComposing || e.keyCode === 229 || e.key === 'Process' || context.composing;

@@ -4,14 +4,16 @@ import {test} from 'node:test';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {createCommitter} from './workspace-commits.mjs';
 import {History} from './room-history.mjs';
+import {createDocument} from './room-engine.mjs';
+import {createFile,freshCredentials,readLink,storeLink} from './room-access.mjs';
 import {once} from 'node:events';
-import {readFileSync,mkdirSync,mkdtempSync,rmSync,statSync,readdirSync} from 'node:fs';
+import {readFileSync,mkdirSync,mkdtempSync,rmSync,statSync,readdirSync,renameSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startWorkspace} from './workspace-server.mjs';
 import {workspaceClient,write} from './pool-fixture.mjs';
-import {open,inspectFile,sha} from './source.mjs';
+import {open,inspectFile,sha,checkedExport} from './source.mjs';
 
 const {executeEdit,startFrame}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-edit.js');
 const input=readFileSync(process.env.ONEDIT_FILE||'공동작성.hwpx');
@@ -143,6 +145,61 @@ test('rejected upload never replaces a different live working copy',async t=>{
   verified(await c.save(r,1),{[body]:'사'+expected.seed[body]});
 });
 
+test('an interrupted upload can only finish with its checked original and initial access',t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-start-')),home=join(path,'rooms');
+  const credentials=freshCredentials(2),dir=join(home,credentials.room);
+  mkdirSync(dir,{recursive:true});
+  const connection=workspaceLedger(home,'test',true);
+  const options={credentials,connection,expires:Date.now()+60000};
+  let engine=createDocument(dir,options);
+  t.after(()=>{engine.dispose();connection.close();rmSync(path,{recursive:true,force:true})});
+  const start=(bytes=input,name='test.hwpx')=>engine.run({kind:'start',bytes,name,sha:sha(bytes)});
+  const original=join(dir,'original.hwpx'),link=join(dir,'link.json'),record=join(dir,'document.json');
+  // Start with just the original, then fail after publishing the link.
+  createFile(original,input);
+  const inode=statSync(original).ino;
+  connection.exec("CREATE TRIGGER fail_start BEFORE INSERT ON anchor BEGIN SELECT RAISE(ABORT,'START_FAILED'); END");
+  assert.throws(()=>start(),/START_FAILED/);
+  connection.exec('DROP TRIGGER fail_start');
+  assert.equal(engine.stamp(),null);assert(!existsSync(record));
+  const inodes=()=>[statSync(original).ino,statSync(link).ino],before=inodes();
+  const other=open(input);
+  try{
+    other.insertText(0,6,0,'타');
+    assert.throws(()=>start(checkedExport(other)),/ALREADY_OPEN/);
+  }finally{other.free()}
+  assert(!existsSync(record));assert.equal(start().stamp.head,0);
+  // Simulate interruption immediately before the last exclusive publication.
+  engine.dispose();renameSync(record,join(path,'unpublished.json'));
+  const anchor=()=>connection.prepare('SELECT * FROM anchor WHERE room=?').get(credentials.room);
+  const initial=anchor();
+  engine=createDocument(dir,options);
+  assert.throws(()=>start(input,'other.hwpx'),/LEDGER_BINDING/);
+  assert(!existsSync(record));assert.equal(start().stamp.fileSha,source);
+  assert.deepEqual(anchor(),initial);assert.deepEqual(inodes(),before);
+  assert.equal(statSync(original).ino,inode);assert.deepEqual(readFileSync(original),input);
+  assert.throws(()=>start(),/ALREADY_OPEN/);
+  engine.dispose();renameSync(record,join(path,'published.json'));
+  const sealed=storeLink(dir,credentials,{...readLink(dir,credentials),closed:true});
+  engine=createDocument(dir,options);
+  assert.throws(()=>start(),/ALREADY_OPEN/);
+  assert(!existsSync(record));assert.deepEqual(readLink(dir,credentials),sealed);
+});
+
+test('a missing descriptor cannot reset a committed room after worker loss',async t=>{
+  const {server,c,path}=await lab(t,{workers:1});
+  const r=await c.create(input),a=(await c.join(r)).s;
+  await commit(c,a,[a],write('A',1,0,body,'전'),1);
+  await server.stopWorker(r.id);
+  const dir=join(path,'rooms',r.id),record=join(dir,'document.json'),copy=join(path,'saved.json');
+  renameSync(record,copy);
+  const res=await c.shared(r,'start',r.owner,{'x-name':'test.hwpx','x-sha':source},input);
+  assert.equal(res.status,409);assert(!existsSync(record));
+  renameSync(copy,record);
+  assert.equal((await c.join(r)).msg.head,1);
+  verified(await c.save(r,1),{[body]:'전'+expected.seed[body]});
+});
+
 test('nine existing reservations can join together after the worker goes cold',async t=>{
   const {c,stats}=await lab(t,{workers:2,n:10,idleMs:120});
   const r=await c.create(input),a=(await c.join(r)).s;
@@ -205,4 +262,74 @@ test('rich command ledger survives worker eviction and preserves peer formatting
   await commit(c,b,[a,b],{type:'redo',actor:'B',id:'B.3',group:'B.1',target:k,base:3},4);
   await check(4,14);
   assert.equal(server.active,2);
+});
+
+test('paged gateway reconnect and restore stay byte-equivalent to a legacy peer',async t=>{
+  const {server,c}=await lab(t,{workers:1,n:4});
+  const r=await c.create(input),owner=(await c.join(r)).s;
+  const source='./'+readFileSync('runtime.path','utf8').trim()+'/src/';
+  const {Model,operation}=await import(source+'live-model.js');
+  const {HistoryInbox}=await import(source+'live-replay.js');
+  const m=new Model(expected.seed);
+  const actions=[];
+  for(let i=0;i<131;i++){
+    const a=operation(m,'A','A.'+(i+1),i,body,0,i?1:0,i%2?'나':'가');
+    m.apply(a);actions.push({seq:i+1,action:a});
+    await commit(c,owner,[owner],a,i+1);
+  }
+  const ticket=await c.ticket(r);
+  const guest=await c.socket(r),inbox=new HistoryInbox(),parts=[];
+  guest.on('data-message',msg=>{
+    if(msg.type==='historyPart'){parts.push(msg.entries.length);inbox.append(msg)}
+  });
+  const {pin}=await import('./workspace-assets.mjs');
+  const ready=c.wait(guest,'ready');
+  guest.send(JSON.stringify({type:'enter',...ticket,last:1,edition:0,historyPages:1,app:pin.app}));
+  const received=await ready;
+  assert.deepEqual(inbox.finish(received,1),actions.slice(1));
+  assert.deepEqual(parts,[128,2]);
+  const native=c.wait(owner,'restored'),paged=c.wait(guest,'restored');
+  const result=await c.shared(r,'restore',r.owner,{...c.headers(r,131),'x-version':'129','x-head':'131','x-link-generation':'0'});
+  assert.equal(result.status,200);
+  const legacy=await native,after=await paged;
+  assert.equal(after.edition,132);
+  assert.deepEqual(inbox.finish(after,0),legacy.log);
+  assert.deepEqual(legacy.log,actions.slice(0,129));
+  assert.deepEqual(parts,[128,2,128,1]);
+  verified(await c.save(r,129,132),{[body]:'가'+expected.seed[body]});
+  await until(()=>Object.values(server.runtimeStats().buffers).every(n=>n===0));
+});
+
+test('embedded requests share the global edit budget until completion, including rejection',async t=>{
+  const {createSession}=await import('./room.mjs');
+  const credentials=freshCredentials(2),dir=mkdtempSync(join(tmpdir(),'onedit-budget-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const payload=Buffer.from(JSON.stringify({query:'한글'.repeat(100)}));
+  let held=0,entered=0,cap=payload.length;
+  const gate=Promise.withResolvers();
+  const room=createSession(dir,{credentials,expires:Date.now()+60000,
+    reserve(n,kind){
+      assert.equal(kind,'edits');
+      if(held+n>cap)return null;
+      held+=n;
+      return ()=>held-=n;
+    },
+    async dispatch(){entered++;await gate.promise;return {stamp:{fileSha:source,edition:0,revision:0,head:0}}}
+  });
+  const request=async(body)=>{
+    const req={headers:{authorization:'Bearer '+credentials.tickets[0],'content-length':String(body.length)},
+      async *[Symbol.asyncIterator](){yield body}};
+    const res={writeHead(status){this.status=status},end(){}};
+    await room.share('shared/status',req,res);
+    return res.status;
+  };
+  const first=request(payload);
+  await until(()=>entered===1);
+  assert.equal(held,cap);
+  assert.equal(await request(payload),503);
+  gate.resolve();
+  assert.equal(await first,200);
+  assert.equal(held,0);
+  assert.equal(await request(Buffer.from('invalid')),400);
+  assert.equal(held,0);
 });

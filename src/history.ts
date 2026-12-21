@@ -95,7 +95,7 @@ export class History {
   private completedTravels = 0;
   get travelGeneration() { return this.completedTravels; }
   private typingRun?: {entry: Entry; documentId: string; revision: number};
-  endTypingRun() { this.typingRun = undefined; }
+  endTypingRun() { this.typingRun = undefined; this.live?.endTypingRun?.(); }
   /** UI native input only. Keep each command's validation/rollback, but retain
    * the first snapshot for adjacent typing in one paragraph. No time heuristic. */
   recordTyping(before: {documentId:string;revision:number;selection:Selection}, undoCount:number) {
