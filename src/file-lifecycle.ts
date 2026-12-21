@@ -1,4 +1,4 @@
-import {withoutInvalidThumbnail} from "./clipboard-section-zip.js";
+import {withoutInvalidThumbnail, normalizeLocalWmf} from "./clipboard-section-zip.js";
 import {OpenWork} from "./open-work.js";
 import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
@@ -460,11 +460,21 @@ export class FileLifecycle {
           ? largeDesktopHwpx(this.adapter.doc, bytes, !shared || owner)
           : localHwp(this.adapter.doc, bytes);
       } catch (error) {
-        if (shared || !this.ui.standalone || !(error instanceof Error) || error.cause !== "OPEN_INVALID_IMAGE") throw error;
-        const copy = await withoutInvalidThumbnail(bytes).catch(() => { throw error; });
+        if (shared || !this.ui.standalone || !(error instanceof Error) ||
+            !["OPEN_INVALID_IMAGE","OPEN_UNSUPPORTED_CONTENT"].includes(String(error.cause))) throw error;
+        const copy = await normalizeLocalWmf(bytes).catch(() => bytes!);
         if (!current()) throw error;
-        doc = largeDesktopHwpx(this.adapter.doc, copy, true);
-        bytes = copy;
+        try {
+          if (copy === bytes) throw error;
+          doc = largeDesktopHwpx(this.adapter.doc, copy, true);
+          bytes = copy;
+        } catch (retry) {
+          if (!(retry instanceof Error) || retry.cause !== "OPEN_INVALID_IMAGE") throw retry;
+          const repaired = await withoutInvalidThumbnail(copy).catch(() => { throw retry; });
+          if (!current()) throw error;
+          doc = largeDesktopHwpx(this.adapter.doc, repaired, true);
+          bytes = repaired;
+        }
       }
       try { candidate = new RhwpAdapter(doc); }
       catch (error) { doc.free(); throw error; }

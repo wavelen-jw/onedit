@@ -54,7 +54,60 @@ export function withoutInvalidThumbnail(bytes: Uint8Array) {
   return processMember(bytes, "Preview/PrvImage.png", () => false, false);
 }
 
-async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png",
+// Some legacy mask DIBs use the implicit black/white palette supported by
+// the renderer. Materialize only that palette on a bounded, detached copy.
+// The native workspace gate must still validate all records and resources.
+function explicitMaskPalette(data: Uint8Array) {
+  const v=view(data), u16=(p:number)=>v.getUint16(p,true), u32=(p:number)=>v.getUint32(p,true);
+  const base=u32(0)===0x9ac6cdd7?22:0;
+  if (u16(base+2)!==9 || u32(base+6)*2!==data.length-base) invalid();
+  const records:number[]=[];
+  let max=u32(base+12);
+  for (let p=base+18, count=0;p<data.length;) {
+    const words=u32(p), end=p+words*2;
+    if (++count>65536 || words<3 || words>65536 || words>u32(base+12) || end>data.length) invalid();
+    const b=p+26;
+    if (u16(p+4)===0x0b41 && end>=b+40 && u32(p+6)===0x00cc0020 &&
+        u32(b)===40 && u16(b+12)===1 && u16(b+14)===1 && !u32(b+16) && !u32(b+32)) {
+      const w=u32(b+4), h=Math.abs(v.getInt32(b+8,true));
+      if (w && w<=4096 && h && h<=4096 && end===b+40+Math.ceil(w/32)*4*h) {
+        records.push(p);
+        max=Math.max(max,words+4);
+      }
+    }
+    p=end;
+  }
+  if (!records.length) return;
+  const out=new Uint8Array(data.length+records.length*8), dst=view(out);
+  let start=0, offset=0;
+  for (const p of records) {
+    const split=p+66;
+    out.set(data.subarray(start,split),start+offset);
+    dst.setUint32(p+offset,u32(p)+4,true);
+    out.set([0,0,0,0,255,255,255,0],split+offset);
+    start=split; offset+=8;
+  }
+  out.set(data.subarray(start),start+offset);
+  dst.setUint32(base+6,(out.length-base)/2,true);
+  dst.setUint32(base+12,max,true);
+  return out;
+}
+
+export async function normalizeLocalWmf(bytes: Uint8Array) {
+  const result=await processMember(bytes,"wmf",()=>false,false);
+  return processMember(result,"Contents/content.hpf",xml=>{
+    let changed=false;
+    for (const item of xml.getElementsByTagNameNS("*","item")) {
+      if (/^BinData\/[^/]+\.wmf$/i.test(item.getAttribute("href")??"") &&
+          item.getAttribute("media-type")==="application/octet-stream") {
+        item.setAttribute("media-type","image/wmf"); changed=true;
+      }
+    }
+    if (!changed) return false;
+  },false);
+}
+
+async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png" | "wmf" | "Contents/content.hpf",
   edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
   if (bytes.length>archiveLimit || bytes.length<22) invalid();
   const input=view(bytes), eocd=bytes.length-22;
@@ -66,7 +119,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
   const chunks:Uint8Array[] = [], central:Uint8Array[] = [];
   const names=new Set<string>();
   let c=centralAt, outputAt=0, inputAt=0, changed=false;
-  let foundMember=false;
+  let foundMember=false, remaining=archiveLimit;
   for (let i=0;i<count;i++) {
     if (c+46>eocd || u32(c)!==0x02014b50 || u16(c+34)!==0) invalid();
     const flags=u16(c+8);
@@ -82,7 +135,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
     if (end>centralAt || decoder.decode(bytes.subarray(local+30,local+30+n))!==name) invalid();
     const header=bytes.slice(c,record), h=view(header);
     h.setUint32(42,outputAt,true);
-    if (name===member) {
+    if (member==="wmf" ? /^BinData\/[^/]+\.wmf$/i.test(name) : name===member) {
       foundMember=true;
       if (member === "Preview/PrvImage.png") {
         changed=true;
@@ -90,7 +143,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         continue;
       }
       const compressed=bytes.slice(content,end), size=u32(c+24);
-      if (size>(member==="settings.xml" ? 16384 : archiveLimit) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
+      if ((remaining-=size)<0 || size>(member==="settings.xml" ? 16384 : archiveLimit) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
       let data: Uint8Array = compressed;
       if (u16(c+10)===8) {
         const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
@@ -107,7 +160,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         } finally { await reader.cancel(); }
       }
       if (data.length!==size || crc(data)!==u32(c+16)) invalid();
-      const replacement = editXml(decoder.decode(data), edit);
+      const replacement = member==="wmf" ? explicitMaskPalette(data) : editXml(decoder.decode(data), edit);
       if (!replacement) {
         chunks.push(bytes.subarray(local,end));
         outputAt+=end-local;
