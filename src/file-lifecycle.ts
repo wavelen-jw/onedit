@@ -1,3 +1,4 @@
+import {OpenWork} from "./open-work.js";
 import {documentFilename} from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
 import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
@@ -5,7 +6,7 @@ import { composeDocumentPlan, applyDocumentPlan } from "./markdown-compose.js";
 import type { MarkdownPlan } from "./markdown-import.js";
 import { initializeBlankDocument } from './blank-document-defaults.js';
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
-import { isCheckedExternalSibling, siblingDocument, largeDesktopHwpx } from "./core-runtime.js";
+import { isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
 import { verifySavedHwpxMetadata, verifySavedHwpxBytes } from "./saved-hwpx-verification.js";
 import { RhwpAdapter, UnsupportedTableOwner } from "./adapter.js";
 import { controlRequiresReadOnly } from "./core-model-reads.js";
@@ -52,7 +53,7 @@ type UI = {
   copyDownloaded?: () => void;
   download: (bytes: Uint8Array, name: string, requestId: string) => void;
   prepareDisplay?: (candidate: RhwpAdapter, localOpen: boolean) => void;
-  loadOpenFonts?: (candidate: RhwpAdapter) => Promise<void>;
+  loadOpenFonts?: (candidate: RhwpAdapter, work:OpenWork) => Promise<void>;
   tableDragLayout: (page:HTMLElement) => string | undefined;
   clickTableScope?: (page:HTMLElement,at:Pick<PointerEvent,"clientX"|"clientY">,run:()=>void)=>void;
   paintedCellFormats?: () => Readonly<Partial<Record<FormatKind, FormatState>>> | undefined;
@@ -235,7 +236,7 @@ export class FileLifecycle {
       return action();
     }, onError);
   }
-  private classifyReplacement(next: RhwpAdapter) {
+  private classifyReplacement(next: RhwpAdapter, work?:OpenWork) {
     const info = next.call("getDocumentInfo");
     if (info.hwpxUnreadableSection) {
       next.viewerOnlyReason = `${info.hwpxUnreadableSection}번 구역을 읽지 못했습니다. 읽을 수 있는 내용만 표시합니다`;
@@ -247,7 +248,9 @@ export class FileLifecycle {
       next.scope = "readonly";
       return;
     }
-    next.documentLocked = controlRequiresReadOnly(next.readModel("getControls"));
+    const controls = next.readModel("getControls");
+    work?.charge(controls.length * 1024);
+    next.documentLocked = controlRequiresReadOnly(controls);
     next.scope = next.documentLocked ? "readonly" : "edit";
   }
   private enterViewerOnly(next: RhwpAdapter, error: unknown) {
@@ -266,13 +269,13 @@ export class FileLifecycle {
     admit?.(next);
     if (!next.viewerOnlyReason) next.rect(start());
   }
-  private async validateLocalReplacement(next: RhwpAdapter) {
-    this.classifyReplacement(next);
+  private async validateLocalReplacement(next: RhwpAdapter, work:OpenWork) {
+    this.classifyReplacement(next, work);
     try {
-      await finishResponsiveWork(projectSemanticParts.call(next, "validate-open"));
+      await finishResponsiveWork(projectSemanticParts.call(next, "validate-open", work));
     } catch (error) {
       this.enterViewerOnly(next, error);
-      await finishResponsiveWork(projectSemanticParts.call(next, "validate-open"));
+      await finishResponsiveWork(projectSemanticParts.call(next, "validate-open", work));
     }
     if (!next.viewerOnlyReason) next.rect(start());
   }
@@ -450,17 +453,20 @@ export class FileLifecycle {
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
       }
-      const doc = shared || bytes.length > 30 * 1024 * 1024
-        ? largeDesktopHwpx(this.adapter.doc, bytes, shared?owner:!recovered)
-        : siblingDocument(this.adapter.doc, bytes);
+      const doc = shared || bytes.length > 30 * 1024 * 1024 || (bytes[0]===0x50&&bytes[1]===0x4b)
+        ? largeDesktopHwpx(this.adapter.doc, bytes, !shared || owner)
+        : localHwp(this.adapter.doc, bytes);
       try { candidate = new RhwpAdapter(doc); }
       catch (error) { doc.free(); throw error; }
-      await this.ui.loadOpenFonts?.(candidate);
+      const work = new OpenWork(current);
+      // Page metadata and DOM surfaces, independent of visible SVG caching.
+      work.charge(candidate.pageCount * 8192);
+      await this.ui.loadOpenFonts?.(candidate,work);
       if (!current())
         throw Error("글꼴을 준비하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
       this.ui.prepareDisplay?.(candidate, true);
       // Reject malformed structure before asking about the old document.
-      await this.validateLocalReplacement(candidate);
+      await this.validateLocalReplacement(candidate,work);
       if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes);
       if (recovered && candidate.scope !== "edit")
         throw Error("이 복구본을 편집 가능한 문서로 열 수 없습니다.");

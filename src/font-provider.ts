@@ -185,27 +185,27 @@ function* legacySymbolSlots(a:RhwpAdapter, page:number, symbols:FontRecord[]):Ge
 }
 
 // The detached document has no edits or font-environment changes between
-// this scan and byte registration. Hold only source slots across font loads.
-function* scanOpeningFonts(a:RhwpAdapter, authored:readonly string[], pages:SymbolSlot[][]) {
+// this scan and byte registration. Revisit one page at a time after loading.
+function* scanOpeningFonts(a:RhwpAdapter, authored:readonly string[], work?:import("./open-work.js").OpenWork) {
   const eligible=new Set<string>();
   for(let page=0;page<a.doc.pageCount();page++){
     const result:OpenPageFonts=JSON.parse(a.doc.getPageOpenFontSources(page));
     for(const name of result.hftFamilies)if(hftFamilies.has(name)&&authored.includes(name))eligible.add(name);
-    pages.push(result.symbols);
+    work?.charge(result.symbols.length*48+result.hftFamilies.length*64);
     yield;
   }
   hftByDocument.set(a.doc,eligible);
 }
 
-function* collectSymbolTrialMisses(a:RhwpAdapter,unknown:Set<string>,opening?:SymbolSlot[][]):Generator<void,SymbolMisses | undefined> {
+function* collectSymbolTrialMisses(a:RhwpAdapter,unknown:Set<string>,work?:import("./open-work.js").OpenWork):Generator<void,SymbolMisses | undefined> {
   const doc=a.doc;
   const missed:SymbolMisses=new Map();
   const metrics=new Map<Uint8Array<ArrayBuffer>,ReturnType<typeof readLocalGlyphWidths>>();
   for(let page=0;page<doc.pageCount();page++){
     yield;
     let slots: Iterable<SymbolSlot>;
-    if(opening)slots=opening[page];
-    else if(typeof doc.getPageOpenFontSources==='function'){
+    work?.charge(0);
+    if(typeof doc.getPageOpenFontSources==='function'){
       const result:OpenPageFonts=JSON.parse(doc.getPageOpenFontSources(page));
       slots=result.symbols;
     }else{
@@ -335,16 +335,14 @@ function authoredFonts(a:RhwpAdapter){
   }
   return originalNames.get(a.doc)!;
 }
-export async function loadOpenFonts(a:RhwpAdapter){
+export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js").OpenWork){
   const authored=[...authoredFonts(a)];
-  let openingSlots:SymbolSlot[][] | undefined;
+
   try{
     if(typeof a.doc.getPageOpenFontSources==='function'){
-      const pages:SymbolSlot[][]=[];
-      await finishResponsiveWork(scanOpeningFonts(a,authored,pages));
-      openingSlots=pages;
+      await finishResponsiveWork(scanOpeningFonts(a,authored,work));
     }else await finishResponsiveWork(inspectHftParts(a,authored));
-  }catch{hftByDocument.delete(a.doc);}
+  }catch{hftByDocument.delete(a.doc);work?.charge(0)}
   await restoreLocalFaces(authored.filter(name=>name!==substitutedHanyang));
   await Promise.all([...(hftByDocument.get(a.doc)??[])].map(loadHft));
   const alternates=declaredFontAlternates.get(a.doc);
@@ -404,7 +402,7 @@ export async function loadOpenFonts(a:RhwpAdapter){
     do {
       generation=localSourceGeneration;
       unknown=new Set();
-      misses=await finishResponsiveWork(collectSymbolTrialMisses(a,unknown,openingSlots));
+      misses=await finishResponsiveWork(collectSymbolTrialMisses(a,unknown,work));
     } while(generation!==localSourceGeneration);
     publishUnknownCoverage(a,unknown);
     openingSymbolProbe.set(a.doc,{generation,misses});

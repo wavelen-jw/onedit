@@ -330,6 +330,16 @@ export function largeDesktopHwpx(source:HwpDocument, bytes:Uint8Array, owner=fal
     throw Error('HWPX 검사 중 '+detail+' 현재 문서는 유지됩니다.');
   }
 }
+// Native resource gate for a local HWP. Do not enroll it as a Host sibling.
+export function localHwp(source:HwpDocument, bytes:Uint8Array) {
+  const binding=documents.get(source);
+  if(!binding?.openExternal)throw Error('HWP 검사 기능을 사용할 수 없습니다.');
+  const next=binding.openExternal(bytes,'hwp');
+  try{
+    if(next.getDpi()!==source.getDpi()) next.setDpi(source.getDpi());
+    return next;
+  }catch(error){next.free();throw error}
+}
 export function hasCheckedExternalOpen(source: HwpDocument): boolean {
   return !!documents.get(source)?.openExternal;
 }

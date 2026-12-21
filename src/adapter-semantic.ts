@@ -14,14 +14,16 @@ export function projectSemantic(this: RhwpAdapter) {
     return part.value;
 }
 
-export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "validate-open" = "compare") {
+export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "validate-open" = "compare", work?:import("./open-work.js").OpenWork) {
     if (this.viewerOnlyReason) {
       // Explicitly a READ-ONLY DISPLAY projection, not full editable semantics.
       // No export/serialization fallback and no invented cell address. Saving is
       // rejected below; the original file remains the preservation authority.
       const pages: string[] = [];
       for (let page = 0; page < this.pageCount; page++) {
-        pages.push(this.doc.renderPageSvg(page));
+        const svg=this.doc.renderPageSvg(page);
+        work?.charge(svg.length*2);
+        if(use==="compare")pages.push(svg);
         yield;
       }
       return {
@@ -45,6 +47,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     const propertiesByShape = new Map<number, Map<string, ReturnType<typeof strip>>>();
     const paragraph = (p: Position) => {
       const text = this.text(p);
+      work?.charge(1024+text.length*24);
       // A paragraph entirely in one of these two BMP ranges has one scalar per
       // code unit, and all its characters select the same native language slot.
       const uniformKey = !/[^가-힣]/u.test(text) ? "hangul-syllable" :
@@ -105,6 +108,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
       return { text, properties: strip(this.paraProps(p)), chars };
     };
     const objects = this.readModel("getObjects");
+    work?.charge(objects.length*4096);
     // Core lists every root table and sets anchored from treat_as_char.
     // Only those paragraphs can own the inline offsets queried below.
     const inlineTableParagraphs = new Set(objects.filter(o => o.kind === "table" && !o.anchored).map(o => o.para));
@@ -126,6 +130,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
         yield;
       }
     const model = this.readModel("getCursorModel");
+    work?.charge(model.lists.length*1024);
     const unaddressable=new Set<number>(), requiredOwners=new Map<string,any>();
     const listById = new Map<number, any>();
     for (const entry of model.lists) {
@@ -135,6 +140,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     for(const entry of tableLists){
       let owner=entry;const seen=new Set<number>(),chain=[entry];
       while(owner.hostListId!==0){
+        work?.charge(128);
         if(seen.has(owner.hostListId))throw Error('의미 검사 소유 경로가 순환합니다.');
         seen.add(owner.hostListId);owner=listById.get(owner.hostListId);
         if(!owner)throw Error('의미 검사 소유 문단이 없습니다.');
@@ -145,6 +151,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     }
     const cells = [];
     for (const l of model.lists.filter((l: any) => l.isCell && l.hostListId === 0)) {
+      work?.charge(1024+l.paraCount*8);
       cells.push({
         sec: l.sectionIndex,
         para: l.hostPara,
@@ -189,6 +196,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
     const nestedCells = [];
     for (const l of tableLists.filter((l: any) => l.hostListId !== 0 && !unaddressable.has(l.listId))) {
         const p = this.listPosition(l, model.lists);
+        work?.charge(1024+this.count(p)*8);
         nestedCells.push({
           position: p,
           row: l.row,
@@ -286,7 +294,7 @@ export function* projectSemanticParts(this: RhwpAdapter, use: "compare" | "valid
           const owner=semanticPosition(row.focus);
           try {
             const clip=captureFragmentObject(this,row);
-            try{return {owner,fragment:Array.from(clip.toFragmentBytes())};}
+            try{const bytes=clip.toFragmentBytes();work?.charge(bytes.length);return {owner,fragment:use==="compare"?Array.from(bytes):[]};}
             finally{clip.free();}
           } catch (error) {
             if (row.focus.kind !== "body" ||
