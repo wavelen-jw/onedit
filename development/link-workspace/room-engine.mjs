@@ -235,8 +235,8 @@ export function createDocument(folder,{credentials:access,expires,source,crashHo
   function handle(op,actor,joinedAt,until,approvedLayout) {
     must(writers.get(actor)!==false&&op.actor===actor,'ACCESS');
     // Validate the client envelope before duplicate comparison and journalling.
-    checkEnvelope(op);
     must(!Object.hasOwn(op,'committed'),'INVALID_RECEIPT');
+    checkEnvelope(op);
     if(byId.has(op.id)){
       const seen=byId.get(op.id);must(same(submission(seen.action),op),'OP_CONFLICT');
       events.push({event:'duplicate',seq:seen.seq,actor});return {entry:seen,duplicate:true};
