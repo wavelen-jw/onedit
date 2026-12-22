@@ -37,6 +37,8 @@ function* verifyCheckedReopen(a: RhwpAdapter, bytes: Uint8Array) {
 // match the current content and formatting. Always free the detached handle.
 export function* verifyReopenedDocument(a: RhwpAdapter, reopened: RhwpAdapter) {
     try {
+      if (a.doc.macroPreservationProof?.() !== reopened.doc.macroPreservationProof?.())
+        throw Error("매크로 원본 데이터가 달라 저장을 중단했습니다. 원본을 보관하세요.");
       if (typeof a.doc.workspaceAttachmentProof === "function" &&
           a.doc.workspaceAttachmentProof() !== reopened.doc.workspaceAttachmentProof())
         throw Error("내장 개체가 달라 저장을 중단했습니다.");

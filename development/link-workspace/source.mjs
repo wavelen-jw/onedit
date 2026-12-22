@@ -133,6 +133,7 @@ export function discover(d){
 export function inspectFile(bytes){
 const fileSha=sha(bytes);
 const source=open(bytes);
+const macroProof=source.macroPreservationProof();
 try{
 const {keys,meta,counts,skipped,seed}=discover(source),styles=rich(source,keys,seed);
 const initialMap=new Flow(keys,seed);
@@ -173,6 +174,8 @@ function fit(d,p,rows,beforeInput=false){
 // control order before export, including hosts moved by previous line breaks.
 const references=new WeakMap([[keys,originalIdentities]]);
 function checkedContent(d,checkEdits=false,index=initialMap,model){
+ // Bind all room replays and server exports to the original opaque parts.
+ assert.equal(d.macroPreservationProof(),macroProof,'ROUNDTRIP_DRIFT');
  const lists=j(d.getCursorModel()).lists,local=tables(lists,index);
  if(!references.has(index.keys))references.set(index.keys,local);
  const identities=references.get(index.keys);

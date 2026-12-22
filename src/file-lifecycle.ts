@@ -329,7 +329,9 @@ export class FileLifecycle {
           this.continuation = null;
           this.notice = next.viewerOnlyReason
             ? `읽기 전용 표시 · ${next.viewerOnlyReason} · 편집/저장 미지원, 원본 파일 보존`
-            : "";
+            : next.doc.macroPreservationProof?.().startsWith("opaque:")
+              ? "매크로 실행 차단 · 저장할 때 원본 매크로를 유지합니다."
+              : "";
           prepareCommands?.();
           this.ui.change(true);
         },
