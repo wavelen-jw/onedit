@@ -11,13 +11,16 @@
 
 Binding은 `documentId, documentInstanceId, workingCopyId, mutationRevision, hostVersion`입니다. 같은 파일을 다시 열어도 instance가 달라집니다. 문서가 바뀌면 이전 선택, 초안, 승인을 다시 사용하지 않습니다. `hostVersion`은 Host가 제공하는 별도 버전입니다. 생성 확정, 선택 수정 적용, 파일 열기에는 안정적인 `operationId`가 필요합니다. 연결 이후의 이벤트는 sequence가 있는 메타데이터이며 문서 원문·프롬프트를 담지 않습니다. 누락 신호 `resync-required`를 받으면 `getState`로 다시 확인합니다. iframe의 `load`만으로 API 준비가 보장되지 않습니다. 샘플은 편집기가 표시된 뒤 명시적으로 연결합니다. `ready`는 연결 후 이벤트입니다.
 
-## 기본 20개와 선택 확장 3개
+## 기본 20개와 선택 확장 6개
 
 기존 세션의 메서드와 권한은 유지합니다. DTO에서 생략하지 않은 메서드는 현재 Binding을 옵션으로 받습니다.
 
 | 메서드 | 권한 | 요청 → 응답 | 범위 |
 | --- | --- | --- | --- |
 | `getCapabilities` | read | `{}` → `Capabilities` | 현재 연결의 메서드, 형식, 한도, 선택 범위. 실제 권한/지원 여부는 메서드 목록과 상태를 함께 확인. |
+| `listMemos` | memo-v1 + read | `{start:0}` | 현재 판본의 메모 조회 |
+| `selectMemo` | memo-v1 + read | `{id}` | 인용 위치로 이동 |
+| `editMemo` | memo-v1 + edit | `{action,...}` | 메모 생성·수정·삭제 |
 | `listTargets` | targets-v1 + read + edit | `{kind:"body" 또는 "cell",start,count}` → `{binding,entries,expiresAt,more}` | 1부터 시작, 1~8문단. 제목도 본문 순서로 조회. 미지원 항목은 원문과 ID 미제공. |
 | `pinTarget` | targets-v1 + read + edit | `{id}` → `Snapshot` | 마지막 조회의 지원 문단 하나. 세션·Binding 변경 또는 만료 시 재조회. 같은 문구가 여럿이면 사용자 확인 없이 자동 지정 금지. |
 | `getState` | read | `{}` → `State` | 현재 Binding, selection revision, readonly/dirty, Undo/Redo, 열기 형식. |

@@ -8,7 +8,10 @@ const identity={documentId:'initial',workingCopyId:'copy',documentInstanceId:'in
 const live={binding:identity,selectionRevision:0,dirty:false,pageCount:1,hasSelection:false,composition:false,readonly:false,canUndo:false,canRedo:false};
 const digest=async bytes=>Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
 test('package exports and versioned schemas match the actual runtime',async()=>{
- assert.equal(typeof OneditHostClient.connect,'function');assert.equal(Object.keys(methods).length,23);
+ assert.equal(typeof OneditHostClient.connect,'function');assert.equal(Object.keys(methods).length,26);
+ assert.deepEqual(Object.entries(methods).filter(([k])=>k.endsWith('Memo')||k==='listMemos'),[
+  ['listMemos',['listMemos','read']],['selectMemo',['selectMemo','read']],['editMemo',['editMemo','edit']]
+ ]);
  assert.deepEqual(Object.keys(methods).filter(k=>methods[k][1]==='targets-v1'),['listTargets','pinTarget']);
  assert.deepEqual(Object.keys(methods).filter(k=>methods[k][1]==='release-export-v1'),['releaseExport']);
  assert.deepEqual(version,{protocol:'onedit-host',transportVersion:2,apiVersion:'1.0'});
