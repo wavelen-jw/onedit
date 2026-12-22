@@ -1,3 +1,4 @@
+import { requestEditorSubmit, bindEmbeddedEditorSubmit } from "./local-form-action.js";
 import { readFontSize, readTracking } from "./character-number-fields.js";
 import { recordToolbarFormat } from "./feature-usage.js";
 import { lineSpacingMode, lineSpacingModes, readLineSpacing } from "./line-spacing.js";
@@ -167,6 +168,7 @@ export function bindQuickDraft(form: HTMLFormElement, editor: Interaction, busy:
         e.target.getAttribute('aria-expanded') === 'true') return;
     if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); captured = undefined; invalidated = false; guard.close(); sync(); restoreFocus(); }
   }, true);
+  bindEmbeddedEditorSubmit(form);
   form.onsubmit = event => {
     event.preventDefault();
     if (!guard.ready() || busy()) return;
@@ -300,11 +302,11 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     (props, target) => execute({ type: "char", props }, target), restoreFocus, note, blockedReason, readBusy);
   // Native change commits a chosen font/size. Typing remains a draft until
   // change or Enter; composing text and invalid targets still use the guard.
-  size.addEventListener("change", () => { if (!size.closest('[data-ui-relocating]')) form.requestSubmit(); });
-  tracking.addEventListener("change", () => { if (!tracking.closest('[data-ui-relocating]')) form.requestSubmit(); });
+  size.addEventListener("change", () => { if (!size.closest('[data-ui-relocating]')) requestEditorSubmit(form); });
+  tracking.addEventListener("change", () => { if (!tracking.closest('[data-ui-relocating]')) requestEditorSubmit(form); });
   font.addEventListener("change", () => {const chosen=font.value; if(!chosen||font.closest('[data-ui-relocating]'))return;
     void ensureFont(chosen).then(()=>{if(font.value!==chosen||!toolbarFormContains(form,doc.activeElement))return;
-      if(fontStatus(chosen).status!=='loaded'){note.textContent=fontActionFailure(chosen);return;}form.requestSubmit();});
+      if(fontStatus(chosen).status!=='loaded'){note.textContent=fontActionFailure(chosen);return;}requestEditorSubmit(form);});
   });
   const colorLabel = color.closest("label")!;
   colorSplit = mountTextColorSplit(doc, editor, color, {busy,readBusy,focus:restoreFocus,
@@ -353,7 +355,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   (props, target) => execute({ type: "paragraph", props }, target), restoreFocus, spacingNote, blockedReason, readBusy);
   const spacingCombo=mountEditableCombo(value,()=>[{label:"줄 간격 (%)",values:percentages.map(String)}],()=>{type.value="Percent";});
   type.addEventListener("change", spacingHint);
-  value.addEventListener("change", () => {if(value.value&&!type.value)type.value='Percent';spacingHint();spacing.requestSubmit();});
+  value.addEventListener("change", () => {if(value.value&&!type.value)type.value='Percent';spacingHint();requestEditorSubmit(spacing);});
   const catalogButtons: {button: HTMLButtonElement; id: string}[] = [];
   const mountedButtons: HTMLButtonElement[] = [];
   // Rehost the real original buttons: menu/shortcut/toolbar share one handler.

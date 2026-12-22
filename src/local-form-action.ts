@@ -1,7 +1,7 @@
 // Local commands must not depend on permission to submit a web form.
 // Chromium also activates the default button on Enter in a single-line
 // input. Cancel that click's default so it cannot dispatch a second submit.
-export function bindLocalFormAction(form: HTMLFormElement, run: (button: HTMLElement | null) => void) {
+function interceptButton(form: HTMLFormElement, run: (button: HTMLButtonElement) => void) {
   form.addEventListener("click", event => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
     const button = event.target.closest("button");
@@ -9,10 +9,33 @@ export function bindLocalFormAction(form: HTMLFormElement, run: (button: HTMLEle
     event.preventDefault();
     run(button);
   });
+}
+
+export function bindLocalFormAction(form: HTMLFormElement, run: (button: HTMLElement | null) => void) {
+  interceptButton(form, run);
   // Keep requestSubmit() and keyboard/accessibility submit events local too.
   form.addEventListener("submit", event => {
     if (event.defaultPrevented) return;
     event.preventDefault();
     run(event.submitter);
   });
+}
+
+// A sandbox can suppress native form submission before the submit event.
+// Keep the existing submit listeners (including capture-phase validation),
+// but never ask the embedded browser to send a form or navigate.
+export function requestEditorSubmit(form: HTMLFormElement, button?: HTMLButtonElement) {
+  const view = form.ownerDocument.defaultView;
+  if (!view || !form.isConnected || (button && (button.form !== form || button.matches(":disabled")))) return;
+  if (view.parent === view) return form.requestSubmit(button);
+  if (!form.noValidate && !button?.formNoValidate && !form.reportValidity()) return;
+  form.dispatchEvent(new view.SubmitEvent("submit", {bubbles: true, cancelable: true, submitter: button ?? null}));
+}
+
+const embeddedForms = new WeakSet<HTMLFormElement>();
+export function bindEmbeddedEditorSubmit(form: HTMLFormElement) {
+  const view = form.ownerDocument.defaultView;
+  if (!view || view.parent === view || embeddedForms.has(form)) return;
+  embeddedForms.add(form);
+  interceptButton(form, button => requestEditorSubmit(form, button));
 }

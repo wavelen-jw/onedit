@@ -77,7 +77,7 @@ const shot=(c,name)=>c.p.screenshot({path:ev+'/'+name+'.png'})
 try{
  await create()
  server=http.createServer((q,r)=>{
-  if(q.url==='/'){r.setHeader('Content-Type','text/html;charset=utf-8');return r.end('<body style="display:flex;margin:0;height:100vh"><aside style="width:25%;font:18px system-ui;padding:20px">시험 채팅<br><textarea id="chat" placeholder="선택 수정"></textarea></aside><iframe style="width:75%;border:none" src="'+ed+'/ai/live/"></iframe>')}
+  if(q.url==='/'){r.setHeader('Content-Type','text/html;charset=utf-8');return r.end('<body style="display:flex;margin:0;height:100vh"><aside style="width:25%;font:18px system-ui;padding:20px">시험 채팅<br><textarea id="chat" placeholder="선택 수정"></textarea></aside><iframe sandbox="allow-scripts allow-same-origin allow-downloads" style="width:75%;border:none" src="'+ed+'/ai/live/"></iframe>')}
   if(/^\/sdk\/[a-zA-Z0-9_/-]+\.js$/.test(q.url)){r.setHeader('Content-Type','text/javascript');return r.end(readFileSync(sdk+q.url.slice(4)))}
   r.writeHead(404);r.end()
  })
@@ -120,6 +120,21 @@ try{
  ok('Chrome',browser.version())
  const a=await enter('alice','가람'),b=await enter('bob','나리')
  await until(async()=>(await a.live()).peers.length===2,'peer')
+ if(process.env.FORMAT_SANDBOX){
+   for(const [how,pt] of [['click','17'],['enter','18']]){
+     await title(a);await a.p.keyboard.press('Shift+End');await a.p.keyboard.press('Alt+l')
+     const dialog=a.f.locator('#format[open]'),size=dialog.locator('[name=fontSize]')
+     await size.fill(pt)
+     if(how==='click')await dialog.locator('button[type=submit]').click()
+     else await size.press('Enter')
+     await dialog.waitFor({state:'hidden',timeout:5000})
+     await sync(a,b)
+     await title(b);await b.p.keyboard.press('Shift+End');await b.p.keyboard.press('Alt+l')
+     assert.equal(await b.f.locator('#format[open] [name=fontSize]').inputValue(),pt)
+     await b.p.keyboard.press('Escape')
+     ok('sandbox-format-'+how,pt)
+   }
+ }else{
  if(!process.env.DEEP&&!process.env.REPLACEMENT){
  await title(a);await write(a,'Alpha')
  await until(async()=>(await text(b)).includes('Alpha'),'Alice to Bob')
@@ -131,6 +146,7 @@ try{
  for(const width of [1340,1001,1000,900,390])await directory(b,width);
  }
  await (await import(process.env.REPLACEMENT?'./replacement.mjs':process.env.TEN?'./ten.mjs':'./full.mjs')).run({a,b,drop:()=>{dropNext=true},url,req:call,post,room,owner,status,enter,host,ed,clients,sockets,tickets,ok,wait,until,focus,title,write,sync,keys,text,shot,ev,sha,fixture,workspace,restart:async()=>{await workspace.close();workspace=await startWorkspace(base,{workers:1,resume:true})}})
+ }
  assert.deepEqual(pageErrors,[])
 }catch(e){
  console.error(e.stack)

@@ -1,3 +1,4 @@
+import { requestEditorSubmit } from "../local-form-action.js";
 import { sameEditTarget as sameFormatTarget } from "../edit-target.js";
 export { sameFormatTarget };
 
@@ -41,7 +42,7 @@ export function formatInputGuard(form: HTMLElement, {view, deferPointerSubmit}: 
       clearSubmit();
       if (nativeForm && submitter && dialog?.open && dialog.contains(doc.activeElement) && doc.hasFocus() && ready() &&
           submitter.form === nativeForm && !submitter.matches(":disabled"))
-        nativeForm.requestSubmit(submitter);
+        requestEditorSubmit(nativeForm, submitter);
     }, 0);
   });
   if (nativeForm && dialog && win) {

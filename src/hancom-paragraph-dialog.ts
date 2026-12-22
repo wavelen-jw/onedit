@@ -1,3 +1,4 @@
+import { requestEditorSubmit } from "./local-form-action.js";
 import { paragraphAutoTabs } from "./formatting.js";
 import { objectLinePalette } from './object-line-palette.js';
 import { formatDisclosure } from './format-dialog-layout.js';
@@ -181,7 +182,7 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     const key=e.key.toLowerCase();
     if(key==="enter"&&e.isTrusted&&!e.altKey&&alignButtons.includes(e.target as HTMLButtonElement)){
       const form=dialog.querySelector("form"), submit=form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if(form&&submit&&!submit.disabled){e.preventDefault();e.stopPropagation();form.requestSubmit(submit);}
+      if(form&&submit&&!submit.disabled){e.preventDefault();e.stopPropagation();requestEditorSubmit(form, submit);}
       return;
     }
     if(e.altKey&&key==="d"){e.preventDefault();dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();return;}
