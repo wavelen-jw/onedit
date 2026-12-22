@@ -2,13 +2,13 @@
   "upstream": "https://github.com/edwardkim/rhwp",
   "referenceVersion": "0.8.7",
   "toolchain": "Rust 1.93.1 / wasm32-unknown-unknown",
-  "downstreamRevision": "8bd1ab41e2d4bc9f368cbb558509e54ff00b7bb7",
-  "publicApp": "b847ff8e8b47cadd36514d00551fbe3fe686ebf3753eb729b9adcd636904c326",
+  "downstreamRevision": "34312c998afb8e9735d13c1850e56715d49d6a6c",
+  "publicApp": "85e9f258356cc96be0ffcfc5405c8ae786ae8dfd540b0754f8160ca745634682",
   "files": {
     "rhwp.js": "f70d39ee4c42532a863a314b1319252c1aee2a1bfbae2bd0db54a0078c765109",
-    "rhwp.d.ts": "eddf802921815d1710aac1e91e06cab4f9f0385cd090404da06fef8380a9b503",
-    "rhwp_bg.wasm": "bd93c117e91802791419550f07f96152436fdce645c5a725e69353053c584eb9",
-    "rhwp_bg.wasm.d.ts": "33430012bf484770583f711462112ffd24244186723169a189905464373d7cb0"
+    "rhwp.d.ts": "7c0f68a5e7329fafb6905a6a93a01465f96abae63bb1487c775b764601f3bdaf",
+    "rhwp_bg.wasm": "c96998742873b98ca1a10178f33cc0a2b5c528c4c6dab5ac951ff121d9045527",
+    "rhwp_bg.wasm.d.ts": "b2e200e533a7523315b5d7eec39a8b5cbba4b6dce863bf38da0ed0b33f3bead8"
   },
   "compilerSourcePaths": "remapped for redistribution"
 }
