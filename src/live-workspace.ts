@@ -44,6 +44,30 @@ export function installWorkspace(
   const owner = mode === 'start' || mode === 'workspace',
     guest = mode === 'share';
   const {css,panel,help,join,resume,share,draft} = mountWorkspacePanel(() => live);
+  // Direct links use a fixed bar above the document. Reserve its actual
+  // footprint even when room controls change. Embedded rooms use the footer.
+  if (!hostRoom) {
+    css.textContent += `
+      body.workspace-modern:has(#co-bar) > header:has(> #review-memos) {
+        padding-inline-end: max(12px, var(--room-inset, 0px));
+      }
+      body.workspace-modern #co-bar:not(.co-attention) {
+        max-width: min(65vw, calc(100vw - 152px));
+        overflow-x: auto;
+      }
+      @media (max-width:700px) {
+        body.workspace-modern #co-bar:not(.co-attention) { max-width: min(50vw, calc(100vw - 152px)) }
+      }`;
+    const reserve = () => {
+      const box = panel.getBoundingClientRect();
+      const inset = box.top < (document.querySelector('body > header')?.clientHeight ?? 0)
+        ? Math.ceil(window.innerWidth - box.left) + 6 : 0;
+      document.body.style.setProperty('--room-inset', inset + 'px');
+    };
+    new ResizeObserver(reserve).observe(panel);
+    new MutationObserver(reserve).observe(panel, {attributes: true, attributeFilter: ['class']});
+    window.addEventListener('resize', reserve);
+  }
   const box = share.querySelector('input')!,
     linkButton = byId('co-copy');
   let original: Uint8Array | undefined,
