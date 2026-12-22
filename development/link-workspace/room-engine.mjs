@@ -39,7 +39,11 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   if(resume&&!connection)assert(existsSync(dbfile),'LEDGER_STATE');
   const events=trace??{push(){}};
   const writers=new Map();
-  let failNext=false,serialized;
+  let failNext=false,serialized,lastFit;
+  // A strict post-check proves the weaker precondition of the very next
+  // plain insertion. Never carry a proof across a rollback, Undo or export.
+  const plain=op=>op.type==='write'&&!op.hostReceipt&&!op.format&&!op.members&&
+    !op.cut.length&&!op.text.includes('\n');
   let identity,keys,seed,styles,index,fileSha,bytes,edit,texts,checkedContent,initial,filename;
   let memberBytes,memberSha,attachment,retained=0,historyWeight=0;
   const editWeight=action=>768+Buffer.byteLength(JSON.stringify(action))+
@@ -66,12 +70,40 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   const recentLimit=128*1024;
   let recent=[];
   function rememberBefore(t,atoms,seq,actor,buffer=recent){
-    buffer.push({t,atoms,seq,actor});
+    // A run of pure insertions need not retain a full array per key. Prove
+    // the inverse splice against the *actual* adjacent snapshots, by object
+    // identity (including cut and style metadata), never by the wire edit.
+    // The newest snapshot stays materialized for the common one-step race.
+    const prev=buffer.at(-1);
+    if(prev?.t===t&&prev.atoms&&atoms.length>prev.length){
+      const added=atoms.length-prev.length;
+      let at=0;
+      while(at<prev.length&&prev.atoms[at]===atoms[at])at++;
+      let end=prev.length;
+      while(end>at&&prev.atoms[end-1]===atoms[end-1+added])end--;
+      if(end===at){
+        prev.at=at;prev.added=added;prev.atoms=undefined;
+      }
+    }
+    buffer.push({t,atoms,seq,actor,length:atoms.length});
     let references=0;
     for(let i=buffer.length-1;i>=0;i--){
-      references+=buffer[i].atoms.length;
+      // Bound reconstruction work by the original uncompressed lengths.
+      references+=buffer[i].length;
       if(references>recentLimit||buffer.length-i>128){buffer.splice(0,i+1);break}
     }
+  }
+  function priorAtoms(touched){
+    if(touched[0].atoms)return touched[0].atoms;
+    const end=touched.findIndex(r=>r.atoms);
+    if(end<0)return; // fall back to full replay
+    const result=touched[end].atoms.slice();
+    for(let i=end-1;i>=0;i--){
+      const r=touched[i];
+      if(r.seq+1!==touched[i+1].seq||result.length!==r.length+r.added)return;
+      result.splice(r.at,r.added);
+    }
+    return result;
   }
   let byId=new Map();
   const receipts=new Map();
@@ -122,12 +154,15 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         return candidate;
       }
       withTextOrigin(doc,actions,after=>{
+        let prior;
         for(const action of actions){
           const t=action.target,prev=model.visible(t);
           validateSource(action,candidate);
           model.apply(action);
           const now=model.visible(t);
-          edit(doc,t,patches(prev,now),candidate.index,prev,now);
+          const reuse=plain(action);
+          const checked=edit(doc,t,patches(prev,now),candidate.index,prev,now,reuse?prior:undefined);
+          prior=reuse?checked:undefined;
           after(action,model);
           candidate.index=candidate.index.updated(model,[t]);
           const seq=++candidate.revision;
@@ -140,6 +175,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     }catch(error){doc.free();throw error}
   }
   function useVersion(next){
+    lastFit=undefined;
     pages.clear();
     const prior=doc;
     ({model,index,doc,log,byId,revision,recent}=next);
@@ -162,6 +198,28 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     identity=sha(JSON.stringify({pin:storagePin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
     if(!resume&&source)storeLink(folder,access,{generation:0,closed:false,expires},false);
     boot(!resume);
+  }
+  // A stale sender has seen its base plus its own queued edits. In an
+  // insertion-only suffix, erasing peer insertions preserves the order of
+  // every other atom iff the sender did not use them as anchors. Grouped
+  // inserts attach to the left and new groups to the right in either view.
+  // Never infer the original range for a cut, history action or structural edit.
+  function insertionSource(op,model,log){
+    if(model.commands.size||model.reordered.has(op.target)||!Array.isArray(op.cut)||op.cut.length)return;
+    const peers=new Set();
+    for(let i=op.base;i<log.length;i++){
+      const a=log[i].action;
+      if(a.type!=='write'||a.cut.length||a.members||a.hostReceipt||a.format||
+          a.inputAt!==undefined||model.replacements.has(a.group))return;
+      if(a.actor===op.actor){
+        if(a.base>op.base||peers.has(a.left)||peers.has(a.right))return;
+      }else if(a.target===op.target){
+        let index=0;
+        for(const _ of a.text)peers.add(a.id+':'+index++);
+      }
+    }
+    const current=model.visible(op.target);
+    return peers.size?current.filter(a=>!peers.has(a.id)):current;
   }
   function validateSource(op,snapshot){
     const {model,log,revision,recent}=snapshot;
@@ -189,13 +247,15 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     }
     if(op.type!=='write')return;
     must(typeof op.target==='string'&&model.fields.has(op.target),'STALE_TARGET');
-    const touched=recent.filter(it=>it.t===op.target&&it.seq>op.base);
     let v;
     if(op.base===revision||log.slice(op.base).every(e=>e.action.actor===op.actor)){
       v=model.visible(op.target);
-    }else if(op.base>=revision-recent.length&&!touched.some(it=>it.actor===op.actor)){
-      v=touched.length?touched[0].atoms:model.visible(op.target);
-    }else{
+    }else if(op.base>=revision-recent.length){
+      const touched=recent.filter(it=>it.t===op.target&&it.seq>op.base);
+      v=touched.some(it=>it.actor===op.actor)?insertionSource(op,model,log)
+        :touched.length?priorAtoms(touched):model.visible(op.target);
+    }
+    if(!v){
       // Reconstruct an in-flight chain of local keys. Only text is needed.
       if(model.commands.size){
         // Recover the exact source interval for queued keystrokes. A missing
@@ -232,7 +292,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     const id=job.actor+'.'+(journal.serial(job.actor)+1);
     return checkedWrite(doc,index,model,p.range,p.before,p.after,job.actor,id,revision,receipt);
   }
-  function handle(op,actor,joinedAt,until,approvedLayout) {
+  function handle(op,actor,joinedAt,until,approvedLayout,previous) {
     must(writers.get(actor)!==false&&op.actor===actor,'ACCESS');
     // Validate the client envelope before duplicate comparison and journalling.
     must(!Object.hasOwn(op,'committed'),'INVALID_RECEIPT');
@@ -300,9 +360,12 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     const advanced=index.updated(m,[t]);
     const entry={action:op,seq:revision+1};
     const snap=doc.saveSnapshot();
-    let rewound;
+    let rewound,checked;
     try{
-      edit(doc,t,diff,index,before,after);
+      const reuse=plain(op);
+      const result=edit(doc,t,diff,index,before,after,
+        reuse&&previous?.revision===revision?previous.fit:undefined);
+      if(reuse)checked=result;
       if(op.hostReceipt){
         must(doc.pageCount()===approvedLayout?.afterPages,'STALE_TARGET');
         verified({doc,index:advanced,model:m,revision:revision+1});
@@ -325,9 +388,11 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);model=m;
     index=advanced;rememberBefore(t,before,revision,actor);
     events.push({event:'commit',actor,id:op.id,seq:revision,base:op.base,type:op.type,t,changed:diff});
-    return {entry,duplicate:false};
+    if(checked)lastFit={revision,fit:checked};
+    return {entry,duplicate:false,length:after.length};
   }
   function verify(){
+    lastFit=undefined;
     if(serialized?.seq===revision&&sha(serialized.bytes)===serialized.sha)return serialized;
     return serialized=verified({doc,index,model,revision});
   }
@@ -344,6 +409,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     return {seq:revision,bytes:b,sha:sha(b),...(trace?{content:result}:{})};
   }
   function dispose(){
+    lastFit=undefined;
     try{doc?.free()}finally{doc=undefined;if(!connection)db?.close();db=undefined;serialized=undefined}
   }
   try{
@@ -380,6 +446,9 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     return {actor,id,draftEpoch:prev?.draft_epoch??0};
   }
   function execute(job){
+    // Consume even for failed or non-edit jobs. No client-supplied field can
+    // request reuse. This room cannot have two unacknowledged writers.
+    const previous=lastFit;lastFit=undefined;
     checkExpiry(job.until);
     if(job.expect&&!same(job.expect,stamp()))throw Error('SESSION_STALE');
     if(job.kind==='start'){
@@ -456,8 +525,8 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       }
       case 'submit':{
         if(job.hostEdit)job.action=approvedWrite(job);
-        const result=handle(job.action,job.actor,job.joinedAt,job.until,job.hostEdit?.proposal.layout);
-        return enhanced(job.action,model)?{...result,lengths:lengths()}:{...result,length:model.visible(job.action.target).length};
+        const result=handle(job.action,job.actor,job.joinedAt,job.until,job.hostEdit?.proposal.layout,previous);
+        return enhanced(job.action,model)?{...result,lengths:lengths()}:{...result,length:result.length??model.visible(job.action.target).length};
       }
       case 'save':
         must(job.actor==='A'||!attachment,'OWNER_ATTACHMENT_ONLY');
@@ -482,7 +551,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   return {
     run(job){const result=execute(job);return {result,stamp:stamp()}},
     stamp,dispose,
-    get weight(){return retained+pages.weight+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+r.atoms.length*8,0)},
+    get weight(){return retained+pages.weight+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+(r.atoms?.length??0)*8,0)},
     // Local controller only. None of these hooks are dispatched from the network.
     get log(){return log},get index(){return index},get texts(){return model.texts()},
     verify,failStorageOnce(){failNext=true},

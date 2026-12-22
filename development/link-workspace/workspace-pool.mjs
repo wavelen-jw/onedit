@@ -57,7 +57,9 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
         const action=job.hostEdit?m.value.result.entry.action:job.action;
         if(job.hostEdit)assert(action.actor===job.actor&&action.hostReceipt===job.hostEdit.receipt);
         assert(record.row.op===action.id&&record.row.parent===job.expect.head);
-        await commits.append(record,job.until);
+        // With a single pending room no other validated record can join
+        // this batch yet. Still await the durable receipt before publishing.
+        await commits.append(record,job.until,pending.size===1);
       }else assert(!m.record);
       finish(task,m.error,m.value);
     }catch(e){
@@ -176,13 +178,26 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
       w.jobs.push({id,job,resolve,reject,at:performance.now()});pump(w);
     });
   }
+  function evict(w,ids){
+    // Invalidate the hot hint now. The worker receives this message after
+    // its current job and before any future acquisition from this lane.
+    // Its reply updates memory weights; count each eviction only once.
+    if(!ids.length)return;
+    for(const id of ids)if(w.cache.delete(id))totals.evictions++;
+    w.worker.postMessage({expire:ids});
+  }
   function sweep(now){
+    if(stopping)return;
     for(const w of lanes){
-      if(!w.worker||w.retiring||w.active||w.jobs.length)continue;
-      if(w.last+idleMs<=now){void retire(w);continue}
+      if(!w.worker||w.retiring)continue;
+      if(!w.active&&!w.jobs.length&&w.last+idleMs<=now&&![...w.rooms].some(id=>pending.has(id))){
+        void retire(w);continue;
+      }
+      // One busy room must not pin idle siblings. Pending covers queued
+      // jobs, the current job and responses awaiting durable publication.
       const expire=[];
-      for(const [id,time] of w.cache)if(time+idleMs<=now)expire.push(id);
-      if(expire.length)w.worker.postMessage({expire});
+      for(const [id,time] of w.cache)if(time+idleMs<=now&&!pending.has(id))expire.push(id);
+      evict(w,expire);
     }
     if(!pending.size&&lanes.every(w=>!w.worker||w.retiring)&&!commits.idle())void commits.stop();
   }
@@ -192,7 +207,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
       const w=affinity.get(id);
       if(!w)return;
       assert(!pending.has(id));
-      if(w.worker&&!w.retiring&&w.cache.has(id))w.worker.postMessage({expire:[id]});
+      if(w.worker&&!w.retiring&&w.cache.has(id))evict(w,[id]);
       w.rooms.delete(id);affinity.delete(id);
     },
     async stopWorker(id){const w=affinity.get(id);if(w)await retire(w,true)},

@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.0.19`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.0.24`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -82,7 +82,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.0.19`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.0.24`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -149,7 +149,7 @@ checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.19/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.24/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -214,8 +214,8 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 메모 원문을 바꿀 때는 기존 일치 문자의 서식을 먼저 따른다. 결과에서 원래 서식 구간 하나가 통째로 사라지고 대체문에 구간 수만큼의 글자소가 있으면 각 구간에 한 글자소 이상을 확보하여 원문 비율로 나눈다. 구간 수보다 짧은 대체문은 기존 문자 매핑을 유지한다. 이 규칙은 일반 선택 수정이나 메모 의견 내용에는 적용되지 않는다.
 
-### HWPX 매크로 보존
+### HWP 및 HWPX 매크로 보존
 
 
 
-개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. 기존 HWP 바이너리 검사 정책은 유지됩니다.
+개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.

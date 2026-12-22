@@ -77,16 +77,24 @@ export class PeerOverlay {
     if (!sameLayout || last.online !== online || last.aliases !== aliases ||
         last.marks.size !== peers.size || [...peers.values()].some(peer => !last.marks.has(peer))) {
       const marks = new Map<Peer, Mark>();
+      // Readers often start at the same caret. Share one layout read per point
+      // in this frame only; each participant keeps a separate name and colour.
+      const points = new Map<string, Mark>();
       for (const peer of peers.values()) {
         if (!online.includes(peer.actor) || peer.base !== seq) continue;
         const prior = sameLayout && native !== undefined && last.marks.get(peer);
         if (prior) {marks.set(peer, prior); continue;}
         try {
+          const key = peer.anchor === undefined || peer.anchor === peer.offset ? peer.target + '/' + peer.offset : '';
+          const same = key && points.get(key);
+          if (same) {marks.set(peer, same); continue;}
           const focus = flow.point(peer.target, peer.offset);
           const caret = a.rect(focus);
           const boxes = peer.anchor === undefined || peer.anchor === peer.offset ? [] :
             editor.rectangles(undefined, undefined, {kind:'text', anchor:flow.point(peer.target, peer.anchor), focus});
-          marks.set(peer, {caret, boxes, para:focus.para});
+          const mark = {caret, boxes, para:focus.para};
+          marks.set(peer, mark);
+          if (key) points.set(key, mark);
         } catch { /* A temporarily unmappable cursor is retried next tick. */ }
       }
       // Even a read can advance the adapter's conservative dispatch counter.
@@ -147,27 +155,24 @@ function paint(viewport: HTMLElement, pages: HTMLElement, marks: Map<Peer, Mark>
     }
     const selecting = peer.anchor !== undefined && peer.anchor !== peer.offset;
     const label = (nick === actor ? actor : actor+' · '+nick) + (selecting ? ' · 선택 중' : '');
-    const stamp = [peer.base, peer.target, peer.offset, peer.anchor, label].join('/');
-    if (line.dataset.stamp !== stamp) {
-      line.dataset.stamp = stamp;
-      line.dataset.peer = label;
-      for (const animation of line.getAnimations({subtree:true})) animation.currentTime = 0;
-    }
+    if (line.dataset.peer !== label) line.dataset.peer = label;
     const sheet = sheets.get(caret.pageIndex);
-    if (!sheet) line.hidden = true;
+    if (!sheet) {if (!line.hidden) line.hidden = true;}
     else {
       // viewportPoint projected back to fixed screen coordinates.
       const cx = sheet.rect.left - borderX + caret.x*sheet.zoom;
       const cy = sheet.rect.top - borderY + caret.y*sheet.zoom, h = caret.height*sheet.zoom;
-      line.hidden = cy < view.top || cy+h >= view.bottom || cx < view.left || cx >= view.right;
+      const hidden = cy < view.top || cy+h >= view.bottom || cx < view.left || cx >= view.right;
+      if(line.hidden!==hidden)line.hidden=hidden;
       if (!line.hidden) {
         const x = Math.max(view.left, Math.min(cx-2, view.right-154)), below = cy-view.top < 50;
         let y = below ? cy+h+5 : cy-29;
         while (labels.some(box => Math.abs(box.x-x)<154 && Math.abs(box.y-y)<19)) y += below ? 19 : -19;
         y = Math.max(view.top, Math.min(y, view.bottom-18));
         labels.push({x,y});
-        line.style.setProperty('--dx', (x-cx-2)+'px');
-        line.style.setProperty('--dy', (y-cy)+'px');
+        const dx=(x-cx-2)+'px',dy=(y-cy)+'px';
+        if(line.style.getPropertyValue?.('--dx')!==dx)line.style.setProperty('--dx',dx);
+        if(line.style.getPropertyValue?.('--dy')!==dy)line.style.setProperty('--dy',dy);
       }
       line.style.left = cx+'px';
       line.style.top = cy+'px';

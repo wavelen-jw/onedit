@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {workspaceLedger} from './workspace-ledger.mjs';
+import {createPool} from './workspace-pool.mjs';
+import {createRuntimeFiles,pin} from './workspace-assets.mjs';
 import {createCommitter} from './workspace-commits.mjs';
 import {History} from './room-history.mjs';
 import {createDocument} from './room-engine.mjs';
-import {createFile,freshCredentials,readLink,storeLink} from './room-access.mjs';
+import {createFile,createRecord,freshCredentials,readLink,storeLink} from './room-access.mjs';
 import {once} from 'node:events';
 import {readFileSync,mkdirSync,mkdtempSync,rmSync,statSync,readdirSync,renameSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -98,6 +100,42 @@ test('twelve live rooms in two resident slots retain independent content and ser
   }
   assert.equal(stats().peakResident,2);assert(stats().evictions>=10);
   assert.equal(stats().failures,0);
+});
+test('a busy lane expires only idle siblings and reloads them in FIFO order',async t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-busy-')),home=join(path,'rooms');
+  mkdirSync(home);
+  const identity='busy-sweep',files=createRuntimeFiles(),idleMs=60000;
+  workspaceLedger(home,identity,true).close();
+  const pool=createPool({home,identity,storagePin:pin,files,idleMs,workers:1,maxDocs:3,maxBytes:64<<20,limit:3});
+  t.after(async()=>{await pool.close();files.clear();rmSync(path,{recursive:true,force:true})});
+  async function create(){
+    const credentials=freshCredentials(2),id=credentials.room,dir=join(home,id);
+    mkdirSync(dir);
+    createRecord(join(dir,'private.json'),{credentials,expires:Date.now()+3600000,pin});
+    const {stamp}=await pool.run(id,{kind:'start',bytes:new Uint8Array(input),sha:source,name:'test.hwpx'});
+    return {id,stamp};
+  }
+  const idle=await create(),busy=await create(),queued=await create();
+  const edit=await pool.run(idle.id,{kind:'submit',expect:idle.stamp,actor:'A',joinedAt:0,
+    action:write('A',1,0,body,'검')});
+  const before=pool.stats();
+  assert.equal(before.resident,3);
+  // Run both sweeps in this turn, before worker messages can be processed.
+  const first=pool.run(busy.id,{kind:'status',expect:busy.stamp});
+  const second=pool.run(queued.id,{kind:'status',expect:queued.stamp});
+  assert(pool.stats().lanes[0].busy);
+  assert.equal(pool.stats().lanes[0].queued,1);
+  const later=Date.now()+idleMs*2;
+  pool.sweep(later);pool.sweep(later);
+  assert.equal(pool.stats().resident,2);
+  const third=pool.run(idle.id,{kind:'save',actor:'A',expect:edit.stamp});
+  const [a,b,{result}]=await Promise.all([first,second,third]);
+  assert.deepEqual(a.stamp,busy.stamp);assert.deepEqual(b.stamp,queued.stamp);
+  verified({status:200,data:result.bytes,h:{'x-sha':result.sha}},{[body]:'검'+expected.seed[body]});
+  const after=pool.stats();
+  assert.equal(after.evictions,before.evictions+1);
+  assert.equal(after.warm,before.warm+2);assert.equal(after.cold,before.cold+1);
+  assert.equal(after.starts,before.starts);assert.equal(after.resident,3);
 });
 test('idle sockets and cursor updates use zero engines, edits resume after lane loss',async t=>{
   const {server,c,stats}=await lab(t,{workers:1,idleMs:120});

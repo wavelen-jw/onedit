@@ -206,5 +206,11 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
         child.className==='overlay' && child.attributes.length===1)return;
     div.replaceChildren();const overlay=document.createElement('div');overlay.className='overlay';div.append(overlay);
   }
-  return {renderPage,release};
+  function samePaper(div:HTMLElement,info:{width:number;height:number}) {
+    const entry=renderedPages.get(div);
+    return !!entry && entry.doc===adapter.doc && entry.documentId===adapter.documentId &&
+      entry.width===info.width && entry.height===info.height && !entry.dirty &&
+      !div.hasAttribute('data-render-pending') && hasPageLayers(div,entry.svg);
+  }
+  return {renderPage,release,samePaper};
 }

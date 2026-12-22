@@ -523,15 +523,23 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
   applyViewMarkers(viewAdapter);
   const replaced = renderedDocument !== undefined && (renderedDocument !== adapter.documentId || renderedCore !== adapter.doc);
   if (replaced) $("clipboard-status").textContent = "";
-  const previous = viewport.scrollTop, previousLeft = viewport.scrollLeft;
   const fontRevision = fontSupplyRevision();
-  // Keep document-wide workset policy for multipage documents. A standalone
-  // single-page text edit can still reuse the same validated SVG surface.
+  // A peer edit has no local typing event. Let the presenter compare the
+  // fresh Core SVG with the mounted page under its usual identity, font,
+  // mutation and geometry checks. This does not enable offscreen deferral.
   const pageCount = viewAdapter.pageCount;
   const reusePages = pageCount > 1;
-  const reusePageSurfaces = reusePages || pageCount === 1 && textEditPresentation &&
-    renderedDocument === viewAdapter.documentId && activeWorkset(document) &&
+  const reusePageSurfaces = reusePages || pageCount === 1 &&
+    (editor.liveText || (textEditPresentation && activeWorkset(document))) &&
+    !replaced && renderedDocument === viewAdapter.documentId &&
     !composing && !viewAdapter.transientEdit && !files.busy && document.fonts.status === "loaded";
+  // A single fixed sheet cannot change the scroll range when only its
+  // text changes. Avoid forcing layout twice (before and after SVG updates).
+  // Other documents, page size changes and IME keep explicit restoration.
+  const sheet = editor.liveText && pageCount===1 && reusePageSurfaces && pages.childElementCount===1
+    ? viewAdapter.readLayout("getPageInfo",0) : undefined;
+  const fixed = sheet && pagePresenter.samePaper(pages.firstElementChild as HTMLElement, sheet);
+  const previous = fixed ? undefined : {top:viewport.scrollTop,left:viewport.scrollLeft};
   if (fontViewportDocument && !fontViewportActive()) fontViewportDocument = undefined;
   // Ordinary input must not immediately drain the offscreen work left by a
   // font update. Keep the current document in this demand presentation mode.
@@ -676,7 +684,7 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     try {
       // Render the edited page directly. Compare only neighboring pages.
       const compare = receiptPages?.has(page) && page !== editedFocusPage;
-      const info = fullInfos?.[page] ?? viewAdapter.readLayout("getPageInfo", page);
+      const info = sheet ?? fullInfos?.[page] ?? viewAdapter.readLayout("getPageInfo", page);
       renderPage(page, info, div, fontRevision, reusePageSurfaces, prioritize && visibleComposition && !!composition?.text, resize,
         compare ? receiptView : undefined);
     } catch (error) {
@@ -686,8 +694,10 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     }
   }
   while (pages.children.length > pageCount) pages.lastElementChild!.remove();
-  viewport.scrollTop = previous;
-  viewport.scrollLeft = previousLeft;
+  if (previous) {
+    viewport.scrollTop = previous.top;
+    viewport.scrollLeft = previous.left;
+  }
   renderedDocument = adapter.documentId;
   renderedCore = adapter.doc;
   qaInputBoundary?.("screen-published");

@@ -16,6 +16,11 @@ export function workspaceLedger(home,identity,create=false){
   try{
     if(create)chmodSync(path,0o600);
     configureLedger(db);
+    // One shared WAL for every room. Checkpoint less frequently so repeated
+    // updates to the same index and anchor pages can share one DB write.
+    // At the default 4 KiB page size this is a ~1 MiB trigger, not a cap.
+    // FULL synchronization and the durable commit acknowledgement stay intact.
+    db.exec('PRAGMA wal_autocheckpoint=256');
     if(create){
       createLedgerTables(db);
       db.exec('CREATE TABLE workspace (id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL,identity TEXT NOT NULL)');

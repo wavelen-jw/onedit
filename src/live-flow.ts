@@ -304,9 +304,9 @@ export function verifyRich(d:Doc,p:Position,now:Atom[],restore=false){
 // Apply right-to-left so later positions never affect the coordinates of a
 // pending splice. Splits and joins use the same native calls as single-user
 // editing. Restoring an original newline restores its own paragraph metadata.
-export function change(d:Doc,flow:Flow,key:string,before:Atom[],after:Atom[]){
+export function change(d:Doc,flow:Flow,key:string,before:Atom[],after:Atom[],pieces=patches(before,after)){
   const base=flow.byName.get(key)!.position;
-  for(const piece of patches(before,after)){
+  for(const piece of pieces){
     const a=flow.point(key,piece.from),z=flow.point(key,piece.to);
     if(piece.to>piece.from){
       if(a.kind==='body'&&z.kind==='body')ok(d.deleteBodyBlock(a.sec,a.para,a.offset,z.para,z.offset));

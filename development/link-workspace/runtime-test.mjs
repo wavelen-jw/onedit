@@ -122,3 +122,17 @@ test('a static-only visit releases the cache without starting a worker',async t=
   assert.equal(server.runtimeStats().bytes,0);
  }finally{await server.close()}
 });
+
+test('pooled WAL coalesces checkpoints but still syncs every durable batch',async t=>{
+ const {workspaceLedger}=await import('./workspace-ledger.mjs');
+ const root=temporary(t),home=join(root,'rooms');
+ mkdirSync(home);
+ for(const create of [true,false]){
+  const db=workspaceLedger(home,'pooled-ledger',create);
+  try{
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA synchronous').get().synchronous,2);
+   assert.equal(db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint,256);
+  }finally{db.close()}
+ }
+});

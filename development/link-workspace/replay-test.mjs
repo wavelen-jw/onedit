@@ -270,7 +270,11 @@ test('workspace controls follow the live state, including unconfirmed work and e
   assert.equal(view({actor:'B'}).history,false);
   for(const v of [{composing:true},{receiving:true},{queued:1},{staging:true},{review:'CELL_FIT'},{active:false}])
     assert.equal(view(v).history,false);
-  assert.equal(view({queued:1}).showPeers,false);
+  // Composing and outstanding receipts must not erase connected peers.
+  for(const v of [{queued:1},{composing:true},{receiving:true}])
+    assert.equal(view(v).showPeers,true);
+  for(const v of [{active:false},{issue:'ACCESS'}])
+    assert.equal(view(v).showPeers,false);
   assert.equal(view({sealed:true}).share,false);
   assert.equal(view({sealed:true}).resumeLink,true);
   assert.equal(view({issue:'ACCESS'}).mode,'stop');

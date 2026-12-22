@@ -54,7 +54,7 @@ export function createCommitter(home,identity,reserveMiB){
       }
     }
     const wait=windowMs-(performance.now()-queue[0].start);
-    if(queue.length<batchSize&&wait>0){
+    if(!queue[0].alone&&queue.length<batchSize&&wait>0){
       timer??=setTimeout(()=>{timer=undefined;pump()},Math.ceil(wait));
       return;
     }
@@ -69,9 +69,9 @@ export function createCommitter(home,identity,reserveMiB){
     warm(){
       if(!worker&&!stopping)try{launch()}catch{totals.failures++}
     },
-    append(record,until){
+    append(record,until,alone=false){
       return new Promise((resolve,reject)=>{
-        queue.push({record:{...record,until},resolve,reject,start:performance.now()});
+        queue.push({record:{...record,until},alone,resolve,reject,start:performance.now()});
         totals.peak=Math.max(totals.peak,pending());pump();
       });
     },

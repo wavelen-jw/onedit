@@ -595,3 +595,101 @@ test('last plain undo restores original line data and preserves peer history on 
   q.travel(next);
   assert.equal(q.verify(),baseline);
 });
+
+test('queued insertions use the author range, never a concurrent peer anchor',t=>{
+  const q=lab(t),base=q.frame.model,local=base.copy();
+  const first=operation(base,'A','A.1',0,body,0,0,'가');
+  const peerWrite=operation(base,'B','B.1',0,body,0,0,'나');
+  local.apply(first);
+  q.post(first);q.post(peerWrite);
+  const next=operation(local,'A','A.2',0,body,1,1,'다',first.id);
+  // The actual document contains a peer between the local run and the
+  // original right anchor. That peer was absent from the writer's base.
+  assert.throws(()=>q.post({...next,right:'B.1:0'}),/SOURCE_MISMATCH/);
+  assert.equal(q.room.log.length,2);
+  q.post(next);
+  assert.equal(q.room.texts[body],'가다나'+q.source.seed[body]);
+  q.travel(next);assert.equal(q.room.texts[body],'나'+q.source.seed[body]);
+  q.travel(next,'redo');assert.equal(q.room.texts[body],'가다나'+q.source.seed[body]);
+  q.verify();
+});
+test('stale insert after a peer deletion validates the full pre-deletion gap',t=>{
+  const q=lab(t),base=q.frame.model,local=base.copy();
+  const first=operation(base,'A','A.1',0,body,0,0,'가');
+  local.apply(first);q.post(first);
+  q.post(operation(base,'B','B.1',0,body,0,1,''));
+  const next=operation(local,'A','A.2',0,body,1,1,'다',first.id);
+  assert.throws(()=>q.post({...next,right:base.visible(body)[1].id}),/SOURCE_MISMATCH/);
+  q.post(next);
+  assert.equal(q.room.texts[body],'가다'+q.source.seed[body].slice(1));
+  q.verify();
+});
+
+test('old gaps survive compacted insertions, intervening targets, undo and restart', t=>{
+  const q=lab(t),origin=q.frame.model;
+  const first=operation(origin,'A','A.1',0,body,0,0,'첫');
+  const model=origin.copy();model.apply(first);q.post(first);
+  const left=operation(model,'B','B.1',1,body,1,1,'🙂');
+  const stale=operation(model,'B','B.1',1,body,1,2,'끝');
+  for(let i=2;i<=16;i++){
+    const k=i===10?cell:body,offset=i%2;
+    const op=operation(model,'A','A.'+i,i-1,k,offset,offset,i%2?'가':'나🙂');
+    model.apply(op);q.post(op);
+  }
+  const size=q.room.weight;
+  q.room.restart();
+  assert.equal(q.room.weight,size);
+  assert.throws(()=>q.post({...left,right:'A.2:0'}),/SOURCE_MISMATCH/);
+  q.post(left);
+  assert(q.room.texts[body].includes('🙂'));
+  q.travel(left);q.travel(left,'redo');
+  q.verify();
+  const other=lab(t);
+  for(const {action} of q.room.log.slice(0,16))other.post(action);
+  assert.throws(()=>other.post({...stale,cut:['A.2:0']}),/SOURCE_MISMATCH/);
+  other.post(stale);
+  assert(other.room.texts[body].includes('끝'));
+  other.verify();
+});
+
+test('consecutive insert checks are per revision and never skip the post-fit',t=>{
+  const source=inspectFile(bytes),folder=mkdtempSync(join(tmpdir(),'fit-proof-'));
+  const edit=source.edit,proofs=[];
+  let breakFit=false;
+  source.edit=(d,...args)=>{
+    const fn=d.getCursorRect;
+    let queries=0;
+    d.getCursorRect=function(...params){
+      queries++;
+      if(breakFit)throw Error('fit failure');
+      return fn.apply(this,params);
+    };
+    try{return edit(d,...args)}
+    finally{d.getCursorRect=fn;proofs.push(queries)}
+  };
+  const room=createDocument(folder,{credentials:freshCredentials(2),source,expires:Date.now()+180000});
+  t.after(()=>{room.dispose();rmSync(folder,{recursive:true,force:true})});
+  const state=startFrame(source).model;
+  function add(str){
+    const i=room.log.length;
+    const action=operation(state,'A','A.'+(i+1),i,body,0,0,str);
+    const {result}=room.run({kind:'submit',joinedAt:0,actor:'A',action});
+    state.apply(action);
+    assert.equal(result.length,[...room.texts[body]].length);
+  }
+  add('첫');add('🙂');
+  const [full,post]=proofs;
+  assert(post>0&&full===post*2);
+  const before=room.texts;
+  breakFit=true;
+  assert.throws(()=>add('거절'),/CELL_FIT/);
+  breakFit=false;
+  assert.deepEqual(room.texts,before);
+  add('다');assert.equal(proofs.at(-1),full);
+  room.verify();add('라');assert.equal(proofs.at(-1),full);
+  room.failStorageOnce();
+  assert.throws(()=>add('거절'),/DURABILITY_FAILED/);
+  add('마');assert.equal(proofs.at(-1),full);
+  const saved=room.verify().sha;
+  room.restart();assert.equal(room.verify().sha,saved);
+});

@@ -3,8 +3,8 @@ import {mountWorkspacePanel} from './live-panel.js';
 // One installation per editor. The same event listeners follow the current
 // bridge as an owner moves between private editing and successive rooms.
 import type { Interaction } from './interaction.js';
-import type { FileLifecycle } from './file-lifecycle.js';
-import { largeDesktopHwpx } from './core-runtime.js';
+import { hwpxName, type FileLifecycle } from './file-lifecycle.js';
+import { largeDesktopHwpx, localHwp } from './core-runtime.js';
 import { captureDocumentVersion } from './document-version.js';
 import { exportDocumentHwpx } from './adapter-save.js';
 import { hostRoom, mountAdmission } from './live-host.js';
@@ -190,7 +190,7 @@ export function installWorkspace(
       live.bind(id, digest, revision);
       sourceDigest = digest;
       if (!connecting) {
-        join.disabled = !/\.hwpx$/i.test(files.filename);
+        join.disabled = !/\.hwpx?$/i.test(files.filename);
         msg(
           join.disabled
             ? 'HWPX 파일이 필요합니다'
@@ -385,8 +385,8 @@ export function installWorkspace(
   #co-alias button[value=ok]{background:#164FA8;color:#fff}
   @media print {#co-bar,#co-peers,#co-help,#co-link,#co-review,#co-library,#co-start,#co-alias{display:none!important}}
   @media(max-width:800px){#co-bar #co-list{display:none}}
-  #co-peers span:after{white-space:nowrap;animation:peer-label 3.2s forwards}
-  @keyframes peer-label{0%,65%{opacity:1}100%{opacity:.18}}`;
+  #co-peers span:after{white-space:nowrap}
+  `;
   document.body.append(identity);
   const alias = identity.querySelector('input')!;
   byId('co-user').onclick = () => {
@@ -576,7 +576,7 @@ export function installWorkspace(
       const previous = live.isSource() ? original : undefined,
         filename = files.filename,
         dirty = files.dirty;
-      if (!/\.hwpx$/i.test(filename)) throw Error('OPEN_FORMAT_MISMATCH');
+      if (!/\.hwpx?$/i.test(filename)) throw Error('OPEN_FORMAT_MISMATCH');
       const current = () =>
         version.current(editor.adapter) &&
         (live.isSource() ? original : undefined) === previous &&
@@ -591,12 +591,16 @@ export function installWorkspace(
       // credential. A different file or revision always needs a new upload.
       if (uploaded && live.isPristine()) return ready(uploaded.key);
       uploaded = undefined;
-      const useBase = !dirty && !!previous && live.isPristine();
+      // HWP input is checked again below, but only its verified HWPX
+      // snapshot may become a room source, even before the first edit.
+      const binary = previous?.[0] === 0xd0 && previous[1] === 0xcf;
+      const useBase = !binary && !dirty && !!previous && live.isPristine();
       // Verify the original container too. A local edit must not remove an
       // unsupported package entry merely by being reserialized for sharing.
       if (previous && live.isSource() && !useBase) {
         try {
-          largeDesktopHwpx(editor.adapter.doc, previous, true).free();
+          if (binary) localHwp(editor.adapter.doc, previous).free();
+          else largeDesktopHwpx(editor.adapter.doc, previous, true).free();
         } catch {
           throw Error('OPEN_UNSUPPORTED_CONTENT');
         }
@@ -625,7 +629,7 @@ export function installWorkspace(
       const res = await roomPost('start', key, {
         room: path,
         headers: {
-          'X-Name': encodeURIComponent(filename),
+          'X-Name': encodeURIComponent(hwpxName(filename)),
           'Content-Type': 'application/octet-stream',
           'X-Sha': digest,
         },
@@ -832,7 +836,6 @@ export function installWorkspace(
       #co-bar.co-attention #co-retry{order:-1;font-size:11px;padding:0 5px}
       #co-bar[data-mode=live]:not(.co-attention):before{content:"";width:7px;height:7px;border-radius:50%;background:#087651}
     }
-    @media(prefers-reduced-motion:reduce){#co-peers span:after{animation:none}}
   `;
   let timer = window.setInterval(() => live.tick(), 90);
   window.addEventListener('pagehide', (e) => {

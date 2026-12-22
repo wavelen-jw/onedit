@@ -48,10 +48,10 @@ HWPX 파일을 열 때는 그림 한 장에 400만 화소, 미리보기를 포�
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v2.0.19/onedit-ai-host-sdk-2.0.19.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v2.0.24/onedit-ai-host-sdk-2.0.24.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-2.0.19.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-2.0.24.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

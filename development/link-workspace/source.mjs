@@ -152,6 +152,7 @@ const originalIdentities=tables(j(source.getCursorModel()).lists,initialMap);
 // unaffected cells never need individual geometry queries during import.
 function fit(d,p,rows,beforeInput=false){
  try{
+  let pageCount;
   for(let i=0;i<rows.length;i++){
    const n=[...rows[i]].length;
    for(const offset of n?[0,n]:[0]){
@@ -164,7 +165,7 @@ function fit(d,p,rows,beforeInput=false){
     const b=r.cellBounds;
     const emptyCaret=beforeInput&&p.kind==='cell'&&rows.length===1&&!n&&b&&b.w>0&&b.h>0&&
       r.x>=b.x&&r.x<=b.x+b.w&&r.y>=b.y&&r.y+r.height<=b.y+b.h;
-    if((p.kind==='cell'&&!b)||(r.cellOverflowed&&!emptyCaret)||!(r.x>=0&&r.y>=0&&r.height>0&&r.pageIndex>=0&&r.pageIndex<d.pageCount()))
+    if((p.kind==='cell'&&!b)||(r.cellOverflowed&&!emptyCaret)||!(r.x>=0&&r.y>=0&&r.height>0&&r.pageIndex>=0&&r.pageIndex<(pageCount??=d.pageCount())))
       throw Error('CELL_FIT');
    }
   }
@@ -269,14 +270,17 @@ const pristine=open(control);
 let roundtrip;
 try{assert.equal(pristine.workspaceAttachmentProof(),attachment,"ROUNDTRIP_DRIFT");roundtrip=checkedContent(pristine)}catch(e){pristine.free();throw e}
 validateCopy(source,pristine);
-function edit(d,target,ps,index=initialMap,before,after){
+function edit(d,target,ps,index=initialMap,before,after,previousFit){
  const k=index.byName.get(target)?.position;assert.ok(k);
  if(before&&after){
    if(!ps.length)return;
-   fit(d,k,index.text(d,target).split('\n'),true);
-   change(d,index,target,before,after);
+   // Only the engine can supply the immediately preceding strict post-check.
+   // A new field address or document always requires a new pre-check.
+   if(previousFit?.doc!==d||previousFit.target!==target||previousFit.position!==k)
+     fit(d,k,index.text(d,target).split('\n'),true);
+   change(d,index,target,before,after,ps);
    fit(d,k,after.map(a=>a.value).join('').split('\n'));
-   return;
+   return {doc:d,target,position:k};
  }
  // Native one-line reference used by the independent legacy replay checker.
  const args=[k.sec,k.para,k.control,k.cell,k.cellPara];

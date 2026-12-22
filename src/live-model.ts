@@ -227,9 +227,17 @@ export class Model{
         Array.isArray(op.cut)&&op.cut.length<=(approved?4000:1024)&&(op.text||op.cut.length)&&
         (op.paste===undefined||op.paste===true&&op.cut.length>0&&op.text.length>0),'INVALID_TEXT');
       const atoms=this.fields.get(target)!;
-      const locate=new Map(atoms.map((a,i)=>[a.id,i]));
-      const before=this.visible(target);
-      let l=op.left===null?-1:locate.get(op.left),h=op.right===null?atoms.length:locate.get(op.right);
+      // Ordinary insertions need just the two immutable anchors. Build a
+      // full index only for cuts or a paragraph permutation.
+      const indexed=op.cut.length>0||this.reordered.has(target);
+      const positions=indexed?new Map(atoms.map((a,i)=>[a.id,i])):undefined;
+      const locate=(key:string)=>{
+        if(positions)return positions.get(key);
+        const n=atoms.findIndex(a=>a.id===key);
+        return n<0?undefined:n;
+      };
+      const before=indexed||op.text.includes('\n')?this.visible(target):[];
+      let l=op.left===null?-1:locate(op.left),h=op.right===null?atoms.length:locate(op.right);
       if(this.reordered.has(target)&&l!==undefined&&h!==undefined){
         // At a moved line's edge the delimiter may now belong to another
         // paragraph. Follow the adjacent durable character, not the gap at
@@ -237,8 +245,8 @@ export class Model{
         const liveBreaks=new Set(before.filter(a=>a.value==='\n').map(a=>a.id));
         const leftEdge=l<0||liveBreaks.has(atoms[l].id);
         const rightEdge=h===atoms.length||liveBreaks.has(atoms[h].id);
-        const from=op.cut.length?locate.get(op.cut[0]):h;
-        const to=op.cut.length?locate.get(op.cut[op.cut.length-1]):l;
+        const from=op.cut.length?locate(op.cut[0]):h;
+        const to=op.cut.length?locate(op.cut[op.cut.length-1]):l;
         if(leftEdge&&from!==undefined&&from<atoms.length&&atoms[from].value!=='\n'){
           l=from-1;
           while(l>=0&&!liveBreaks.has(atoms[l].id))l--;
@@ -251,15 +259,15 @@ export class Model{
         must(!atoms.slice(l+1,h).some(a=>liveBreaks.has(a.id)&&!removed.has(a.id)),'STALE_TARGET');
       }
       must(l!==undefined&&h!==undefined&&l<h,'MISSING_ANCHOR');
-      const slots=op.cut.map(c=>locate.get(c)??-1);
+      const slots=op.cut.map(c=>locate(c)??-1);
       must(slots.every((n,k)=>n>(k?slots[k-1]:l)&&n<h),'CUT_SPAN');
       must(atoms.length+textLength(op.text)<=32768,'POC_SIZE');
       must(!op.text.includes('\n') || (op.text.split('\n').length<=maxWriteLines &&
         before.filter(x=>x.value==='\n').length+op.text.split('\n').length-(approved?slots.filter(i=>atoms[i].value==='\n').length:0)<=256),'PARAGRAPH_LIMIT');
-      const present=new Set(before.map(a=>a.id));
       const signature=op.cut.length?JSON.stringify(op.cut):'';
       const family=this.familyByRun.get(signature);
       if(op.cut.length){
+        const present=new Set(before.map(a=>a.id));
         const replaces=op.text.length>0;
         const conflict=slots.some(i=>!present.has(atoms[i].id)&&
           (replaces||atoms[i].cuts.some(g=>this.replacements.has(g)&&!this.inactive.has(g))));
@@ -365,7 +373,7 @@ export class Model{
         // The immutable original stays hidden as long as *any* version is
         // active. An older user's Undo cannot resurrect it beside the winner.
         for(const key of prior.base){
-          const n=locate.get(key)!;fresh[n]={...atoms[n],cuts:[...atoms[n].cuts,group]};
+          const n=locate(key)!;fresh[n]={...atoms[n],cuts:[...atoms[n].cuts,group]};
         }
       }
       // Keep replacements attached to the first selected atom (even when
@@ -398,6 +406,10 @@ export function patches(from:Atom[],to:Atom[]):Patch[]{
 }
 export function project(offset:number,from:Atom[],to:Atom[],right=false){
   must(offset>=0&&offset<=from.length,'SELECTION');
+  // Projection follows the adjacent surviving character. Most peer
+  // positions do not move, even when other paragraphs share a text flow.
+  if(!right&&(offset===0||from[offset-1].id===to[offset-1]?.id))return offset;
+  if(right&&offset<from.length&&from[offset].id===to[offset]?.id)return offset;
   const visible=new Map(to.map((a,i)=>[a.id,i]));
   if(right)for(let i=offset;i<from.length;i++){
     const n=visible.get(from[i].id);if(n!==undefined)return n;

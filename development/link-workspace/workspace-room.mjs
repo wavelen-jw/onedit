@@ -3,6 +3,7 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
+import {getHeapStatistics} from 'node:v8';
 import assert from 'node:assert/strict';
 import {createDocument} from './room-engine.mjs';
 import {inspectFile,nativeCapacity} from './source.mjs';
@@ -54,9 +55,10 @@ function acquire(id){
   return item;
 }
 function respond(id,value){
-  const mem=process.memoryUsage();
+  // Heap telemetry is local to this worker. Avoid a process-wide RSS
+  // inspection on every request. Cache admission still uses live weights.
   parentPort.postMessage({id,...value,evicted:evicted.splice(0),resident:documents.has(id),weight,
-    wasmBytes:nativeCapacity(),heapBytes:mem.heapUsed});
+    wasmBytes:nativeCapacity(),heapBytes:getHeapStatistics().used_heap_size});
 }
 parentPort.on('message',msg=>{
   if(msg.stop){
