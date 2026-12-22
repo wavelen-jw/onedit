@@ -1,3 +1,4 @@
+import {memoSelection,memos} from './review-memo.js';
 import {cellAccess,type Flow} from './live-flow.js';
 import {must,operation,boundary,value,type Model,type Action,type EditorAction,type TableContinuation,type Write} from './live-model.js';
 import {sameTable} from './model.js';
@@ -11,7 +12,7 @@ import type {HwpDocument as Doc} from '../development/core/rhwp.js';
 
 export type BlockCell=CellBoxInfo&{target:string};
 export type LiveAnchor={
-  target:string;first:number;last:number;start:number;end:number;
+  memoId?:number;target:string;first:number;last:number;start:number;end:number;
   revision:number;edition:number;generation:number;block?:BlockCell[];excludedCells?:CellBoxInfo[];extended?:true;tableEdit?:TableEdit;operations?:(TableEdit|null)[];tableSteps?:TableStep[];
 };
 export type LiveRange=LiveAnchor&{stamp:string};
@@ -33,7 +34,19 @@ function locate(flow:Flow,model:Model,p:LiveAnchor,whole=false){
     all.slice(lo,hi).map(a=>[a.id,a.value,a.shape,a.after]),model.styles?.[target]?.head]);
   return {target,from,to,proof,text:value(all.slice(from,to))};
 }
-export function locateRange(flow:Flow,model:Model,p:LiveAnchor){
+export function locateRange(flow:Flow,model:Model,p:LiveAnchor,doc?:Doc){
+  if(p.memoId!==undefined){
+    must(doc&&p.target==='@memo'&&Number.isSafeInteger(p.memoId)&&!p.block&&!p.operations&&!p.tableEdit&&!p.tableSteps&&
+      !p.extended&&!p.excludedCells&&p.first===0&&p.last===0,stale);
+    const a=new RhwpAdapter(doc);
+    const m=memos(a).find(m=>m.id===p.memoId);
+    must(m?.editable&&m.quote&&m.start===p.start&&m.end===p.end&&p.end-p.start<=4000&&m.target.cellPath.length<=1,stale);
+    const s=memoSelection(a,m);
+    a.assertEditable(s.focus);
+    const proof=JSON.stringify([m,a.text(s.focus),a.paraProps(s.focus)]);
+    const part={target:p.target,from:p.start,to:p.end,proof,text:m.quote};
+    return {...part,parts:[part]};
+  }
   if(!p.block){
     const part=locate(flow,model,p);
     return {...part,parts:[part]};
@@ -86,7 +99,15 @@ export function cellSplice(before:string,after:string){
 // ranges. Only canonical strings cross the approval boundary.
 export function checkedWrite(doc:Doc,flow:Flow,model:Model,p:LiveRange,before:string,after:string,
   actor:string,id:string,rev:number,receipt:string){
-  const {parts,text}=locateRange(flow,model,p);
+  const {parts,text}=locateRange(flow,model,p,doc);
+  if(p.memoId!==undefined){
+    must(rev===p.revision&&text===before&&before!==after&&after.length<=4000&&after.trim().length>0,stale);
+    const a=new RhwpAdapter(doc);
+    const m=memos(a).find(m=>m.id===p.memoId)!;
+    const selection=memoSelection(a,m);
+    const command={type:'memo' as const,change:{action:'replace' as const,id:m.id,quote:before,previous:m.text,text:after}};
+    return {...editAction(new Interaction(a),selection,command,{flow,model},actor,id),hostReceipt:receipt};
+  }
   must(text===before&&before!==after&&[...after].length<=(p.operations?16384:p.extended?8192:4000),stale);
   let values:unknown=[after];
   const edits:EditorAction[]=[];

@@ -121,6 +121,21 @@
       "scope": "release-export-v1",
       "binding": true,
       "operationId": false
+    },
+    "listMemos": {
+      "scope": "read",
+      "binding": true,
+      "operationId": false
+    },
+    "selectMemo": {
+      "scope": "read",
+      "binding": true,
+      "operationId": false
+    },
+    "editMemo": {
+      "scope": "edit",
+      "binding": true,
+      "operationId": false
     }
   },
   "limits": {

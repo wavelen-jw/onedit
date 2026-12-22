@@ -37,3 +37,38 @@ export function styleSources(source:string,replacement:string):number[]{
   gap(a.length,width);
   return b.flatMap((s,j)=>Array.from(s,(_,k)=>offsets[at[j]]+(s===a[at[j]]?k:0)));
 }
+
+// A memo encloses a bounded phrase. A moved suffix (KEEP|WORD → WORK|NOTE)
+// can make a longest-match projection inherit just one of its style runs.
+// Retain normal anchors unless they would erase a run. In that case use
+// proportional grapheme boundaries, reserving one cluster per surviving run.
+export function memoStyles(source:string,replacement:string,shapes:readonly number[]):number[]{
+  const mapped=styleSources(source,replacement);
+  if(shapes.length!==Array.from(source).length)throw Error('INVALID_RANGE');
+  const marks:number[]=[],owners:number[]=[];
+  const clusters=Array.from(segments.segment(source),g=>g.segment);
+  let index=0;
+  for(const segment of clusters){
+    if(!marks.length||shapes[index]!==shapes[marks[marks.length-1]])marks.push(index);
+    for(const _ of segment)owners[index++]=marks.length-1;
+  }
+  if(new Set(mapped.map(i=>owners[i])).size===marks.length)return mapped.map(i=>shapes[i]);
+  const next=Array.from(segments.segment(replacement),g=>g.segment);
+  // If the replacement is shorter than the run count, not all styles can
+  // survive. Keep the existing match for a deletion or one-letter edit.
+  if(next.length<marks.length)return mapped.map(i=>shapes[i]);
+  const result:number[]=[];
+  let scalar=0,used=0,run=0;
+  for(let i=0;i<clusters.length;i++){
+    scalar+=Array.from(clusters[i]).length;
+    if(scalar<owners.length&&owners[scalar]===run)continue;
+    const bound=Math.round((i+1)*next.length/clusters.length);
+    const end=Math.min(next.length-(marks.length-run-1),Math.max(used+1,bound));
+    while(used<end){
+      for(const _ of next[used])result.push(shapes[marks[run]]);
+      used++;
+    }
+    run++;
+  }
+  return result;
+}

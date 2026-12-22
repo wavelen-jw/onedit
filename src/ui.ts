@@ -1,3 +1,4 @@
+import {mountReviewMemos} from "./review-memo-ui.js";
 import { sameSelection } from "./selection-identity.js";
 import { assertTableEntry, quickTableEntries, quickTableCommand, directTableReason } from "./table-command-access.js";
 import { directTableEdit } from "./table-menu-items.js";
@@ -1946,6 +1947,7 @@ connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared)
 },()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),render,
  publish=>{publishHostState=publish;});
 installMarkdownImport(externalHost, files);
+queueMicrotask(()=>mountReviewMemos(editor,()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),()=>files.ui.change(true)));
 // A room can open directly from a link and later become a private document.
 let sharedRecovery = !!workspaceSession();
 document.addEventListener('onedit:session-change', () => { sharedRecovery = !!editor.liveText; });

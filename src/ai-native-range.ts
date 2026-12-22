@@ -1,4 +1,5 @@
-import { styleSources } from "./live-replacement.js";
+import {projectReplacementStyle,exactMemo,replaceMemoBody,memos,type ReviewMemo} from './review-memo.js';
+import { memoStyles, styleSources } from "./live-replacement.js";
 import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { digest, limits } from "./ai-integration/contract.js";
 import { RhwpAdapter } from "./adapter.js";
@@ -18,6 +19,7 @@ import {
   sameContainer,
   ordered,
   withPara,
+  type CellBox,
   type Position,
   type Selection,
 } from "./model.js";
@@ -44,6 +46,7 @@ const forbidden =
 type Version = { documentInstanceId: string; mutationRevision: number };
 type Intent = { readonly rangeId: string; readonly replacement: string };
 type Range = {
+  memo?: ReviewMemo;
   version: Version;
   start: Position;
   end: Position;
@@ -243,13 +246,26 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
     "READ_ONLY",
     "LOCKED_DOCUMENT_CONTROL",
   );
+  const owned = controls.filter(c=>c.list===listId && c.para===controlPara &&
+    (start.kind==="cell" || !["secd","cold"].includes(c.ctrlId)));
+  // A table anchor can occupy a logical slot without any quote text.
+  // Reject structural owners before asking the memo UI to validate a quote,
+  // so listTargets marks only that entry unsupported.
+  need(owned.every(c=>c.ctrlId===""), "UNSUPPORTED_RANGE", "PARAGRAPH_HAS_CONTROL");
   need(
-    !controls.some(
-      (c) =>
-        c.list === listId &&
-        c.para === controlPara &&
-        (start.kind === "cell" || !["secd", "cold"].includes(c.ctrlId)),
-    ) &&
+    a.length(at) === scalars.length &&
+      a.textOffset(start) === start.offset &&
+      a.textOffset(end) === end.offset,
+    "UNSUPPORTED_RANGE",
+    "LOGICAL_CONTROL_SLOT",
+  );
+  const memo=owned.length?exactMemo(a,selection):undefined;
+  // Core reports field controls with an empty ctrlId. Require a bijection
+  // with native Memo fields in this paragraph, not just that marker.
+  const sameOwner=memo?memos(a).filter(m=>equal(m.target,memo.target)):[];
+  need(
+    (!owned.length || !!memo && owned.length===sameOwner.length &&
+      sameOwner.every(m=>m.quote!==null)) &&
       !lists.some(
         (l) =>
           l.hostListId === listId &&
@@ -259,13 +275,6 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
       ),
     "UNSUPPORTED_RANGE",
     "PARAGRAPH_HAS_CONTROL",
-  );
-  need(
-    a.length(at) === scalars.length &&
-      a.textOffset(start) === start.offset &&
-      a.textOffset(end) === end.offset,
-    "UNSUPPORTED_RANGE",
-    "LOGICAL_CONTROL_SLOT",
   );
   a.assertEditable(start);
   const scalarStart = start.offset,
@@ -300,7 +309,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
           scalarStart,
           scalarEnd,
         );
-  need(runs.length === 1 || (mixed && runs.length > 0), "UNSUPPORTED_RANGE", "MIXED_CHARACTER_STYLES");
+  need(runs.length === 1 || ((mixed || !!memo) && runs.length > 0), "UNSUPPORTED_RANGE", "MIXED_CHARACTER_STYLES");
   const shapes:number[]=[];
   const summaries=runs.map(item=>{
     const character=copy(a.charProps({...start,offset:item.startOffset}));
@@ -320,6 +329,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
   );
   return {
     version: version(a),
+    ...(memo?{memo}:{}),
     start,
     end,
     scalarStart,
@@ -329,6 +339,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
     charShapeId: run.charShapeId,
     ...(runs.length>1 ? {shapes} : {}),
     properties: {
+      ...(memo?{memo}:{}),
       ...(runs.length>1 ? {runs:summaries} : {}),
       character: copy(a.charProps(start)),
       paragraph: copy(a.paraProps(start)),
@@ -372,6 +383,7 @@ function inspect(a: RhwpAdapter, selection: Selection, mixed = false): CapturedR
       inspectParagraph(a, { kind: "text", anchor: from, focus: to }, mixed),
     );
   }
+  need(!segments.some(r=>r.memo),'UNSUPPORTED_RANGE');
   const first = segments[0],
     last = segments.at(-1)!;
   const text = segments.map((p) => p.text).join("\n");
@@ -618,6 +630,7 @@ export class AiNativeRange {
   // Validate a whole paragraph through the same admission path as a real selection.
   describeTarget(selection: Selection) {
     const r = inspectParagraph(this.editor.adapter, selection);
+    need(!r.memo,"UNSUPPORTED_RANGE","EXPLICIT_MEMO_SELECTION_REQUIRED");
     return { text: r.text, format: r.properties };
   }
   // Only a live room with a matching paragraph witness may refresh a handle.
@@ -630,7 +643,7 @@ export class AiNativeRange {
       equal(now.properties,old.properties),"STALE_DOCUMENT");
     this.#ranges.set(rangeId,{...old,...now,doc:a.doc});
   }
-  async capture(target?: Selection, live=false) {
+  async capture(target?: Selection, live=false, allowMemo=false) {
     const a = this.editor.adapter,
       doc = a.doc,
       lifetime = this.#lifetime;
@@ -649,6 +662,7 @@ export class AiNativeRange {
         ? this.editor.capture().selection
         : s);
     const range = inspect(a, selection, live);
+    need(!range.memo || (allowMemo && !target), "UNSUPPORTED_RANGE", "EXPLICIT_MEMO_SELECTION_REQUIRED");
     const encoder = new TextEncoder();
     const [sourceHash, formatDigest] = await Promise.all([
       sha(encoder.encode(range.text)),
@@ -705,8 +719,8 @@ export class AiNativeRange {
     const r = this.#get(rangeId),
       live = this.editor.adapter;
     replacementParts(r, replacement);
-    const existingLayout = existingHwpx
-      ? existingHwpxLayoutProof(live)
+    const existingLayout = existingHwpx || r.memo
+      ? existingHwpxLayoutProof(live,!!r.memo)
       : undefined;
     const bytes = live.exportChecked().bytes;
     const doc = siblingDocument(live.doc, bytes);
@@ -722,7 +736,7 @@ export class AiNativeRange {
         "DETACHED_SOURCE_LAYOUT",
       );
       if (existingLayout !== undefined)
-        verifyExistingHwpxLayout(a, existingLayout);
+        verifyExistingHwpxLayout(a, existingLayout, !!r.memo);
       let start = r.start,
         end = r.end;
       if (start.kind === "cell") {
@@ -737,7 +751,7 @@ export class AiNativeRange {
       editor.retarget({ kind: "text", anchor: start, focus: end });
       const cold = inspect(a, editor.capture().selection, !!r.shapes || !!r.segments?.some(s=>s.shapes));
       need(
-        cold.text === r.text &&
+        equal(cold.memo,r.memo) && cold.text === r.text &&
           cold.paragraph === r.paragraph &&
           equal(
             effectiveProperties(cold.properties),
@@ -758,7 +772,7 @@ export class AiNativeRange {
       });
       probe.apply(probe.preview(id, replacement));
       if (existingLayout === undefined) assertMarkdownSafety(a);
-      else verifyExistingHwpxLayout(a, existingLayout);
+      else verifyExistingHwpxLayout(a, existingLayout, !!r.memo);
       const layout = Object.freeze({
         beforePages,
         afterPages: a.pageCount,
@@ -818,7 +832,7 @@ export class AiNativeRange {
     try {
       const existingLayout = this.#existingLayouts.get(intent);
       if (existingLayout !== undefined)
-        verifyExistingHwpxLayout(a, existingLayout);
+        verifyExistingHwpxLayout(a, existingLayout, !!r.memo);
       const pre = a.exportChecked(),
         original = members(pre.bytes, r.start.sec),
         before = a.semantic();
@@ -841,8 +855,13 @@ export class AiNativeRange {
               const r = segment,
                 size = [...replacement].length;
               const beforeStep = a.semantic();
-              a.remove(r.start, r.end);
-              end = size ? a.insert(r.start, replacement) : r.start;
+              if(r.memo){
+                replaceMemoBody(a,r.memo,replacement);
+                end={...r.start,offset:r.start.offset+size};
+              }else{
+                a.remove(r.start, r.end);
+                end = size ? a.insert(r.start, replacement) : r.start;
+              }
               need(
                 end.offset === r.start.offset + size,
                 "PRESERVATION_FAILED",
@@ -851,55 +870,25 @@ export class AiNativeRange {
               if (size) {
                 const p = r.start;
                 const projected=r.shapes?
-                  styleSources(r.text,replacement).map(i=>r.shapes![i]):
+                  (r.memo ? memoStyles(r.text,replacement,r.shapes) : styleSources(r.text,replacement).map(i=>r.shapes![i])):
                   Array<number>(size).fill(r.charShapeId);
-                for(let i=0;i<size;){
-                  let j=i+1;
-                  while(j<size&&projected[j]===projected[i])j++;
-                  const lo=r.scalarStart+i,hi=r.scalarStart+j;
-                  if(p.kind==="body") a.call("setCharShapeId",p.sec,p.para,lo,hi,projected[i]);
-                  else a.call("setCharShapeIdInCell",p.sec,p.para,p.control,p.cell,p.cellPara,lo,hi,projected[i]);
-                  i=j;
-                }
-                const formatted: any[] =
-                  p.kind === "body"
-                    ? a.readModel(
-                        "getCharShapeRuns",
-                        p.sec,
-                        p.para,
-                        r.scalarStart,
-                        r.scalarStart + size,
-                      )
-                    : a.readModel(
-                        "getCharShapeRunsInCellByPath",
-                        p.sec,
-                        p.para,
-                        a.path(p),
-                        r.scalarStart,
-                        r.scalarStart + size,
-                      );
-                let cursor=0;
-                for(const run of formatted){
-                  const stop=run.endOffset-r.scalarStart;
-                  need(run.startOffset===r.scalarStart+cursor && stop>cursor && stop<=size &&
-                    projected.slice(cursor,stop).every(shape=>shape===run.charShapeId),
-                    "PRESERVATION_FAILED","TARGET_FORMAT");
-                  cursor=stop;
-                }
-                need(cursor===size,"PRESERVATION_FAILED","TARGET_FORMAT");
+                projectReplacementStyle(a,p,r.scalarStart,projected,need);
               }
               compareMutation(beforeStep, a.semantic(), r, expected, size);
             }
             if (r.start.kind === "cell")
               need(
-                equal(originalCellFrames, a.cells(r.start)),
+                equal(originalCellFrames, a.cells(r.start)) ||
+                  !!r.memo && originalCellFrames!==undefined &&
+                  a.readModel("getTableProperties",r.start.sec,r.start.para,r.start.control).treatAsChar===true &&
+                  stableMemoGrid(originalCellFrames,a.cells(r.start),r.start.cell),
                 "PRESERVATION_FAILED",
                 "CELL_FRAMES",
               );
             for (const part of parts)
               verifyLayout(a, part.range.start, part.expected);
             if (existingLayout !== undefined)
-              verifyExistingHwpxLayout(a, existingLayout);
+              verifyExistingHwpxLayout(a, existingLayout, !!r.memo);
             preserveMembers(
               original,
               members(a.exportChecked().bytes, r.start.sec),
@@ -951,9 +940,9 @@ export class AiNativeRange {
   }
 }
 
-function verifyExistingHwpxLayout(a: RhwpAdapter, proof: string) {
+function verifyExistingHwpxLayout(a: RhwpAdapter, proof: string, memo: boolean) {
   need(
-    existingHwpxLayoutProof(a) === proof,
+    existingHwpxLayoutProof(a,memo) === proof,
     "PRESERVATION_FAILED",
     "DECORATION_LAYOUT",
   );
@@ -961,6 +950,29 @@ function verifyExistingHwpxLayout(a: RhwpAdapter, proof: string) {
 
 // Native layout is allowed to repaginate. Check actual run ownership/coverage
 // and containment; this is not a painted-ink or installed-Hancom claim.
+// Only the row containing the memo may reflow. The rest of an inline
+// single-page grid must translate as a unit. The native cell-box API rounds
+// each coordinate to 0.1 px. Compare edge differences in the same units.
+// Exact containment of actual runs and the full page are checked separately.
+function stableMemoGrid(before: CellBox[], after: CellBox[], cell: number){
+  const root=before.find(b=>b.cellIdx===cell);
+  if(!root||root.rowSpan!==1||before.length!==after.length||
+     new Set(before.map(b=>b.cellIdx)).size!==before.length)return false;
+  const units=(v:number)=>Math.round(v*10);
+  const next=after.find(b=>b.cellIdx===cell);
+  if(!next)return false;
+  const delta=units(next.h)-units(root.h);
+  return before.every((b,i)=>{
+    const n=after[i];
+    if(b.pageIndex!==root.pageIndex||n.h<=0||n.w<=0||
+       !equal({...b,h:n.h,y:n.y},n))return false;
+    const dy=units(n.y)-units(b.y), dh=units(n.h)-units(b.h);
+    if(b.row>root.row)return !dh&&Math.abs(dy-delta)<=1;
+    if(b.row+b.rowSpan<=root.row)return !dh&&!dy;
+    return !dy&&Math.abs(dh-delta)<=1;
+  });
+}
+
 function verifyLayout(a: RhwpAdapter, p: Position, text: string) {
   const cover = new Set<number>(),
     chars = Array.from(text);

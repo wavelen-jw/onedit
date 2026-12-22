@@ -70,6 +70,9 @@ export interface PendingChange {
 export type Reconcile = (selection: Selection, apply: () => Selection, unchanged?: () => boolean) => void;
 
 export interface SharedSession {
+  memoPending?():boolean;
+  memoAuthor?():string;
+  memoViewer?():boolean;
   endTypingRun?():void;
   requiresTransaction?(command:SharedCommand,selection:Selection):boolean;
   executeEdit?(command:Command,selection:Selection,cut?:'block'|'parent'):void;

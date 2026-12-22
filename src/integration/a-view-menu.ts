@@ -44,6 +44,9 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   selectionPage?: () => number | undefined) {
   const panel = root.querySelector<HTMLElement>("[data-view-panel]")!;
   let scale = 1, mode: ZoomMode = "custom";
+  // Only choose a default once, when the hosted editor has measurable paper.
+  // Later changes, including a handoff, belong to the user's chosen mode.
+  let initialHostFit = window.parent !== window && !!document.querySelector('meta[name="onedit-host-origins"]');
   let appliedZoom: string | undefined;
   const publishZoom = () => {
     pages.style.setProperty("zoom", String(scale));
@@ -76,6 +79,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     return true;
   };
   const zoom = (value: number, newMode: ZoomMode = "custom") => {
+    initialHostFit = false;
     beforeTouchWidth = undefined;
     const keep = layout.anchor(); mode = newMode; scale = clampZoom(value);
     const index = fit.start(mode, keep?.page) ?? current();
@@ -174,6 +178,18 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   function refresh() {
     const count = pages.children.length;
     let index = current();
+    if (initialHostFit && count && viewport.clientWidth > 0) {
+      const paper = pages.getElementsByClassName("page").item(index) as HTMLElement | null;
+      const width = parseFloat(paper?.style.width ?? "");
+      if (width > 0) {
+        initialHostFit = false;
+        if (width > viewport.clientWidth) {
+          mode = "width";
+          viewport.dataset.viewMode = mode;
+          fit.start(mode, index);
+        }
+      }
+    }
     if (mode !== "custom") {
       const fitted = fit.measure(mode, index, scale);
       if (fitted !== undefined && (fitted !== scale || pages.style.getPropertyValue("zoom") !== appliedZoom)) {
@@ -255,7 +271,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   root.addEventListener("pointerdown", e => { if (busy()) e.preventDefault(); });
   const resize = new ResizeObserver(() => { refresh(); changed(); }); resize.observe(viewport);
   refresh();
-  const setZoom = (value: number) => { if (!Number.isFinite(value) || value <= 0 || busy() || !pageList().length) return; zoom(value); refresh(); changed(); };
+  const setZoom = (value: number, nextMode: ZoomMode = "custom") => { if (!Number.isFinite(value) || value <= 0 || busy() || !pageList().length) return; zoom(value, nextMode); refresh(); changed(); };
   const toggleTouchWidth = () => {
     if (busy() || !pageList().length) return;
     if (mode === 'width') {
@@ -266,7 +282,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
     }
     refresh(); changed();
   };
-  return { refresh, dispose:()=>{if(sidebarActionFor(root.ownerDocument)===showSidebar)sidebarActions.delete(root.ownerDocument);fullscreen.dispose();layout.dispose();}, zoom: () => scale, setZoom, toggleTouchWidth, key(e: KeyboardEvent) {
+  return { refresh, dispose:()=>{if(sidebarActionFor(root.ownerDocument)===showSidebar)sidebarActions.delete(root.ownerDocument);fullscreen.dispose();layout.dispose();}, zoom: () => scale, mode: () => mode, setZoom, toggleTouchWidth, key(e: KeyboardEvent) {
     // Original Hancom numbering depth owns exact Ctrl+numpad +/-; retain
     // main-row Ctrl+=/- and Meta zoom. Do not let the earlier view consumer
     // swallow an already-supported editing Command.

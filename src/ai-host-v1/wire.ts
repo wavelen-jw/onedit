@@ -10,6 +10,7 @@ export const methods={
  getCapabilities:['getCapabilities','read'],getState:['getState','read'],openDocument:['openDocument','lifecycle'],
  getLayoutReport:['getLayoutReport','read'],listTemplates:['getCatalog','read'],getStyleCatalog:['getCatalog','read'],
  prepareDocument:['prepareDocument','lifecycle'],commitPreparedDocument:['commitPreparedDocument','lifecycle'],
+ listMemos:['listMemos','read'],selectMemo:['selectMemo','read'],editMemo:['editMemo','edit'],
  listTargets:['listTargets','targets-v1'],pinTarget:['pinTarget','targets-v1'],
  captureSelection:['captureSelection','read'],readSelection:['readSelection','read'],previewEdits:['previewEdits','edit'],
  applyProposal:['applyProposal','edit'],discardProposal:['discardProposal','edit'],releaseSnapshot:['releaseSelection','read'],
@@ -56,7 +57,10 @@ export type Capabilities={methods:Method[];formats:{open:FileFormat[];export:('h
 export type TargetWindow={kind:'body'|'cell';start:number;count:number;includeCellInfo?:boolean};
 export type TargetEntry={cellLocation?:CellLocation;ordinal:number;page:number|null;cell:{row:number;column:number;rowSpan:number;columnSpan:number}|null}&(
  {supported:true;readState?:'value'|'whitespace';id:string;text:string;format:ReadSelection['format']}|{supported:false;readState?:'empty'|'unavailable';text?:''});
+export type MemoEntry={id:string;fieldId:number;section:number;paragraph:number;cell:boolean;quote:string|null;text:string;author:string|null;created:string|null;editable:boolean};
 export type Input={
+ listMemos:{start?:number};selectMemo:{id:string};
+ editMemo:{action:'create';selectionRevision:number;text:string}|{action:'update';id:string;text:string}|{action:'delete';id:string};
  listTargets:TargetWindow;pinTarget:{id:string;includeCellInfo?:boolean};
  getCapabilities:{};getState:{handoff?:{binding:Binding;version:string;sha256:string;token?:string}};openDocument:FileTransfer&OpenMetadata&{approval:OpenApproval};
  getLayoutReport:{};listTemplates:{};getStyleCatalog:{templateId:'public-report';templateVersion:'1'};
@@ -70,6 +74,7 @@ export type Input={
  acknowledgeSave:{exportId:string;sha256:string;hostVersion:string;proof:string};
 };
 export type Output={
+ listMemos:{binding:Binding;entries:MemoEntry[];more:boolean};selectMemo:{state:State};editMemo:{state:State};
  listTargets:{binding:Binding;expiresAt:number;entries:TargetEntry[];more:boolean};pinTarget:Snapshot;
  getCapabilities:Capabilities;getState:State&{handoff?:{token:string}|{restored:boolean}};openDocument:{state:State;displayRefreshed:boolean};getLayoutReport:Layout;
  listTemplates:{templates:DestinationTemplate[]};getStyleCatalog:DestinationTemplate&{styles:('title'|'subtitle'|'body'|'bullet'|'table')[]};
@@ -136,6 +141,8 @@ const tableSteps=arr(one(
  obj({...stepRef,operation:pick('split-row','split-col','row-add','col-add','col-add-fit','replace')}),
  obj({...stepRef,operation:pick('merge','row-delete','col-delete'),through:positive(256)})),256,1);
 const methodFields:Record<Method,Schema>={
+ listMemos:obj({start:int()},['start']),selectMemo:obj({id}),
+ editMemo:one(obj({action:literal('create'),selectionRevision:int(),text:str(4000,1)}),obj({action:literal('update'),id,text:str(4000,1)}),obj({action:literal('delete'),id})),
  listTargets:obj({kind:pick('body','cell'),start:positive(100000),count:positive(8),includeCellInfo:b},['includeCellInfo']),pinTarget:obj({id,includeCellInfo:b},['includeCellInfo']),
  getCapabilities:none,getState:one(none,obj({handoff:obj({binding,version:id,sha256:sha,token:id},['token'])})),openDocument:obj({format,scope:openScope,destination:obj(dest),approval:openApproval,fileName,...transfer},['fileName']),getLayoutReport:none,
  listTemplates:none,getStyleCatalog:obj(template),
@@ -159,11 +166,13 @@ const snapshot=obj({tableSteps,operations:arr(one(pick(...tableEdits),literal(nu
 const character=obj({bold:b,italic:b,underline:b,fontSize:one({type:'number'},literal(null))});
 const position={ordinal:int(),page:one(int(),literal(null)),cell:one(obj({row:int(),column:int(),rowSpan:int(),columnSpan:int()}),literal(null))};
 const resultFields:Record<Method,Schema>={
+ listMemos:obj({binding,more:b,entries:arr(obj({id,fieldId:int(),section:int(),paragraph:int(),cell:b,quote:one(str(8192),literal(null)),text:str(16384),author:one(str(512),literal(null)),created:one(str(256),literal(null)),editable:b}),16)}),
+ selectMemo:obj({state}),editMemo:obj({state}),
  listTargets:obj({binding,expiresAt:int(),more:b,entries:arr(one(obj({...position,supported:literal(false)}),
   obj({...position,supported:literal(false),cellLocation,readState:literal('unavailable')}),
   obj({...position,supported:literal(false),cellLocation,readState:literal('empty'),text:literal('')}),
   obj({...position,supported:literal(true),id,text:str(2*limits.selection,1),format:character,cellLocation,readState:pick('value','whitespace')},['cellLocation','readState'])),8)}),pinTarget:snapshot,
- getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),23),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
+ getCapabilities:obj({methods:arr(pick(...Object.keys(methods)),26),formats:obj({open:arr(format,2),export:arr(literal('hwpx'),1)}),
   selection:str(256),limits:limitsSchema,notes:warning,openPolicy},['openPolicy']),getState:obj({...state.properties,handoff:one(obj({token:id}),obj({restored:b}))},['source','live','handoff']),openDocument:adopt,getLayoutReport:layout,
  listTemplates:obj({templates:arr(obj(template),16)}),getStyleCatalog:obj({...template,styles:arr(styles,16)}),
  prepareDocument:obj({candidateId:id,previewDigest:sha,expiresAt:int(),bytesHash:sha,layout:preparedLayout,warnings:warning,blocks:arr(one(
@@ -182,7 +191,7 @@ const resultFields:Record<Method,Schema>={
 };
 const header=Object.fromEntries(Object.entries(version).map(([k,v])=>[k,literal(v)]));
 const ids={sessionId:id,requestId:id};
-export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,6),sessionProof:str(2048,1),feature:literal(checkedOpenFeature),liveSync:b},['feature','liveSync']);
+export const connectSchema=obj({...header,...ids,type:literal('connect'),permissions:arr(scope,6),sessionProof:str(2048,1),feature:literal(checkedOpenFeature),liveSync:b,print:b,memos:b,memoAuthor:str(64,1)},['feature','liveSync','print','memos','memoAuthor']);
 export const disconnectSchema=obj({...header,sessionId:id,type:literal('disconnect')});
 const connected=obj({permissions:arr(scope,6),state},['state']);
 export const connectedSchema=one(obj({...header,...ids,type:literal('connected'),ok:literal(true),result:connected}),

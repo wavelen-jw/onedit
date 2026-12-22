@@ -20,7 +20,7 @@ export function mountHostView(live:LiveBridge,origin:string,digest:string){
     const disable=()=>{
       for(const el of document.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLSelectElement>(
         ':is(#toolbar,#format-bar) :is(button,input,select):enabled')){
-        if(el.matches('[data-edit-tool="copy"],[data-edit-tool="find"],[data-edit-tool="all"],#print-button')||
+        if(el.matches('[data-edit-tool="copy"],[data-edit-tool="find"],[data-edit-tool="all"],#print-button,#host-open-button,#review-memos')||
            el.closest('#page-navigation,[data-view-panel]'))continue;
         el.disabled=true;
         el.dataset.viewerDisabled='';

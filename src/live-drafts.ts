@@ -182,7 +182,7 @@ export function readBackup(serialized: string, scope: RecoveryScope): PendingBac
         Number(op.id.split('.')[1]) <= r.serial &&
         typeof op.target === 'string' &&
         (Object.hasOwn(scope.fields, op.target) ||
-          ['@drawing', '@carrier', '@body'].includes(op.target) ||
+          ['@memo', '@drawing', '@carrier', '@body'].includes(op.target) ||
           /^[cb]~[A-J][0-9]*\.[0-9]+(?:#[0-9]+)?~[cb]?\d+(?:_\d+)*$/.test(op.target)),
       'RECOVERY_MISMATCH',
     );

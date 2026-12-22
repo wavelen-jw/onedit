@@ -1,3 +1,4 @@
+import {approvedLocalWorkspace} from "./approved-embed-chrome.js";
 import { shortcutKeyInput } from "./shortcut-letter.js";
 import { sequenceHint } from "./editor-key-sequence.js";
 import { mountProductInfo } from "./product-info.js";
@@ -119,6 +120,13 @@ export function mountWorkspaceUI(
   // The fallback View host is created with inline absolute positioning. Once
   // rehosted here, the workspace's existing narrow-screen CSS owns placement.
   menu.querySelector<HTMLElement>("#view-menu > [data-view-panel]")?.style.removeProperty("position");
+  if(doc.defaultView&&doc.defaultView!==doc.defaultView.parent&&!approvedLocalWorkspace(doc)&&
+     doc.querySelector('meta[name="onedit-host-open"][content="request-v1"]')){
+    const open=doc.createElement('button');
+    open.id='host-open-button';open.type='button';open.hidden=true;open.disabled=true;
+    open.setAttribute('aria-keyshortcuts','Control+O Meta+O');
+    toolbar.prepend(open);
+  }
   const onDemand=activeWorkset(doc),proxyRefresh=new WeakMap<HTMLButtonElement,()=>void>();
   const proxy = (label: string, selector: string, shortcut = "") => {
     const b = doc.createElement("button");
@@ -201,7 +209,7 @@ export function mountWorkspaceUI(
   fileLive("n", "새 문서(N)", "#new", fileAccessShortcuts[0].shortcut);
   fileHeld("문서마당(T)…", heldFile, "Ctrl+Alt+N", false, "F04");
   fileHeld("문서 시작 도우미(G)", heldFile, "", false, "F05");
-  fileLive("o", "불러오기(O)…", "#open", fileAccessShortcuts[1].shortcut);
+  fileLive("o", "불러오기(O)…", doc.getElementById("host-open-button")?"#host-open-button":"#open", fileAccessShortcuts[1].shortcut);
   fileHeld("PDF를 오피스 문서로 변환하기(D)…", heldFile, "", false, "F06");
   fileHeld("그림을 오피스 문서로 변환하기(H)…", heldFile, "", false, "F07");
   fileSeparator(); fileHeld("XML 문서(M)", heldFile, "", true, "F13"); fileSeparator();

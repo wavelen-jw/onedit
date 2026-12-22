@@ -1,3 +1,4 @@
+import {exactMemo} from './review-memo.js';
 import {ReplacementInbox,displaced} from './live-replacements.js';
 import {paintStatus,statusView} from './live-status.js';
 import {baseKey,memberPath,sessionKey,channel,roomPost} from './live-connection.js';
@@ -57,6 +58,12 @@ export class LiveBridge implements SharedSession{
     need(s.status==="online" && !s.pending && !this.unsent.length && !this.held() && !this.busy && !this.composing && !this.accepting,"BUSY","공동 작업본의 연결과 동기화를 확인하세요.");
     need(!s.edition && !s.revision && !s.head,"STALE_DOCUMENT","공동 작업본이 최초 저장본에서 변경되었습니다.");
     return this.fileSha;
+  }
+  memoPending(){return !this.active||!!this.terminal||!!this.issue||!!this.replacing||!!this.received.length||!!this.pending.length}
+  memoAuthor(){return this.aliases[this.actor]||'참여자 '+this.actor}
+  memoViewer(){return this.hostRole==="viewer"||!!this.terminal}
+  canPrint(){
+    return this.hostRole==="editor"&&this.active&&!this.terminal&&!this.issue&&!this.unsent.length&&!this.hostState().pending;
   }
   assertSynced(){
     need(this.hostRole==='editor'&&!this.issue&&!this.terminal,'PERMISSION_DENIED','공동편집 권한이 없습니다.');
@@ -125,7 +132,7 @@ export class LiveBridge implements SharedSession{
         range={...epoch,target,first:this.flow.index(target,left),last:this.flow.index(target,right),start:left.offset,end:right.offset};
       }
       this.verify(this.model,this.flow,affectedByRange(range));
-      const {text,proof}=locateRange(this.flow,this.model,range);
+      const {text,proof}=locateRange(this.flow,this.model,range,this.a.doc);
       const format={character:this.a.charProps(focus)};
       const stamp=await digest(proof);
       return {range:{...range,stamp},text,format};
@@ -134,26 +141,34 @@ export class LiveBridge implements SharedSession{
   previewLive(range:LiveRange,before:string,after:string){
     this.assertSynced();
     const original=this.a;
-    const proof=existingHwpxLayoutProof(original);
+    const memo=range.memoId!==undefined;
+    const proof=existingHwpxLayoutProof(original,memo);
     const doc=siblingDocument(original.doc,original.exportChecked().bytes);
     try{
       const a=new RhwpAdapter(doc);
       applyFontEnvironment(a,original);
       const beforePages=a.pageCount;
-      must(beforePages===original.pageCount&&existingHwpxLayoutProof(a)===proof,'SOURCE_LAYOUT');
+      must(beforePages===original.pageCount&&existingHwpxLayoutProof(a,memo)===proof,'SOURCE_LAYOUT');
       const op=checkedWrite(doc,this.flow,this.model,range,before,after,this.actor,this.actor+'.'+(this.serial+1),this.seq,'0'.repeat(64));
       const frame=advance(doc,{model:this.model,flow:this.flow},op);
       if(op.type!=='edit')for(const k of affectedByRange(range)){
         must(frame.flow.text(doc,k)===value(frame.model.visible(k)),'PREVIEW_DRIFT');
         verifyRich(doc,frame.flow.byName.get(k)!.position,frame.model.visible(k));
       }
-      must(existingHwpxLayoutProof(a)===proof,'PREVIEW_LAYOUT');
+      must(existingHwpxLayoutProof(a,memo)===proof,'PREVIEW_LAYOUT');
       return {beforePages,afterPages:a.pageCount,overflow:false as const};
     }finally{doc.free()}
   }
   async hostRange(source:string):Promise<LiveRange>{
     this.assertSynced();
     try{
+      const s=this.editor.selection;
+      const m=s.kind==="text"&&s.anchor.para===s.focus.para&&(s.anchor.kind==="body"||s.focus.kind==="cell"&&s.anchor.cellPara===s.focus.cellPara)?exactMemo(this.a,s):undefined;
+      if(m&&m.quote===source){
+        const range={target:'@memo',memoId:m.id,first:0,last:0,start:m.start!,end:m.end!,
+          revision:this.seq,generation:this.generation,edition:this.edition};
+        return {...range,stamp:await digest(locateRange(this.flow,this.model,range,this.a.doc).proof)};
+      }
       const p=this.capture(this.editor.selection);
       this.checkRange(p,4000);
       must(source&&[...p.baseline].slice(p.from,p.to).join('')===source,'SELECTION');
@@ -167,9 +182,9 @@ export class LiveBridge implements SharedSession{
     this.assertSynced();
     const seq=this.seq;
     try{
-      must(this.edition===range.edition&&this.generation===range.generation&&seq>=range.revision&&(!(range.tableEdit||range.operations?.some(Boolean))||seq===range.revision)&&
+      must(this.edition===range.edition&&this.generation===range.generation&&seq>=range.revision&&(!(range.memoId!==undefined||range.tableEdit||range.operations?.some(Boolean))||seq===range.revision)&&
         affectedByRange(range).every(k=>this.journal.slice(range.revision).every(op=>unchangedHistory(op,this.model,k))),'STALE_TARGET');
-      const {proof}=locateRange(this.flow,this.model,range);
+      const {proof}=locateRange(this.flow,this.model,range,this.a.doc);
       must(await digest(proof)===range.stamp&&this.seq===seq,'STALE_TARGET');
     }catch{throw new AIError('STALE_DOCUMENT','선택한 문단이나 문서 구조가 바뀌었습니다. 다시 선택하세요.','recapture')}
     this.assertSynced();

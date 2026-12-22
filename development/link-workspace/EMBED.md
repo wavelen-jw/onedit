@@ -1,5 +1,5 @@
 # 온편집 공동편집 임베드 v1
-온편집 2.0.7, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
+온편집 2.0.17, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
 
 ## Host 프록시
 전용 편집기 origin의 /ai/live/ 에 runtime index를 제공한다. URL 인자와 fragment 없음. 개인판과 같은 절대 정적 자산 경로를 유지하고 meta onedit-host-origins 에 정확한 부모 origin 하나, onedit-embed-chrome 에 modern-v1을 넣는다. 이 경로만 CSP frame-ancestors에 그 부모를 허용하며 connect-src에는 self와 이 편집기 wss origin을 허용한다. 독립판 frame-ancestors 'none' 유지. HTTPS 또는 개발용 127.0.0.1. iframe load 뒤 example.ts의 connect를 한 번만 호출한다. 패널 숨김 시 iframe 유지, 문서 교체 시 미전송 입력 확인 후 client.close()와 iframe 제거. 같은 iframe 재인증 금지. 접속 실패 시 새 입장권과 새 iframe 사용. 미지원이면 별도 탭 또는 저장본 열람.
@@ -96,3 +96,7 @@ previewEdits.replacement는 JSON.stringify({operations,values,tableSteps,stepVal
 - live-table-safe-scope-v1이 있으면 combined와 skipUnavailable을 함께 켜서, 보호 셀 등이 섞인 블록에서 제외 후 한 셀이 남을 때 그 셀에 나누기 또는 행·열 추가를 수행할 수 있다. excludedCells에 포함된 셀을 미리보기에서 명확히 구분한다. 원래 보호 셀의 순서·식별자·속성·텍스트를 확인하고, 추가한 행·열에 보호 설정이 복제된 빈칸도 계속 보호한다. 그 칸은 순번에는 포함되며 쓰기가 거절된다. 제외 셀을 걸치는 병합·삭제와 보호 칸까지 폭을 바꾸는 맞춤은 허용하지 않는다.
 - live-cell-text-parts-v1이 있으면 captureSelection에 includeCellTextParts:true를 전달한다. 중첩 표 앞뒤에 분리된 일반 문단이 있을 때 편집할 수 있는 구간마다 cellBlock 한 항목과 readSelection 한 값을 받는다. paragraphStart는 셀 안의 1부터 시작하는 문단 번호, paragraphCount는 연속 문단 수다. 행과 열이 같아도 문단이 다른 항목을 합치지 않는다. 문단 수와 표를 담은 문단을 그대로 유지한다. 이 블록 자체에 tableEdit을 지정하지 않는다. combined:true로 먼저 선택한 뒤 다른 F5 블록에 appendSnapshotId로 연결해 한 번에 승인할 수 있다. 표 안의 표만 있으면 안쪽 셀을 직접 선택한다. 그림·필드 등 임의의 컨트롤을 텍스트로 바꾸지 않는다.
 - 예제 captureCombined에서 다섯 번째 인자로 {includeCellTextParts:true} 또는 {skipUnavailable:true}를 사용한다. 원래 값 배열과 연산·새 값·제외 셀을 모두 사용자에게 표시한다. 삭제 단계에는 stepValues가 없다. 예전 판본의 승인은 다시 사용하지 않는다.
+
+
+### 임베드 인쇄
+서버 입장권의 editor 권한과 read, edit을 확인하고 호스트 정책이 허용하면 iframe sandbox에 allow-modals를 추가한 뒤 로드하고 connect 옵션에 print:true를 지정합니다. getCapabilities의 notes에 embed-print-v1이 있어야 합니다. 기존 호스트에 대한 기본값은 꺼짐이며 서버 문서 저장 API는 호출하지 않습니다. 상세 조건은 SDK API_REFERENCE.md를 참조하세요.

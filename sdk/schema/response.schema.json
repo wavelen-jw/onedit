@@ -948,6 +948,9 @@
                       "getStyleCatalog",
                       "prepareDocument",
                       "commitPreparedDocument",
+                      "listMemos",
+                      "selectMemo",
+                      "editMemo",
                       "listTargets",
                       "pinTarget",
                       "captureSelection",
@@ -965,7 +968,7 @@
                       "acknowledgeSave"
                     ]
                   },
-                  "maxItems": 23,
+                  "maxItems": 26,
                   "minItems": 0
                 },
                 "formats": {
@@ -3692,6 +3695,1215 @@
             },
             "method": {
               "const": "commitPreparedDocument"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "listMemos"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "binding": {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "workingCopyId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "hostVersion": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "documentInstanceId": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "mutationRevision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "workingCopyId",
+                    "hostVersion",
+                    "documentInstanceId",
+                    "mutationRevision"
+                  ],
+                  "additionalProperties": false
+                },
+                "more": {
+                  "type": "boolean"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_.:-]+$"
+                      },
+                      "fieldId": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "section": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "paragraph": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cell": {
+                        "type": "boolean"
+                      },
+                      "quote": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 8192,
+                            "minLength": 0
+                          },
+                          {
+                            "const": null
+                          }
+                        ]
+                      },
+                      "text": {
+                        "type": "string",
+                        "maxLength": 16384,
+                        "minLength": 0
+                      },
+                      "author": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 512,
+                            "minLength": 0
+                          },
+                          {
+                            "const": null
+                          }
+                        ]
+                      },
+                      "created": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 256,
+                            "minLength": 0
+                          },
+                          {
+                            "const": null
+                          }
+                        ]
+                      },
+                      "editable": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "fieldId",
+                      "section",
+                      "paragraph",
+                      "cell",
+                      "quote",
+                      "text",
+                      "author",
+                      "created",
+                      "editable"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 16,
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "binding",
+                "more",
+                "entries"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "listMemos"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "selectMemo"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "object",
+                  "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "binding": {
+                      "type": "object",
+                      "properties": {
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "workingCopyId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "hostVersion": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentInstanceId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "mutationRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "documentId",
+                        "workingCopyId",
+                        "hostVersion",
+                        "documentInstanceId",
+                        "mutationRevision"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "selectionRevision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "dirty": {
+                      "type": "boolean"
+                    },
+                    "pageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "hasSelection": {
+                      "type": "boolean"
+                    },
+                    "composition": {
+                      "type": "boolean"
+                    },
+                    "readonly": {
+                      "type": "boolean"
+                    },
+                    "canUndo": {
+                      "type": "boolean"
+                    },
+                    "canRedo": {
+                      "type": "boolean"
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "format": {
+                          "enum": [
+                            "hwp",
+                            "hwpx"
+                          ]
+                        },
+                        "scope": {
+                          "enum": [
+                            "edit",
+                            "readonly"
+                          ]
+                        },
+                        "exportFormats": {
+                          "type": "array",
+                          "items": {
+                            "const": "hwpx"
+                          },
+                          "maxItems": 1,
+                          "minItems": 0
+                        },
+                        "conversionRequired": {
+                          "type": "boolean"
+                        },
+                        "fileName": {
+                          "type": "string",
+                          "maxLength": 255,
+                          "minLength": 5
+                        }
+                      },
+                      "required": [
+                        "format",
+                        "scope",
+                        "exportFormats",
+                        "conversionRequired"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "binding",
+                    "selectionRevision",
+                    "dirty",
+                    "pageCount",
+                    "hasSelection",
+                    "composition",
+                    "readonly",
+                    "canUndo",
+                    "canRedo"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "selectMemo"
+            },
+            "ok": {
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "UNSUPPORTED_CONTRACT",
+                    "UNSUPPORTED_CAPABILITY",
+                    "ORIGIN_NOT_ALLOWED",
+                    "PERMISSION_DENIED",
+                    "NO_SELECTION",
+                    "COMPOSITION_IN_PROGRESS",
+                    "UNSUPPORTED_SELECTION",
+                    "MIXED_FORMAT_UNSUPPORTED",
+                    "CONTENT_LIMIT_EXCEEDED",
+                    "INVALID_SPEC",
+                    "STALE_DOCUMENT",
+                    "SOURCE_MISMATCH",
+                    "PREVIEW_EXPIRED",
+                    "APPROVAL_REQUIRED",
+                    "INVALID_APPROVAL",
+                    "IDEMPOTENCY_CONFLICT",
+                    "UNSAVED_CHANGES",
+                    "TRANSACTION_ROLLED_BACK",
+                    "RECOVERY_REQUIRED",
+                    "SAVE_CONFLICT",
+                    "UNSUPPORTED_EXPORT_FORMAT",
+                    "UNDO_NOT_LATEST",
+                    "ALREADY_COMMITTED",
+                    "OPERATION_NOT_FOUND",
+                    "BUSY",
+                    "INVALID_REQUEST",
+                    "SESSION_CLOSED",
+                    "OPERATION_CANCELLED",
+                    "TIMEOUT",
+                    "UNSUPPORTED_UNSAFE_FILE",
+                    "FORMAT_MISMATCH",
+                    "DUPLICATE_DOCUMENT",
+                    "OUTCOME_UNKNOWN"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 0
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "enum": [
+                    "none",
+                    "resync",
+                    "recapture",
+                    "check-operation",
+                    "reopen-copy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "recovery"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "editMemo"
+            },
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "object",
+                  "properties": {
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "room": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "actor": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "edition": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "head": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "status": {
+                          "enum": [
+                            "connecting",
+                            "online",
+                            "reconnecting",
+                            "revoked",
+                            "ended",
+                            "restored",
+                            "error"
+                          ]
+                        },
+                        "role": {
+                          "enum": [
+                            "editor",
+                            "viewer"
+                          ]
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "actor": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9_.:-]+$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 32,
+                                "minLength": 0
+                              },
+                              "cursor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "actor",
+                              "name",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 10,
+                          "minItems": 0
+                        },
+                        "sync": {
+                          "type": "object",
+                          "properties": {
+                            "queued": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "awaitingAck": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "reviewRequired": {
+                              "type": "boolean"
+                            },
+                            "recoveryPending": {
+                              "type": "boolean"
+                            },
+                            "parked": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "queued",
+                            "awaitingAck",
+                            "receiving",
+                            "reviewRequired",
+                            "recoveryPending",
+                            "parked"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "room",
+                        "documentId",
+                        "actor",
+                        "generation",
+                        "edition",
+                        "revision",
+                        "head",
+                        "status",
+                        "role",
+                        "pending",
+                        "peers"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "binding": {
+                      "type": "object",
+                      "properties": {
+                        "documentId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "workingCopyId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "hostVersion": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "documentInstanceId": {
+                          "type": "string",
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9_.:-]+$"
+                        },
+                        "mutationRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "documentId",
+                        "workingCopyId",
+                        "hostVersion",
+                        "documentInstanceId",
+                        "mutationRevision"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "selectionRevision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "dirty": {
+                      "type": "boolean"
+                    },
+                    "pageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "hasSelection": {
+                      "type": "boolean"
+                    },
+                    "composition": {
+                      "type": "boolean"
+                    },
+                    "readonly": {
+                      "type": "boolean"
+                    },
+                    "canUndo": {
+                      "type": "boolean"
+                    },
+                    "canRedo": {
+                      "type": "boolean"
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "format": {
+                          "enum": [
+                            "hwp",
+                            "hwpx"
+                          ]
+                        },
+                        "scope": {
+                          "enum": [
+                            "edit",
+                            "readonly"
+                          ]
+                        },
+                        "exportFormats": {
+                          "type": "array",
+                          "items": {
+                            "const": "hwpx"
+                          },
+                          "maxItems": 1,
+                          "minItems": 0
+                        },
+                        "conversionRequired": {
+                          "type": "boolean"
+                        },
+                        "fileName": {
+                          "type": "string",
+                          "maxLength": 255,
+                          "minLength": 5
+                        }
+                      },
+                      "required": [
+                        "format",
+                        "scope",
+                        "exportFormats",
+                        "conversionRequired"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "binding",
+                    "selectionRevision",
+                    "dirty",
+                    "pageCount",
+                    "hasSelection",
+                    "composition",
+                    "readonly",
+                    "canUndo",
+                    "canRedo"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "transportVersion",
+            "apiVersion",
+            "sessionId",
+            "requestId",
+            "type",
+            "method",
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "onedit-host"
+            },
+            "transportVersion": {
+              "const": 2
+            },
+            "apiVersion": {
+              "const": "1.0"
+            },
+            "sessionId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "requestId": {
+              "type": "string",
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "method": {
+              "const": "editMemo"
             },
             "ok": {
               "const": false

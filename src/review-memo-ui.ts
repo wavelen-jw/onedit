@@ -1,0 +1,90 @@
+import type {Interaction} from './interaction.js';
+import {makeMemo,memoSelection,memos,selectedQuote,type ReviewMemo,type MemoChange} from './review-memo.js';
+
+function panel(title:string){
+ const d=document.createElement('dialog');
+ d.id='review-memo-panel';
+ d.setAttribute('aria-label',title);
+ d.style.cssText='width:min(440px,92vw);max-height:80dvh;overflow:auto;box-sizing:border-box;padding:18px;border:1px solid #bbc9de;border-radius:12px;color:#19345b;background:white';
+ const add=(tag:string,label:string,parent:HTMLElement=d)=>{
+  const node=document.createElement(tag);node.textContent=label;
+  node.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 4px 7px 0;max-width:100%;line-height:1.5';
+  parent.append(node);return node;
+ };
+ const button=(label:string,click:()=>void,parent?:HTMLElement)=>{
+  const b=add('button',label,parent) as HTMLButtonElement;b.type='button';b.onclick=click;return b;
+ };
+ add('h3',title);document.body.append(d);
+ d.onclose=()=>d.remove();
+ return {d,add,button};
+}
+export function confirmMemo(c:MemoChange){
+ return new Promise<boolean>(resolve=>{
+  const {d,add,button}=panel(c.action==='create'?'메모 추가':c.action==='delete'?'메모 삭제':'메모 수정');
+  add('blockquote',c.quote);
+  if(c.action!=='create')add('p','기존 메모 · '+c.previous);
+  if(c.text)add('p',c.text);
+  if(c.action==='create')add('small','작성자 · '+c.author);
+  button('취소',()=>d.close());
+  button('승인',()=>d.close('yes'));
+  d.addEventListener('close',()=>resolve(d.returnValue==='yes'),{once:true});
+  d.showModal();
+ });
+}
+export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=>void){
+ const doc=document,launch=doc.createElement('button');
+ launch.id='review-memos';launch.type='button';launch.textContent='메모';launch.title='검토 메모 목록과 작성';
+ const bar=doc.querySelector('body > header')??doc.getElementById('toolbar')!;
+ launch.style.cssText='flex:0 0 auto;padding:3px 9px;font-size:13px;line-height:18px;color:#153f7b;background:#f6f9ff;border:1px solid #c7d5eb;border-radius:6px;white-space:nowrap';
+ bar.append(launch);
+ launch.onpointerdown=e=>e.preventDefault();
+ launch.onclick=()=>{
+  if(busy())return;
+  const a=editor.adapter,cap=editor.capture(),original=editor.liveText;
+  const readonly=a.scope!=='edit'||a.documentLocked||doc.body.hasAttribute('data-viewer')||original?.memoViewer?.();
+  const {d,add,button}=panel('검토 메모');
+  const note=add('p','');note.setAttribute('role','alert');
+  const guard=(fn:()=>void)=>{try{
+   if(original?.memoPending?.()||editor.liveText!==original||a.documentId!==cap.documentId||a.revision!==cap.revision)throw Error('문서가 바뀌었습니다. 메모를 다시 열어 주세요.');
+   fn();
+  }catch(e){note.textContent=String(e);d.scrollTop=0}};
+  const finish=()=>{d.close();refresh();doc.getElementById('input')?.focus({preventScroll:true})};
+  const form=(m?:ReviewMemo)=>{
+   const q=m?.quote??selectedQuote(a,cap.selection).quote;
+   const area=add('div','');
+   add('blockquote',q,area);
+   const author=doc.createElement('input');author.placeholder='작성자';author.value=original?.memoAuthor?.()||'작성자';author.maxLength=64;
+   if(!m&&!original)area.append(author);
+   const t=doc.createElement('textarea');t.value=m?.text??'';t.placeholder='검토 의견';t.maxLength=4000;t.rows=3;
+   t.style.cssText='width:100%;box-sizing:border-box;margin:8px 0';area.append(t);
+   const submit=(remove=false)=>guard(()=>{
+    const change:MemoChange=m?{action:remove?'delete':'update',id:m.id,previous:m.text,quote:q,...(remove?{}:{text:t.value})}:makeMemo(editor,t.value,author.value);
+    if(m)editor.finishSelection(memoSelection(a,m));
+    editor.execute({type:'memo',change},m?editor.capture():cap);
+    finish();
+   });
+   button(m?'수정 적용':'메모 추가',()=>submit(),area);
+   if(m){
+    button('삭제',()=>{area.replaceChildren();add('p','이 메모를 삭제할까요?',area);button('삭제 확인',()=>submit(true),area);button('취소',()=>area.remove(),area)},area);
+    button('닫기',()=>area.remove(),area);
+   }
+   return area;
+  };
+  button('닫기',()=>d.close());
+  if(!readonly){
+   try{form()}catch{add('p','본문 또는 한 셀의 글자를 선택한 뒤 메모를 추가하세요.')}
+  }
+  const list=memos(a);
+  add('h4','메모 '+list.length+'개');
+  for(const m of list){
+   const item=add('section','');item.style.borderTop='1px solid #dbe2ef';
+   add('strong',m.author||'작성자 미상',item);
+   add('small',m.created?' · '+m.created:'',item);
+   add('blockquote',m.quote??'위치를 확인할 수 없는 메모',item);
+   add('p',m.text,item);
+   if(m.quote&&m.target.cellPath.length<=3)button('위치로 이동',()=>guard(()=>{editor.finishSelection(memoSelection(a,m));finish()}),item);
+   if(m.editable&&!readonly)button('수정·삭제',()=>guard(()=>{const f=form(m);item.append(f);f.querySelector('textarea')?.focus()}),item);
+  }
+  d.showModal();
+ };
+}

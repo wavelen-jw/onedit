@@ -183,7 +183,7 @@ export function connectViewIntegration(
         ? readLocation()?.selectionPage : undefined;
     },
   );
-  registerTransferView({viewport,zoom:()=>view.zoom(),setZoom:value=>view.setZoom(value)});
+  registerTransferView({viewport,zoom:view.zoom,mode:view.mode,setZoom:view.setZoom});
   // Browser pinch/modified wheel is document zoom only while over its surface.
   // Regular wheel scroll and gestures outside the viewport remain browser-owned.
   viewport.addEventListener("wheel", event => {

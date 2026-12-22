@@ -35,6 +35,7 @@ export async function routeHostV1(service:AIService,sessionId:string,raw:Record<
   committed=mutatingReceipt(method);
   const value=reply.result as Record<string,unknown>;
   const result=project(method,value,permissions);
+  if(method==='getCapabilities'&&!service.memoEnabled)result.methods=(result.methods as Method[]).filter(m=>!['listMemos','selectMemo','editMemo'].includes(m));
   if(service.live&&method==='getCapabilities')result.methods=(result.methods as Method[]).filter(m=>service.liveMethods().includes(methods[m][0]));
   const transfer=method==='exportDocument'?[result.bytes as ArrayBuffer]:[];
   const data={...envelope,ok:true,result};

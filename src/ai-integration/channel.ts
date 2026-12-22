@@ -1,4 +1,5 @@
 import type {LiveBridge} from '../live-bridge.js';
+import {setPrintGrant} from '../embedded-print.js';
 import {admitRoom,hostRoom} from '../live-host.js';
 import {AIService,type Adopter,type Authority,type AuthorityRequest} from './service.js';
 import {exact,isId,methods,type Permission} from './contract.js';
@@ -27,6 +28,8 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;seq:number;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
  let shared:LiveBridge|undefined;
  let pending=false,closed=false;
+ const requestOpen=win.document.querySelector('meta[name="onedit-host-open"][content="request-v1"]');
+ let clearOpen:(()=>void)|undefined;
  const requestSave=win.document.querySelector('meta[name="onedit-host-save"][content="request-v1"]');
  let saveHandler:(()=>void)|undefined;
  const save=()=>saveHandler?.();
@@ -34,7 +37,9 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const used=new Set<string>();
  function stop(){
   const a=active;if(!a)return;active=undefined;
+  clearOpen?.();clearOpen=undefined;
   saveHandler=undefined;
+  setPrintGrant(win.document);
   win.document.body.removeAttribute('data-live-host-save');
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
   a.service.close();shared?.disconnectHost();a.port.close();
@@ -42,6 +47,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  function publish(force=false){
   const a=active;if(!a?.read||a.service.isReplacingOpen()||a.service.engine.a.transientEdit)return;
   const state=a.service.state(),last=a.last;
+  if(a.service.printEnabled)win.document.dispatchEvent(new Event('onedit:print-state'));
   const selectionChanged=!last||last.hasSelection!==state.hasSelection||
    a.lastSelection!==undefined&&a.lastSelection!==JSON.stringify(a.service.engine.editor.selection);
   const sel=JSON.stringify(a.service.engine.editor.selection);
@@ -96,6 +102,30 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const connection={port,service,sessionId,read,seq:0,
    ...(read?{last:service.state(),lastSelection:JSON.stringify(service.engine.editor.selection)}:{})};
   active=connection;
+  if(h.memos===true&&read){
+   service.memoEnabled=true;
+   if(!shared&&typeof h.memoAuthor==='string')service.memoAuthor=h.memoAuthor;
+  }
+  if(h.print===true&&read&&permissions.includes('edit')&&(!shared||shared.hostRole==='editor')){
+   service.printEnabled=true;
+   setPrintGrant(win.document,{ready:()=>service.printReady(),authorize:()=>service.authorizePrint()});
+  }
+  if(requestOpen&&read){
+   const button=win.document.querySelector<HTMLButtonElement>('#host-open-button');
+   if(button){
+    // Navigation intent only. Never open a picker or transfer a document here.
+    const ask=()=>{
+     if(active!==connection||service.isReplacingOpen()||service.engine.a.transientEdit||
+        options.busy()||win.document.querySelector('dialog[open]')||
+        (shared&&shared.hostState().status!=='online'))return;
+     win.parent.postMessage({type:'onedit-open-request-v1',sessionId},event.origin);
+    };
+    service.openRequestEnabled=true;
+    button.onclick=e=>{if(e.detail<2)ask()};
+    button.hidden=false;button.disabled=false;
+    clearOpen=()=>{button.onclick=null;button.disabled=true;button.hidden=true};
+   }
+  }
   if(requestSave&&read&&(shared?shared.hostRole==='editor':permissions.includes('save'))){
    if(shared)win.document.body.setAttribute('data-live-host-save','');
    saveHandler=()=>{

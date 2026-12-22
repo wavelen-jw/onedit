@@ -61,6 +61,8 @@ export function mountWorkspaceToolbarLayout(doc:Document) {
   for(const [id]of Object.entries(paths)){
     const e=doc.getElementById(id)??bar.querySelector<HTMLElement>(`[data-edit-tool="${id}"]`);if(e)icon(id==='open'?e.closest('label')!:e,id);
   }
+  const hostOpen=doc.getElementById('host-open-button');
+  if(hostOpen){move(hostOpen,files);files.prepend(hostOpen);icon(hostOpen,'open');}
   for(const node of bar.querySelectorAll<HTMLElement>('button')){
     const text=[...node.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent).join('').trim();
     const id=text==='적용'?'apply':text==='글꼴 다시 불러오기'?'retry':text.startsWith('글자 모양')?'character':text.startsWith('문단 모양')?'paragraph':'';

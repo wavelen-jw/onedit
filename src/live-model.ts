@@ -48,6 +48,7 @@ export function hostText(c:{type:string;text?:unknown;html?:unknown;structured?:
 // resolved against the local Core graph before a change can be applied.
 export function anchoredEdit(op:Action){
   return op.type==='edit'&&(op.target==='@drawing'&&!!op.drawing||
+    op.target==='@memo'&&!!op.pin&&op.kind==='text'&&op.command.type==='memo'&&op.command.change.action!=='create'||
     op.target==='@body'&&!!op.pin&&(op.kind==='text'&&bodyRangeEdit(op.command)||
       (op.kind==='text'||op.kind==='caret')&&hostText(op.command))||
     op.target==='@carrier'&&!!op.pin&&(op.kind==='table'||op.kind==='cells'||

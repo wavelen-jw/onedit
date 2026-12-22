@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.0.7`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.0.17`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -79,7 +79,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.0.7`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.0.17`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -146,7 +146,7 @@ checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.7/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.17/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -179,3 +179,34 @@ async function transfer(from:Client, to:Client, source:Binding, target:Binding,
 각 창에서 따로 받은 전체 binding을 사용합니다. version은 개인 정식 저장본의 hostVersion이고 sha256은 그 HWPX의 소문자 SHA-256입니다. 공동 작업 번호를 정식 저장 판본으로 해석하지 마세요. 개인 창에서는 검사 후 연 HWPX 또는 서버 저장 확인 직후, 공동 창에서는 최초 원본 상태에서만 지원합니다. 기존 방에 내용을 다시 올리지 마세요.
 
 토큰은 메모리에서 30초 동안 한 번만 유효합니다. 기록하거나 모델로 전송하지 마세요. false는 위치 복원을 생략했다는 뜻입니다. 개체나 셀 블록 선택은 지원하지 않습니다. 오류가 발생하면 원래 창을 유지하고 저장·조합·연결 및 권한 상태를 다시 확인하세요. 전환 중에는 호스트에서 추가 편집을 막고 완료 직전 원래 판본이 바뀌지 않았는지 확인하세요. 위치 전달로 편집 권한이 부여되지 않습니다. 선택 수정과 승인은 새 창에서 다시 진행하세요.
+
+
+### 임베드 브라우저 인쇄 · 2.0.8
+개인 및 공동 편집기에서 호스트가 인쇄를 허용할 때만 `OneditHostClient.connect`의 기존 옵션에 `print: true`를 추가합니다. 선택 항목이며 기본값은 꺼짐입니다. sandbox 적용 시 iframe을 처음 로드하기 전부터 `allow-modals`가 필요합니다. 기존 개인 `allow-scripts allow-same-origin`과 공동의 추가 `allow-downloads`를 유지합니다. 모든 상위 sandbox와 CSP에도 인쇄를 막는 제한이 없어야 합니다. 인쇄를 위해 팝업, 다운로드, 최상위 탐색 권한을 새로 추가할 필요는 없습니다.
+
+세션에서 `getCapabilities` 응답의 `notes.includes("embed-print-v1")`로 협상 여부를 확인합니다. 인쇄가 준비된 상태인지는 편집기가 별도로 판단합니다. 읽기와 편집 권한이 모두 필요하며 열람 전용·권한 회수·미동기화·미전송 백업 상태에서는 인쇄할 수 없습니다. 개인 세션은 출력 직전 기존 getState 권한 검사를 다시 수행합니다. 호스트에서 인쇄 권한을 철회할 때에는 기존 세션을 종료하고 새 권한으로 다시 연결합니다. 인쇄는 도구모음, 파일 메뉴 또는 편집기 포커스에서 Ctrl+P로 사용자가 직접 실행합니다. 이 동작은 저장이나 내보내기 영수증을 발급하지 않습니다.
+
+### Embedded file navigation (2.0.9)
+
+Opt in on the editor HTML with `<meta name="onedit-host-open" content="request-v1">`.
+Check for `host-open-request-v1` in getCapabilities().notes after connecting with read access.
+The toolbar, File menu and focused Ctrl/Command+O send exactly
+`{type:"onedit-open-request-v1",sessionId}` to the admitted parent origin.
+Check event.origin, event.source and the active sessionId. Coalesce requests while choosing.
+This is navigation intent only. Check dirty state, pending synchronization and permissions
+before switching. Cancellation requires no reply. Never replace a live room's original.
+Without the marker keep the host's own navigation. No change to approval or wire methods.
+
+### 검토 메모 (memo-v1)
+연결 옵션 memos:true, memoAuthor(개인 표시명). getCapabilities().notes에 memo-v1이 있을 때만 사용한다.
+현재 binding으로 listMemos({start:0}), selectMemo({id}), editMemo({action:'create',selectionRevision,text}), editMemo({action:'update',id,text}), editMemo({action:'delete',id})를 호출한다.
+쓰기에는 편집 권한과 편집창 확인이 필요하다. 변경 후 상태와 목록을 다시 조회한다. id는 세션과 판본을 넘겨 재사용하지 않는다.
+한 문단 본문이나 단일 일반 셀의 비어 있지 않은 범위만 지원한다. 의견 본문은 LF로 나눈 일반 문단 최대 64개, 전체 UTF-16 코드 단위 4000개 이내다. 단순한 중첩 셀은 3단까지 의견을 편집할 수 있다. AI 인용문 교체는 본문 및 최상위 표의 일반 셀을 지원한다. 표시명은 인증 증명이 아니다.
+
+### 메모 원문 수정 (memo-range-edit-v1)
+
+memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 확인한다. selectMemo 직후 captureSelection, readSelection으로 해당 판본과 인용문을 확인한다. 정확히 일치하는 한 문단 메모 전체만 비어 있지 않은 단일 문단으로 교체한다. previewEdits 후 현재 변경안에 대한 새 사용자 승인과 기존 applyProposal이 필요하다. 공동 작업본은 같은 서버 revision에서만 적용한다. 이전 핸들이나 동명 문구로 대체하지 않는다. editable은 메모 의견의 변경 권한을 뜻하며 AI 본문 변경 가능 여부는 별도 검증한다.
+
+2.0.13에서는 한/글 HWP5의 섹션 끝 메모 목록을 번호로 연결한다. 인용 원문이나 화면의 순서로 대응시키지 않는다. 이진 HWP의 원래 명령에 포함된 FILETIME은 UTC로 해석하며, HWPX에 명시된 작성 시각 문자열은 그대로 둔다. 두 형식의 시각 표기를 동일성 판정의 유일한 근거로 사용하지 않는다. 공동편집은 기존대로 승인을 거쳐 HWPX로 변환한 사본을 사용한다.
+
+메모 원문을 바꿀 때는 기존 일치 문자의 서식을 먼저 따른다. 결과에서 원래 서식 구간 하나가 통째로 사라지고 대체문에 구간 수만큼의 글자소가 있으면 각 구간에 한 글자소 이상을 확보하여 원문 비율로 나눈다. 구간 수보다 짧은 대체문은 기존 문자 매핑을 유지한다. 이 규칙은 일반 선택 수정이나 메모 의견 내용에는 적용되지 않는다.

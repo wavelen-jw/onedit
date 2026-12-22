@@ -64,6 +64,7 @@ import { mountShapes } from "./shape-ui.js";
 import { formatUIBlockReason } from "./format-ui-state.js";
 import { stylesUnavailable } from "./style-availability.js";
 import { initializeStaticToolbar, cellToolbarAlreadyPainted, cellToolbarContext, projectToolbarAdmission, syncCommandToolbar } from "./command-state-integration.js";
+import {printGrant} from './embedded-print.js';
 import { mountNativePrint } from "./native-print.js";
 import { mountOutlineNavigation } from "./outline-navigation.js";
 import { directTableEdit, tableDraftAction } from "./table-menu-items.js";
@@ -449,20 +450,22 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const directPrintButton=doc.createElement('button');directPrintButton.type='button';directPrintButton.id='print-button';directPrintButton.textContent='인쇄';
   directPrintButton.setAttribute('aria-keyshortcuts','Control+P Meta+P Alt+P');documentTools!.append(directPrintButton);roots.push(directPrintButton);
   const showPrint = (shortcut?: KeyboardEvent) => {
-    if(!files.ui.standalone||unavailable()||printDisposed||nativePrint.busy)return;
+    const grant=files.ui.standalone?undefined:printGrant(doc);
+    if((!files.ui.standalone&&!grant?.ready())||unavailable()||printDisposed||nativePrint.busy)return;
     if(shortcut)recordUsageShortcut(doc,shortcut,'file:print');
     for(const menu of doc.querySelectorAll<HTMLDetailsElement>('#main-menu > details[open]'))menu.open=false;
-    void nativePrint.print();sync();
+    void nativePrint.print(grant);sync();
   };
   directPrintButton.onclick=()=>showPrint();
   const syncPrint = () => {
     nativePrint.sync();
-    if(activeWorkset(doc)){directPrintButton.disabled=false;directPrintButton.title="브라우저 인쇄 창 (Ctrl+P) · 프린터·쪽 범위·매수·PDF 저장";return;}
-    if(!files.ui.standalone){directPrintButton.disabled=true;directPrintButton.title="독립 편집기에서 인쇄할 수 있습니다.";return;}
+    if(files.ui.standalone&&activeWorkset(doc)){directPrintButton.disabled=false;directPrintButton.title="브라우저 인쇄 창 (Ctrl+P) · 프린터·쪽 범위·매수·PDF 저장";return;}
+    if(!files.ui.standalone&&!printGrant(doc)?.ready()){directPrintButton.disabled=true;directPrintButton.title="인쇄 권한과 문서 연결·동기화 상태를 확인하세요.";return;}
     directPrintButton.disabled = unavailable() || nativePrint.busy;
     directPrintButton.title = "브라우저 인쇄 창 (Ctrl+P) · 프린터·쪽 범위·매수·PDF 저장";
 
   };
+  doc.addEventListener('onedit:print-state',syncPrint);
   const printObserver = new MutationObserver(syncPrint);
   if(!activeWorkset(doc))printObserver.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open"] });else syncPrint();
   const fontPanel = doc.createElement("details"),
@@ -1348,13 +1351,23 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   const key = (e: KeyboardEvent) => {
     if (e.defaultPrevented || editorSequenceTakesKey(input, e)) return;
     const keys = shortcutKeyInput(e);
+    if(!files.ui.standalone && e.target===input && (e.ctrlKey!==e.metaKey) &&
+       !e.altKey && !e.shiftKey && shortcutLetter(keys)==="o"){
+      const open=doc.getElementById("host-open-button");
+      if(open){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(e.cancelable&&!e.repeat&&!composing&&!e.isComposing&&!isProcessKey(keys)&&!e.getModifierState("AltGraph"))
+          open.click();
+        return;
+      }
+    }
     // Own Ctrl+P before admission returns so blocked editor requests never fall
     // through to native browser printing. Local fields do not submit drafts.
     const printKey = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey) && !e.altKey && !e.shiftKey && shortcutLetter(keys) === "p";
     // Only the exact equation script field owns its native Ctrl+P pile template.
     // The modal consumes it even while its local IME guard is settling.
     if(printKey&&e.ctrlKey&&!e.metaKey&&e.target instanceof Element&&e.target.matches('#remaining-equation[open] [data-equation-script]'))return;
-    if (printKey && files.ui.standalone) {
+    if (printKey) {
       e.preventDefault(); e.stopImmediatePropagation();
       const localField = e.target instanceof Element && e.target !== input && e.target.closest("input,select,textarea,[contenteditable=true]");
       if (e.cancelable && !e.repeat && !composing && !e.isComposing && !isProcessKey(keys) && !e.getModifierState("AltGraph") && !localField) {
@@ -1817,6 +1830,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
       dialog.removeEventListener("close", syncClosed);
       dialog.removeEventListener("cancel", sync);
     }
+    doc.removeEventListener('onedit:print-state',syncPrint);
     printDisposed = true; printObserver.disconnect(); nativePrint.dispose();
     for(const dialog of propertyDialogs)dialog.removeEventListener("close",restoreObjectHandles);
     shapes.dispose();

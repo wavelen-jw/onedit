@@ -1,12 +1,13 @@
+import type {ZoomMode} from '../paper-fit.js';
 import type {Selection} from '../model.js';
 import {need} from './contract.js';
 
-type View={zoom():number;setZoom(value:number):void;viewport:HTMLElement};
+type View={zoom():number;mode():ZoomMode;setZoom(value:number,mode:ZoomMode):void;viewport:HTMLElement};
 let current:View|undefined;
 export function registerTransferView(view:View){current=view}
 
 type Ticket={origin:string;live:boolean;documentId:string;version:string;sha256:string};
-type PositionSnapshot={selection:Selection;top:number;left:number;zoom:number};
+type PositionSnapshot={selection:Selection;top:number;left:number;zoom:number;mode?:ZoomMode};
 type Take=(ticket:Ticket)=>PositionSnapshot|undefined;
 const prefix='__onedit_view_';
 
@@ -15,7 +16,7 @@ const prefix='__onedit_view_';
 export function publishView(ticket:Ticket,selection:Selection,stillCurrent:()=>boolean){
  const token=crypto.randomUUID(),key=prefix+token,expiresAt=Date.now()+30000;
  const snapshot=current?{selection:structuredClone(selection),top:current.viewport.scrollTop,
-  left:current.viewport.scrollLeft,zoom:current.zoom()}:undefined;
+  left:current.viewport.scrollLeft,zoom:current.zoom(),mode:current.mode()}:undefined;
  const clear=()=>{clearTimeout(timer);Reflect.deleteProperty(window,key)};
  const timer=setTimeout(clear,30000);
  const take:Take=other=>{
@@ -39,7 +40,10 @@ export function takeView(token:string,ticket:Ticket,select:(selection:Selection)
   let snap:PositionSnapshot|undefined;
   try{snap=structuredClone(take(ticket))}catch{need(false,"STALE_DOCUMENT","전환 전 문서를 다시 확인하세요.");return false}
   if(!snap||!current||!select(snap.selection))return false;
-  current.setZoom(snap.zoom);
+  // A fitted percentage is a measurement of the source viewport, not a
+  // manual zoom. Older sibling frames only supplied that measurement.
+  const mode=snap.mode==="width"||snap.mode==="page"?snap.mode:"custom";
+  current.setZoom(snap.zoom,mode);
   current.viewport.scrollTo({top:snap.top,left:snap.left,behavior:'instant'});
   return true;
  }

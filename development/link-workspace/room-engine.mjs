@@ -224,10 +224,10 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     must(Number.isSafeInteger(base)&&base>=0&&base<=revision&&
       affectedByRange(p.range).every(k=>log.slice(base).every(e=>unchangedHistory(e.action,model,k))),'STALE_TARGET');
     must(doc.pageCount()===p.layout?.beforePages,'STALE_TARGET');
-    const {from,to,proof}=locateRange(index,model,p.range);
+    const {from,to,proof}=locateRange(index,model,p.range,doc);
     must(sha(JSON.stringify(proof))===p.range.stamp,'STALE_TARGET');
     must(edition===journal.edition,'STALE_TARGET');
-    must(model.fields.has(target)&&index.byName.has(target),'STALE_TARGET');
+    must(p.range.memoId!==undefined?base===revision&&target==='@memo':model.fields.has(target)&&index.byName.has(target),'STALE_TARGET');
     must(!receipts.has(receipt),'OP_CONFLICT');
     const id=job.actor+'.'+(journal.serial(job.actor)+1);
     return checkedWrite(doc,index,model,p.range,p.before,p.after,job.actor,id,revision,receipt);

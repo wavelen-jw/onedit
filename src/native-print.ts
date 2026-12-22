@@ -1,3 +1,4 @@
+import {printGrant,type PrintGrant} from './embedded-print.js';
 import type { RhwpAdapter } from "./adapter.js";
 import { printSnapshot } from "./print-preview.js";
 import { createPrintSurface } from "./print-surface.js";
@@ -49,6 +50,8 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
   doc.body.append(status, stage);
 
   let generation = 0, disposed = false, identity: string | undefined;
+  let grant:PrintGrant|undefined;
+  const stillAllowed=()=>!grant||(grant===printGrant(doc)&&grant.ready());
   let groups: Pages[] = [];
   let surface: ReturnType<typeof createPrintSurface> | undefined;
   let unbind: (() => void) | undefined;
@@ -62,7 +65,7 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
   };
   const release = () => {
     generation++;
-    identity = undefined;
+    identity = undefined;grant=undefined;
     groups = [];
     picker.replaceChildren();
     clearSurface();
@@ -91,6 +94,11 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       if (identity !== currentIdentity()) { release(); return; }
       if (allFontSupply().some(face => face.status === "loading"))
         throw Error("글꼴을 준비하는 중입니다. 잠시 후 다시 인쇄하세요.");
+      if(grant){
+        await grant.authorize();
+        if(disposed||ticket!==generation||surface!==prepared)return;
+        if(!stillAllowed()||identity!==currentIdentity()){release();return;}
+      }
       const win = prepared.frame.contentWindow!;
       const after = () => {
         if (surface !== prepared) return;
@@ -106,6 +114,8 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       cancel.hidden = true;
       label.textContent = "인쇄 창이 열렸습니다.";
       prepared.print();
+      // Some sandbox/CSP combinations suppress print without afterprint.
+      if(surface===prepared){cancel.hidden=false;cancel.textContent='닫기';label.textContent='인쇄 창이 열리지 않으면 브라우저 인쇄 권한을 확인하세요.';}
     } catch (e) {
       if (ticket !== generation || disposed) return;
       if (groups.length > 1) {
@@ -140,9 +150,10 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
 
   return {
     get busy() { return identity !== undefined; },
-    sync() { if (identity && identity !== currentIdentity()) release(); },
-    async print() {
+    sync() { if (identity && (!stillAllowed() || identity !== currentIdentity())) release(); },
+    async print(admission?:PrintGrant) {
       if (disposed || identity) return;
+      grant=admission;
       const ticket = ++generation;
       identity = currentIdentity();
       status.hidden = cancel.hidden = false;
@@ -154,7 +165,8 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
         if (disposed || ticket !== generation) return;
         if (identity !== currentIdentity()) { release(); return; }
         groups = groupByPaper(printSnapshot(adapter, "").pages);
-        if (groups.length === 1) {
+        if (groups.length === 1 || (grant && CSS.supports('page','sheet0'))) {
+          if(grant && groups.length>1)groups=[groups.flat()];
           await runGroup(groups[0], ticket);
         } else {
           picker.replaceChildren(...groups.map(pages => {

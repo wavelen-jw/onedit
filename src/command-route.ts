@@ -26,7 +26,7 @@ export function routeCommand(command: Command) {
     case "section-outline":
       return {kind:"outline", command} as const;
     case "columns": case "page-break": case "column-definition-break": case "column-break":
-    case "page-number": case "header-footer": case "textbox-insert": case "shape-size":
+    case "memo": case "page-number": case "header-footer": case "textbox-insert": case "shape-size":
     case "cut-object": case "picture":
       return {kind:"page-object", command} as const;
     case "textbox-edit": case "remaining-edit": case "paragraph-move": case "cell-equal":

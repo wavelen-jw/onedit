@@ -48,6 +48,8 @@ export function editAction(i:Interaction,s:Selection,c:Command,f:Frame,actor:str
     if(!target&&p.kind==='body'&&(whole||hostText(c)&&
       (s.kind==='caret'||s.kind==='text'&&s.anchor.sec===s.focus.sec&&s.anchor.para===s.focus.para)))
       return {target:'@body',offset:p.offset};
+    if(c.type==='memo'&&c.change.action==='replace')return {target:'@memo',offset:p.offset};
+    if(!target&&c.type==='memo'&&c.change.action!=='create')return {target:'@memo',offset:p.offset};
     if(!target&&childRemoval)return {target:'@carrier',offset:p.offset};
     if(!target&&p.kind==='cell'&&(s.kind==='table'||s.kind==='cells')&&(c.type==='move-grip'||cut))
       return {target:'@carrier',offset:p.offset};
@@ -75,7 +77,7 @@ export function editAction(i:Interaction,s:Selection,c:Command,f:Frame,actor:str
   if(usesTyping(c.type)&&Object.keys(i.typing).length)op.typing=structuredClone(i.typing);
   must(allowed(op.command),refusal);
   must(new TextEncoder().encode(JSON.stringify(op)).length<=maxCommandBytes,'공동편집의 개체 전송 한도를 초과합니다.');
-  if(op.target==='@body'||op.anchor?.target==='@body'||op.target==='@carrier'||op.anchor?.target==='@carrier'||f.model.rebased.has(op.target)||op.anchor&&f.model.rebased.has(op.anchor.target))
+  if(op.target==='@memo'||op.target==='@body'||op.anchor?.target==='@body'||op.target==='@carrier'||op.anchor?.target==='@carrier'||f.model.rebased.has(op.target)||op.anchor&&f.model.rebased.has(op.anchor.target))
     op.pin=selectionIds(inspectEntities(i.adapter.doc,f),s);
   return op;
 }
@@ -114,6 +116,8 @@ function editableBodyHost(a:RhwpAdapter,f:Frame,g:EditGraph,p:Extract<Position,{
 
 function resolve(f:Frame,op:EditorAction,d:Doc,graph:EditGraph,projecting:boolean):Selection{
   must(only(op,['type','actor','id','base','group','kind','command','target','offset','anchor','phase','edge','drawing','record','pin','committed','hostReceipt','batch','fitColumn','cut','typing'])&&allowed(op.command),refusal);
+  if(op.command.type==='memo'&&op.command.change.action==='replace')
+    must(op.hostReceipt&&op.target==='@memo'&&op.kind==='text'&&!op.batch&&!op.cut,'STALE_TARGET');
   if(op.typing!==undefined)must(usesTyping(op.command.type)&&transferable({type:'char',props:op.typing})&&propsOk(op.typing),'INVALID_STYLE');
   if(op.cut!==undefined)must(op.command.type==='delete'&&!op.command.backward&&!op.drawing&&
     (op.cut==='block'&&op.kind==='cells'||op.cut==='parent'&&op.kind==='table'),refusal);
@@ -134,6 +138,18 @@ function resolve(f:Frame,op:EditorAction,d:Doc,graph:EditGraph,projecting:boolea
     !['cut-object','shape-size','textbox-edit','object-group','object-ungroup'].includes(op.command.type)&&
     !(op.command.type==='picture'&&op.command.change.action!=='insert'),refusal);
   const point=(k:string,n:number,id?:string,within?:number,pin?:string)=>{
+    // Memo controls retire plain splice ownership. The only permitted
+    // operation here consumes the exact existing field, quote and old value.
+    if(k==='@memo'){
+      const p=pin&&graph.ids.get(pin)?.position;
+      must(p&&op.kind==='text'&&op.command.type==='memo'&&op.command.change.action!=='create'&&
+        op.target===k&&op.anchor?.target===k&&op.pin?.anchor===op.pin?.focus&&
+        (p.kind==='body'||!p.textbox&&(p.ancestors?.length??0)<=2&&cellAccess(d,p)),'STALE_TARGET');
+      const a=new RhwpAdapter(d);
+      must(int(n,0,a.length(p)),'STALE_TARGET');
+      const pos={...p,offset:n};
+      a.validate(pos);a.assertEditable(pos);return pos;
+    }
     if(k==='@body'){
       const p=pin&&graph.ids.get(pin)?.position;
       const a=new RhwpAdapter(d);
@@ -262,6 +278,7 @@ export function affected(f:Frame,op:EditorAction,d:Doc,before=inspectEntities(d,
     const pos=before.ids.get(cmd.sample.origin)?.position,src=pos&&f.flow.name(pos);
     must(src,'STALE_TARGET');targets.add(src);
   }
+  if(op.target==='@memo')return {s,targets,nestedDrop};
   if(op.drawing)return {s,targets,nestedDrop};
   const a=new RhwpAdapter(d);
   const rangeEdit=bodyRangeEdit(cmd);

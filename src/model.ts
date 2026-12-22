@@ -172,7 +172,8 @@ export type Command =
   | {type:"list-level"; direction: -1 | 1}
   | {type:"line-spacing-step"; direction: -1 | 1}
   | {type:"header-footer";change:import("./header-footer.js").HeaderFooterChange}
-  | {type:"page-number";change:import("./page-number.js").PageNumberChange}
+  | {type:"memo";change:import("./review-memo.js").MemoChange}
+  | {type:"page-number" ;change:import("./page-number.js").PageNumberChange}
   | {type:"page-break"}
   | {type:"column-break"}
   | {type:"column-definition-break"}

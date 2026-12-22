@@ -32,14 +32,16 @@ export class OneditHostClient {
   port.onmessage=e=>void this.receive(e.data);
   port.onmessageerror=()=>this.close(false);port.start();
  }
- static async connect(frame:HTMLIFrameElement,origin:string,options:{sessionProof:string;permissions:Scope[];sessionId?:string;checkedOpen?:boolean;liveSync?:boolean}){
+ static async connect(frame:HTMLIFrameElement,origin:string,options:{sessionProof:string;permissions:Scope[];sessionId?:string;checkedOpen?:boolean;liveSync?:boolean;print?:boolean;memos?:boolean;memoAuthor?:string}){
   let target:URL;
   try{target=new URL(origin);}catch{throw new AIError('ORIGIN_NOT_ALLOWED','정확한 편집기 origin이 필요합니다.');}
   if(target.origin!==origin||!(target.protocol==='https:'||target.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(target.hostname))||
    !frame.contentWindow||new URL(frame.src,location.href).origin!==origin)
    throw new AIError('ORIGIN_NOT_ALLOWED','편집기 origin과 iframe이 일치해야 합니다.');
   const sessionId=options.sessionId??crypto.randomUUID(),requestId=crypto.randomUUID();
-  const hello={...version,type:'connect',sessionId,requestId,permissions:options.permissions,sessionProof:options.sessionProof,...(options.liveSync?{liveSync:true}:{}),...(options.checkedOpen?{feature:checkedOpenFeature}:{})};
+  // A nested print surface inherits all sandbox restrictions.
+  const print=options.print===true&&(!frame.hasAttribute('sandbox')||frame.sandbox.contains('allow-modals'));
+  const hello={...version,...(options.memos?{memos:true,...(options.memoAuthor?{memoAuthor:options.memoAuthor}:{})}:{}),...(print?{print:true}:{}),type:'connect',sessionId,requestId,permissions:options.permissions,sessionProof:options.sessionProof,...(options.liveSync?{liveSync:true}:{}),...(options.checkedOpen?{feature:checkedOpenFeature}:{})};
   check(connectSchema,hello);
   const ports=new MessageChannel(),client=new OneditHostClient(ports.port1,sessionId);
   try{

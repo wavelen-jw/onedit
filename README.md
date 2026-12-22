@@ -6,6 +6,8 @@
 
 ## 주요 기능
 
+- **검토 메모** — 본문·표 셀에서 의견을 남기고 공동편집으로 공유합니다. HWPX에 메모와 인용 범위를 저장합니다.
+
 - **문서 편집** — 본문과 표 셀 편집, 글자·문단 서식, 찾기·바꾸기, 실행 취소·다시 실행
 - **모바일 편집** — 두 번 탭 또는 길게 눌러 단어 선택, 선택 손잡이로 범위 확장, 본문·선택·표에 맞춘 하단 편집 도구
 - **표 테두리** — 색·굵기·실선·파선·점선 설정. ‘하나의 셀처럼 적용’에서 ‘바깥 전체’를 선택하면 안쪽 선을 유지하며 바깥 네 방향을 설정할 수 있습니다.
@@ -46,10 +48,10 @@ HWPX 파일을 열 때는 그림 한 장에 400만 화소, 미리보기를 포�
 
 ## 다른 앱에 연결
 
-[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v2.0.7/onedit-ai-host-sdk-2.0.7.tgz)를 설치합니다.
+[같은 릴리스의 Host SDK](https://github.com/wavelen-jw/onedit/releases/download/v2.0.17/onedit-ai-host-sdk-2.0.17.tgz)를 설치합니다.
 
 ```bash
-npm install --ignore-scripts ./onedit-ai-host-sdk-2.0.7.tgz
+npm install --ignore-scripts ./onedit-ai-host-sdk-2.0.17.tgz
 ```
 
 승인된 파일 열기를 사용하는 SDK 예제는 같은 릴리스의 `onedit-sdk-editor-runtime.tar.gz`로 실행합니다. 독립 편집에는 `onedit-browser-runtime.tar.gz`를 사용합니다.

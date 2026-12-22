@@ -60,8 +60,8 @@ export function assertMarkdownSafety(a:RhwpAdapter){
 /** Existing HWPX only: a native Header/Footer text run can be outside the
  * body. Exempt it only when its explicit owner, geometry and unique matching
  * text-layout run agree. The caller compares this proof across the edit. */
-export function existingHwpxLayoutProof(a:RhwpAdapter):string{
-  return inspectMarkdownLayout(a,true);
+export function existingHwpxLayoutProof(a:RhwpAdapter, memo=false):string{
+  return inspectMarkdownLayout(a,true,memo);
 }
 
 type Rect={x:number;y:number;w:number;h:number};
@@ -136,7 +136,7 @@ export function bodyRunGeometry(a:RhwpAdapter,page:number,runs:PaintedRun[],
   return checked;
 }
 
-function inspectMarkdownLayout(a:RhwpAdapter,existing:boolean):string{
+function inspectMarkdownLayout(a:RhwpAdapter,existing:boolean,memo=false):string{
   const issues:string[]=[],proof:unknown[]=[];
   for(let page=0;page<a.pageCount;page++){
     const info=a.readLayout('getPageInfo',page),runs=a.paintedRuns(page),top=info.headerArea.y+info.headerArea.height,bottom=info.footerArea.y;
@@ -181,12 +181,26 @@ function inspectMarkdownLayout(a:RhwpAdapter,existing:boolean):string{
       }
     }
     for(const r of runs)if(r.text&&outsideBody(r)&&!decorations.has(r))issues.push(`page${page}:body`);
-    const walk=(node:any,cell?:Rect)=>{
+    // A memo replacement cannot target a nested cell. A pre-existing
+    // line ending in a space can extend beyond its clipped cell, still inside
+    // both the real table and parent cell. Bind the exact native subtree and
+    // path to the original. A new, moved or changed overhang fails equality.
+    const walk=(node:LayoutNode,cell?:Rect,outer?:Rect,table?:Rect,path:number[]=[])=>{
       const box=node.bbox as Rect|undefined;
       if(node.type==='Table'&&box&&!within(box,{x:info.bodyLeft,y:top,w:info.bodyRight-info.bodyLeft,h:bottom-top}))issues.push(`page${page}:table`);
-      if(node.type==='TextRun'&&node.text&&cell&&box&&!within(box,cell))issues.push(`page${page}:cell-text`);
-      const owner=node.type==='Cell'?box:cell;for(const child of node.children??[])walk(child,owner);
-    };walk(tree);
+      if(node.type==='TextRun'&&node.text&&cell&&box&&!within(box,cell)){
+        if(memo && outer && table && node.text.endsWith(' ') &&
+           box.x>=cell.x && box.y>=cell.y && box.y+box.h<=cell.y+cell.h &&
+           box.x+box.w>cell.x+cell.w && within(box,outer) && within(box,table)){
+          proof.push(['nested-line',page,path,outer,table,cell,node]);
+        }else issues.push(`page${page}:cell-text`);
+      }
+      const childCell=node.type==='Cell';
+      const address=node.type==='Cell'?[...path,node.row??-1,node.col??-1]:
+        node.type==='Table'?[...path,node.pi??-1,node.ci??-1]:path;
+      for(const child of node.children??[])walk(child,childCell?box:cell,childCell?cell:outer,
+        node.type==='Table'?box:table,address);
+    };walk(memo?a.call('getPageRenderTree',page,true):tree);
   }
   if(issues.length)throw Object.assign(Error('가져온 내용이 페이지 여백이나 표 셀을 넘어갑니다. 원본 문서는 유지했습니다.'),{code:'MARKDOWN_LAYOUT_UNSAFE',details:[...new Set(issues)]});
   return existing?JSON.stringify([headerFooterCatalog(a),proof]):"";

@@ -68,7 +68,7 @@ const rules: readonly (readonly [CommandPolicy, readonly CoreCommand[]])[] = [
     "getCursorRectInFootnote", "getCursorRectInHeaderFooter", "getCursorRectInNote", "getDpi",
     "getEndnoteShape", "getEquationProperties", "getEventLog", "getExternalImageBasenames",
     "getExternalImageReferences", "getFallbackFont", "getFieldInfoAt", "getFieldInfoAtByPath",
-    "getFieldInfoAtInCell", "getFieldInfoAtInCellEx", "getFieldList", "getFieldValue",
+    "getFieldInfoAtInCell", "getFieldInfoAtInCellEx", "getFieldList", "listEditorMemos", "getFieldValue",
     "getFieldValueByName", "getEditorCellNoteInfo", "getEditorCellNoteTargets", "getFontDecisionTrace", "getFootnoteAtCursor", "getFootnoteInfo",
     "getFormObjectAt", "getFormObjectInfo", "getFormValue", "getHeaderFooter",
     "getHeaderFooterEditTarget", "getHeaderFooterList", "getHeaderFooterParaInfo",

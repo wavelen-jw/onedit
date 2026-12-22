@@ -40,6 +40,9 @@ export function* verifyReopenedDocument(a: RhwpAdapter, reopened: RhwpAdapter) {
       if (typeof a.doc.workspaceAttachmentProof === "function" &&
           a.doc.workspaceAttachmentProof() !== reopened.doc.workspaceAttachmentProof())
         throw Error("내장 개체가 달라 저장을 중단했습니다.");
+      if (typeof a.doc.listEditorMemos === "function" &&
+          a.doc.listEditorMemos() !== reopened.doc.listEditorMemos())
+        throw Error("메모 위치·내용·작성 정보가 달라 저장을 중단했습니다. 원본을 보관하세요.");
       const actual = yield* projectSemanticParts.call(reopened);
       const expected = yield* projectSemanticParts.call(a);
       if (!(yield* compareSemanticRows(actual, expected)))

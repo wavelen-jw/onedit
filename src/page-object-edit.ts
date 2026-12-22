@@ -3,6 +3,7 @@ import {prepareParentTableCut} from "./parent-table-cut.js";
 import {prepareCellBlockObjectCut} from "./cell-block-cut.js";
 import {prepareShapeSize, prepareTextboxInsert} from "./shapes.js";
 import {prepareHeaderFooter} from "./header-footer.js";
+import {prepareMemo} from "./review-memo.js";
 import {preparePageNumber} from "./page-number.js";
 import {preparePageBreak} from "./page-break.js";
 import {prepareColumnBreak} from "./column-break.js";
@@ -42,6 +43,7 @@ export function preparePageObjectEdit(
     case "page-break": return prepared(command.type, preparePageBreak(a,s), "break");
     case "column-definition-break": return prepared(command.type, prepareColumnDefinitionBreak(a,s), "break");
     case "column-break": return prepared(command.type, prepareColumnBreak(a,s), "break");
+    case "memo": return prepared(command.type, prepareMemo(a,s,command.change), "anchor");
     case "page-number": return prepared(command.type, preparePageNumber(a,s,command.change), "anchor");
     case "header-footer": return prepared(command.type, prepareHeaderFooter(a,s,command.change), "anchor");
     case "textbox-insert": return prepared(command.type, prepareTextboxInsert(a,s,command.change), "anchor");
