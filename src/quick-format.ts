@@ -1,4 +1,4 @@
-import { requestEditorSubmit, bindEmbeddedEditorSubmit } from "./local-form-action.js";
+import { requestEditorSubmit } from "./local-form-action.js";
 import { readFontSize, readTracking } from "./character-number-fields.js";
 import { recordToolbarFormat } from "./feature-usage.js";
 import { lineSpacingMode, lineSpacingModes, readLineSpacing } from "./line-spacing.js";
@@ -168,7 +168,6 @@ export function bindQuickDraft(form: HTMLFormElement, editor: Interaction, busy:
         e.target.getAttribute('aria-expanded') === 'true') return;
     if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); captured = undefined; invalidated = false; guard.close(); sync(); restoreFocus(); }
   }, true);
-  bindEmbeddedEditorSubmit(form);
   form.onsubmit = event => {
     event.preventDefault();
     if (!guard.ready() || busy()) return;

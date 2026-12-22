@@ -29,13 +29,24 @@ export function requestEditorSubmit(form: HTMLFormElement, button?: HTMLButtonEl
   if (!view || !form.isConnected || (button && (button.form !== form || button.matches(":disabled")))) return;
   if (view.parent === view) return form.requestSubmit(button);
   if (!form.noValidate && !button?.formNoValidate && !form.reportValidity()) return;
-  form.dispatchEvent(new view.SubmitEvent("submit", {bubbles: true, cancelable: true, submitter: button ?? null}));
+  const accepted = form.dispatchEvent(new view.SubmitEvent("submit", {bubbles: true, cancelable: true, submitter: button ?? null}));
+  // A dialog-method form normally closes only after an uncancelled submit.
+  if (accepted && form.method === "dialog") {
+    const dialog = form.closest("dialog");
+    if (dialog?.open) dialog.close(button?.value);
+  }
 }
 
-const embeddedForms = new WeakSet<HTMLFormElement>();
-export function bindEmbeddedEditorSubmit(form: HTMLFormElement) {
-  const view = form.ownerDocument.defaultView;
-  if (!view || view.parent === view || embeddedForms.has(form)) return;
-  embeddedForms.add(form);
-  interceptButton(form, button => requestEditorSubmit(form, button));
+// Delegate once so lazy dialogs, panels and toolbar overflow use the same
+// path. Existing click handlers (including IME deferral) have first refusal.
+export function bindEmbeddedEditorForms(doc: Document) {
+  const view = doc.defaultView;
+  if (!view || view.parent === view) return;
+  doc.addEventListener("click", event => {
+    if (event.defaultPrevented || !(event.target instanceof view.Element)) return;
+    const button = event.target.closest("button");
+    if (!button || button.type !== "submit" || !button.form || button.matches(":disabled")) return;
+    event.preventDefault();
+    requestEditorSubmit(button.form, button);
+  });
 }

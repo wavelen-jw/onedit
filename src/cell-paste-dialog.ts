@@ -1,3 +1,4 @@
+import { requestEditorSubmit } from "./local-form-action.js";
 import { closeEditorDialog, showDocumentEditingDialog, wrapDialogTab } from "./editor-popup-focus.js";
 import { popupForm } from "./popup-form.js";
 
@@ -160,14 +161,14 @@ export async function chooseCellPaste(doc: Document, canNest: boolean): Promise<
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && !event.altKey && byInput.has(event.target as HTMLInputElement)) {
         event.preventDefault();
-        form.requestSubmit(confirm);
+        requestEditorSubmit(form, confirm);
         return;
       }
       if (!event.altKey) return;
       const radio = byKey.get(event.code);
       if (event.code === "KeyD") {
         event.preventDefault();
-        form.requestSubmit(confirm);
+        requestEditorSubmit(form, confirm);
       } else if (radio && !radio.disabled) {
         event.preventDefault();
         radio.checked = true;

@@ -1,3 +1,4 @@
+import { requestEditorSubmit } from "./local-form-action.js";
 import { editTarget } from "./edit-target.js";
 import { bindModalNavigation, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
 import type { Interaction } from "./interaction.js";
@@ -46,7 +47,7 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
     const key = event.key.toLowerCase();
     if (key !== "y" && key !== "n") return;
     event.preventDefault();
-    if (key === "y") form.requestSubmit();
+    if (key === "y") requestEditorSubmit(form);
     else closeEditorDialog(dialog);
   });
 

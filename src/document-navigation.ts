@@ -1,3 +1,4 @@
+import { requestEditorSubmit } from "./local-form-action.js";
 import { hasOpenDialog } from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import type { Interaction } from "./interaction.js";
@@ -77,7 +78,7 @@ export function mountDocumentNavigation(doc:Document,editor:Interaction,options:
     if(!e.ctrlKey&&!e.altKey&&!e.metaKey)e.stopPropagation();
     if(e.ctrlKey||e.altKey||e.metaKey)return;
     if(e.key==="Escape"){e.preventDefault();if(allowed())hide();return;}
-    if(e.key==="Enter"&&e.target===query){e.preventDefault();if(!e.repeat)form.requestSubmit();return;}
+    if(e.key==="Enter"&&e.target===query){e.preventDefault();if(!e.repeat)requestEditorSubmit(form);return;}
     const tab=[...buttons.values()].indexOf(e.target as HTMLButtonElement);
     if(tab>=0&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();const list=[...buttons.keys()],at=e.key==="Home"?0:e.key==="End"?list.length-1:(tab+(e.key==="ArrowRight"?1:-1)+list.length)%list.length;activate(list[at]);buttons.get(list[at])!.focus();}
     if(active==="pages"&&["ArrowDown","ArrowUp","Home","End"].includes(e.key)){const list=[...pages.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")],at=list.indexOf(doc.activeElement as HTMLButtonElement);if(at>=0){e.preventDefault();list[e.key==="Home"?0:e.key==="End"?list.length-1:Math.max(0,Math.min(list.length-1,at+(e.key==="ArrowDown"?1:-1)))]?.focus();}}

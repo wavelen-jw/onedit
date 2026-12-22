@@ -1,4 +1,4 @@
-import { requestEditorSubmit, bindEmbeddedEditorSubmit } from "./local-form-action.js";
+import { requestEditorSubmit, bindEmbeddedEditorForms } from "./local-form-action.js";
 /** Focus handoff only. Each popup still owns validation, cancellation and its command. */
 const blocked = new WeakMap<Document, () => boolean>();
 const captureReturnOwner = new WeakMap<Document, () => (() => boolean)>();
@@ -68,7 +68,6 @@ export function bindEditorDialogFormSubmit(form: HTMLFormElement | null) {
   if (!form || keyboardForms.has(form)) return;
   const dialog = form.closest('dialog'), win = form.ownerDocument.defaultView;
   if (!dialog || !win) return;
-  bindEmbeddedEditorSubmit(form);
   keyboardForms.add(form);
   form.addEventListener('keydown', event => {
     const field = event.target;
@@ -96,6 +95,7 @@ export function bindEditorPopupFocus(doc: Document, unavailable: () => boolean,
   if (!win || keyboardHandoffs.has(doc)) return;
   const keys: {pending?: DismissKey; dismissed?: DismissKey} = {};
   keyboardHandoffs.set(doc, keys);
+  bindEmbeddedEditorForms(doc);
   doc.addEventListener('keydown', event => {
     if (!event.isTrusted) return;
     deferredHandoffs.delete(doc);
