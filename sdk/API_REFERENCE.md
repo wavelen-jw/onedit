@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.0.26`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.0.27`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -82,7 +82,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.0.26`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.0.27`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -149,7 +149,7 @@ checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.26/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.27/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -219,3 +219,51 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 
 개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.
+# 온편집 2.0.27 진단 계약 · diagnostics-v1
+
+Host 1.0 / wire 2. 기존 connect 인자 변경 없음. 인증된 read 권한의 기존 MessagePort에서만 사용. 아래 subscribe 직후 openDocument를 순서대로 보낸다. 한 클라이언트 한 구독. 구버전은 생략한다.
+
+```ts
+const caps = await client.request('getCapabilities', {})
+const finish = caps.notes.includes('diagnostics-v1') &&
+  typeof client.subscribeDiagnostics === 'function'
+  ? client.subscribeDiagnostics(summary => collect(summary))
+  : undefined
+// 종료 직전 iframe과 포트가 살아 있을 때
+await finish?.('close') // 'switch' | 'close' | 'disconnect' | 'unsubscribe'
+client.close()
+```
+
+콜백은 아래 객체만 받는다. 저장 여부와 작업본 상태는 기존 계약을 사용한다.
+
+```ts
+type Stats = {count:number,p50:number,p95:number,max:number} // ms, 표본 없으면 모두 0
+type DiagnosticSummary = {
+ mode:'personal'|'shared'
+ reason:'interval'|'switch'|'close'|'disconnect'|'unsubscribe'|'pagehide'|'replaced'
+ durationMs:number
+ participantsMax:number
+ load:Stats
+ render:Stats
+ queue:Stats
+ ack:Stats
+ receiveToFrame:Stats
+ cursorMissingMs:number
+ reconnects:number
+ holds:number
+ conflicts:number
+ failures:number
+ detail?:{loadSlow:number,renderSlow:number,queueSlow:number,ackSlow:number,receiveSlow:number,disconnects:number}
+}
+```
+
+30초 간격과 종료 시 잔여 구간. detail은 2000ms 초과 또는 장애 구간에서만 포함. 연결 전 시간은 호스트가 별도 측정한다. iframe 강제 폐기와 네트워크 단절 시 마지막 전달은 보장하지 않으므로 종료 분류는 호스트에서도 보완한다. 키별 로그, 문구, 좌표, 식별자, 인증값, 임의 문자열 및 외부 수집기 없음. 호스트는 콜백 객체만 사용하고 포트 봉투와 원문은 수집하지 않는다.
+
+## 측정 규칙
+
+- 구독 시작 이후만 측정한다. 정상 종료는 finish가 true를 반환할 때 전달 완료다. 1.5초 안에 응답이 없으면 false다. client.close()나 iframe 제거 전에 호출한다. 강제 종료는 마지막 집계가 소실될 수 있다.
+- load는 openDocument·commitPreparedDocument 요청 처리 시작부터 응답 준비까지다. 검증·권한 확인·동기 렌더를 포함하며 사용자가 승인 버튼을 기다린 시간은 제외한다. render는 편집기 전체 render 호출의 동기 처리 시간이며 개별 글자 부분 갱신이나 물리 모니터 표시 시간과 다르다.
+- queue는 대기 작업 생성부터 WebSocket 송신까지, ack는 송신부터 본인 commit 수신까지다. 재연결 시 재전송 ACK는 마지막 송신 기준이다. 아직 완료하지 않은 작업은 백분위에 넣지 않는다. receiveToFrame은 보이는 문서에서 동료 변경 묶음의 최초 수신부터 그 변경을 반영한 갱신 다음 requestAnimationFrame까지다. 같은 프레임의 변경은 한 번 센다.
+- participantsMax는 자신 포함 구간 최고 인원이다. cursorMissingMs는 전달받은 동료 커서를 현재 문서에 매핑하지 못한 시간의 합집합이다. 화면 밖 커서, 처음 위치가 오기 전, 명시적 blur, 숨긴 탭은 제외한다. 전송 자체가 없었던 커서나 물리 화면의 가림은 판별할 수 없다.
+- reconnects는 재접속 성공, holds는 편집 보류, conflicts는 충돌 검토·겹친 교체·대체 알림 건수다. 같은 상황에서도 복수 분류가 가능하다. failures는 열기·작성 적용 실패, 렌더 예외, 공동 반영 거절·중단 건수다. 단절은 detail.disconnects로 집계한다.
+- 정수 ms 도수분포의 nearest-rank 백분위다. 60초 초과 구간은 백분위에서 60000으로 모으고 max는 실제값을 남긴다. detail은 완료 지연 2초 초과, 보류·충돌·단절·실패 구간에서만 나온다. 타이머는 브라우저에서 지연될 수 있어 durationMs를 사용한다.

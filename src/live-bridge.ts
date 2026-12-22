@@ -1,3 +1,4 @@
+import {diagnostics} from './editor-diagnostics.js';
 import {exactMemo} from './review-memo.js';
 import {ReplacementInbox,displaced} from './live-replacements.js';
 import {paintStatus,statusView} from './live-status.js';
@@ -223,6 +224,11 @@ export class LiveBridge implements SharedSession{
   hostRole?:LiveState['role'];
   hostDocument='';
   terminal?:LiveState['status'];
+  sampleDiagnostics(){
+    if(!diagnostics)return;
+    diagnostics.participants(this.active?Math.max(1,this.others.length):0);
+    diagnostics.cursor(this.active&&!document.hidden&&this.overlay.mappedCount<this.peers.size);
+  }
   syncDetails=false;
   private readonly replacements=new ReplacementInbox();
   private initialHead=0;
@@ -332,7 +338,7 @@ export class LiveBridge implements SharedSession{
   private disconnected(s:WebSocket,code:number){
     if(s!==this.socket)return;
     this.unsentInsert=undefined;
-    this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');
+    this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');diagnostics?.offline();
     this.peers.clear();this.laterPeers.clear();this.others=[];this.previousCursor=undefined;
     this.probeSince=this.joiningSince=0;
     if(!this.issue){
@@ -593,6 +599,7 @@ export class LiveBridge implements SharedSession{
   }
   private parkDrafts(){
     // Never replay an outstanding edit onto a different historical branch.
+    if(diagnostics&&(this.pending.length||this.review))diagnostics.metrics.holds++;
     this.unsent.push(...draftText(this.pending,this.drafts,this.review));
     this.review=this.reject=undefined;this.inflight='';this.pending=[];this.drafts={};
     this.endTypingRun();this.show();
@@ -605,7 +612,7 @@ export class LiveBridge implements SharedSession{
     this.unsentInsert=undefined;
     this.inflight=op.id;this.sentAt=Date.now();
     const message={type:'submit' as const,room:this.room,action:op,edition:this.edition};
-    this.socket.send(packBinary(message)??JSON.stringify(message));
+    this.socket.send(packBinary(message)??JSON.stringify(message));diagnostics?.send(op);
     if(this.syncDetails)this.notifyHost();
   }
   private proposal(op:Action,draft:Draft,now:Atom[]){
@@ -631,6 +638,7 @@ export class LiveBridge implements SharedSession{
       // Partial overlaps and older offline edits cannot safely replace a live
       // version. Keep the local text out of the document and out of its Undo.
       this.unsent.push({time:Date.now(),kind:k.startsWith('c')?'표 셀':'본문 문단',after});
+      if(diagnostics){diagnostics.metrics.holds++;diagnostics.metrics.conflicts++}
       this.trace('parked',{target:k,reason,preserved:related.length});this.endTypingRun();
       return all.filter(o=>o.target!==k);
     }
@@ -642,7 +650,7 @@ export class LiveBridge implements SharedSession{
       const scope=action,proposed=this.proposal(scope,{before:was.before,after,start:was.start},at);
       this.review={target:k,start:was.start,original:was.before,mine:after,current,proposed,manual:proposed??after,at:head,scope,reason};
     }
-    this.trace('collision',{reason,target:k,preserved:related.length});this.endTypingRun();
+    if(diagnostics)diagnostics.metrics.conflicts++;this.trace('collision',{reason,target:k,preserved:related.length});this.endTypingRun();
     return all.filter(o=>o.target!==k);
   }
   private show(){
@@ -752,7 +760,7 @@ export class LiveBridge implements SharedSession{
     this.issue=e instanceof Error?e.message:String(e);this.active=false;
     clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
     const socket=this.socket;this.socket=undefined;socket?.close();
-    this.trace('halt',{reason:this.issue});this.status();
+    if(diagnostics)diagnostics.metrics.failures++;this.trace('halt',{reason:this.issue});this.status();
     if(this.joiningSource&&!this.hostRole){
       this.joiningSource=undefined;
       this.onAdmission?.(this.issue);
@@ -1020,7 +1028,7 @@ export class LiveBridge implements SharedSession{
           if(msg.sealed)this.lockInvite();
           else if(msg.invite)this.updateInvite(msg);
           else if(this.expires)byId('co-expiry').textContent='링크 만료 '+new Date(this.expires).toLocaleString('ko-KR');
-          this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
+          if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
         }else if(msg.type==='restored'){
           this.joiningSince=0;
           msg.log=inbox.finish(msg,0);
@@ -1038,7 +1046,7 @@ export class LiveBridge implements SharedSession{
         }else if(msg.type==='sealed'){
           this.lockInvite();
         }else if(msg.type==='online'){
-          this.others=msg.actors;this.aliases=msg.names??{};
+          this.others=msg.actors;diagnostics?.participants(this.others.length);this.aliases=msg.names??{};
           for(const peers of [this.peers,this.laterPeers])for(const k of peers.keys())if(!this.others.includes(k))peers.delete(k);
           this.previousCursor=undefined;this.status();
         }else if(msg.type==='commit'){
@@ -1058,6 +1066,8 @@ export class LiveBridge implements SharedSession{
           // validate all earlier receipts in order and release the next send
           // immediately, even then. During local typing collect concurrent
           // peer arrivals into one frame until that ACK or the timer.
+          if(ack)diagnostics?.ack();
+          else if(entry.action.actor!==this.actor)diagnostics?.received();
           if(ack||(!this.inflight&&this.drainTimer===undefined&&performance.now()-this.lastRemotePaint>=18))this.drain();
           else this.later();
         }else if(msg.type==='blur'){
@@ -1071,7 +1081,7 @@ export class LiveBridge implements SharedSession{
           }else if(!this.replacing&&msg.base>this.seq)this.laterPeers.set(msg.actor,msg);
         }else if(msg.type==='reject'){
           if(['STALE_TARGET','EDIT_REFUSED','DEPENDENT_EDIT'].includes(msg.reason)||msg.reason==='OVERLAPPING_REPLACE'||msg.reason==='STALE_REVIEW'||msg.reason==='CELL_FIT'){
-            this.reject=msg;this.trace('refusal',{reason:msg.reason});this.drain()
+            this.reject=msg;if(diagnostics)diagnostics.metrics.failures++;this.trace('refusal',{reason:msg.reason});this.drain()
           }else throw Error(msg.reason);
         }
     };
@@ -1271,6 +1281,7 @@ export class LiveBridge implements SharedSession{
       this.journal.push(e.action);
       if(this.journal.length<=this.initialHead||reset||this.hostRole==='viewer')continue;
       const notice=displaced(this.journal,official,this.actor,batch.head);
+      if(notice&&diagnostics)diagnostics.metrics.conflicts++;
       if(notice)this.replacements.add(notice,n=>{
         if(!this.active||this.issue||this.terminal||this.busy||this.held()||this.composing||
           this.seq!==n.revision||this.hostState().pending||n.mine.includes('\n'))return false;
@@ -1301,7 +1312,7 @@ export class LiveBridge implements SharedSession{
     this.reconcilePeers(before,batch.entries.some(e=>e.action.actor!==this.actor));this.remember();this.show();this.pump();
     if(refresh){
       this.refresh();
-      this.lastRemotePaint=performance.now();
+      this.lastRemotePaint=performance.now();diagnostics?.painted();
     }else this.status();
   }
   private drainEdits(batch:ReplayBatch){
@@ -1348,6 +1359,7 @@ export class LiveBridge implements SharedSession{
       return {frame};
     });
     const orphan=this.review&&!confirmed.model.fields.has(this.review.target)?this.review:undefined;
+    if(diagnostics&&(retiredOps.length||orphan))diagnostics.metrics.holds++;
     this.unsent.push(...draftText(retiredOps,this.drafts,orphan));
     if(orphan)this.review=undefined;
     this.finishReplay(batch,confirmed.model,outstanding,!ack,!!retiredOps.length);
@@ -1435,6 +1447,7 @@ export class LiveBridge implements SharedSession{
       publish:()=>{
         if(join){
           must(this.pending.at(-1)===join.op&&this.inflight!==op.id,'STALE_TARGET');
+          diagnostics?.merge(join.op,op);
           this.pending.pop();
         }else this.serial++;
         this.flow=nextFlow;
@@ -1501,7 +1514,7 @@ export class LiveBridge implements SharedSession{
       this.draftTail={step:draft,after};
     }
     this.drafts[op.id]=draft??{before:value(this.model.visible(op.target)),after:value(next.visible(op.target)),textHistory:true};
-    this.model=next;this.pending.push(op);
+    this.model=next;this.pending.push(op);diagnostics?.enqueue(op);
     this.trace('local',{id:op.id,kind:op.type,target:op.target,group:op.group,ime:this.composing});
     this.remember();this.pump();this.status();
   }
@@ -1761,6 +1774,7 @@ export class LiveBridge implements SharedSession{
     }
     // Do not publish speculative coordinates. Only project them for local display.
     this.overlay.update(this.editor,this.flow,this.edition,this.seq,this.displayPeers(),this.others,this.aliases,t);
+    if(diagnostics)this.sampleDiagnostics();
   }
   audit(){
     return {actor:this.actor,version:this.version,edition:this.edition,unsent:this.unsent.length,online:this.others.length,active:this.active,seq:this.seq,error:this.issue,ime:this.composing,busy:this.staging||this.held(),

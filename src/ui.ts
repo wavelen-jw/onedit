@@ -1,3 +1,4 @@
+import {diagnostics} from './editor-diagnostics.js';
 import {mountReviewMemos} from "./review-memo-ui.js";
 import { sameSelection } from "./selection-identity.js";
 import { assertTableEntry, quickTableEntries, quickTableCommand, directTableReason } from "./table-command-access.js";
@@ -507,6 +508,8 @@ function readPaperSizes(count: number, allowMounted: boolean) {
 }
 function render(visibleComposition = false, visibleBodyEdit = false, visibleResize = false,
     changedCellClose?: () => void, fontSource?: FontRefreshSource, committedCellApply=false, repairCellFrame=false):void {
+  const meter=diagnostics,started=meter?performance.now():0;
+  try{
   qaRenderCause?.(fontSource ? "font-render-entry" : "render-entry", fontSource);
   if (resizeCompletion !== undefined) clearTimeout(resizeCompletion);
   resizeCompletion = undefined;
@@ -768,6 +771,8 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     return publish?.();
   }
   return withQaReadPhase(adapter.doc,"legacy-render",()=>adapter.withUpdateReads(()=>pageJob()?.()));
+  }catch(error){if(meter)meter.metrics.failures++;throw error}
+  finally{if(meter)meter.metrics.render.add(performance.now()-started)}
 }
 type ActivePageProof={doc:typeof adapter.doc;id:string;revision:number;generation:number;
   native:number;fonts:number;environment:string;dpi:number;zoom:string;svg:Element};

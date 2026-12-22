@@ -48,6 +48,7 @@ function watchView(viewport: HTMLElement, pages: HTMLElement, move: () => void, 
  * for fresh positions. The layer is never an input to editing or the wire. */
 export class PeerOverlay {
   private frame?: Frame;
+  get mappedCount(){return this.frame?.marks.size??0}
   private stop?: () => void;
   private moved = true;
   private near?: {target?:string; para:number};

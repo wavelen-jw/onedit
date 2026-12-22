@@ -1,3 +1,4 @@
+import {diagnosticEnd,isDiagnostic,type DiagnosticSummary,type DiagnosticEnd} from './diagnostics.js';
 import {AIError,isId,isObject,limits,reportBudget,type Approval,type Binding,type ErrorBody} from '../ai-integration/contract.js';
 import {check,connectSchema,connectedSchema,eventSchema,mutatingReceipt,replies,requests,version,versionMatches,
  type Input,type Output,type Method,type Scope,type Prepared,type Proposal,type State,type Snapshot} from './wire.js';
@@ -64,6 +65,14 @@ export class OneditHostClient {
  }
  private async receive(raw:unknown){
   if(!isObject(raw)||raw.sessionId!==this.sessionId||!versionMatches(raw))return;
+  if(raw.type==='diagnostics-v1'){
+   const d=this.diagnostic;
+   if(!d||!isDiagnostic(raw.summary))return;
+   const final=raw.summary.reason!=='interval';
+   if(final){this.diagnostic=undefined;d.done?.(true)}
+   try{d.listener(raw.summary)}catch{}
+   return;
+  }
   if(raw.type==='event'){
    try{check(eventSchema,raw);}catch{return;}
    const seq=raw.sequence as number;
@@ -111,7 +120,24 @@ export class OneditHostClient {
    mutatingReceipt(method)?options.operationId:undefined);
  }
  subscribe(fn:(e:HostEvent)=>void){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
+ private diagnostic?:{listener:(s:DiagnosticSummary)=>void;done?:(ok:boolean)=>void};
+ subscribeDiagnostics(listener:(summary:DiagnosticSummary)=>void){
+  if(this.closed||this.diagnostic||typeof listener!=='function')
+   throw new AIError('INVALID_REQUEST','진단 구독 상태를 확인하세요.');
+  const current:{listener:(s:DiagnosticSummary)=>void;done?:(ok:boolean)=>void}={listener};
+  const send=(action:DiagnosticEnd|'start')=>this.port.postMessage({...version,sessionId:this.sessionId,type:'diagnostics-v1',action});
+  send('start');this.diagnostic=current;
+  return (reason:DiagnosticEnd='unsubscribe'):Promise<boolean>=>{
+   if(current!==this.diagnostic||current.done||!diagnosticEnd(reason))return Promise.resolve(false);
+   return new Promise(resolve=>{
+    const timer=setTimeout(()=>{if(this.diagnostic===current)this.diagnostic=undefined;resolve(false)},1500);
+    current.done=ok=>{clearTimeout(timer);resolve(ok)};
+    send(reason);
+   });
+  };
+ }
  close(notify=true){
+  this.diagnostic?.done?.(false);this.diagnostic=undefined;
   if(this.closed)return;this.closed=true;
   if(notify)try{this.port.postMessage({...version,type:'disconnect',sessionId:this.sessionId});}catch{}
   this.port.close();

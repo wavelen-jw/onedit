@@ -1,3 +1,5 @@
+import {attachDiagnostics,EditorDiagnostics} from '../editor-diagnostics.js';
+import {diagnosticEnd,type DiagnosticReason} from '../ai-host-v1/diagnostics.js';
 import type {LiveBridge} from '../live-bridge.js';
 import {setPrintGrant} from '../embedded-print.js';
 import {admitRoom,hostRoom} from '../live-host.js';
@@ -35,7 +37,13 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const save=()=>saveHandler?.();
  if(requestSave)win.document.addEventListener('onedit:host-save',save);
  const used=new Set<string>();
- function stop(){
+ let monitor:EditorDiagnostics|undefined;
+ function finish(reason:DiagnosticReason){
+  if(!monitor)return;
+  const d=monitor;monitor=undefined;attachDiagnostics(undefined);d.close(reason);
+ }
+ function stop(reason:DiagnosticReason='disconnect'){
+  finish(reason);
   const a=active;if(!a)return;active=undefined;
   clearOpen?.();clearOpen=undefined;
   saveHandler=undefined;
@@ -95,7 +103,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
    if(!closed)answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:false,error:{code:'PERMISSION_DENIED',message:'연결 권한을 확인할 수 없습니다.',retryable:false,recovery:'none'}});
    port.close();return;
   }
-  stop();used.add(sessionId);
+  stop("replaced");used.add(sessionId);
   const service=new AIService(new ExternalHost(host),sessionId,event.origin,permissions,auth,options.adopt,options.busy,options.redraw,Date.now,true,h.feature===checkedOpenFeature,options.openGate);
   service.live=shared;
   const read=permissions.includes('read');
@@ -137,13 +145,28 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   }
   port.onmessage=async ({data})=>{
    if(active!==connection||data?.sessionId!==sessionId)return;
+   if(data?.type==='diagnostics-v1'){
+    if(!read||!versionMatches(data))return;
+    if(data.action==='start'&&!monitor){
+     monitor=new EditorDiagnostics(shared?'shared':'personal',summary=>answer({...wire,sessionId,type:'diagnostics-v1',summary}));
+     attachDiagnostics(monitor);
+     shared?.sampleDiagnostics();
+    }else if(diagnosticEnd(data.action))finish(data.action);
+    return;
+   }
    if(data?.type==='disconnect'){
     try{check(disconnectSchema,data);stop()}catch{}return;
    }
    if(!isId(data?.requestId))return;
    try{
+    const loading=monitor&&(data.method==='openDocument'||data.method==='commitPreparedDocument')?monitor:undefined;
+    const started=loading?performance.now():0;
     const reply=await routeHostV1(service,sessionId,data,permissions);
     if(!reply||active!==connection)return;
+    if(loading&&monitor===loading){
+     loading.metrics.load.add(performance.now()-started);
+     if(!reply.data.ok)loading.metrics.failures++;
+    }
     port.postMessage(reply.data,reply.transfer);
     if(reply.data.ok){
      const event=data.method==='acknowledgeSave'?'saved':data.method==='previewEdits'?'proposalReady':
@@ -165,7 +188,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  options.observeNative?.(changed);
  // A cached shared frame keeps its existing port. LiveBridge drops its socket
  // and reauthenticates on pageshow. Real exits and explicit disconnect still close.
- const leaving=(e:PageTransitionEvent)=>{if(!e.persisted||!shared)stop()};
+ const leaving=(e:PageTransitionEvent)=>{if(!e.persisted||!shared)stop('pagehide')};
  win.addEventListener('pagehide',leaving);
  return ()=>{win.document.removeEventListener('onedit:host-save',save);closed=true;win.removeEventListener('message',receive);win.document.removeEventListener('rhwp:editor-state',changed);win.removeEventListener('pagehide',leaving);options.observeNative?.(undefined);stop()};
 }
