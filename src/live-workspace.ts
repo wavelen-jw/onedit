@@ -48,7 +48,7 @@ export function installWorkspace(
   // footprint even when room controls change. Embedded rooms use the footer.
   if (!hostRoom) {
     css.textContent += `
-      body.workspace-modern:has(#co-bar) > header:has(> #review-memos) {
+      body.workspace-modern:has(#co-bar) > header {
         padding-inline-end: max(12px, var(--room-inset, 0px));
       }
       body.workspace-modern #co-bar:not(.co-attention) {

@@ -23,6 +23,7 @@ const selectors:Record<string,string>={
  'view:zoom-fit-page':'[data-view-action="page"]','view:zoom-fit-width':'[data-view-action="width"]','view:zoom-100':'[data-view-action="actual"]',
  'view:ctrl-mark':'[data-view-action="control-codes"]','view:para-mark':'[data-view-action="paragraph-marks"]','view:border-transparent':'[data-view-action="transparent-borders"]',
  'view:toolbox-basic':'[data-toolbox-view="toolbar"]','view:toolbox-format':'[data-toolbox-view="format-bar"]',
+ 'view:memo':'#view-menu [data-menu-scope-id=V07]','insert:memo':'#insert-menu [data-menu-scope-id=I35]',
  'insert:image':'#picture-menu button','insert:textbox':'[data-insert-entry="textbox"]',
  'insert:field':'#field-insert-open','insert:footnote':'[data-remaining-entry="footnote"]','insert:endnote':'[data-remaining-entry="endnote"]','insert:notes-edit':'[data-remaining-entry="notes-edit"]','insert:symbols':'[data-remaining-entry="character-map"]',
  'format:bold':'[data-format-action="bold"]','format:italic':'[data-format-action="italic"]','format:underline':'[data-format-action="underline"]',

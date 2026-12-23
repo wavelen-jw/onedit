@@ -32,13 +32,8 @@ export function confirmMemo(c:MemoChange){
  });
 }
 export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=>void){
- const doc=document,launch=doc.createElement('button');
- launch.id='review-memos';launch.type='button';launch.textContent='메모';launch.title='검토 메모 목록과 작성';
- const bar=doc.querySelector('body > header')??doc.getElementById('toolbar')!;
- launch.style.cssText='flex:0 0 auto;padding:3px 9px;font-size:13px;line-height:18px;color:#153f7b;background:#f6f9ff;border:1px solid #c7d5eb;border-radius:6px;white-space:nowrap';
- bar.append(launch);
- launch.onpointerdown=e=>e.preventDefault();
- launch.onclick=()=>{
+ const doc=document;
+ const open=(create:boolean)=>{
   if(busy())return;
   const a=editor.adapter,cap=editor.capture(),original=editor.liveText;
   const readonly=a.scope!=='edit'||a.documentLocked||doc.body.hasAttribute('data-viewer')||original?.memoViewer?.();
@@ -71,7 +66,7 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
    return area;
   };
   button('닫기',()=>d.close());
-  if(!readonly){
+  if(create&&!readonly){
    try{form()}catch{add('p','본문 또는 한 셀의 글자를 선택한 뒤 메모를 추가하세요.')}
   }
   const list=memos(a);
@@ -85,6 +80,24 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
    if(m.quote&&m.target.cellPath.length<=3)button('위치로 이동',()=>guard(()=>{editor.finishSelection(memoSelection(a,m));finish()}),item);
    if(m.editable&&!readonly)button('수정·삭제',()=>guard(()=>{const f=form(m);item.append(f);f.querySelector('textarea')?.focus()}),item);
   }
+  d.addEventListener('close',()=>{
+   if(!doc.querySelector('dialog[open]'))doc.getElementById('input')?.focus({preventScroll:true});
+  },{once:true});
   d.showModal();
+  if(create)d.querySelector('textarea')?.focus();
  };
+ for(const [id,create] of [['I35',true],['V07',false]] as const){
+  const button=doc.querySelector<HTMLButtonElement>('#main-menu [data-menu-scope-id="'+id+'"]');
+  if(!button)continue;
+  button.textContent='메모';
+  button.title=create?'선택한 글에 메모 추가':'메모 목록과 위치 보기';
+  button.removeAttribute('aria-description');
+  button.removeAttribute('aria-disabled');
+  button.disabled=false;
+  button.onpointerdown=e=>e.preventDefault();
+  button.onclick=()=>{
+   for(const root of doc.querySelectorAll<HTMLDetailsElement>('#main-menu details[open]'))root.open=false;
+   open(create);
+  };
+ }
 }
