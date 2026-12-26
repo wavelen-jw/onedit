@@ -498,8 +498,22 @@ export class AIService {
     return this.transfer(input.handoff);
    }
    need(exact(input,[]),'INVALID_REQUEST','이 명령에는 인자가 없습니다.');
-   await this.auth(method,method==='getState'?this.binding():undefined);
-   if(method==='getState')return this.state();
+   if(method==='getState'){
+    // Keyboard edits can run during authorization. Only follow one edit on
+    // the same working copy, never a change of document or saved version.
+    const initial=this.binding();
+    await this.auth(method,initial);
+    const current=this.binding();
+    if(!sameBinding(initial,current)){
+     need(sameBinding({...initial,mutationRevision:current.mutationRevision},current),
+      'STALE_DOCUMENT','상태를 조회하는 동안 문서 또는 저장본이 바뀌었습니다.','recapture');
+     await this.auth(method,current);
+    }
+    const state=this.state();
+    need(sameBinding(current,state.binding),'STALE_DOCUMENT','상태를 다시 확인하는 동안 문서가 변경되었습니다.','recapture');
+    return state;
+   }
+   await this.auth(method);
    if(method==='getCatalog')return catalog;
    if(this.live)return {contractVersion,methods:this.liveMethods(),formats:{open:[],export:[]},
      selection:'Live workspace',limits,notes:[...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1','selection-status-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),'view-handoff-v1','live-embed-v1',...(this.live.idleEnabled?['idle-session-v1']:[]),...(this.permissions.includes('read')?['suspend-live-v1']:[]),'live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};

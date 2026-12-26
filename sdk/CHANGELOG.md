@@ -1,5 +1,10 @@
 # Onedit Host SDK changelog
 
+## 2.1.1
+
+- 일반 `getState({})` 응답의 바인딩이 인가받은 판본과 일치하도록 런타임을 수정했습니다. 같은 작업본에서 편집 판본만 변경되면 한 번 재확인합니다. 재확인 중 다시 편집되거나 문서·인스턴스·작업본·저장본이 바뀌면 `STALE_DOCUMENT`를 반환합니다.
+- Host API 1.0과 wire 2를 유지합니다. 요청·응답 스키마와 권한 범위는 그대로입니다. 이번 수정은 편집기 런타임을 업데이트해야 적용됩니다.
+
 ## 2.1.0
 
 - Host 1.0과 wire 2를 유지합니다. 연결된 편집기의 기능 목록에서 `document-name-v1`, `saved-match-v1`, `selection-status-v1`, `exact-text-target-v1` 지원 여부를 확인한 뒤 사용하세요.
