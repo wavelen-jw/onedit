@@ -168,7 +168,28 @@ function updateClipAndText(
   return true;
 }
 
-/** Reuse exact validated surrounding source; parse/validate every new byte. */
+// Inserting a text run renumbers later Core cell clips even when the table
+// did not move. Match only the simple one-definition/one-use drawing grammar.
+// This key is private to the diff. Never rewrite Core output, scoped DOM IDs,
+// clip geometry or resource references in the drawing sent to the parser.
+function pairedCellClips(value: string): string[] | undefined {
+  if (!value.includes('<clipPath id="cell-clip-') ||
+      /[\\%]|&#|<style|\s(?:style|(?:xlink:)?href)\s*=|url\s*\((?!#(?:cell|body)-clip-\d+\))/i.test(value)) return;
+  const definitions = new Set<string>();
+  const ids: string[] = [];
+  let used = 0;
+  const tokens = /<clipPath id="cell-clip-(\d+)">|<g clip-path="url\(#cell-clip-(\d+)\)">|cell-clip-/g;
+  for (const [, definition, reference] of value.matchAll(tokens)) {
+    if (definition) {
+      if (used || definitions.has(definition)) return;
+      definitions.add(definition);
+      ids.push(definition);
+    } else if (!reference || reference !== ids[used++]) return;
+  }
+  if (used === ids.length) return ids;
+}
+
+/** Reuse exact validated surrounding source; parse/validate every new drawing leaf. */
 export function updateSvgTextRegion(
   svg: SVGSVGElement, before: string, after: string, paragraphOnly: boolean,
   parse: (fragment: string) => SVGSVGElement,
@@ -176,7 +197,25 @@ export function updateSvgTextRegion(
   const source = sources.get(svg);
   if (!source || source.markup !== before || before === after || exceptionalXml(after) ||
       svg.querySelector('[data-control-label]')) return false;
-  return updateTextRegion(svg, source, after, paragraphOnly, parse, true);
+  if (updateTextRegion(svg, source, after, paragraphOnly, parse, true)) return true;
+  const old = pairedCellClips(before);
+  if (!old) return false;
+  const ids = pairedCellClips(after);
+  if (!ids || old.length !== ids.length || old.every((id, i) => id === ids[i])) return false;
+  // Each declaration and its single use have the same ordinal. Reindex
+  // only the comparison copy because the decimal IDs can change length.
+  let index = 0;
+  const markup = before.replace(/cell-clip-\d+/g, () => 'cell-clip-' + ids[index++ % ids.length]);
+  const spans = [...markup.matchAll(textPattern)];
+  if (spans.length !== source.leaves.length) return false;
+  const aligned = { markup, leaves: spans.map((span, i) => ({
+    ...source.leaves[i], start: span.index!, end: span.index! + span[0].length,
+  })) };
+  // Structural and geometry changes still require a full page parse. The
+  // existing text-only check parses the actual, unmodified new fragment.
+  if (markup !== after && !updateTextRegion(svg, aligned, after, paragraphOnly, parse, false)) return false;
+  sources.set(svg, aligned);
+  return true;
 }
 
 function updateTextRegion(

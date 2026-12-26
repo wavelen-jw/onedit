@@ -6,6 +6,7 @@ import {existsSync,lstatSync,chmodSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {configureLedger,createLedgerTables} from './room-history.mjs';
+import {ensureRecovery} from './room-recovery.mjs';
 export const format='onedit-room-ledger-v1';
 
 export function workspaceLedger(home,identity,create=false){
@@ -28,6 +29,7 @@ export function workspaceLedger(home,identity,create=false){
     }
     const meta=db.prepare('SELECT format,identity FROM workspace WHERE id=1').get();
     assert(meta?.format===format&&meta.identity===identity,'LEDGER_WORKSPACE');
+    if(!create&&!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_bases'").get())ensureRecovery(db);
     return db;
   }catch(e){db.close();throw e}
 }

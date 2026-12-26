@@ -148,22 +148,25 @@ type RecoveryScope = {
   head: number;
   fields: object;
   embedded: boolean;
+  checkpoint?: boolean;
 };
 
 // Both storage backends bind drafts to their original author and document.
 // Standalone can salvage a previous edition as text only. Embedded drafts
-// must match the exact edition whose grant unlocked the private vault.
+// require an exact edition too. In a checkpoint room only, old atom IDs
+// cannot be replayed. Convert them to a text-only offer before returning.
 export function readBackup(serialized: string, scope: RecoveryScope): PendingBackup {
   const r: PendingBackup = JSON.parse(serialized);
   const natural = (v: number) => Number.isSafeInteger(v) && v >= 0;
   const edition = r?.edition ?? 0;
+  const salvage = scope.embedded && scope.checkpoint && typeof r?.edition === 'number' && natural(r.edition) && edition < scope.edition;
   must(
     r?.v === 1 &&
       r.room === scope.room &&
       r.actor === scope.actor &&
       r.file === scope.file &&
       natural(edition) &&
-      (!scope.embedded || r.edition === scope.edition) &&
+      (!scope.embedded || r.edition === scope.edition || salvage) &&
       natural(r.seq) &&
       (edition !== scope.edition || r.seq <= scope.head) &&
       natural(r.serial) &&
@@ -181,7 +184,7 @@ export function readBackup(serialized: string, scope: RecoveryScope): PendingBac
         !ids.has(op.id) &&
         Number(op.id.split('.')[1]) <= r.serial &&
         typeof op.target === 'string' &&
-        (Object.hasOwn(scope.fields, op.target) ||
+        (Object.hasOwn(scope.fields, op.target) || (salvage && /^[cb]\d+(?:_p?\d+)*$/.test(op.target)) ||
           ['@memo', '@drawing', '@carrier', '@body'].includes(op.target) ||
           /^[cb]~[A-J][0-9]*\.[0-9]+(?:#[0-9]+)?~[cb]?\d+(?:_\d+)*$/.test(op.target)),
       'RECOVERY_MISMATCH',
@@ -189,5 +192,11 @@ export function readBackup(serialized: string, scope: RecoveryScope): PendingBac
     ids.add(op.id);
   }
   unpackDrafts(r);
+  if (salvage) {
+    const unsent = [...r.unsent ?? [], ...draftText(r.pending, r.drafts, r.review)];
+    // Never erase an opaque non-text draft just because no text can be extracted.
+    must(unsent.length > 0, 'RECOVERY_MISMATCH');
+    return {...r, pending: [], drafts: {}, review: undefined, unsent};
+  }
   return r;
 }

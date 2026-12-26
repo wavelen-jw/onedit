@@ -135,7 +135,11 @@ export function bindQuickDraft(form: HTMLFormElement, editor: Interaction, busy:
     // Admission's busy flag also covers file/modal work. Do not diagnose IME
     // from that aggregate flag; only the displayed reason changes here.
     const displayWhy = why ? editorFeedbackText(blockedReason() || why) : "";
-    for (const control of controls) { control.disabled = !!why; control.title = displayWhy || control.dataset.hint || "Enter 적용 / Esc 취소"; }
+    for (const control of controls) {
+      const title = displayWhy || control.dataset.hint || "Enter 적용 / Esc 취소";
+      if (control.disabled !== !!why) control.disabled = !!why;
+      if (control.title !== title) control.title = title;
+    }
     if (why) { note.textContent = displayWhy; note.title = displayWhy; }
   };
   const sync = () => editor.withViewQueries(owners=>project(() => formatMenuState(editor, readBusy(), readBusy() ? blockedReason() : "",undefined,owners).get(kind === "char" ? "character" : "paragraph")?.reason ?? ""));
@@ -280,8 +284,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     // differ. Display it as a hint so another format change cannot apply it
     // to all slots. A range still uses the aggregate format state.
     font.value = label ? "" : initial.font;
-    markFormatValue(font, label ? "common" : formatValueState(state, key));
-    font.placeholder = label || "혼합";
+    markFormatValue(font, label ? "common" : formatValueState(state, key), label || "혼합");
     if (label) font.setAttribute("aria-description", label);
     else font.removeAttribute("aria-description");
     fontChoices();
@@ -290,7 +293,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   const reset = (next = state) => {
     state = next;
     initial = { font: "", size: typeof state.fontSize === "number" ? String(state.fontSize) : "", color: typeof state.textColor === "string" ? state.textColor : "", tracking: typeof state.spacings === "number" ? String(state.spacings) : "" };
-    size.value = initial.size; color.value = initial.color; tracking.value = initial.tracking; tracking.placeholder = "혼합";
+    size.value = initial.size; color.value = initial.color; tracking.value = initial.tracking;
     markFormatValue(size,formatValueState(state,"fontSize"));markFormatValue(color,formatValueState(state,"textColor"));markFormatValue(tracking,formatValueState(state,"spacings"));
     color.style.borderBottomColor = /^#[\da-f]{6}$/i.test(initial.color) ? initial.color : "";
     resetFont();
@@ -341,8 +344,9 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     qaSpacingSuffixFlag(doc.defaultView.location.href));
   const spacingHint = () => {
     suffix.write(lineSpacingMode(type.value)?.[2] ?? "% / pt");
-    spacingNote.textContent = type.value === "Percent" ? "문단 전체 · 백분율" : type.value ? "문단 전체 · 근사 pt 조회 · 미변경 시 원본 유지" : formatValueHint(formatValueState(spacingState,"lineSpacingType"))+" · 방식과 값을 함께 지정";
-    spacingNote.title = spacingNote.textContent;
+    const hint = type.value === "Percent" ? "문단 전체 · 백분율" : type.value ? "문단 전체 · 근사 pt 조회 · 미변경 시 원본 유지" : formatValueHint(formatValueState(spacingState,"lineSpacingType"))+" · 방식과 값을 함께 지정";
+    if (spacingNote.textContent !== hint) spacingNote.textContent = hint;
+    if (spacingNote.title !== hint) spacingNote.title = hint;
   };
   const paragraph = bindQuickDraft(spacing, editor, busy, "paragraph", [type, value, spacingApply], s => {
     spacingState=s;

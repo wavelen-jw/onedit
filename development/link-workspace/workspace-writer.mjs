@@ -4,10 +4,12 @@ import {parentPort,workerData} from 'node:worker_threads';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {ledgerWriter} from './room-history.mjs';
 const db=workspaceLedger(workerData.home,workerData.identity);
-const write=ledgerWriter(db,workerData.reserveMiB);
+// Aggregate only, no per-edit payload or participant information.
+const timing={maxCommitMs:0,commitOver100Ms:0};
+const write=ledgerWriter(db,workerData.reserveMiB,timing);
 parentPort.on('message',m=>{
   if(m.stop){db.close();parentPort.close();return}
-  const start=performance.now(),results=[];
+  const usage=process.threadCpuUsage?.(),start=performance.now(),results=[];
   let transactions=0;
   function persist(rows){
     try{
@@ -26,6 +28,9 @@ parentPort.on('message',m=>{
       results.push({room:r.room,seq:r.row.seq,hash:r.next,error:e.message==='EXPIRED'?'EXPIRED':'OFFLINE'});
     }
   }
+  timing.maxCommitMs=timing.commitOver100Ms=timing.commitMs=timing.lockMs=0;
   persist(m.records);
-  parentPort.postMessage({results,transactions,ms:performance.now()-start});
+  const finished=performance.now(),used=usage&&process.threadCpuUsage(usage);
+  parentPort.postMessage({results,transactions,...timing,ms:finished-start,began:start,finished,
+    cpuMs:used&&(used.user+used.system)/1000});
 });

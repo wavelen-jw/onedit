@@ -1,6 +1,7 @@
 import { inks } from './live-presence.js';
 
 type Display = {
+  idle?: import('./ai-host-v1/wire.js').LiveState['idle'];
   actor: string;
   aliases: Record<string, string>;
   others: string[];
@@ -40,6 +41,7 @@ function label(s: Display) {
     };
     return (reasons[s.issue] || s.issue) + ' · 동기화 중단';
   }
+  if (s.idle === 'parked' || s.idle === 'full') return '자리 비움 · 연결 일시 중지';
   const connection = s.online ? '다시 연결 중' : '오프라인';
   if (!s.actor) return s.offline ? connection : '공동 문서 연결 중';
   if (!s.active) {
@@ -150,7 +152,34 @@ export function paintStatus(s: Display, view: ReturnType<typeof statusView>, res
   if (history.disabled !== !view.history) history.disabled = !view.history;
   hidden(byId('co-join'), s.wanted || s.socket);
   if (s.joining) hidden(byId('co-enter'), true);
-  hidden(byId('co-retry'), !s.offline || !!s.issue);
+  hidden(byId('co-retry'), !s.offline || !!s.issue || s.idle === 'parked' || s.idle === 'resuming' || s.idle === 'full');
   for (const id of ['co-copy', 'co-close']) hidden(byId(id), !view.share);
   for (const id of ['co-private', 'co-resume-link']) hidden(byId(id), !view.resumeLink);
+}
+
+// Coalesce the synchronous state changes from a single edit. Only a listener
+// of this event may borrow its computed state. A nested change expires it.
+type LiveState = import('./ai-host-v1/wire.js').LiveState;
+export class HostPublication {
+  private stamp = '';
+  private queued = false;
+  private current?: {event: Event; live: LiveState; stamp: string};
+  constructor(private readonly read: () => LiveState) {}
+  forEvent(event: Event) {
+    if (this.current?.event === event) return this.current;
+  }
+  notify() {
+    this.current = undefined;
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      const live = this.read(), stamp = JSON.stringify(live);
+      if (stamp === this.stamp) return;
+      this.stamp = stamp;
+      const event = new Event('rhwp:editor-state');
+      this.current = {event, live, stamp};
+      try { document.dispatchEvent(event); } finally { this.current = undefined; }
+    });
+  }
 }

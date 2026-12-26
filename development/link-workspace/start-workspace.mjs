@@ -38,9 +38,9 @@ const tls=cert?{cert:readFileSync(cert),key:readFileSync(key)}:undefined;
 const workers=process.env.ONEDIT_WORKERS?Number(process.env.ONEDIT_WORKERS):undefined;
 const maxDocs=Number(process.env.ONEDIT_RESIDENT_DOCS||512);
 const cacheMiB=process.env.ONEDIT_WORKER_CACHE_MIB?Number(process.env.ONEDIT_WORKER_CACHE_MIB):undefined;
-const roomLimit=Number(process.env.ONEDIT_ROOM_LIMIT||600);
+const roomLimit=process.env.ONEDIT_ROOM_LIMIT?Number(process.env.ONEDIT_ROOM_LIMIT):undefined;
 const service=await startWorkspace(root,{resume,port,ttlMs:hours*3600000,publicOrigin,tls,listenHost,
-  workers,maxDocs,cacheMiB,roomLimit,reserveMiB:Number(process.env.ONEDIT_RESERVE_MIB||64),
+  workers,maxDocs,residentTarget:Number(process.env.ONEDIT_RESIDENT_TARGET||maxDocs),cacheMiB,roomLimit,reserveMiB:Number(process.env.ONEDIT_RESERVE_MIB||64),
   pruneArchived:process.env.ONEDIT_PRUNE_ARCHIVED==='1'});
 console.log('온편집 공동편집 개발본   '+pin.app.slice(0,12));
 console.log('저장 폴더  '+root);

@@ -44,6 +44,16 @@ export function storeLink(dir,credentials,state,replace=true){
   persist(join(dir,'link.json'),JSON.stringify({state,seal:mac(credentials,'state',state)}),replace);
   return state;
 }
+export const explicitClose='explicit-close-v1';
+// The reservation deadline remains finite in private.json. Only the signed
+// initial link of an opted-in Host document gets the no-deadline sentinel.
+export function initialLink({hostOnly,lifetime,expires}){
+  if(lifetime!==undefined){
+    assert(hostOnly===true&&lifetime===explicitClose,'INVALID_ROOM_LIFETIME');
+    return {generation:0,closed:false,expires:0,lifetime};
+  }
+  return {generation:0,closed:false,expires};
+}
 export const ended=state=>state.closed||!!state.expires&&Date.now()>=state.expires;
 export const invitation=(credentials,state)=>state.generation===0?credentials.invite:
   mac(credentials,'invite',state.generation).slice(0,36);

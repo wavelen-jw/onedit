@@ -1,10 +1,10 @@
 /* Independent workspace chrome. User-authorized OnAI Work logo; document SVG is untouched. */
 /* Embedded Host View only. Do not enable standalone menus or edit commands. */
 footer.host-view-footer { height:auto; min-height:40px; padding:4px 8px; gap:6px; flex-wrap:wrap; }
-body:has(.host-view-footer) { display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
-body:has(.host-view-footer) > header, body:has(.host-view-footer) > #toolbar, footer.host-view-footer { flex-shrink:0; }
-body:has(.host-view-footer) > .layout { flex:1; min-height:0; height:auto; }
-body:has(.host-view-footer) > #toolbar { max-height:150px; }
+body[data-host-view-footer] { display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+body[data-host-view-footer] > header, body[data-host-view-footer] > #toolbar, footer.host-view-footer { flex-shrink:0; }
+body[data-host-view-footer] > .layout { flex:1; min-height:0; height:auto; }
+body[data-host-view-footer] > #toolbar { max-height:150px; }
 .host-view-navigation, .host-view-navigation form { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin:0; min-width:0; max-width:100%; }
 .host-view-navigation label { display:inline-flex; align-items:center; gap:3px; }
 .host-view-navigation input { width:64px; min-width:0; }
@@ -2019,7 +2019,7 @@ body:has(.host-view-footer) > #toolbar { max-height:150px; }
 @media print { #selection-tools,#document-navigation { display:none!important; } }
 
 /* Temporary left navigation reserves only scrollable screen clearance. */
-.workspace-modern:not([data-editor-layout=wide]):has(#document-navigation:not([hidden])) #pages { padding-left:284px; }
+.workspace-modern:not([data-editor-layout=wide]) #document-navigation:not([hidden]) ~ #viewport #pages { padding-left:284px; }
 
 /* UI2 table editing aids: DOM overlay, never Core SVG/document borders. */
 .table-edit-guides { position:absolute;inset:0;overflow:hidden;pointer-events:none; }
@@ -4014,3 +4014,41 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
   #page-fit-dialog .fit-nav button {padding:3px}
   #page-fit-dialog canvas {height:min(36dvh,58vw)}
 }
+
+/* Idle notices only exist in embedded rooms with idle-session-v1. */
+#co-idle-notice, #co-idle-paused {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 24px));
+  border: 1px solid #bdcee7;
+  border-radius: 12px;
+  background: white;
+  color: #16325a;
+  box-shadow: 0 6px 24px #10274b26;
+  font: 14px/1.55 system-ui, sans-serif;
+  word-break: keep-all;
+}
+#co-idle-notice {
+  position: fixed;
+  z-index: 9999;
+  inset: auto 0 calc(var(--co-height, 36px) + 46px) 0;
+  margin: auto;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+#co-idle-paused { margin: auto; padding: 22px; text-align: center; }
+#co-idle-paused::backdrop { background: rgb(227 234 245 / 95%); }
+#co-idle-message { margin: 0 0 16px; }
+#co-idle-notice button, #co-idle-paused button {
+  flex: none;
+  background: #184ba9;
+  color: white;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 14px;
+  min-height: 40px;
+  font: 600 14px system-ui, sans-serif;
+  cursor: pointer;
+}
+#co-idle-paused button:disabled { opacity: .6; cursor: wait; }

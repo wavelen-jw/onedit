@@ -2,9 +2,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const { smallDraft, packDrafts, unpackDrafts, draftText } = await import(
+const { smallDraft, packDrafts, unpackDrafts, draftText, readBackup } = await import(
   './' + readFileSync('runtime.path', 'utf8').trim() + '/src/live-drafts.js'
 );
+test('a changed checkpoint allows text salvage only under the original author and document',()=>{
+  const scope={embedded:true,checkpoint:true,actor:'B',file:'file',room:'room',head:0,edition:7,fields:{}};
+  const saved=JSON.stringify({v:1,file:'file',room:'room',actor:'B',serial:2,edition:0,seq:4,
+    pending:[{type:'write',actor:'B',id:'B.2',target:'b0_1',text:'나'}],
+    drafts:{'B.2':{before:'가',after:'가나'}}});
+  const backup=readBackup(saved,scope);
+  assert.deepEqual(backup.pending,[]);
+  assert.equal(backup.unsent[0].after,'가나');
+  for(const changed of [{actor:'C'},{file:'other'},{room:'other'},{checkpoint:false},{edition:0}])
+    assert.throws(()=>readBackup(saved,{...scope,...changed}),/RECOVERY_MISMATCH/);
+});
 
 function roundTrip(pending, drafts) {
   const data = JSON.stringify({ pending, drafts: packDrafts(pending, drafts) });

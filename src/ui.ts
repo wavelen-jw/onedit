@@ -207,7 +207,7 @@ function projectSaveNotice() {
     message === "원본과 같은 파일을 사본으로 내려받았습니다." || message.startsWith("다운로드 확인 취소됨");
   const viewerRestriction = !!adapter.viewerOnlyReason && !files.canDownloadOriginal &&
     message.startsWith("읽기 전용 표시 · ");
-  panel.hidden = !message || routineDownload || viewerRestriction;
+  panel.toggleAttribute("hidden", !message || routineDownload || viewerRestriction);
   projectText("file-status", panel.hidden ? "" : message);
 }
 const reportSaveState = {
@@ -379,14 +379,14 @@ function syncFontNotice() {
       ? "일부 글꼴 정보를 확인하지 못했습니다. 화면의 글꼴이나 줄바꿈이 원본과 다를 수 있습니다."
       : "";
   if(fontNoticeOwner===adapter.documentId && text.textContent===message) {
-    button.hidden=!message||!supported;
+    button.toggleAttribute("hidden",!message||!supported);
     return; // Repaints and font callbacks must not reopen an expired notice.
   }
   window.clearTimeout(fontNoticeTimer);
   fontNoticeOwner=adapter.documentId;
   text.textContent=message;
   notice.hidden=!message;
-  button.hidden=!message||!supported;
+  button.toggleAttribute("hidden",!message||!supported);
   fontNoticeTimer=message ? window.setTimeout(()=>{
     notice.hidden=true;
     fontNoticeTimer=undefined;
@@ -581,6 +581,10 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     reusePages && (compositionSurface || visibleBodyEdit && !composing && selection.kind === "caret");
   const paperSizes = worksetPresentation || resize ? readPaperSizes(pageCount, !!worksetPresentation && reusePageSurfaces) : undefined;
   const mounted = paperSizes?.mounted;
+  // A room can attach after the first sheet was drawn. Remember this new
+  // sanitized surface for the next edit even on initial open. Passing an
+  // existing page to the presenter still requires the reuse checks above.
+  const rememberSurface = reusePageSurfaces || !!editor.liveText || !!hostRoom || activeWorkset(document);
   const previousPages = reusePageSurfaces && !mounted ? Array.from(pages.children) as HTMLElement[] : [];
   const fullInfos = prioritize && !paperSizes
     ? Array.from({length: pageCount}, (_, page) => viewAdapter.readLayout("getPageInfo", page)) : undefined;
@@ -688,7 +692,7 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
       // Render the edited page directly. Compare only neighboring pages.
       const compare = receiptPages?.has(page) && page !== editedFocusPage;
       const info = sheet ?? fullInfos?.[page] ?? viewAdapter.readLayout("getPageInfo", page);
-      renderPage(page, info, div, fontRevision, reusePageSurfaces, prioritize && visibleComposition && !!composition?.text, resize,
+      renderPage(page, info, div, fontRevision, rememberSurface, prioritize && visibleComposition && !!composition?.text, resize,
         compare ? receiptView : undefined);
     } catch (error) {
       // Presentation fallback only: never replay the already committed command.
@@ -1280,14 +1284,15 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
   if (!changedCellClose && !resizeFormatsUnchanged && !keepFormat) syncFormatView(owners);
   if (projectGeometry) paintSelectionGeometry(owners);
   projectText("status",specialEditingStatus(document,editor));
-  $("status").title = adapter.viewerOnlyReason ?? "";
+  const statusTitle = adapter.viewerOnlyReason ?? "";
+  if ($("status").title !== statusTitle) $("status").title = statusTitle;
   const statistics=characterStatistics(editor);statistics.sync();
   try { projectText("selection", readEditorDisplay(editor,"selection-status",()=>statistics.selection(),
     ()=>withCellDisplayOwner(owners,()=>statistics.selection()))); }
   catch (error) { $("selection").textContent="선택정보 확인 불가";console.warn('선택 글자수 조회 실패',error); }
   projectSaveNotice();
   pasteResult.sync();
-  $("download-confirm").hidden = !files.pending;
+  $("download-confirm").toggleAttribute("hidden",!files.pending);
   const saveBlocked = files.saveBlockReason !== null;
   $("save").toggleAttribute("disabled", saveBlocked);
   $("save-as").toggleAttribute("disabled", saveBlocked || !files.ui.standalone);
@@ -1322,8 +1327,9 @@ function paintSelection(owners?:OwnerProjection, changedCellClose?:()=>void, pro
     syncFormatAdditions();
     checkpointFormatPresentation(editor);
   }
-  if(!files.ui.standalone)publishEditorChanges(files,document,()=>{});
-  publishHostState?.();
+  // Embedded Hosts already listen for the synchronous editor-state event.
+  // A native-only change may not invalidate a UI domain, so keep the fallback.
+  if(files.ui.standalone||!publishEditorChanges(files,document,()=>{}))publishHostState?.();
   if(f5Visual)f5Render.commitVisual();
   }),!!changedCellClose);
 }
@@ -1952,15 +1958,21 @@ if (!files.ui.standalone) {
   $("open").setAttribute("disabled", "");
 }
 const externalHost = new NextHostAdapter(adapter, editor, localWorkspace);
-connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared) => {
+connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared,fileName) => {
   if (source && prepared) files.adoptHostOpen(prepared,source.format,source.scope,source.fileName);
   else {
     if (source || prepared) throw Error("연결 문서 검사 결과를 확인할 수 없습니다.");
-    files.adoptPreparedAI(bytes);
+    files.adoptPreparedAI(bytes,fileName);
   }
   externalHost.binding={documentId:binding.documentId,workingCopyId:binding.workingCopyId,baseVersion:binding.hostVersion};
 },()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),render,
- publish=>{publishHostState=publish;});
+ publish=>{publishHostState=publish;}, update=>{
+   if(update.fileName)files.filename=update.fileName;
+   if(update.matchesSaved!==undefined)files.setHostMatch(update.matchesSaved);
+   // Publish the same storage stamp as ordinary edits. Otherwise Redo can
+   // leave the match label stale when the underlying dirty bit stays true.
+   if(!files.ui.standalone)publishEditorChanges(files,document,()=>{});
+ });
 installMarkdownImport(externalHost, files);
 queueMicrotask(()=>mountReviewMemos(editor,()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),()=>files.ui.change(true)));
 // A room can open directly from a link and later become a private document.

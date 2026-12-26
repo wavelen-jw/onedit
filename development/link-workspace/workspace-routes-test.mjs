@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { freshCredentials, invitation, memberToken } from './room-access.mjs';
+import { freshCredentials, invitation, memberToken, initialLink, ended } from './room-access.mjs';
 import {
   parseRoomRoute,
   isHostRequest,
   admissionStatus,
   libraryScope,
   listedIn,
-  libraryFull,
 } from './workspace-routes.mjs';
 
 const credentials = freshCredentials(2),
@@ -41,18 +40,6 @@ test('browser libraries exclude other owners, Host rooms and legacy credentials'
   assert.equal(libraryScope(legacy, true, owner), null);
   assert(listedIn({}, libraryScope(legacy, false, owner)));
   assert(libraryScope({ ...legacy, ...host }, false, owner).hostOnly);
-});
-
-test('creation budget counts pending uploads, excludes closed, expired and other rooms', () => {
-  const known = new Map();
-  for (let i = 0; i < 31; i++) known.set(i, { library: 'A', link });
-  known.set(31, { library: 'B', link });
-  known.set(32, { library: 'A', link: { closed: true } });
-  known.set(33, { library: 'A', expires: 1 });
-  assert(!libraryFull(known, 'A'));
-  known.set(34, { library: 'A', expires: link.expires });
-  assert(libraryFull(known, 'A'));
-  assert(!libraryFull(known, 'B'));
 });
 
 test('owner, invitation and participant actions stay distinct across rotation and expiry', () => {
@@ -110,4 +97,21 @@ test('Host operations never reach the browser service, require a full Bearer cre
   assert.equal(parseRoomRoute(base + 'live').path, 'live');
   for (const path of ['shared/apply?x', 'shared/unknown', 'shared/live', 'live/', 'shared/../save'])
     assert.equal(parseRoomRoute(base + path), null);
+});
+
+test('a finite reservation becomes non-expiring only for opted-in Host rooms', () => {
+  const expires = Date.now() - 1000;
+  const lifetime = 'explicit-close-v1';
+  for (const hostOnly of [true, false]) {
+    const finite = initialLink({ hostOnly, expires });
+    assert.deepEqual(finite, { generation: 0, closed: false, expires });
+    assert(ended(finite));
+  }
+  assert.throws(() => initialLink({ hostOnly: false, expires, lifetime }), /INVALID_ROOM_LIFETIME/);
+  assert.throws(() => initialLink({ hostOnly: true, expires, lifetime: 'unknown' }), /INVALID_ROOM_LIFETIME/);
+  const active = initialLink({ hostOnly: true, expires, lifetime });
+  assert.equal(active.expires, 0);
+  assert.equal(active.lifetime, lifetime);
+  assert(!ended(active));
+  assert(ended({ ...active, closed: true }));
 });

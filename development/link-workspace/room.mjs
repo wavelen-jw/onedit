@@ -1,10 +1,10 @@
-import {sendFrame,streamHistory} from './room-delivery.mjs';
+import {maxPeerWrites,roomMailbox,sendFrame,streamHistory} from './room-delivery.mjs';
 // Same invitation, version and editing protocol for the pooled gateway and the
 // local single-room controller. This module loads no WASM or document by itself.
 import http from 'node:http';
-import {isHostRequest} from './workspace-routes.mjs';
+import {isHostRequest,recoveryHistory} from './workspace-routes.mjs';
 import {createHmac} from 'node:crypto';
-import {freshCredentials,token,matches,readLink,storeLink,ended,invitation,actorFor,memberToken,memberIndex} from './room-access.mjs';
+import {freshCredentials,token,matches,initialLink,explicitClose,readLink,storeLink,ended,invitation,actorFor,memberToken,memberIndex} from './room-access.mjs';
 import {createRequire} from 'node:module';
 import {pin,runtime,createRuntimeFiles,sendBytes} from './workspace-assets.mjs';
 import {sha} from './workspace-integrity.mjs';
@@ -22,6 +22,7 @@ const {digest}=await import('./'+runtime+'/src/ai-integration/contract.js');
 const encode=msg=>msg.type==='commit'&&packBinary(msg)||JSON.stringify(msg);
 export const liveSockets=()=>new Server({noServer:true,perMessageDeflate:false,maxPayload:maxFrame});
 const must=(ok,reason)=>{if(!ok)throw Error(reason)};
+const awayMs=10*60000,warnMs=30*60000,graceMs=60000;
 const visualName=name=>typeof name==='string'&&/^[\p{L}\p{N} ._-]{0,14}$/u.test(name)?name.trim():'';
 function tx(s,msg,encoded){
   if(s.catchingUp&&['commit','online','cursor','blur'].includes(msg.type))return;
@@ -61,6 +62,7 @@ const reserved=()=>()=>{};
 const failure=(res,e)=>{
   const reason=String(e?.message||e);
   if(reason==='EXPIRED')return reply(res,410,'EXPIRED');
+  if(reason==='STALE_SAVE')return reply(res,409,reason);
   if(['LIMIT','DUPLICATE_WINDOW','ALREADY_OPEN'].includes(reason))return reply(res,409,reason);
   if(['ACCESS','TICKET','OWNER_ATTACHMENT_ONLY'].includes(reason))return reply(res,403,reason);
   if(reason==='EMPTY')return reply(res,404,'EMPTY');
@@ -70,11 +72,18 @@ const failure=(res,e)=>{
 
 // A single ordered mailbox per document, shared by HTTP and WebSocket.
 // Presence and cursor updates never enqueue engine jobs or wake sleeping editors.
-export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,hostOnly=false,acceptsApp=app=>app===pin.app,onLink=()=>{},dispatch,local,
+export function createSession(folder,{credentials:access,expires=0,ttlMs=86400000,hostOnly=false,lifetime,history,acceptsApp=app=>app===pin.app,onLink=()=>{},dispatch,local,resumption,summaries,
     linkMs=0,source,events={push(){}},reserve=reserved,download=bytes=>reserve(bytes,'download')}){
   const {room,tickets}=access,n=tickets.length;
   const reservations=new Map(),sockets=new Map(),joining=new Set(),revoked=new Set();
-  let links=existsSync(join(folder,'link.json'))?readLink(folder,access):{generation:0,closed:false,expires};
+  let links=existsSync(join(folder,'link.json'))?readLink(folder,access):initialLink({hostOnly,lifetime,expires});
+  const persistent=hostOnly&&links.lifetime===explicitClose;
+  const recoveryBase=persistent&&history===recoveryHistory;
+  must(history===undefined||recoveryBase,'INVALID_ROOM_HISTORY');
+  // An unoccupied recovery room may advance its edition on the next cold open.
+  const summary=persistent&&!recoveryBase?summaries?.session(room):undefined;
+  let detached=!!resumption;
+  const grantDeadline=until=>persistent?until:Math.min(until,links.expires||until);
   const currentInvite=()=>hostOnly?'':invitation(access,links);
   let lastExport;
   const errors={exportFailures:0};
@@ -84,27 +93,15 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   const localTrace=()=>local?[]:{push(){}};
   const received=localTrace(),refused=localTrace();
   let view=local?.stamp(),lengths={},queue=null,dropAck,held,heldMessages=[];
-  let inflight=0,queuedBytes=0,tail=Promise.resolve(),closed=false,last=Date.now(),activating=false;
-  let generation=0;
-  const admit=(work,bytes=0)=>{
-    // Only one expanded media operation may occupy this mailbox on its own.
-    // Charge the expanded action to the shared worker budget.
-    if(closed||inflight>=256||bytes>maxCommandBytes||queuedBytes+bytes>Math.max(8*1024*1024,bytes))return Promise.reject(Error('CAPACITY'));
-    const release=bytes?reserve(bytes,'edits'):null;
-    if(bytes&&!release)return Promise.reject(Error('CAPACITY'));
-    const at=generation;
-    inflight++;queuedBytes+=bytes;
-    const job=tail.then(()=>{
-      must(!closed&&at===generation,'OFFLINE');
-      return work();
-    }).finally(()=>{inflight--;queuedBytes-=bytes;release?.();last=Date.now()});
-    tail=job.catch(()=>{});
-    return job;
-  };
+  let closed=false,last=Date.now(),activating=false,generation=0;
+  const mailbox=roomMailbox({
+    reserve,maxCommandBytes,closed:()=>closed,generation:()=>generation,settled:()=>{last=Date.now()}
+  });
+  const {admit}=mailbox;
   function reset(){
     // A worker may have died just after COMMIT. Re-enter from the durable
     // head and let the original operation ID resolve any lost acknowledgement.
-    generation++;view=null;lengths={};reservations.clear();
+    generation++;view=null;lengths={};reservations.clear();summary?.invalidate();
     for(const s of [...sockets.values(),...joining])s.terminate();
     sockets.clear();joining.clear();
     try{if(existsSync(join(folder,'link.json')))links=readLink(folder,access)}
@@ -113,9 +110,10 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   async function execute(job){
     const at=generation;
     try{
-      const value=await dispatch({...job,expect:view??null});
+      const value=await dispatch({...job,expect:view??null,...(recoveryBase?{transient:true}:{})});
       must(!closed&&at===generation,'OFFLINE');
-      view=value.stamp;
+      view=value.stamp;detached=false;
+      if(view)summary?.confirmed();
       return value.result;
     }catch(e){
       if(at===generation&&['OFFLINE','SESSION_STALE'].includes(e.message))reset();
@@ -143,17 +141,30 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     }
   }
   function arm(g,until){
-    clearTimeout(g.timer);g.timer=setTimeout(()=>retire(g),Math.max(1,until-Date.now()));g.timer.unref();
+    clearTimeout(g.timer);g.timer=setTimeout(()=>retire(g,expired()?'ended':'expired'),Math.max(1,until-Date.now()));g.timer.unref();
   }
-  function roomStatus(){
+  // Only the gateway can supply a detached stamp. Reuse the original finite
+  // deadline and role, and let the worker compare the expected stamp on entry.
+  if(resumption){
+    must(persistent&&!expired()&&resumption.view,'SESSION_STALE');
+    view=resumption.view;lastExport=resumption.lastExport;
+    for(const g of resumption.grants){
+      if(!g.actor||g.expiresAt<=Date.now()||g.generation!==links.generation||
+         g.source!==view.fileSha||g.edition!==view.edition)continue;
+      grants.set(g.key,g);arm(g,g.expiresAt);
+    }
+  }
+  function roomStatus(stamp=view){
     const expiresAt=links.expires||null;
     const reason=links.closed?(links.reason??'closed'):expired()?'expired':null;
     const recoverUntil=expiresAt&&(!reason||reason==='expired')?expiresAt+7*86400000:null;
-    return {room,source:view.fileSha,generation:links.generation,edition:view.edition,
-      revision:view.revision,head:view.head,closed:expired(),expiresAt,reason,recoverUntil,
+    return {room,source:stamp.fileSha,generation:links.generation,edition:stamp.edition,
+      revision:stamp.revision,head:stamp.head,closed:expired(),expiresAt,reason,recoverUntil,
       recoverable:reason==='expired'&&!!recoverUntil&&Date.now()<recoverUntil,
-      hostOnly,extensions:['recover-final-v1','resolve-approval-v1','refresh-session-v1',
-        ...(hostOnly?['extend-host-room-v1','archive-finished-v1']:[])]};
+      hostOnly,...(persistent?{lifetime:explicitClose}:{}),...(recoveryBase?{history}:{}),
+      extensions:['recover-final-v1','resolve-approval-v1','refresh-session-v1','duplicate-view-v1','draft-version-v1',
+        ...(hostOnly?[persistent?explicitClose:'extend-host-room-v1','archive-finished-v1']:[]),
+        ...(persistent?['idle-session-v1']:[]),...(recoveryBase?[history]:[])]};
   }
   const identity=v=>typeof v==='string'&&/^[a-zA-Z0-9._-]{1,96}$/.test(v);
   async function embedded(path,h,x,res){
@@ -167,6 +178,21 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     const key=h.authorization?.startsWith('Bearer ')?h.authorization.slice(7):'';
     const grant=grants.get(key);
     if(!owner&&(!grant||!validGrant(grant)))return reply(res,403,'DENIED');
+    if(path==='confirm-save'&&(!owner||!recoveryBase))return reply(res,403,'DENIED');
+    // Only after all leases are gone. A disconnected window with a live
+    // ticket must be able to resume the same atom graph and pending edits.
+    if(recoveryBase&&owner&&path==='status'&&view?.revision>=128&&
+        !grants.size&&!sockets.size&&!joining.size&&!reservations.size&&!links.closed)view=null;
+    if((!view||detached)&&owner&&path==='status'&&!links.closed){
+      // This shortcut is intentionally below authentication and inside the
+      // same mailbox as saves. It cannot authorize any subsequent request.
+      const cached=summary?.read(links.generation);
+      // A parked credential is not proof of document integrity.
+      if(cached&&(!view||cached.fileSha===view.fileSha&&cached.head===view.head&&
+          cached.digest===view.digest&&cached.edition===view.edition&&cached.revision===view.revision))
+        return result(roomStatus(cached));
+      if(detached)await execute({kind:'status'});
+    }
     if(!view)await execute({kind:'status'});
     if(owner&&path==='status')return result(roomStatus());
     if(owner&&path==='revoke'){
@@ -191,14 +217,14 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
         return reply(res,400,'BAD_REQUEST');
       if(x.roomUntil!==undefined){
         if(!hostOnly)return reply(res,403,'DENIED');
-        if(!Number.isSafeInteger(x.roomUntil)||x.roomUntil<links.expires||
+        if(persistent||!Number.isSafeInteger(x.roomUntil)||x.roomUntil<links.expires||
             x.roomUntil>now+ttlMs)return reply(res,409,'STALE');
         if(x.roomUntil>links.expires)links=storeLink(folder,access,{...links,expires:x.roomUntil});
       }
       onLink(links);
-      g.expiresAt=Math.min(x.expiresAt,links.expires);
+      g.expiresAt=grantDeadline(x.expiresAt);
       arm(g,g.expiresAt);
-      return result({expiresAt:g.expiresAt,roomUntil:links.expires});
+      return result({expiresAt:g.expiresAt,roomUntil:persistent?null:links.expires});
     }
     const recovery=x.recover===true;
     const receipt=(user,edition,id)=>sha(JSON.stringify(['live-v1',room,user,edition,id]));
@@ -215,6 +241,16 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       if(path==='finish'&&links.reason==='recovered')return result({closed:true});
       if(!roomStatus().recoverable)return reply(res,410,'EXPIRED');
     }else if(expired())return reply(res,410,'EXPIRED');
+    if(path==='confirm-save'){
+      // The Host's durable write may finish after newer edits. The engine
+      // checks the exact exported revision and bytes against its ledger.
+      if(x.source!==view.fileSha||x.generation!==links.generation||x.room!==room||
+          !Number.isSafeInteger(x.head)||x.head<0||x.head>view.head||
+          !Number.isSafeInteger(x.edition)||x.edition<0||x.edition>view.edition||
+          !Number.isSafeInteger(x.revision)||x.revision<0||x.revision!==x.head-x.edition||
+          typeof x.sha!=='string'||!/^[a-f0-9]{64}$/.test(x.sha))return reply(res,409,'STALE_SAVE');
+      return result(await execute({kind:'confirmSave',head:x.head,revision:x.revision,sha:x.sha,edition:x.edition}));
+    }
     if(owner&&(path==='export'||path==='finish')){
       if(!current||x.head!==view.head||x.revision!==view.revision)return reply(res,409,'STALE');
       if(path==='finish'){
@@ -230,9 +266,9 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       // Keep the revision check, verified bytes and response headers inside
       // one turn of the room mailbox. Never allocate an owner socket.
       let copy;
-      try{copy=await execute({kind:'save',actor:'A'})}
+      try{copy=await execute({kind:'save',actor:'A',...(recoveryBase&&!recovery?{registerExport:true}:{})})}
       catch(e){
-        if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))throw e;
+        if(['OFFLINE','SESSION_STALE','CAPACITY','STALE_SAVE'].includes(e.message))throw e;
         errors.exportFailures++;return reply(res,422,'EXPORT_CHECK_FAILED');
       }
       if(copy.seq!==x.revision||view.head!==x.head||(recovery?!roomStatus().recoverable:expired()))return reply(res,409,'STALE');
@@ -249,22 +285,26 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
         !url||url.origin!==origin||!(url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname))||
         !Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+28800000)return reply(res,400,'BAD_REQUEST');
       if(grants.size>=64)return reply(res,409,'LIMIT');
+      if(x.draftVersion!==undefined&&!identity(x.draftVersion))return reply(res,400,'BAD_REQUEST');
+      const mirror=x.duplicateView===true;
+      if(mirror&&(role!=='viewer'||![...grants.values()].some(g=>g.userId===userId&&g.origin===origin&&
+        g.role==='editor'&&g.actor&&still(sockets.get(g.actor)??{readyState:0}))))return reply(res,409,'STALE');
       for(const g of grants.values()){
         if(g.documentId!==documentId||g.sessionId===sessionId)return reply(res,409,'STALE');
-        if(g.userId===userId){
+        if(g.userId===userId&&!!g.mirror===mirror){
           if(g.actor&&sockets.get(g.actor)?.grant===g)return reply(res,409,'DUPLICATE_WINDOW');
           retire(g);
         }
       }
-      if(role==='viewer')await invalidateDraft(userId);
-      const key=token(),until=Math.min(expiresAt,links.expires||expiresAt),joinUntil=Math.min(until,now+60000);
-      const g={key,userId,documentId,sessionId,alias:visualName(alias),role,origin,expiresAt:until,joinUntil,
+      if(role==='viewer'&&!mirror)await invalidateDraft(userId);
+      const key=token(),until=grantDeadline(expiresAt),joinUntil=Math.min(until,now+60000);
+      const g={key,mirror,draftVersion:x.draftVersion,userId,documentId,sessionId,alias:visualName(alias),role,origin,expiresAt:until,joinUntil,
         generation:links.generation,source:view.fileSha,edition:view.edition};
       grants.set(key,g);arm(g,joinUntil);
       return result({sessionProof:room+'.'+key,expiresAt:until,joinUntil});
     }
     if(grant&&path==='redeem'&&!grant.actor&&validGrant(grant)&&x.origin===grant.origin&&x.sessionId===grant.sessionId){
-      const copy=await execute({kind:'document',owner:false,key:memberKey(grant.userId),
+      const copy=await execute({kind:'document',owner:false,key:grant.mirror?sha(JSON.stringify(['mirror',room,links.generation,grant.userId])):memberKey(grant.userId),
         occupied:[...sockets.keys()],available:available(true)||[...reservations.keys()],until:grant.expiresAt});
       if(!validGrant(grant))return reply(res,410,'EXPIRED');
       grants.delete(key);grant.key=token();grant.actor=copy.actor;grant.id=copy.id;grant.draftEpoch=copy.draftEpoch;
@@ -330,9 +370,11 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     }
     if(path==='apply'&&p.approval&&p.operationId===x.operationId&&matches(p.approval.proof,x.proof)){
       if(!still(socket)||p.approval.expiresAt<=Date.now()||p.range.generation!==links.generation)return reply(res,409,'STALE');
+      activity(socket);
       proposals.delete(x.proposalId);
       try{
         const {entry,length,lengths:all}=await execute({kind:'submit',actor:g.actor,id:g.id,joinedAt:socket.joinedAt,
+          ...(recoveryBase?{undoFrom:g.undoFrom}:{}),
           hostEdit:{proposal:{range:p.range,before:p.before,after:p.after,layout:p.layout},receipt:receipt(g.userId,g.edition,x.operationId)},until:p.approval.expiresAt});
         if(all)lengths=all;else lengths[entry.action.target]=length;
         broadcast({type:'commit',entry,edition:view.edition});
@@ -376,7 +418,56 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   }
   function release(){held=undefined;for(const [c,m] of heldMessages)tx(c,m);heldMessages=[]}
   const presence=()=>broadcast({type:'online',actors:[...sockets.keys()],
+    ...(persistent?{away:[...sockets.values()].filter(s=>s.idleState?.away).map(s=>s.actor)}:{}),
     names:Object.fromEntries([...sockets].map(([actor,p])=>[actor,p.alias||actor]))});
+  // Only opted-in embedded rooms park. Presence, ping, background saves and
+  // permission refreshes must never prolong the user's period of activity.
+  function activity(s){
+    const idle=s.idleState;
+    if(!idle)return;
+    idle.at=Date.now();idle.deadline=0;
+    if(idle.away){idle.away=false;presence()}
+  }
+  function park(s){
+    if(!s.idleState||s.idleState.hold||!still(s))return;
+    // Release the seat immediately. Keep only the existing finite grant;
+    // re-entry must pass the usual role, edition, identity and capacity gates.
+    sockets.delete(s.actor);
+    s.grant.proposals?.clear();
+    s.close(4008,'Idle');
+    last=Date.now();
+  }
+  function idleMessage(s,type){
+    const idle=s.idleState;
+    if(!idle)return false;
+    switch(type){
+      case 'activity':activity(s);break;
+      case 'away':if(!idle.away){idle.away=true;presence()}break;
+      case 'idleHold':idle.hold=true;idle.deadline=0;break;
+      case 'idleSafe':idle.hold=false;break;
+      case 'idlePark':if(!idle.hold){park(s);presence()}break;
+      default:return false;
+    }
+    return true;
+  }
+  function sweepIdle(now){
+    let changed=false;
+    for(const s of sockets.values()){
+      const idle=s.idleState;
+      if(!idle||s.catchingUp||!still(s))continue;
+      const elapsed=now-idle.at;
+      if(elapsed>=awayMs&&!idle.away){idle.away=true;changed=true}
+      if(elapsed<warnMs||idle.hold)continue;
+      // Even if a sweep ran late, allow a full minute from the actual warning.
+      if(!idle.deadline){
+        idle.deadline=now+graceMs;
+        tx(s,{type:'idleWarning',seconds:graceMs/1000});
+      }else if(now>=idle.deadline){
+        park(s);changed=true;
+      }
+    }
+    if(changed)presence();
+  }
   function disconnectGuests(reason){
     for(const g of grants.values())retire(g,'ended');
     reservations.clear();
@@ -404,6 +495,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
   async function start(req,res){
     if(!matches(req.headers.authorization,'Bearer '+tickets[0]))return reply(res,403,'DENIED');
     if(activating||view||existsSync(join(folder,'document.json')))return reply(res,409,'ALREADY_OPEN');
+    if(persistent&&Date.now()>=expires)return reply(res,410,'EXPIRED');
     const size=Number(req.headers['content-length']);
     if(!Number.isSafeInteger(size)||size<=0||size>64*1024*1024)return reply(res,413,'OPEN_RESOURCE_LIMIT');
     let name;
@@ -423,9 +515,10 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       if(total!==size)return reply(res,400,'LENGTH');
       const digest=req.headers['x-sha'];
       if(!/^[a-f0-9]{64}$/.test(digest))return reply(res,400,'HASH');
-      await admit(()=>execute({kind:'start',name,sha:digest,bytes}));
+      await admit(()=>execute({kind:'start',name,sha:digest,bytes,until:persistent?expires:undefined}));
       onLink(links);reply(res,201,currentInvite());
     }catch(e){
+      if(e.message==='EXPIRED')return reply(res,410,'EXPIRED');
       if(e.message==='HASH')return reply(res,400,'HASH');
       if(['OFFLINE','SESSION_STALE','CAPACITY','ALREADY_OPEN'].includes(e.message))return failure(res,e);
       reply(res,422,/^(OPEN_[A-Z_]+|NO_SAFE_TARGET|ROUNDTRIP_DRIFT|READ_ONLY)$/.test(e.message)?e.message:'OPEN_CHECK_FAILED');
@@ -455,26 +548,45 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       }
     });
   }
+  async function memberCopies(requests){
+    const invite='Bearer '+currentInvite(),members=[],keys=[];
+    for(const {h,res} of requests){
+      if(res.destroyed)continue;
+      if(expired()){reply(res,410,'EXPIRED');continue}
+      const id=h['x-member'];
+      if(hostOnly||!matches(h.authorization,invite)||typeof id!=='string'||!/^[a-f0-9]{48}$/.test(id)){
+        reply(res,403,'DENIED');continue;
+      }
+      members.push(res);
+      keys.push(sha(JSON.stringify([room,links.generation,id])));
+    }
+    if(!keys.length)return;
+    if(!view&&!existsSync(join(folder,'document.json')))throw Error('EMPTY');
+    const copy=await execute({kind:'document',owner:false,...(keys.length===1?{key:keys[0]}:{keys}),
+      occupied:[...sockets.keys()],available:available()||[...reservations.keys()],until:links.expires});
+    const name=encodeURIComponent(copy.name);
+    for(const [i,res] of members.entries()){
+      if(res.destroyed)continue;
+      try{
+        if(expired()){reply(res,410,'EXPIRED');continue}
+        const seat=copy.members?copy.members[i]:copy;
+        if(seat.reason)throw Error(seat.reason);
+        sendFile(res,copy,{'X-Name':name,'X-Ticket':memberToken(access,links,seat.id)},download,seat.actor);
+      }catch(e){failure(res,e)}
+    }
+  }
   async function command(path,h,res){
     if(res.destroyed)return;
     const owner=matches(h.authorization,'Bearer '+tickets[0]);
     if(hostOnly)return reply(res,403,'DENIED');
     if(!owner&&expired())return reply(res,410,'EXPIRED');
     if(path==='shared/document'){
-      if(!owner&&!matches(h.authorization,'Bearer '+currentInvite()))return reply(res,403,'DENIED');
-      const id=h['x-member'];
-      if(!owner&&(typeof id!=='string'||!/^[a-f0-9]{48}$/.test(id)))return reply(res,403,'DENIED');
-      if(owner&&sockets.has('A'))return reply(res,409,'DUPLICATE_WINDOW');
+      if(!owner)return memberCopies([{h,res}]);
+      if(sockets.has('A'))return reply(res,409,'DUPLICATE_WINDOW');
       if(!view&&!existsSync(join(folder,'document.json')))return reply(res,404,'EMPTY');
-      const copy=await execute({kind:'document',owner,...(owner?{}:{
-        key:sha(JSON.stringify([room,links.generation,id])),occupied:[...sockets.keys()],
-        available:available()||[...reservations.keys()],until:links.expires})});
-      if(hostOnly)return reply(res,403,'DENIED');
-    if(!owner&&expired())return reply(res,410,'EXPIRED');
+      const copy=await execute({kind:'document',owner:true});
       sendFile(res,copy,{'X-Name':encodeURIComponent(copy.name),
-        'X-Ticket':owner?tickets[0]:memberToken(access,links,copy.id),
-        ...(owner&&!expired()?{'X-Link':currentInvite()}:{})},download,owner?'A':copy.actor);
-      // Anonymous downloads convey no seat. The serialized enter checks actual occupancy.
+        'X-Ticket':tickets[0],...(!expired()?{'X-Link':currentInvite()}:{})},download,'A');
       return;
     }
     const who=h.authorization?.startsWith('Bearer ')?seat(h.authorization.slice(7)):null;
@@ -521,7 +633,10 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     }
     reply(res,200,JSON.stringify({version:view.head,from:version}));
   }
+  // A Host POST may still be reading its request before joining the mailbox.
+  let receiving=0;
   async function share(path,req,res){
+    receiving++;
     try{
       if(isHostRequest(path)){
         const limit=path==='shared/preview'?256*1024:65536;
@@ -547,32 +662,106 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
         finally{received()}
         await admit(()=>embedded(path.slice(7),req.headers,data,res),size);
       }else if(path==='shared/start')await start(req,res);
+      else if(path==='shared/document'&&!local&&!hostOnly&&!matches(req.headers.authorization,'Bearer '+tickets[0]))
+        await mailbox.downloads(memberCopies,{h:req.headers,res},n);
       else await admit(()=>command(path,req.headers,res));
     }catch(e){failure(res,e)}
+    finally{receiving--}
+  }
+  function writable({s,edition}){
+    return still(s)&&s.grant?.role!=='viewer'&&edition===view?.edition;
+  }
+  function submission({s,action,receivedAt}){
+    return {mailboxMs:performance.now()-receivedAt,embedded:!!s.grant,actor:s.actor,joinedAt:s.joinedAt,
+      ...(recoveryBase?{undoFrom:s.grant?.undoFrom}:{}),
+      action,until:s.actor==='A'?0:s.grant?.expiresAt??links.expires};
+  }
+  function publish({s,action},{entry,duplicate,length,lengths:all}){
+    const msg={type:'commit',entry,edition:view.edition};
+    if(duplicate){tx(s,msg);return}
+    if(all)lengths=all;else lengths[action.target]=length;
+    if(dropAck===s.actor){dropAck=null;events.push({event:'ack-lost',actor:s.actor});broadcast(msg,s.actor);s.terminate();return}
+    broadcast(msg);
+  }
+  function reject({s,action},reason,head=view?.revision){
+    if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(reason)||!view){s.terminate();return}
+    if(reason==='EXPIRED'){if(s.grant)retire(s.grant,expired()?'ended':'expired');else endAccess('expired');return}
+    const record={reason,actor:s.actor,id:action.id};refused.push(record);
+    if(held===s.actor)release();tx(s,{type:'reject',head,...record});
+  }
+  async function submitOne(item){
+    if(!writable(item))return;
+    try{publish(item,await execute({kind:'submit',...submission(item)}))}
+    catch(e){reject(item,e.message)}
+  }
+  let burstUntil=0;
+  async function submitGroup(waiting){
+    // Recheck at the head of the mailbox, after any pending refresh/revoke.
+    const active=waiting.filter(writable);
+    if(!active.length)return;
+    if(active.length===1)return submitOne(active[0]);
+    burstUntil=performance.now()+1000;
+    const batch=active.map(submission),until=Math.min(...batch.map(row=>row.until));
+    const start=view.revision,at=generation;
+    let items;
+    try{
+      ({items}=await execute({kind:'submit',batch,until}));
+    }catch(e){
+      // Only EXPIRED guarantees rollback of every row before publication.
+      if(e.message==='EXPIRED'&&at===generation){
+        for(const item of active)await submitOne(item);
+        return;
+      }
+      if(e.message==='CAPACITY'){for(const {s} of active)s.terminate();return}
+      if(at===generation)reset();
+      return;
+    }
+    // Verify the complete receipt sequence before the first publication.
+    // A refusal sees exactly the head reached by the preceding rows.
+    if(!Array.isArray(items)||items.length!==active.length||view?.edition!==active[0].edition)return reset();
+    let head=start;
+    for(const [i,row] of items.entries()){
+      if(typeof row?.error==='string'&&!row.entry)continue;
+      const e=row?.entry;
+      if(e?.action?.id!==batch[i].action.id||row.error!==undefined||!Number.isSafeInteger(e.seq))return reset();
+      if(row.duplicate){
+        if(e.seq<1||e.seq>head)return reset();
+      }else if(e.seq!==++head)return reset();
+    }
+    if(view.revision!==head)return reset();
+    // Write the already verified frames in one socket flush per peer.
+    // Keep per-frame reservations, callbacks, permissions and wire order.
+    head=start;
+    const corked=[];
+    try{
+      for(const s of sockets.values())if(s.transport?.writable){
+        s.transport.cork();corked.push(s.transport);
+      }
+      for(const [i,row] of items.entries()){
+        if(row.error!==undefined)reject(active[i],row.error,head);
+        else{
+          publish(active[i],row);
+          if(!row.duplicate)head=row.entry.seq;
+        }
+      }
+    }finally{for(const stream of corked)stream.uncork()}
   }
   function submit(s,action,edition,weight=0){
-    return admit(async()=>{
-      if(!still(s)||s.grant?.role==='viewer'||edition!==view.edition)return;
-      try{
-        const {entry,duplicate,length,lengths:all}=await execute({kind:'submit',actor:s.actor,joinedAt:s.joinedAt,
-          action,until:s.actor==='A'?0:s.grant?.expiresAt??links.expires});
-        const msg={type:'commit',entry,edition:view.edition};
-        if(duplicate){tx(s,msg);return}
-        if(all)lengths=all;else lengths[action.target]=length;
-        if(dropAck===s.actor){dropAck=null;events.push({event:'ack-lost',actor:s.actor});broadcast(msg,s.actor);s.terminate();return}
-        broadcast(msg);
-      }catch(e){
-        if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message)||!view){s.terminate();return}
-        if(e.message==='EXPIRED'){if(s.grant)retire(s.grant);else endAccess('expired');return}
-        const record={reason:e.message,actor:s.actor,id:action.id};refused.push(record);
-        if(held===s.actor)release();tx(s,{type:'reject',head:view.revision,...record});
-      }
-    },weight).catch(()=>s.terminate());
+    const item={s,action,edition,receivedAt:performance.now()};
+    const plain=recoveryBase&&!local&&s.grant?.role==='editor'&&weight<=4096&&
+      action.type==='write'&&action.reviewAt===undefined&&!Object.hasOwn(action,'format')&&!Object.hasOwn(action,'paste')&&
+      typeof action.text==='string'&&action.text.length<=128&&!/[\r\n\u2028\u2029]/u.test(action.text)&&
+      Array.isArray(action.cut)&&action.cut.length<=64;
+    // Bound head-of-line latency for the middle of a ten-writer burst.
+    const poll=sockets.size>2&&item.receivedAt<burstUntil;
+    const job=plain?admit(submitGroup,weight,{item,limit:maxPeerWrites,key:s.actor,poll}):admit(()=>submitOne(item),weight);
+    return job.catch(()=>s.terminate());
   }
   function connect(s,msg){
     const first=seat(msg.ticket);
     if(!first||closed||msg.type!=='enter'||!acceptsApp(msg.app)||!Number.isSafeInteger(msg.last)||
-      msg.last<0||joining.size>=n){s.close(1008,'Denied');return}
+      msg.last<0){s.close(1008,'Denied');return}
+    if(joining.size>=n){s.close(persistent?4009:1008,'Denied');return}
     s.reserve=reserve;joining.add(s);
     s.on('close',()=>{
       joining.delete(s);
@@ -598,6 +787,16 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       reservations.delete(actor);joining.delete(s);
       lengths=data.lengths;s.joinedAt=view.revision;s.actor=actor;s.grant=grants.get(msg.ticket);must(seat(msg.ticket)?.actor===actor,'TICKET');s.alias=s.grant?.alias??visualName(msg.alias);
       s.windowProof=windowProof;
+      if(recoveryBase){
+        // This bound belongs to the authenticated ticket and window, never
+        // the durable actor ID or a client-supplied history position.
+        const g=s.grant;
+        must(g,'TICKET');
+        if(!matches(windowProof,g.windowProof)||!Number.isSafeInteger(g.undoFrom)||g.undoFrom<0||g.undoFrom>view.revision)
+          g.undoFrom=view.revision;
+        g.windowProof=windowProof;
+      }
+      if(persistent&&s.grant)s.idleState={at:Date.now(),away:false,hold:false,deadline:0};
       sockets.set(actor,s);s.off('message',early);
       // still() fences queued commands and the old close handler checks identity.
       prior?.terminate();
@@ -609,7 +808,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
             must(Number.isSafeInteger(incoming.nonce),'PROBE');
             tx(s,{type:'awake',nonce:incoming.nonce});return;
           }
-          if(s.catchingUp)return;
+          if(idleMessage(s,incoming.type)||s.catchingUp)return;
           if(incoming.type==='alias'){if(s.grant)return;s.alias=visualName(incoming.alias);presence();return}
           if(incoming.type==='blur'){broadcast({type:'blur',actor},actor);return}
           if((incoming.edition??0)!==view.edition)return;
@@ -628,6 +827,7 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
           const weight=binary?Buffer.byteLength(JSON.stringify(action)):raw.length;
           must(binary?weight<=maxCommandBytes:raw.length<=65536||raw.length<=6*1024*1024+1024&&action.type==='edit'&&
             ['picture','paste'].includes(action.command?.type)&&Buffer.byteLength(JSON.stringify(action))<=6*1024*1024,'PAYLOAD');
+          activity(s);
           received.push({at:performance.now(),action});
           const entry=[s,action,view.edition,weight];
           if(queue)queue.push(entry);
@@ -640,14 +840,17 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
       const g=s.grant;
       const privateDraft=msg.drafts===1&&g?.role==='editor'&&still(s)
         ?createHmac('sha256',tickets[0]).update(JSON.stringify(['onedit/drafts/v1',pin.app,
-          room,g.generation,g.edition,g.source,g.origin,g.documentId,g.userId,actor,g.draftEpoch])).digest('hex')
+          room,g.generation,recoveryBase?history:g.edition,g.source,g.origin,g.documentId,g.userId,actor,g.draftEpoch,...(g.draftVersion?[g.draftVersion]:[])])).digest('hex')
         :undefined;
       synchronize(s,data.from,{type:'ready',serverNow:Date.now(),privateDraft,probe:true,room,actor,fileSha:msg.fileSha,ownerAttachment:view.attachment,keys:data.keys,
+        ...(s.idleState?{idleV1:true}:{}),
+        ...(recoveryBase?{recoveryBase:true,sourceSha:view.fileSha,undoFrom:g.undoFrom}:{}),
         seed:data.seed,log:data.log,head:view.revision,edition:view.edition,historyHead:view.head,serial:data.serial,
         expires:links.expires,generation:links.generation,sealed:expired(),...(actor==='A'&&!expired()?{invite:currentInvite()}:{})});
       events.push({event:'join',actor,last:msg.last,head:view.revision});presence();
     }).catch(e=>{
-      if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))s.terminate();
+      if(persistent&&e.message==='LIMIT')s.close(4009,'Full');
+      else if(['OFFLINE','SESSION_STALE','CAPACITY'].includes(e.message))s.terminate();
       else s.close(1008,'Denied');
     }).finally(()=>joining.delete(s));
   }
@@ -655,16 +858,39 @@ export function createSession(folder,{credentials:access,expires=0,ttlMs=8640000
     share,connect,reset,hasGrant:key=>grants.has(key)&&validGrant(grants.get(key)),
     expire(){
       available();
-      if(view&&!links.closed&&expired()&&!inflight)endAccess('expired');
+      if(view&&!links.closed&&expired()&&!mailbox.inflight)endAccess('expired');
+      if(persistent&&sockets.size)sweepIdle(Date.now());
     },
-    idle(now,idleMs){return !grants.size&&!activating&&!inflight&&!sockets.size&&!joining.size&&!reservations.size&&last+idleMs<=now},
+    idle(now,idleMs,store){
+      if(activating||receiving||mailbox.inflight||sockets.size||joining.size||reservations.size||last+idleMs>now)return false;
+      if(persistent&&grants.size){
+        // No reader remains. Rebuild cell lengths on authenticated enter,
+        // even if the grant cannot be parked yet (approval or budget).
+        lengths={};
+        // Never evict an incomplete admission, a live approval or a room
+        // whose worker may have failed before confirming its last write.
+        if(!view||!store)return false;
+        for(const g of grants.values()){
+          if(!g.actor||!validGrant(g))return false;
+          if(g.proposals)for(const [id,p] of g.proposals){
+            if(p.expiresAt>now)return false;
+            g.proposals.delete(id);
+          }
+        }
+        if(!store.save(room,view,lastExport,grants))return false;
+        summary?.retire(links.generation,view);
+        return true;
+      }
+      if(!grants.size&&!links.closed)summary?.retire(links.generation,view);
+      return !grants.size;
+    },
     get exportFailures(){return errors.exportFailures},
-    get queued(){return inflight},
+    get queued(){return mailbox.inflight},
     get online(){return sockets.size},
-    get busy(){return !!(grants.size||activating||inflight||sockets.size||joining.size||reservations.size)},
+    get busy(){return !!(grants.size||activating||receiving||mailbox.inflight||sockets.size||joining.size||reservations.size)},
     get ready(){return !!view},get link(){return view&&!expired()?currentInvite():undefined},
     get sealed(){return expired()},get fileSha(){return view?.fileSha},
-    close(){closed=true;for(const g of grants.values())retire(g,'ended');for(const s of [...sockets.values(),...joining])s.terminate();return tail},
+    close(){closed=true;for(const g of grants.values())retire(g,'ended');for(const s of [...sockets.values(),...joining])s.terminate();return mailbox.tail},
     // Test controls are available only inside the in-process regression fixture.
     ...(local?{controls:{
       events,refused,received,

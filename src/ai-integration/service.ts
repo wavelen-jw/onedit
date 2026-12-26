@@ -3,7 +3,7 @@ import {confirmMemo} from '../review-memo-ui.js';
 import {publishView,takeView} from './view-transfer.js';
 import type {LiveRange} from '../live-range.js';
 import {captureDocumentVersion,type DocumentVersion} from '../document-version.js';
-import {TargetIndex,selectedCellLocation} from './targets.js';
+import {TargetIndex,selectedCellLocation,targetAuthorization} from './targets.js';
 import {documentWork} from './document-budget.js';
 import {AIError,need,exact,isBinding,isApproval,isNewBinding,isId,sameBinding,limits,reportBudget,methods,digest,validateValue,contractVersion,
  type Approval,type Binding,type NewBinding,type Envelope,type Method,type Permission,type ErrorBody} from './contract.js';
@@ -11,7 +11,8 @@ import {compileDocumentSpec,catalog} from './document-spec.js';
 import {captureRange,readRange,replacementText,current,type Capture} from './selection.js';
 import {ExternalHost,HostError,sha256} from '../host-v2.js';
 import {previewPageFit} from '../page-fit.js';
-import type {PageFit} from '../ai-host-v1/wire.js';
+import {paraIndex,sameContainer,type Selection} from '../model.js';
+import type {PageFit,SelectionReason,SelectionStatus} from '../ai-host-v1/wire.js';
 import {assertMarkdownSafety,composeDocumentPlan,composeSdkDocument,measureBlocks} from '../markdown-compose.js';
 import {AiNativeRange,AiNativeError} from '../ai-native-range.js';
 import {assertSafeHwpxEntryNames} from '../hwpx-open-boundary.js';
@@ -27,14 +28,22 @@ const hostOpenSessions=new WeakMap<ExternalHost['host'],OpenSession>();
 export type AuthorityRequest={method:Method;sessionId:string;origin:string;permissions?:readonly Permission[];targetRequest?:unknown;exportId?:string;binding?:Binding;approval?:Approval;
  operation?:{id:string;kind:OperationKind;phase:'authorize-write'|'read-receipt'|'cancel-pending'};
  open?:{file:OpenMetadata;approval:OpenApproval};
- receipt?:{exportId:string;binding:Binding;sha256:string;newVersion:string;proof:string};destination?:NewBinding};
+ comparison?:{exportId:string;hostVersion:string;sha256:string};
+ receipt?:{fileName?:string;exportId:string;binding:Binding;sha256:string;newVersion:string;proof:string};destination?:NewBinding};
 export type Authority=(request:AuthorityRequest)=>Promise<boolean|OpenDenial>;
-export type Adopter=(bytes:Uint8Array,binding:NewBinding,generated:boolean,source?:OpenedSource,prepared?:HwpDocument)=>void;
+export type Adopter=(bytes:Uint8Array,binding:NewBinding,generated:boolean,source?:OpenedSource,prepared?:HwpDocument,fileName?:string)=>void;
+export type HostPresentation=(update:{fileName?:string;matchesSaved?:boolean})=>void;
+function displayName(value:unknown,enabled:boolean):{fileName?:string}{
+ if(value===undefined)return {};
+ need(enabled&&validOpenName(value,'hwpx')&&!/[\p{Bidi_Control}\p{Surrogate}]/u.test(value),
+  'INVALID_REQUEST','올바른 HWPX 파일 이름이 필요합니다.');
+ return {fileName:value as string};
+}
 type Reply={ok:true;result:unknown}|{ok:false;error:ErrorBody};
-type RequestSource={version:DocumentVersion;selection?:string};
+type RequestSource={comparison?:number;version:DocumentVersion;selection?:string};
 type Snapshot={version:DocumentVersion;binding:Binding;expiresAt:number};
 type Target=Snapshot&{id:string;digest:string};
-type Draft=Target&{report:boolean;bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
+type Draft=Target&{fileName?:string;report:boolean;bytes:Uint8Array;destination:NewBinding;replaceDirty:boolean};
 type Proposal=Target&{intent:ReturnType<AiNativeRange['previewDetached']>;captureId:string;liveRange?:LiveRange};
 type Operation={fingerprint:string;binding:Binding;kind:OperationKind;stage:'pending'|'committed'|'failed'|'cancelled';reply?:Reply};
 type Ticket={binding:Binding;sha256:string;saveId:string};
@@ -59,7 +68,7 @@ export class AIService {
  private pending=0;
  private drafts=new Map<string,Draft>();
  private targets=new TargetIndex();
- private captures=new Map<string,Capture&Snapshot&{liveRange?:LiveRange;special?:boolean}>();
+ private captures=new Map<string,Capture&Snapshot&{liveRange?:LiveRange;special?:boolean;questionOnly?:boolean}>();
  private proposals=new Map<string,Proposal>();
  private operations=new Map<string,Operation>();
  private exports=new Map<string,Ticket>();
@@ -72,6 +81,7 @@ export class AIService {
  constructor(readonly engine:ExternalHost,readonly sessionId:string,readonly origin:string,private permissions:readonly Permission[],
   private authorize:Authority,private adopt:Adopter,private busy:()=>boolean,private redraw:()=>void,
   private clock=Date.now,private hostV1=false,private openFeature=false,private openGate?:HostOpenGate){this.native=new AiNativeRange(engine.editor)}
+ presentation?:HostPresentation;
  memoEnabled=false;
  memoAuthor='작성자';
  private memoHandles=new Map<string,{b:Binding;memo:ReviewMemo}>();
@@ -90,6 +100,10 @@ export class AIService {
   this.ready(b,true);
  }
  isReplacingOpen(){return this.replacingOpen;}
+ private canDiscoverTargets(){
+  return this.hostV1&&!this.live&&this.permissions.includes('targets-v1')&&
+   this.permissions.includes('read')&&this.permissions.includes('edit');
+ }
  private openFormats(){
   return this.hostV1&&this.openFeature&&this.permissions.includes('lifecycle')?this.openGate?.formats??[]:[];
  }
@@ -110,17 +124,116 @@ export class AIService {
   return {documentId:b?.documentId??a.documentId,documentInstanceId:a.documentId,
    workingCopyId:b?.workingCopyId??a.documentId,mutationRevision:a.revision,hostVersion:b?.baseVersion??'local'};
  }
- private observeSelection(){
-  const stamp=JSON.stringify([this.engine.a.documentId,this.engine.editor.selection]);
+ private observeSelection(selection=JSON.stringify(this.engine.editor.selection)){
+  const stamp=JSON.stringify(this.engine.a.documentId)+':'+selection;
   if(stamp!==this.selectionStamp){this.selectionStamp=stamp;this.selectionRevision++}
   return this.selectionRevision;
  }
- state(){const a=this.engine.a,e=this.engine.editor;return {binding:this.binding(),dirty:a.revision!==a.savedRevision,pageCount:a.pageCount,
-  ...(this.hostV1?{selectionRevision:this.observeSelection()}:{}),
+ // One current snapshot per emission, shared by the direct response event
+ // and change detection. Never cache it across commands or async boundaries.
+ notification(event?:Event){
+  const lastSelection=JSON.stringify(this.engine.editor.selection);
+  const current=event&&this.live?.publication(event);
+  const state=this.readState(lastSelection,current?.live);
+  return {last:state,lastSelection,lastLive:current?.stamp??(state.live&&JSON.stringify(state.live))};
+ }
+ state(){return this.readState()}
+ private readState(selection?:string,live?:ReturnType<NonNullable<AIService['live']>['hostState']>){
+  const a=this.engine.a,e=this.engine.editor;return {binding:this.binding(),dirty:a.revision!==a.savedRevision,pageCount:a.pageCount,
+  ...(this.hostV1?{selectionRevision:this.observeSelection(selection)}:{}),
   ...(this.openFeature&&this.openedSource()?{source:this.openedSource()}:{}),
   hasSelection:!!this.live&&(e.selection.kind==='cells'||e.selection.kind==='table')||e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
-   ...(this.live?{live:this.live.hostState()}:{}),
-  readonly:this.live?.hostRole==='viewer'||!!this.live?.terminal||a.scope!=='edit'||a.documentLocked,canUndo:this.live?this.live.canTravel(false):e.history.undoDepth>0,canRedo:this.live?this.live.canTravel(true):e.history.redoDepth>0};}
+   ...(this.live?{live:live??this.live.hostState()}:{}),
+  readonly:this.live?.hostRole==='viewer'||!!this.live?.idleBlocked||!!this.live?.terminal||a.scope!=='edit'||a.documentLocked,canUndo:this.live?this.live.canTravel(false):e.history.undoDepth>0,canRedo:this.live?this.live.canTravel(true):e.history.redoDepth>0};}
+ private liveBlock(s:Selection){
+  return !!this.live&&(s.kind==='cells'||s.kind==='table'||s.kind==='text'&&s.focus.kind==='cell'&&!!s.focus.ancestors?.length);
+ }
+ private async selectionStatus(source:RequestSource){
+  const b=this.binding(),a=this.engine.a;
+  const current=()=>need(source.version.current(a)&&sameBinding(b,this.binding())&&source.selection===this.selectionKey(),
+    'STALE_DOCUMENT','선택을 다시 확인하세요.','recapture');
+  current();
+  await this.auth('getState',b);
+  current();
+  const finish=(askReason:SelectionReason,editReason:SelectionReason=askReason)=>{
+   current();
+   const selectionStatus:SelectionStatus={canAsk:askReason==='OK',canEdit:editReason==='OK',askReason,editReason};
+   return {...this.state(),selectionStatus};
+  };
+  const s=this.engine.editor.selection;
+  if(a.transientEdit)return finish('COMPOSING');
+  if(a.scope!=='edit'||a.documentLocked||a.viewerOnlyReason||this.live?.hostRole==='viewer'||this.recovery===a.documentId)
+   return finish('READ_ONLY');
+  if(this.busy())return finish('BUSY');
+  const multiCell=s.kind==='cells'||s.kind==='table'||s.kind==='text'&&!sameContainer(s.anchor,s.focus)&&
+     (s.anchor.kind==='cell'||s.focus.kind==='cell');
+  const multiPara=s.kind==='text'&&sameContainer(s.anchor,s.focus)&&paraIndex(s.anchor)!==paraIndex(s.focus);
+  let mixed=false;
+  try{
+   this.live?.assertSynced();
+   if(s.kind==='caret'||s.kind==='text'&&JSON.stringify(s.anchor)===JSON.stringify(s.focus))return finish('NO_SELECTION');
+   this.prune();
+   if(this.captures.size>=16)return finish('BUSY');
+   if(this.liveBlock(s))await this.live!.hostBlock();
+   else{
+    const inspected=this.native.inspectForHost(this.memoEnabled);
+    mixed=inspected.mixed;
+    if(this.live)await this.live.hostRange(inspected.source);
+   }
+   this.live?.assertSynced();
+  }catch(error){
+   if(error instanceof AIError&&error.code==='STALE_DOCUMENT')throw error;
+   if(error instanceof AiNativeError||error instanceof AIError){
+    switch(error.code){
+     case 'COMPOSITION_IN_PROGRESS':return finish('COMPOSING');
+     case 'READ_ONLY':case 'RECOVERY_REQUIRED':return finish('READ_ONLY');
+     case 'PERMISSION_DENIED':return finish('PERMISSION_DENIED');
+     case 'NO_SELECTION':return finish('NO_SELECTION');
+     case 'CONTENT_LIMIT_EXCEEDED':return finish('LIMIT');
+     case 'BUSY':return finish(this.live?'SYNC_REQUIRED':'BUSY');
+    }
+   }
+   return finish(multiCell?'MULTIPLE_CELLS':multiPara?'MULTIPLE_PARAGRAPHS':'UNSUPPORTED');
+  }
+  // A mixed native run can be read, but a personal write still needs
+  // uniform formatting (or an existing exact memo). Live has its own proof.
+  return finish('OK',!this.permissions.includes('edit')?'PERMISSION_DENIED':
+    mixed&&!this.live?'MIXED_FORMAT':this.proposals.size>=16?'BUSY':'OK');
+ }
+ private compareSequence=0;
+ // A comparison is a presentation hint only. Never acknowledge an export,
+ // alter History, or relax the dirty / unload / view-transfer guards.
+ private async compareSaved(input:unknown,source:RequestSource){
+  need(!this.live,'UNSUPPORTED_CAPABILITY','공동 작업본은 호스트에서 저장 여부를 확인하세요.');
+  need(this.permissions.includes('save'),'PERMISSION_DENIED','저장 권한이 필요합니다.');
+  need(exact(input,['binding','clear'])&&input.clear===true||
+    exact(input,['binding','exportId','hostVersion','sha256'])&&isId(input.exportId)&&isId(input.hostVersion)&&
+    typeof input.sha256==='string'&&/^[a-f0-9]{64}$/.test(input.sha256),'INVALID_REQUEST','저장본 비교 정보가 필요합니다.');
+  const p=input as import('../ai-host-v1/wire.js').SavedComparison;
+  const binding=p.binding;
+  need(isBinding(binding),'INVALID_REQUEST','작업본 정보가 필요합니다.');
+  const current=()=>need(source.comparison===this.compareSequence&&source.version.current(this.engine.a)&&
+    sameBinding(binding,this.binding()),'STALE_DOCUMENT','저장본을 비교하는 동안 작업본이 바뀌었습니다.');
+  current();
+  this.presentation?.({matchesSaved:false});
+  if('clear' in p){
+   await this.auth('getState',binding);current();
+   return {...this.state(),matchesSaved:false};
+  }
+  this.ready(binding);
+  const ticket=this.exports.get(p.exportId);
+  need(ticket&&sameBinding(ticket.binding,binding),'STALE_DOCUMENT','현재 작업본에서 다시 내보내세요.');
+  await this.auth('getState',binding,{comparison:{exportId:p.exportId,hostVersion:p.hostVersion,sha256:p.sha256}});
+  current();this.ready(binding);
+  // Only a checked HWPX open or an actual successful receipt establishes
+  // a baseline. Host confirms the current official version and original hash.
+  const base=this.savedView;
+  const matchesSaved=!!base&&binding.hostVersion===p.hostVersion&&
+    sameBinding({...base.binding,mutationRevision:binding.mutationRevision},binding)&&
+    base.sha256===p.sha256&&ticket!.sha256===p.sha256;
+  if(matchesSaved)this.presentation?.({matchesSaved:true});
+  return {...this.state(),matchesSaved};
+ }
  private savedView?:{binding:Binding;sha256:string};
  private revokeView?:()=>void;
  private transfer(input:unknown){
@@ -162,7 +275,7 @@ export class AIService {
   this.revokeView=handle.clear;
   return {...this.state(),handoff:{token:handle.token}};
  }
- close(){this.revokeView?.();this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
+ close(){this.presentation?.({matchesSaved:false});this.revokeView?.();this.closed=true;this.clearHandles();this.exports.clear();this.operations.clear();}
  private alive(){need(!this.closed,'SESSION_CLOSED','연결이 종료되었습니다.');}
  private allowed(method:Method){
   this.alive();need(!this.live||this.liveMethods().includes(method),'UNSUPPORTED_CAPABILITY','공동편집에서 지원하지 않는 명령입니다.');need(this.permissions.includes(methods[method]),'PERMISSION_DENIED','이 세션에 해당 권한이 없습니다.');
@@ -245,8 +358,10 @@ export class AIService {
     return {ok:true,result:{operationId:id,status:op!.stage,...(op!.reply?{receipt:op!.reply}:{})}};
    }
    need(this.pending<1+limits.queue,'BUSY','문서 작업 대기열이 가득 찼습니다.');
-   const source:RequestSource={version:captureDocumentVersion(this.engine.a),
-    selection:e.method==='captureSelection'||e.method==='pinTarget'?this.selectionKey():undefined};
+   const source:RequestSource={
+    comparison:this.hostV1&&e.method==='getState'&&exact(p,['compareSaved'])?++this.compareSequence:undefined,
+    version:captureDocumentVersion(this.engine.a),
+    selection:e.method==='captureSelection'||e.method==='pinTarget'||e.method==='getState'&&exact(p,['selectionStatus'])?this.selectionKey():undefined};
    this.pending++;
    const run=async()=>{try{return await this.execute(e,p,source)}catch(x){return fail(x)}finally{this.pending--}};
    const result=this.queue.then(run,run);this.queue=result;return await result;
@@ -375,6 +490,9 @@ export class AIService {
  private async route(e:Envelope,input:unknown,source:RequestSource,op?:Operation):Promise<unknown>{
   const method=e.method;
   if(local.includes(method)){
+   if(this.hostV1&&method==='getState'&&exact(input,['selectionStatus'])&&input.selectionStatus===true)
+    return this.selectionStatus(source);
+   if(this.hostV1&&method==='getState'&&exact(input,['compareSaved']))return this.compareSaved(input.compareSaved,source);
    if(this.hostV1&&method==='getState'&&exact(input,['handoff'])){
     await this.auth(method,this.binding());
     return this.transfer(input.handoff);
@@ -384,12 +502,14 @@ export class AIService {
    if(method==='getState')return this.state();
    if(method==='getCatalog')return catalog;
    if(this.live)return {contractVersion,methods:this.liveMethods(),formats:{open:[],export:[]},
-     selection:'Live workspace',limits,notes:[...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),'view-handoff-v1','live-embed-v1','live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};
+     selection:'Live workspace',limits,notes:[...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1','selection-status-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),'view-handoff-v1','live-embed-v1',...(this.live.idleEnabled?['idle-session-v1']:[]),...(this.permissions.includes('read')?['suspend-live-v1']:[]),'live-server-export-v1','live-'+this.live.hostRole+'-v1',...(this.live.hostRole==='editor'?['live-selection-v1','live-apply-v1','live-paragraph-rebase-v1','live-rich-selection-v1','live-cell-block-v1','live-nested-text-v1','live-paragraph-edit-v1','live-multi-block-v1','live-table-edit-v1','live-combined-table-v1','live-fit-column-v1','live-same-table-v1','live-table-steps-v1','live-table-step-delete-v1','live-cell-text-parts-v1','live-table-safe-scope-v1']:[])]};
    const open=this.openFormats();
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:[...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+    notes:[...(this.hostV1?['document-name-v1','selection-status-v1']:[]),
+     ...(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('save')?['saved-match-v1']:[]),...(this.canDiscoverTargets()?['exact-text-target-v1']:[]),
+     ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -420,7 +540,7 @@ export class AIService {
    this.ensureLive(op);checkSource();this.approval(proof,d,proof.kind);
    if('bytes'in d){
     need(d.replaceDirty||!this.state().dirty,'UNSAVED_CHANGES','저장되지 않은 문서 교체는 따로 승인해야 합니다.');
-    this.adopt(d.bytes,d.destination,true);this.clearHandles();this.exports.clear();
+    this.adopt(d.bytes,d.destination,true,undefined,undefined,d.fileName);this.savedView=undefined;this.clearHandles();this.exports.clear();
     return this.commitOperation(op,{state:this.state(),...this.refresh()});
    }
    if(this.live){
@@ -463,19 +583,27 @@ export class AIService {
    return {released:true};
   }
   if(method==='acknowledgeSaved'){
-   const p=fields(['exportId','sha256','hostVersion','proof']);const t=this.exports.get(id(p.exportId));
+   const p=fields(['exportId','sha256','hostVersion','proof'],['fileName']);
+   const name=displayName(p.fileName,this.hostV1);
+   const t=this.exports.get(id(p.exportId));
+   // Legacy receipts may acknowledge an older revision. A title change must
+   // describe precisely the working copy being shown.
+   if(name.fileName)need(t&&sameBinding(t.binding,b),'SAVE_CONFLICT','파일 이름을 확정하기 전에 편집 내용이 바뀌었습니다.');
    need(t&&t.binding.documentInstanceId===b.documentInstanceId&&t.binding.workingCopyId===b.workingCopyId&&
     t.binding.hostVersion===b.hostVersion&&p.sha256===t.sha256&&isId(p.hostVersion)&&p.hostVersion!==b.hostVersion&&typeof p.proof==='string'&&p.proof.length>0&&p.proof.length<=2048,
     'SAVE_CONFLICT','현재 내보내기와 서버 저장 확인이 다릅니다.');
-   await this.auth(method,b,{receipt:{exportId:p.exportId as string,binding:t!.binding,sha256:t!.sha256,newVersion:p.hostVersion as string,proof:p.proof as string}});
-   checkSource();await h.route('completeSave',{saveId:t!.saveId,success:true,sha256:t!.sha256,version:p.hostVersion});
+   await this.auth(method,b,{receipt:{...name,exportId:p.exportId as string,binding:t!.binding,sha256:t!.sha256,newVersion:p.hostVersion as string,proof:p.proof as string}});
+   checkSource();
+   const receipt=await h.route('completeSave',{saveId:t!.saveId,success:true,sha256:t!.sha256,version:p.hostVersion}) as {status:string};
+   need(receipt.status==='saved','SAVE_CONFLICT','이미 더 최신 저장이 확인됐습니다.');
+   this.presentation?.({matchesSaved:false,...(name.fileName&&sameBinding({...t!.binding,hostVersion:p.hostVersion as string},this.binding())?name:{})});
    this.savedView={binding:{...t!.binding,hostVersion:p.hostVersion as string},sha256:t!.sha256};
    this.exports.delete(p.exportId as string);void h.route('releaseExport',{saveId:t!.saveId});
    return {state:this.state(),savedRevision:t!.binding.mutationRevision,...this.refresh()};
   }
   if(method==='openDocument')return this.openDocument(input,b,e,op);
-  if(targeting)need(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('edit'),'PERMISSION_DENIED','위치 조회 권한이 필요합니다.');
-  await this.auth(method,b,targeting?{targetRequest:input}:{});checkSource();this.prune();
+  if(targeting)need(this.canDiscoverTargets(),'PERMISSION_DENIED','위치 조회 권한이 필요합니다.');
+  await this.auth(method,b,targeting?{targetRequest:targetAuthorization(input)}:{});checkSource();this.prune();
   switch(method){
    case 'listMemos':case 'selectMemo':case 'editMemo':{
     need(this.hostV1&&this.memoEnabled&&this.permissions.includes('read'),'UNSUPPORTED_CAPABILITY','메모 기능을 연결하세요.');
@@ -519,8 +647,9 @@ export class AIService {
    }
    case 'getLayoutReport':fields([]);return {pageCount:h.a.pageCount,overflow:null,fontWarnings:['FONT_FIDELITY_UNVERIFIED']};
    case 'prepareDocument':{
-    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty','reportMode','supersedesPreparedId','fitPage']);
-    const p=fields([markdown?'markdown':'spec','destination'],markdown?['replaceDirty','reportMode','supersedesPreparedId','fitPage']:['replaceDirty']);
+    const markdown=this.hostV1&&exact(input,['markdown','destination'],['replaceDirty','reportMode','supersedesPreparedId','fitPage','fileName']);
+    const p=fields([markdown?'markdown':'spec','destination'],markdown?['replaceDirty','reportMode','supersedesPreparedId','fitPage','fileName']:['replaceDirty','fileName']);
+    const name=displayName(p.fileName,this.hostV1);
     const report=markdown&&p.reportMode==='public-report-v1';
     need(p.fitPage===undefined||(report&&p.fitPage==='uniform-line-spacing'),'INVALID_REQUEST','한 쪽 맞춤은 공공보고서 Markdown에만 사용할 수 있습니다.');
     need(p.reportMode===undefined||report,'INVALID_SPEC','지원되지 않는 보고서 모드입니다.');
@@ -581,7 +710,7 @@ export class AIService {
     }
     need(out.bytes.byteLength<=limits.fileBytes,'CONTENT_LIMIT_EXCEEDED','생성된 문서 크기 한도입니다.');
     const bytesHash=await sha256(out.bytes);checkSource();
-    const d:Draft={report,version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
+    const d:Draft={...name,report,version,id:crypto.randomUUID(),binding:b,expiresAt:this.clock()+limits.draftMs,digest:'',
      bytes:out.bytes,destination:p.destination as NewBinding,replaceDirty:p.replaceDirty===true};
     const layout={pageCount:out.pageCount,overflow:false,fontWarnings:['FONT_FIDELITY_UNVERIFIED'],
      ...(report?{blockLines:out.blockLines}:{}),...(pageFit?{pageFit}:{})};
@@ -592,7 +721,7 @@ export class AIService {
      return {kind:v.kind,grid:{rowCount,colCount,cells}};
     });
     const gridPreview=blocks.some(v=>v.grid!==undefined)?[blocks]:[];
-    d.digest=await digest([d.id,b,bytesHash,d.destination,d.replaceDirty,d.expiresAt,...(this.hostV1?[layout,markdownWarnings,...gridPreview]:[])]);checkSource();
+    d.digest=await digest([d.id,b,bytesHash,d.destination,d.replaceDirty,d.expiresAt,...(d.fileName?[name]:[]),...(this.hostV1?[layout,markdownWarnings,...gridPreview]:[])]);checkSource();
     // The session queue serializes prepare and commit. Keep the old handle
     // through all fallible work and recheck expiry after async layout/hash.
     if(prior){
@@ -600,13 +729,18 @@ export class AIService {
      this.drafts.delete(prior.id);
     }
     this.drafts.set(d.id,d);
-    return {candidateId:d.id,previewDigest:d.digest,expiresAt:d.expiresAt,bytesHash,layout,...(this.hostV1?{warnings:markdownWarnings}:{}),
+    return {...name,candidateId:d.id,previewDigest:d.digest,expiresAt:d.expiresAt,bytesHash,layout,...(this.hostV1?{warnings:markdownWarnings}:{}),
      blocks,destination:d.destination,replaceDirty:d.replaceDirty};
    }
    case 'listTargets':return this.targets.list(h.a,this.native,b,this.clock(),input);
    case 'pinTarget':case 'captureSelection':{
     const options=fields(method==='pinTarget'?['id']:[],this.hostV1&&this.live&&method==='captureSelection'?
-      ['includeCellTextParts','tableSteps','combined','includeCellInfo','appendSnapshotId','skipUnavailable','extendedBlock','tableEdit']:this.hostV1?['includeCellInfo']:[]);
+      ['selectionRevision','purpose','includeCellTextParts','tableSteps','combined','includeCellInfo','appendSnapshotId','skipUnavailable','extendedBlock','tableEdit']:this.hostV1&&method==='captureSelection'?['selectionRevision','purpose','includeCellInfo']:this.hostV1?['includeCellInfo']:[]);
+    const questionOnly=options.purpose==='question';
+    if(options.purpose!==undefined)need(questionOnly&&exact(input,['purpose','selectionRevision'],['includeCellInfo']),
+     'INVALID_REQUEST','질문은 현재 선택 한 곳만 지원합니다.');
+    if(options.selectionRevision!==undefined)need(options.selectionRevision===this.observeSelection(),
+     'STALE_DOCUMENT','선택이 바뀌었습니다.','recapture');
     const target=method==='pinTarget'?this.targets.resolve(id(options.id),b,this.clock()):undefined;
     const checkSelection=()=>need(selection===this.selectionKey(),'STALE_DOCUMENT','요청 중 선택이 바뀌었습니다.','recapture');
     checkSelection();
@@ -615,7 +749,7 @@ export class AIService {
     const previous=options.appendSnapshotId===undefined?undefined:this.captures.get(id(options.appendSnapshotId));
     if(options.appendSnapshotId!==undefined){
       need(previous&&previous.expiresAt>this.clock(),'PREVIEW_EXPIRED','이전 선택이 만료됐습니다.','recapture');
-      need(previous?.liveRange?.block&&sameBinding(previous.binding,b)&&!previous.liveRange.tableEdit&&!previous.liveRange.tableSteps,
+      need(!previous?.questionOnly&&previous?.liveRange?.block&&sameBinding(previous.binding,b)&&!previous.liveRange.tableEdit&&!previous.liveRange.tableSteps,
         'STALE_DOCUMENT','같은 공동 문서의 셀 블록을 다시 선택하세요.','recapture');
       await this.live!.confirmRange(previous!.liveRange!);
       checkSource();checkSelection();
@@ -628,13 +762,13 @@ export class AIService {
     if(previous||options.tableEdit||options.skipUnavailable||options.extendedBlock||combined||options.includeCellTextParts)
       need((s.kind==='table'||s.kind==='cells')&&!(options.tableEdit&&(previous&&!combined||options.skipUnavailable&&!combined)),
         'UNSUPPORTED_SELECTION','셀 블록을 선택하세요. 제외 셀이 있는 구조 변경은 일괄 편집에서 지정하세요.');
-    const special=this.live&&(s.kind==='cells'||s.kind==='table'||s.kind==='text'&&s.focus.kind==='cell'&&s.focus.ancestors?.length)
+    const special=this.live&&this.liveBlock(s)
       ?await this.live.hostBlock(previous?.liveRange,!!options.skipUnavailable,!!options.extendedBlock,options.tableEdit as LiveRange["tableEdit"],combined,options.tableSteps as LiveRange["tableSteps"],!!options.includeCellTextParts):undefined;
     const c:Capture=special?{
       id:crypto.randomUUID(),targetId:crypto.randomUUID(),rangeId:crypto.randomUUID(),
       source:special.text,sourceHash:await sha256(new TextEncoder().encode(special.text)),formatDigest:special.range.stamp,
       paragraph:special.text,format:special.format,start:0,end:[...special.text].length,expiresAt:this.clock()+limits.snapshotMs
-    }:await captureRange(h,this.native,this.clock(),target?.selection,!!this.live,this.hostV1&&this.memoEnabled);
+    }:await captureRange(h,this.native,this.clock(),target?.selection,!!this.live,this.hostV1&&this.memoEnabled,questionOnly);
     let details,liveRange;
     try{
      liveRange=special?.range??await this.live?.hostRange(c.source);
@@ -648,7 +782,7 @@ export class AIService {
       details={...(tableSteps?{tableSteps}:{}),...(operations?{operations}:{}),...(excludedCells?{excludedCells}:{}),...(tableEdit?{tableEdit}:{}),...(cellBlock?{cellBlock}:{}),...(cellLocation?{cellLocation}:{}),selectionRevision:this.selectionRevision,start:c.start,end:c.end,targetId:c.targetId,sourceSha256:c.sourceHash,formatDigest:c.formatDigest};
      }
     }catch(e){this.native.release(c.rangeId);throw e}
-    this.captures.set(c.id,{...c,binding:b,version,liveRange,special:!!special});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
+    this.captures.set(c.id,{...c,binding:b,version,liveRange,questionOnly,special:!!special});return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,...details};
    }
    case 'readSelection':case 'releaseSelection':case 'previewEdits':{
     const p=method==='previewEdits'?fields(['selectionSnapshotId',this.hostV1?'targetId':'rangeId','replacement']):fields(['selectionSnapshotId'],method==='readSelection'?['context']:[]);
@@ -660,9 +794,10 @@ export class AIService {
       need(c!.liveRange,'STALE_DOCUMENT','다시 선택하세요.','recapture');
       await this.live.confirmRange(c!.liveRange!);
       checkSource();
-      if(!c!.version.current(h.a)&&!c!.liveRange?.block&&!c!.special)this.native.refreshLive(c!.rangeId);
+      if(!c!.questionOnly&&!c!.version.current(h.a)&&!c!.liveRange?.block&&!c!.special)this.native.refreshLive(c!.rangeId);
     }
     if(method==='readSelection')return readRange(c!,p.context);
+    need(!c!.questionOnly,'PERMISSION_DENIED','질문용 선택은 수정할 수 없습니다.');
     need(this.hostV1?p.targetId===c!.targetId:p.rangeId===c!.rangeId,'SOURCE_MISMATCH','선택의 범위가 다릅니다.');
     need(this.proposals.size<16,'BUSY','수정안 한도입니다.');
     const replacement=replacementText(p.replacement,c!.liveRange?.operations?16384:c!.liveRange?.extended?8192:limits.selection);

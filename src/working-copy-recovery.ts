@@ -66,7 +66,8 @@ export function mountWorkingCopyRecovery(doc: Document, files: FileLifecycle, ed
     if (shared()) {
       resetTimer();
       firstPending = undefined;
-      button.hidden = retry.hidden = true;
+      if (!button.hidden) button.hidden = true;
+      if (!retry.hidden) retry.hidden = true;
       setNotice("");
       return;
     }

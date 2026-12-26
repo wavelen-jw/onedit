@@ -60,6 +60,30 @@ export function submission(action:Action):Action {
   return original;
 }
 export type Entry = {seq:number, action:Action};
+
+// Compare immutable atom identities, including a replacement whose text happens
+// to be identical. Never replay a redo created in a previous connection.
+export function redoGuard(history:readonly (Entry|Action)[],group:string,joinedAt:number,model:Model){
+  let undone=false;
+  for(let i=history.length-1;i>=0;i--){
+    const entry=history[i],op='action' in entry?entry.action:entry;
+    if(op.group!==group)continue;
+    if(op.type==='undo'){undone=true;continue}
+    if(op.id!==group)continue;
+    if(!undone||i<joinedAt)return 'stale';
+    if(op.type==='write'){
+      for(const part of [op,...op.members??[]]){
+        if(!part.cut.length)continue;
+        if(!model.fields.has(part.target))return 'stale';
+        const view=model.visible(part.target);
+        const start=view.findIndex(a=>a.id===part.cut[0]);
+        if(start<0||part.cut.some((id,j)=>view[start+j]?.id!==id))return part;
+      }
+    }
+    return;
+  }
+  return 'stale';
+}
 export type Patch = {from:number,to:number,put:string};
 type Group = {id:string,target:string,tail:string|null,addOnly:boolean};
 export function must(ok:unknown, why:string):asserts ok {if(!ok)throw Error(why)}
@@ -76,16 +100,26 @@ export function graphemeStops(atoms:Atom[]){
   for(const {segment} of segmenter.segment(value(atoms)))stops.add(n+=textLength(segment));
   return stops;
 }
-export function boundary(atoms:Atom[],i:number) {
-  if(i===0||i===atoms.length)return true;
-  const s=value(atoms),offset=value(atoms.slice(0,i)).length;
-  return segmenter.segment(s).containing(offset)?.index===offset;
+// Keep the full string for Unicode context (combining marks, ZWJ, flags).
+// Map both scalar endpoints to UTF-16 in one pass without allocating prefix
+// arrays or dividing the text into two independently segmented substrings.
+export function boundary(atoms:Atom[],from:number,to=from) {
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to>atoms.length)return false;
+  if((from===0||from===atoms.length)&&(to===from||to===atoms.length))return true;
+  const segments=segmenter.segment(value(atoms));
+  let i=0,offset=0;
+  const stop=(at:number)=>{
+    if(at===0||at===atoms.length)return true;
+    while(i<at)offset+=atoms[i++].value.length;
+    return segments.containing(offset)?.index===offset;
+  };
+  return stop(from)&&(from===to||stop(to));
 }
 export function operation(model:Model,actor:string,id:string,base:number,target:string,
   from:number,to:number,text:string,continuation?:string,source:'insert'|'paste'='insert'):Write{
   const before=model.visible(target);
   must(Number.isSafeInteger(from)&&Number.isSafeInteger(to)&&from>=0&&from<=to&&to<=before.length,'RANGE');
-  must(boundary(before,from)&&boundary(before,to),'GRAPHEME');
+  must(boundary(before,from,to),'GRAPHEME');
   const adjacent=from>0 &&from===to && text && before[from-1].owner===continuation;
   return {type:'write',actor,id,base,target,group:adjacent&&continuation?continuation:id,
     ...(source==='paste'&&to>from&&text?{paste:true as const}:{}),
@@ -117,7 +151,8 @@ export class Model{
     for(let i=owners.length-2;i>=0;i--)if(!this.inactive.has(owners[i]))return owners[i];
   }
   private readonly latest=new Map<string,string>();
-  readonly seen=new Set<string>();
+  private applied=new Set<string>();
+  get seen(){return this.applied}
   // One journal sequence and one undo entry for a checked block of cells.
   readonly batches=new Map<string,Write[]>();
   readonly commands=new Map<string,EditorAction>();
@@ -132,6 +167,22 @@ export class Model{
     }
   }
   copy():Model{
+    return this.fork(false);
+  }
+  // The server mailbox serializes one tentative scalar change. Keep the
+  // append-only identity index under its old owner until the native checks
+  // and journal staging succeed. A failed candidate has no shared writes.
+  prepareScalar(op:Action,live:boolean){
+    must(op.type!=='edit'&&!(op.type==='write'&&op.members),'INVALID_BLOCK');
+    const next=this.fork(true);
+    next.applyPart(op,live,false,false,this.applied);
+    return {next,adopt:()=>{
+      this.applied.add(op.id);
+      next.applied=this.applied;
+      return next;
+    }};
+  }
+  private fork(tentative:boolean):Model{
     const out=new Model({},this.styles);
     out.bindings=this.bindings;out.rebased=this.rebased;
     this.hostEdits.forEach((v,k)=>out.hostEdits.set(k,v));
@@ -141,14 +192,17 @@ export class Model{
     this.commands.forEach((op,k)=>out.commands.set(k,op));
     // Apply is copy-on-write for the changed flow and each edited atom.
     for(const [k,atoms] of this.fields)out.fields.set(k,atoms);
-    for(const [k,v] of this.undo)out.undo.set(k,v.slice());
-    for(const [k,v] of this.redo)out.redo.set(k,v.slice());
+    // applyPart itself copies both stacks of the changing actor.
+    for(const [k,v] of this.undo)out.undo.set(k,tentative?v:v.slice());
+    for(const [k,v] of this.redo)out.redo.set(k,tentative?v:v.slice());
     this.familyByRun.forEach((g,k)=>out.familyByRun.set(k,g));
     this.familyByOwner.forEach((g,k)=>out.familyByOwner.set(k,g));
     this.versions.forEach((g,k)=>out.versions.set(k,g));
     this.entered.forEach((time,g)=>out.entered.set(g,time));
     this.latest.forEach((g,k)=>out.latest.set(k,g));
-    this.replacements.forEach(g=>out.replacements.add(g));this.seen.forEach(g=>out.seen.add(g));this.inactive.forEach(g=>out.inactive.add(g));
+    this.replacements.forEach(g=>out.replacements.add(g));
+    if(!tentative)this.seen.forEach(g=>out.seen.add(g));
+    this.inactive.forEach(g=>out.inactive.add(g));
     return out;
   }
   visible(target:string){
@@ -181,10 +235,10 @@ export class Model{
     must(!!op.hostReceipt&&op.id===op.group,'INVALID_BLOCK');
     this.applyPart(op,true,false,true);
   }
-  private applyPart(op:Action,live:boolean,retired:boolean,member=false){
+  private applyPart(op:Action,live:boolean,retired:boolean,member=false,prior=this.seen){
     const {actor,id,target,group}=op;
-    must(validId(actor,id,member)&&!this.seen.has(id),'OP_ID');
-    must(Number.isSafeInteger(op.base)&&op.base>=0&&op.base<=this.seen.size,'STALE_BASE');
+    must(validId(actor,id,member)&&!prior.has(id),'OP_ID');
+    must(Number.isSafeInteger(op.base)&&op.base>=0&&op.base<=prior.size,'STALE_BASE');
     must(retired||this.fields.has(target)||anchoredEdit(op),'UNKNOWN_TARGET');
     const u=this.stack(actor).slice(),r=this.stack(actor,true).slice();
     if(op.type==='undo'||op.type==='redo'){

@@ -58,6 +58,7 @@ export function mountViewMenu(root: HTMLDetailsElement, pages: HTMLElement, view
   const pageList = () => Array.from(pages.getElementsByClassName("page")) as HTMLElement[];
   const fit = createPaperFit(pages, viewport, layout.widestSheet, selectionPage);
   const current = () => {
+    if (pages.childElementCount <= 1) return 0;
     const top = viewport.getBoundingClientRect().top + viewport.clientTop + 24;
     return firstPageBelow(pages, top)?.index ?? 0;
   };

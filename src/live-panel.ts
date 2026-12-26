@@ -39,6 +39,7 @@ export function mountWorkspacePanel(current: () => LiveBridge) {
     );
   }
   directory.addEventListener('toggle', () => {
+    current().requestPresence();
     if (!directory.matches(':popover-open')) return;
     const r = byId('co-people').getBoundingClientRect();
     directory.style.top = r.top < innerHeight / 2 ? r.bottom + 6 + 'px' : 'auto';

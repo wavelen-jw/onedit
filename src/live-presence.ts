@@ -51,12 +51,19 @@ export class PeerOverlay {
   get mappedCount(){return this.frame?.marks.size??0}
   private stop?: () => void;
   private moved = true;
+  // A projection can briefly fail while a lazy page or font is being mounted.
+  // Recheck on real layout signals even after the bounded retries are spent.
+  private retries = 0;
+  private missing?: Peer;
+  get needsPaint(){return !!this.stop && (this.moved || !this.frame || this.retries>0)}
   private near?: {target?:string; para:number};
 
   clear() {
     if (!this.stop) return;
     this.stop();
     this.stop = this.frame = this.near = undefined;
+    this.retries = 0;
+    this.missing = undefined;
     document.getElementById('co-peers')!.replaceChildren();
     const notice = document.getElementById('co-near')!;
     notice.hidden = true;
@@ -98,6 +105,11 @@ export class PeerOverlay {
           if (key) points.set(key, mark);
         } catch { /* A temporarily unmappable cursor is retried next tick. */ }
       }
+      const missing=marks.size!==peers.size ? [...peers.values()].find(p=>!marks.has(p)) : undefined;
+      const retry = last && this.missing===missing && !this.moved && last.seq===seq && last.revision===a.revision &&
+        last.doc===a.doc && last.online===online && last.flow===flow;
+      this.missing=missing;
+      this.retries = !missing ? 0 : retry ? Math.max(0,this.retries-1) : 3;
       // Even a read can advance the adapter's conservative dispatch counter.
       this.frame = {doc:a.doc, revision:a.revision, native:a.nativeMutationGeneration(), environment,
         flow, edition, seq, aliases, online, marks};

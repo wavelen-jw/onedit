@@ -117,6 +117,15 @@ export class FileLifecycle {
   get locationChangedAfterDownload() {
     return !!this.locationChange && this.locationChange !== this.downloadLocation;
   }
+  private comparedSave?:{documentId:string;revision:number};
+  setHostMatch(matched:boolean){
+    const {documentId,revision}=this.adapter;
+    this.comparedSave=matched?{documentId,revision}:undefined;
+  }
+  get matchesSaved(){
+    const {documentId,revision,transientEdit}=this.adapter;
+    return !this.ui.standalone && !transientEdit && this.comparedSave?.documentId===documentId && this.comparedSave.revision===revision;
+  }
   get dirty() {
     if (this.locationChange) return true;
     const { documentId, savedRevision, revision } = this.adapter;
@@ -143,6 +152,7 @@ export class FileLifecycle {
       busy: this.busy,
       saving: this.saving,
       dirty: this.dirty,
+      ...(this.matchesSaved?{matchesSaved:true}:{}),
       pending: this.pending ? { ...this.pending } : null,
       request: this.request ? { ...this.request } : null,
       notice: this.notice,
@@ -354,11 +364,11 @@ export class FileLifecycle {
   }
   /** Internal AI integration: request policy/digest/current state were checked
    * by the opt-in bridge. Existing replacement owns the old document rollback. */
-  adoptPreparedAI(bytes: Uint8Array) {
+  adoptPreparedAI(bytes: Uint8Array, fileName = "새 문서.hwpx") {
     if ((this.ui.standalone && !this.ui.localWorkspace) || this.busy || this.continuation || this.adapter.transientEdit ||
         this.adapter.scope !== "edit" || this.adapter.documentLocked)
       throw Error("연결된 편집기에서 준비된 문서를 적용할 수 없습니다.");
-    this.replace(bytes, "새 문서.hwpx", true);
+    this.replace(bytes, fileName, true);
   }
   /** Checked host open transfers only the detached, admitted model. */
   adoptHostOpen(prepared: RhwpAdapter["doc"], format: 'hwp'|'hwpx', scope: 'edit'|'readonly', fileName?: string) {

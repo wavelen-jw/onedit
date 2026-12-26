@@ -79,10 +79,16 @@ export function mountPropertiesPresentation(doc:Document,editor:Interaction,pane
     }
   }
   function syncTools(){
-    for(const {button,when,source}of entries){button.hidden=!when();const s=source();button.disabled=!allowed()||!s||s.disabled;button.title=button.disabled?(s?.title||"현재 선택에서 사용할 수 없습니다."):"기존 명령 · 정확한 현재 선택에 적용";}
-    tools.hidden=entries.every(e=>e.button.hidden);
+    for(const {button,when,source} of entries){
+      button.toggleAttribute("hidden",!when());
+      const s=source(),disabled=!allowed()||!s||s.disabled;
+      const title=disabled?(s?.title||"현재 선택에서 사용할 수 없습니다."):"기존 명령 · 정확한 현재 선택에 적용";
+      if(button.disabled!==disabled)button.disabled=disabled;
+      if(button.title!==title)button.title=title;
+    }
+    tools.toggleAttribute("hidden",entries.every(e=>e.button.hidden));
     const mark=doc.querySelector<HTMLElement>("#pages .overlay .highlight");
-    nearby.hidden=!object()||!mark||!panel.hidden||!allowed();
+    nearby.toggleAttribute("hidden",!object()||!mark||!panel.hidden||!allowed());
     if(!nearby.hidden&&mark){const b=mark.getBoundingClientRect(),h=host.getBoundingClientRect();nearby.style.left=`${Math.max(8,Math.min(h.width-122,b.left-h.left))}px`;nearby.style.top=`${Math.max(8,Math.min(h.height-40,b.top-h.top-36))}px`;}
   }
   function schedule(){if(frame||disposed)return;frame=requestAnimationFrame(()=>{frame=0;expose();});}
@@ -94,7 +100,8 @@ export function mountPropertiesPresentation(doc:Document,editor:Interaction,pane
     const open=!panel.hidden;
     panel.dataset.presentation=open?(temporary()?mode==="sheet"?"sheet":"overlay":"docked"):"closed";
     pin.hidden=mode!=="wide";pin.setAttribute("aria-pressed",String(pinned));pin.title=pinned?"문서 옆 고정 해제":"문서 옆에 고정";
-    toggle.setAttribute("aria-expanded",String(open));close.disabled=pin.disabled=!allowed();
+    if(toggle.getAttribute("aria-expanded")!==String(open))toggle.setAttribute("aria-expanded",String(open));
+    close.disabled=pin.disabled=!allowed();
     hint.textContent=temporary()?"임시 속성 · Esc로 닫기 · 설정 전에는 문서가 바뀌지 않습니다.":"고정 속성 · 변경한 값만 설정합니다.";
     if(open&&!lastOpen){
       // The launcher may live in the toolbar overflow. Retire only that

@@ -1,6 +1,7 @@
 // In the assembled directory: ONEDIT_FILE=<synthetic 공동작성.hwpx> node pool-test.mjs
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {createPool} from './workspace-pool.mjs';
 import {createRuntimeFiles,pin} from './workspace-assets.mjs';
@@ -14,6 +15,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startWorkspace} from './workspace-server.mjs';
+import {resumeStore} from './room-resume.mjs';
 import {workspaceClient,write} from './pool-fixture.mjs';
 import {open,inspectFile,sha,checkedExport} from './source.mjs';
 
@@ -58,6 +60,47 @@ async function commit(c,s,peers,action,seq){
   c.submit(s,action);
   for(const m of await all)assert.deepEqual(m.entry,{action,seq});
 }
+test('browser libraries retain over 32 rooms across restart without consuming active connection slots',async t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-library-'));
+  const options={browserLibraries:true,workers:1,maxDocs:1,connectionLimit:2};
+  const key=sha('library-owner');
+  let server,c;
+  const start=async resume=>{
+    server=await startWorkspace(path,{...options,resume});
+    c=workspaceClient(server.origin+'/#workspace='+key);
+  };
+  const stop=async()=>{c?.close();await server?.close();server=undefined};
+  t.after(async()=>{await stop();rmSync(path,{recursive:true,force:true})});
+  await start(false);
+  const rooms=[];
+  for(let i=0;i<30;i++)rooms.push(await c.create(input));
+  // A burst is still throttled even though the library has no room quota.
+  assert.equal((await c.post('/workspace/new',key)).status,429);
+  const first=rooms[0],a=(await c.join(first)).s;
+  await commit(c,a,[a],write('A',1,0,body,'전'),1);
+  await stop();
+  await start(true);
+  for(let i=0;i<3;i++)rooms.push(await c.create(input));
+  const last=rooms[32],older=await c.join(first),newer=await c.join(last);
+  assert.equal(older.msg.head,1);
+  assert.equal(newer.msg.head,0);
+  assert.equal(server.runtimeStats().connections,2);
+  // Register and upload even when all socket slots are occupied.
+  rooms.push(await c.create(input));
+  await assert.rejects(c.socket(rooms[33]),/403/);
+  assert.equal(server.runtimeStats().connections,2);
+  const list=async token=>JSON.parse(c.check(await c.post('/workspace/rooms',token)).data);
+  assert.deepEqual((await list(key)).map(x=>x.id).sort(),rooms.map(r=>r.id).sort());
+  assert.deepEqual(await list(sha('other-library')),[]);
+  await commit(c,newer.s,[newer.s],write('A',1,0,cell,'후'),1);
+  verified(await c.save(first,1),{[body]:'전'+expected.seed[body]});
+  verified(await c.save(last,1),{[cell]:'후'+expected.seed[cell]});
+  assert.equal(server.runtimeStats().pool.peakResident,1);
+  older.s.close();
+  await until(()=>server.runtimeStats().connections===1);
+  assert.equal((await c.join(rooms[33])).msg.head,0);
+});
+
 test('twelve live rooms in two resident slots retain independent content and serials',async t=>{
   const {server,c,path,stats}=await lab(t,{workers:2,maxDocs:2,roomLimit:12,n:2});
   const rooms=await Promise.all(Array.from({length:12},()=>c.create(input)));
@@ -238,6 +281,55 @@ test('a missing descriptor cannot reset a committed room after worker loss',asyn
   verified(await c.save(r,1),{[body]:'전'+expected.seed[body]});
 });
 
+test('only consecutive waiting guest copies can share a turn, preserving order, reset and capacity',async()=>{
+  const {roomMailbox}=await import('./room-delivery.mjs');
+  let generation=0;
+  const history=[],gate=Promise.withResolvers();
+  const q=roomMailbox({maxCommandBytes:1,closed:()=>false,generation:()=>generation,settled(){}});
+  const work=async rows=>{history.push(rows.join(''));if(rows[0]==='A')await gate.promise};
+  const get=id=>q.downloads(work,id,3);
+  const first=get('A');
+  await Promise.resolve();
+  const pending=[get('B'),get('C'),get('D'),get('E'),q.admit(()=>history.push('renew')),get('F'),get('G')];
+  assert.equal(q.inflight,8);
+  gate.resolve();
+  await Promise.all([first,...pending]);
+  assert.deepEqual(history,['A','BCD','E','renew','FG']);
+  const stale=[get('H'),get('I')];generation++;
+  await Promise.all([...stale.map(job=>assert.rejects(job,/OFFLINE/)),get('J')]);
+  assert.deepEqual(history,['A','BCD','E','renew','FG','J']);
+  const full=Array.from({length:256},()=>get('K'));
+  await assert.rejects(get('L'),/CAPACITY/);
+  await Promise.all(full);
+  assert.equal(q.inflight,0);
+});
+
+test('guest admissions commit unique IDs, isolate refusal and roll back storage errors',t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-members-')),home=join(path,'rooms');
+  const credentials=freshCredentials(4),dir=join(home,credentials.room);
+  mkdirSync(dir,{recursive:true});
+  const connection=workspaceLedger(home,'test',true);
+  const options={credentials,connection,expires:Date.now()+60000};
+  let engine=createDocument(dir,options);
+  t.after(()=>{engine.dispose();connection.close();rmSync(path,{recursive:true,force:true})});
+  engine.run({kind:'start',bytes:input,name:'fixture.hwpx',sha:source});
+  const issue=(keys,occupied=[])=>engine.run({kind:'document',owner:false,available:true,keys,occupied,until:options.expires}).result;
+  const count=()=>connection.prepare('SELECT count(*) n FROM clients').get().n;
+  assert.deepEqual(issue(['a','b','a']).members.map(m=>m.actor),['B','C','B']);
+  assert.equal(count(),2);
+  assert.deepEqual(issue(['a','c'],['B']).members.map(m=>m.reason||m.actor),['DUPLICATE_WINDOW','D']);
+  assert.equal(count(),3);
+  connection.exec("CREATE TRIGGER reject_member BEFORE INSERT ON clients WHEN NEW.client='e' BEGIN SELECT RAISE(ABORT,'MEMBER_FAILED'); END");
+  assert.throws(()=>issue(['d','e']),/MEMBER_FAILED/);
+  assert.equal(count(),3);
+  assert.equal(connection.isTransaction,false);
+  engine.dispose();engine=createDocument(dir,options);
+  const restored=issue(['c','a','b']);
+  assert.deepEqual(restored.members.map(m=>m.actor),['D','B','C']);
+  assert.equal(sha(restored.bytes),source);
+  assert.equal(count(),3);
+});
+
 test('uncompleted downloads cannot reserve seats, ten active users still fill a room',async t=>{
   const {c,stats}=await lab(t,{workers:2,n:10,idleMs:120});
   const r=await c.create(input),a=(await c.join(r)).s;
@@ -384,4 +476,347 @@ test('silent handshakes do not displace a joined editor or prevent owner entry',
   assert.equal(owner.msg.actor,'A');
   assert.equal(peer.s.readyState,1);
   await delay(5100);await until(()=>server.runtimeStats().connections===2);
+});
+
+test('only persistent Host seats park after a warning and return on the same valid grant',async t=>{
+  const min=60000,origin='https://host.invalid';
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now); // Advance this test's gateway only, not WebSocket or worker timers.
+  const {c,server,stats}=await lab(t,{workers:1,n:2,idleMs:100});
+  const legacy=await c.join(await c.create(input));
+  assert.equal(legacy.msg.idleV1,undefined);
+  const key=new URL(server.launcher).hash.split('=')[1];
+  const r=JSON.parse(c.check(await c.post('/workspace/new',key,{
+    'X-Onedit-Mode':'host-only-v1','X-Onedit-Lifetime':'explicit-close-v1'
+  }),201).data);
+  c.check(await c.shared(r,'start',r.owner,{'X-Name':'test.hwpx','X-Sha':source},input),201);
+  const request=async(name,data={},cred=r.owner)=>c.check(await c.shared(r,name,cred,
+    {'Content-Type':'application/json'},Buffer.from(JSON.stringify(data))));
+  const {generation,edition,extensions}=JSON.parse((await request('status')).data);
+  assert(extensions.includes('idle-session-v1'));
+  const join=async(userId,role='editor')=>{
+    const sessionId=userId+'-session';
+    const grant=JSON.parse((await request('admit',{source,generation,edition,userId,sessionId,role,
+      documentId:'synthetic',origin,alias:userId,expiresAt:now+120*min})).data);
+    const redeemed=await request('redeem',{origin,sessionId},grant.sessionProof.split('.')[1]);
+    const ticket={ticket:redeemed.h['x-ticket'],fileSha:source};
+    const {s,msg}=await c.join(r,ticket);
+    assert.equal(msg.idleV1,true);
+    return {s,ticket};
+  };
+  const {s:a,ticket:ticketA}=await join('first');
+  const {s:b,ticket:ticketB}=await join('second','viewer');
+  const send=(s,type,fields={})=>s.send(JSON.stringify({type,room:s.room,...fields}));
+  const probe=async s=>{
+    const awake=c.wait(s,'awake',3000);
+    send(s,'probe',{nonce:1});await awake;
+  };
+  const advance=(ms,s,type)=>{
+    const next=c.wait(s,type,3000);now+=ms;return next;
+  };
+  send(b,'idleHold');await probe(b);
+  const away=await advance(10*min,b,'online');
+  assert.deepEqual(away.away,[a.actor,b.actor]);
+  await until(()=>stats().workers===0);
+  const starts=stats().starts;
+  const active=c.wait(b,'online',3000);
+  send(a,'activity');assert.deepEqual((await active).away,[b.actor]);
+  send(a,'away');await probe(a);
+  assert.equal((await advance(30*min,a,'idleWarning')).seconds,60);
+  now+=59000;await delay(150);await probe(a);
+  assert.equal(stats().starts,starts);
+  await commit(c,a,[a,b],write(a.actor,1,0,body,'확인'),1);
+  // A real edit clears the old deadline. An overdue sweep must issue a new
+  // warning before removal even when a foreground timer was throttled.
+  assert.equal((await advance(31*min,a,'idleWarning')).seconds,60);
+  const closed=once(a,'close');now+=min;
+  assert.equal((await closed)[0],4008);
+  await probe(b);await probe(legacy.s);
+  const third=await join('third');
+  const full=await c.socket(r),busy=once(full,'close');
+  c.enter(full,ticketA);
+  assert.equal((await busy)[0],4009);
+  send(b,'idleSafe');
+  await c.wait(b,'idleWarning',3000);
+  const parked=once(b,'close');send(b,'idlePark');
+  assert.equal((await parked)[0],4008);
+  const returned=await c.join(r,ticketA);
+  assert.equal(returned.msg.head,1);
+  assert.equal(returned.msg.log[0].action.text,'확인');
+  await request('revoke',{userId:'second'});
+  const denied=await c.socket(r),rejected=once(denied,'close');
+  c.enter(denied,ticketB);
+  assert.equal((await rejected)[0],1008);
+  await probe(third.s);await probe(legacy.s);
+});
+
+test('resumption metadata is bounded and expires independently, without input or proposal content',()=>{
+  const store=resumeStore({maxRooms:1,maxBytes:4096});
+  const until=Date.now()+20000,privateText='not retained';
+  const a={key:'a',expiresAt:until,privateText,proposals:new Map([['x',privateText]]),
+    completed:new Map([['x',{id:'p',tokenHash:'h',revision:3,privateText}]])};
+  const b={key:'b',expiresAt:until+100,role:'viewer'};
+  const view={head:3,privateText},receipt={sha:'digest',privateText};
+  const limited=resumeStore({maxGrants:2});
+  assert(limited.save('a',view,receipt,new Map([['a',a]])));
+  assert(!limited.save('blocked',view,receipt,new Map([['a',a],['b',b]])));
+  assert.equal(limited.stats().grants,1);assert.equal(limited.stats().rooms,1);
+  limited.forget('a');
+  assert(limited.save('b',view,receipt,new Map([['a',a],['b',b]])));
+  assert(store.save('one',view,receipt,[a,b]));
+  const before=store.stats();
+  assert.equal(before.grants,2);
+  assert(!store.save('two',view,receipt,[a]));
+  assert.equal(store.stats().bytes,before.bytes);
+  assert(!JSON.stringify(store.peek('one')).includes(privateText));
+  assert.deepEqual(store.peek('one').grants[0].completed.get('x'),{id:'p',tokenHash:'h',revision:3});
+  store.sweep(until);
+  assert(!store.permits('one','a'));assert(store.permits('one','b'));
+  assert.equal(store.peek('one').grants[0].role,'viewer');
+  assert(store.stats().bytes<before.bytes);
+  store.sweep(until+100);
+  assert.deepEqual(store.stats(),{rooms:0,grants:0,bytes:0,refusals:1});
+  assert(!store.save('two',view,receipt,[a,{...b,alias:'가'.repeat(2000)}]));
+  assert.equal(store.stats().bytes,0);assert(!store.has('two'));
+  assert(store.save('two',view,receipt,[a]));
+  store.forget('two');assert.equal(store.stats().grants,0);
+});
+
+async function persistentLab(t,roomLimit){
+  const {server,c,path}=await lab(t,{workers:1,n:2,roomLimit,idleMs:120});
+  const token=new URL(server.launcher).hash.split('=')[1];
+  const create=()=>c.post('/workspace/new',token,{
+    'X-Onedit-Mode':'host-only-v1','X-Onedit-Lifetime':'explicit-close-v1'
+  });
+  const openRoom=async(index)=>{
+    const r=JSON.parse(c.check(await create(),201).data);
+    c.check(await c.shared(r,'start',r.owner,{'X-Name':'test.hwpx','X-Sha':source},input),201);
+    const call=(op,data={},credential=r.owner)=>c.shared(r,op,credential,
+      {'Content-Type':'application/json'},Buffer.from(JSON.stringify(data)));
+    const status=JSON.parse(c.check(await call('status')).data);
+    const sessionId='session-'+index,origin='https://host.invalid';
+    const auth={source,generation:status.generation,edition:status.edition,sessionId,
+      userId:'peer',documentId:'document-'+index,role:'editor',alias:'peer',origin,expiresAt:Date.now()+3600000};
+    const grant=JSON.parse(c.check(await call('admit',auth)).data);
+    const ticket={ticket:c.check(await call('redeem',{origin,sessionId},grant.sessionProof.split('.')[1])).h['x-ticket'],fileSha:source};
+    const {s}=await c.join(r,ticket);
+    await commit(c,s,[s],write(s.actor,1,0,body,'회의'+index),1);
+    return {r,s,ticket,call,auth};
+  };
+  const park=async({s})=>{
+    const end=once(s,'close');
+    s.send(JSON.stringify({type:'idlePark',room:s.room}));assert.equal((await end)[0],4008);
+  };
+  const reject=async({r,ticket},code)=>{
+    const s=await c.socket(r),end=once(s,'close');
+    c.enter(s,ticket);assert.equal((await end)[0],code);
+  };
+  return {server,c,path,create,openRoom,park,reject,records:()=>server.runtimeStats().parked};
+}
+
+test('three active rooms protect their slots, three parked grants release them and recover the exact log',async t=>{
+  const {c,server,create,openRoom,park,records}=await persistentLab(t,3);
+  const rooms=[await openRoom(1),await openRoom(2),await openRoom(3)];
+  assert.equal((await create()).status,503);
+  for(const first of rooms)await park(first);
+  await until(()=>server.active===0);
+  assert.equal(records().rooms,3);assert.equal(records().grants,3);
+  const fourth=await openRoom(4);
+  assert.equal(server.active,1);
+  await park(fourth);
+  for(const [i,{r,ticket,s,call,auth}] of rooms.entries()){
+    const resume=await c.join(r,ticket);
+    assert.equal(resume.s.actor,s.actor);assert.equal(resume.msg.head,1);
+    assert.equal(resume.msg.log[0].action.text,'회의'+(i+1));
+    assert.equal((await call('admit',{...auth,sessionId:auth.sessionId+'x'})).status,409);
+  }
+  assert.equal(records().grants,1);assert.equal(server.active,3);
+  assert.equal((await create()).status,503);
+});
+
+test('owner status, revoke and explicit finish remain available while all editing slots are occupied',async t=>{
+  const {server,c,openRoom,park,reject,records}=await persistentLab(t,1);
+  const prior=await openRoom(1);
+  await park(prior);
+  const end=await openRoom(2);
+  const stamp=JSON.parse(c.check(await end.call('status')).data);
+  const archived=c.check(await end.call('export',stamp));
+  await park(end);
+  const active=await openRoom(3);
+  assert.equal(records().rooms,2);
+  await reject(prior,4009);
+  assert.equal(JSON.parse(c.check(await prior.call('status')).data).head,1);
+  assert.equal(JSON.parse(c.check(await prior.call('revoke',{userId:'peer'})).data).revoked,1);
+  await reject(prior,1008);
+  assert.equal(JSON.parse(c.check(await end.call('finish',{...stamp,archiveSha:sha(archived.data)})).data).closed,true);
+  await reject(end,1008);
+  assert.equal(records().grants,0);assert.equal(server.active,1);
+  await commit(c,active.s,[active.s],write(active.s.actor,2,1,cell,'유지'),2);
+});
+
+async function quietHost(t){
+  const lab=await persistentLab(t,2);
+  const {server,c,openRoom,park}=lab;
+  const row=await openRoom(5);
+  await park(row);
+  const status=()=>row.call('status').then(r=>JSON.parse(c.check(r).data));
+  const before=await status();
+  assert.equal(JSON.parse(c.check(await row.call('revoke',{userId:'peer'})).data).revoked,1);
+  const quiet=()=>until(()=>!server.active&&!server.runtimeStats().pool.workers);
+  await quiet();
+  return {...lab,...row,before,status,quiet};
+}
+
+test('owner-only status of a detached document does not open Core, renew grants or skip the next checked job',async t=>{
+  const {server,status,before,quiet,call,c,reject,r,ticket}=await quietHost(t);
+  const stats=()=>server.runtimeStats().pool;
+  const old=stats();
+  assert.equal((await call('status',{},ticket.ticket)).status,403);
+  for(let i=0;i<3;i++){
+    assert.deepEqual(await status(),before);
+    await quiet();
+  }
+  assert.equal(stats().cold,old.cold);
+  assert.equal(stats().starts,old.starts);
+  assert.equal(stats().resident,0);
+  await reject({r,ticket},1008);
+  const saved=c.check(await call('export',before));
+  assert.equal(sha(saved.data),saved.h['x-sha']);
+  assert(stats().cold>old.cold);
+  verified(saved,{[body]:'회의5'+expected.seed[body]});
+  await quiet();
+  assert.equal(JSON.parse(c.check(await call('finish',before)).data).closed,true);
+  assert.equal((await status()).closed,true);
+});
+
+test('a changed committed tip cannot use a cached owner summary',async t=>{
+  const {status,before,server,call,path,r}=await quietHost(t);
+  assert.deepEqual(await status(),before);
+  const db=new DatabaseSync(join(path,'changes.db'));
+  try{db.prepare("UPDATE anchor SET digest='changed' WHERE room=?").run(r.id)}
+  finally{db.close()}
+  const old=server.runtimeStats().pool.cold;
+  assert.notEqual((await call('status')).status,200);
+  assert(server.runtimeStats().pool.cold>old);
+});
+
+test('a replaced original invalidates a dormant owner summary without changing the document',async t=>{
+  const {status,before,server,path,r}=await quietHost(t);
+  const file=join(path,'rooms',r.id,'original.hwpx');
+  const old=server.runtimeStats().pool.cold;
+  renameSync(file,file+'.previous');
+  createFile(file,input);
+  assert.deepEqual(await status(),before);
+  assert(server.runtimeStats().pool.cold>old);
+});
+
+test('HTTP and socket operations share order and release reservations on rejection and generation changes',async()=>{
+  const {roomMailbox}=await import('./room-delivery.mjs');
+  let busy=0,done=0,closed=false,generation=0;
+  const order=[];
+  const queue=roomMailbox({maxCommandBytes:12*1024*1024,closed:()=>closed,generation:()=>generation,
+    settled:()=>done++,reserve:(bytes,kind)=>{
+      assert.equal(kind,'edits');
+      if(bytes===77)return null;
+      busy+=bytes;
+      return ()=>{busy-=bytes};
+    }});
+  const a=queue.admit(async()=>{order.push(1);await Promise.resolve();order.push(2);throw Error('COMMAND')},3);
+  const b=queue.admit(()=>{order.push(3);generation++;return 2},4);
+  const c=queue.admit(()=>order.push(4),5);
+  assert.equal(queue.inflight,3);
+  assert.equal(busy,12);
+  await Promise.all([assert.rejects(a,/COMMAND/),b.then(r=>assert.equal(r,2)),assert.rejects(c,/OFFLINE/)]);
+  await queue.tail;
+  assert.equal(done,3);assert.equal(busy,0);assert.deepEqual(order,[1,2,3]);
+  assert.equal(queue.inflight,0);
+  await assert.rejects(queue.admit(()=>0,77),/CAPACITY/);
+  await assert.rejects(queue.admit(()=>0,13*1024*1024),/CAPACITY/);
+  const heavy=queue.admit(()=>true,9*1024*1024);
+  await assert.rejects(queue.admit(()=>0,1),/CAPACITY/);
+  assert.equal(await heavy,true);
+  const last=queue.admit(()=>order.push(5),6);
+  closed=true;
+  await assert.rejects(last,/OFFLINE/);
+  await assert.rejects(queue.admit(()=>order.push(6),1),/CAPACITY/);
+  assert.deepEqual(order,[1,2,3]);assert.equal(queue.inflight,0);assert.equal(busy,0);assert.equal(done,5);
+});
+
+test('a verified owner status with no grants also fits the control slot, without admitting an editor',async t=>{
+  const {c,server,openRoom,call,before,create,status}=await quietHost(t);
+  const first=await openRoom(6),second=await openRoom(7);
+  const cold=server.runtimeStats().pool.cold;
+  assert.equal(server.active,2);
+  assert.equal((await call('status',{},'not-a-ticket')).status,403);
+  assert.deepEqual(await status(),before);
+  assert.equal(server.runtimeStats().pool.cold,cold);
+  assert.equal(server.active,2);
+  assert.equal((await create()).status,503);
+  await commit(c,first.s,[first.s],write(first.s.actor,2,1,cell,'first'),2);
+  await commit(c,second.s,[second.s],write(second.s.actor,2,1,cell,'second'),2);
+});
+
+test('a detached grant cannot make a changed ledger tip authoritative for status',async t=>{
+  const {server,openRoom,c,park,path}=await persistentLab(t,1);
+  const row=await openRoom(1);
+  const before=JSON.parse(c.check(await row.call('status')).data);
+  await park(row);
+  await until(()=>!server.active&&!server.runtimeStats().pool.workers);
+  const cold=server.runtimeStats().pool.cold;
+  assert.deepEqual(JSON.parse(c.check(await row.call('status')).data),before);
+  assert.equal(server.runtimeStats().pool.cold,cold);
+  const db=new DatabaseSync(join(path,'changes.db'));
+  try{db.prepare("UPDATE anchor SET digest='changed' WHERE room=?").run(row.r.id)}
+  finally{db.close()}
+  assert.notEqual((await row.call('status')).status,200);
+});
+
+import {residency} from './workspace-residency.mjs';
+test('resident headroom has hysteresis and a hard ceiling, scan resistance ages out',()=>{
+  const c=residency({target:3,limit:4,maxBytes:100});
+  assert.equal(c.ceiling(20,20,20),3);
+  assert.equal(c.ceiling(20,20,10),4);
+  assert.equal(c.ceiling(20,20,34),4);
+  assert.equal(c.ceiling(20,20,35),3);
+  assert.equal(c.ceiling(20,20,34),3);
+  assert.equal(residency({target:2,limit:2,maxBytes:100}).ceiling(0,0,0),2);
+  const docs=new Map([['a',1],['b',1],['c',1],['d',1]]);
+  c.loaded('d',true);
+  assert.equal(c.victim(docs),'d');
+  c.reused('d');assert.equal(c.victim(docs),'a');
+  for(const next of ['e','f','g','h']){
+    docs.set(next,1);c.loaded(next,true);
+    assert.equal(c.victim(docs),next==='h'?'a':next);
+    c.forget(next);docs.delete(next);
+  }
+});
+test('extra residents shrink independently, preserve edits and reload from durable state',async t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-elastic-')),home=join(path,'rooms');
+  mkdirSync(home);
+  const identity='elastic',files=createRuntimeFiles(),idleMs=60000;
+  workspaceLedger(home,identity,true).close();
+  const pool=createPool({home,identity,storagePin:pin,files,idleMs,workers:1,maxDocs:4,residentTarget:2,maxBytes:240<<20,limit:6});
+  t.after(async()=>{await pool.close();files.clear();rmSync(path,{recursive:true,force:true})});
+  const rooms=[];
+  for(let i=1;i<=4;i++){
+    const credentials=freshCredentials(2),id=credentials.room,dir=join(home,id);
+    mkdirSync(dir);
+    createRecord(join(dir,'private.json'),{credentials,expires:Date.now()+3600000,pin});
+    const start=await pool.run(id,{kind:'start',bytes:new Uint8Array(input),sha:source,name:'test.hwpx'});
+    const {stamp}=await pool.run(id,{kind:'submit',actor:'A',joinedAt:0,expect:start.stamp,action:write('A',1,0,body,String(i))});
+    rooms.push({id,stamp});
+  }
+  assert.equal(pool.stats().resident,4);
+  const first=rooms[0],last=rooms[3];
+  const pending=pool.run(first.id,{kind:'status',expect:first.stamp});
+  pool.sweep(Date.now()+idleMs/2);
+  assert.equal(pool.stats().resident,2);
+  await pending;
+  for(const [i,r] of [first,last,rooms[1],rooms[2]].entries()){
+    const {result}=await pool.run(r.id,{kind:'save',actor:'A',expect:r.stamp});
+    verified({status:200,data:result.bytes,h:{'x-sha':result.sha}},{[body]:[1,4,2,3][i]+expected.seed[body]});
+  }
+  assert.equal(pool.stats().peakResident,4);
+  assert.equal(pool.stats().cold,6);
+  assert.equal(pool.stats().failures,0);
 });

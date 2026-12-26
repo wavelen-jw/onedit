@@ -53,21 +53,29 @@ export function createRuntimeFiles(){
     assert.equal(sha(data),hash,'RUNTIME_HASH');
     return data;
   };
-  function asset(key){
+  function asset(key,retain=true){
     // Only exact inventory entries are eligible. Check before filesystem I/O.
     if(!/^(?:index\.html|asset-manifest\.json|(?:assets|public)\/[\w.\/ -]+)$/.test(key)
         ||key.includes('..')||!Object.hasOwn(inventory,key))throw Error('UNKNOWN_ASSET');
     if(cache.has(key))return cache.get(key);
-    if(reading.has(key))return reading.get(key);
-    const pending=read(key).then(data=>{
-      if(reading.get(key)===pending&&data.length>blockSize&&size+data.length<=cacheLimit){
+    // Compiling the worker module needs one verified read, not a second
+    // permanent copy of its bytes. Only an actual HTTP reader requests
+    // retention, including an HTTP request joining an in-flight compile.
+    const current=reading.get(key);
+    if(current){
+      if(retain)current.retain=true;
+      return current.promise;
+    }
+    const pending={retain};
+    pending.promise=read(key).then(data=>{
+      if(pending.retain&&reading.get(key)===pending&&data.length>blockSize&&size+data.length<=cacheLimit){
         cache.set(key,data);
         size+=data.length;
       }
       return data;
     }).finally(()=>{if(reading.get(key)===pending)reading.delete(key)});
     reading.set(key,pending);
-    return pending;
+    return pending.promise;
   }
   async function serveStatic(request,response,origin){
     const fail=code=>{if(!response.destroyed){response.writeHead(code);response.end()}};
@@ -91,7 +99,7 @@ export function createRuntimeFiles(){
       const pending=(async()=>{
         assert.equal(fileDigest(new URL('./app/development/core/rhwp_bg.wasm',import.meta.url),
           Buffer.allocUnsafe(blockSize)),wasmSha,'CORE_WASM');
-        const bytes=await asset(wasmKey);
+        const bytes=await asset(wasmKey,false);
         const module=await WebAssembly.compile(bytes);
         compileCount++;
         return {module,sha:wasmSha};

@@ -87,3 +87,19 @@ test('paste affinity is a replacement flag, never a client-selected shape',()=>{
  }
  show(model,initial.body);
 });
+
+test('embedded redo needs the same connection and intact original scalar IDs',async()=>{
+ const {redoGuard}=await import('./'+read('runtime.path','utf8').trim()+'/src/live-model.js');
+ for(const key of ['body','cell']){
+  const m=new Model(initial),log=[];
+  const put=a=>{m.apply(a);log.push(a)};
+  const first=act(m,'B','내것',1,3,1,key);
+  put(first);put(m.travel('B','B.2',1,false));
+  assert.equal(redoGuard(log,first.group,0,m),undefined);
+  assert.equal(redoGuard(log,first.group,2,m),'stale');
+  put(act(m,'C','외부',0,0,1,key));
+  assert.equal(redoGuard(log,first.group,0,m),undefined);
+  put(act(m,'C','변경',3,5,2,key));
+  assert.equal(redoGuard(log.map(action=>({action})),first.group,0,m),first);
+ }
+});

@@ -47,10 +47,13 @@ export function formatValueGroup(state:FormatState,keys:string[]):FormatValueSta
   return keys.every(key=>state[key]===state[keys[0]])?"common":"mixed";
 }
 export const formatValueHint=(kind:FormatValueState)=>kind==="mixed"?"혼합 / 유지":kind==="unavailable"?"미조회 / 유지":"유지";
-export function markFormatValue(control:HTMLInputElement|HTMLSelectElement,kind:FormatValueState){
-  control.dataset.valueState=kind;control.dataset.mixed=String(kind==="mixed");
-  if(control instanceof HTMLInputElement)control.placeholder=formatValueHint(kind);
-  else if(control.options[0]?.value==="")control.options[0].textContent=formatValueHint(kind);
+export function markFormatValue(control:HTMLInputElement|HTMLSelectElement,kind:FormatValueState,hint:string=formatValueHint(kind)){
+  const mixed=String(kind==="mixed");
+  if(control.dataset.valueState!==kind)control.dataset.valueState=kind;
+  if(control.dataset.mixed!==mixed)control.dataset.mixed=mixed;
+  if(control instanceof HTMLInputElement){
+    if(control.placeholder!==hint)control.placeholder=hint;
+  }else if(control.options[0]?.value===""&&control.options[0].textContent!==hint)control.options[0].textContent=hint;
 }
 
 // Toggle projections consume the same queried provenance as property forms.

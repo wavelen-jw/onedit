@@ -136,3 +136,19 @@ test('pooled WAL coalesces checkpoints but still syncs every durable batch',asyn
   }finally{db.close()}
  }
 });
+test('worker-only compilation releases the source buffer, later HTTP readers still get the pinned module',async()=>{
+ const files=createRuntimeFiles();
+ const first=await files.core();
+ assert.equal(files.stats().bytes,0);
+ assert.equal(files.stats().files,0);
+ assert.equal(files.stats().reads,1);
+ const sent=await ask(files,wasm);
+ assert.equal(sent.hash.digest('hex'),pin.wasm);
+ assert.equal(files.stats().bytes,sent.size);
+ assert.equal((await files.core()).module,first.module);
+ files.clear();
+ const pending=files.core();
+ await ask(files,wasm);await pending;
+ assert.equal(files.stats().bytes,sent.size);
+ files.clear();
+});

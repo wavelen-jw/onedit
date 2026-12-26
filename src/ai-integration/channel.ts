@@ -3,7 +3,7 @@ import {diagnosticEnd,type DiagnosticReason} from '../ai-host-v1/diagnostics.js'
 import type {LiveBridge} from '../live-bridge.js';
 import {setPrintGrant} from '../embedded-print.js';
 import {admitRoom,hostRoom} from '../live-host.js';
-import {AIService,type Adopter,type Authority,type AuthorityRequest} from './service.js';
+import {AIService,type Adopter,type HostPresentation,type Authority,type AuthorityRequest} from './service.js';
 import {exact,isId,methods,type Permission} from './contract.js';
 import {ExternalHost} from '../host-v2.js';
 import {check,connectSchema,disconnectSchema,version,versionMatches} from '../ai-host-v1/wire.js';
@@ -19,6 +19,7 @@ export function validOrigin(o:string){
 }
 type Options={origins:readonly string[];permissions:readonly Permission[];
  openGate?:HostOpenGate;observeNative?:(publish:(()=>void)|undefined)=>void;
+ presentation?:HostPresentation;
  policy:(sessionProof:string)=>Authority;adopt:Adopter;busy:()=>boolean;redraw:()=>void};
 /** Parent admission is owned by the editor deployment, not request/query content.
  * Never use '*' or a received origin as the allowlist. */
@@ -27,7 +28,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const eventName=(v:string)=>v.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());
  const origins=new Set(options.origins.filter(validOrigin));
  if(win.parent===win||!origins.size)return ()=>{};
- let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;seq:number;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
+ let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;watchSelection?:boolean;seq:number;lastLive?:string;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
  let shared:LiveBridge|undefined;
  let pending=false,closed=false;
  const requestOpen=win.document.querySelector('meta[name="onedit-host-open"][content="request-v1"]');
@@ -52,22 +53,29 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
   a.service.close();shared?.disconnectHost();a.port.close();
  }
- function publish(force=false){
-  const a=active;if(!a?.read||a.service.isReplacingOpen()||a.service.engine.a.transientEdit)return;
-  const state=a.service.state(),last=a.last;
+ function publish(snapshot?:ReturnType<AIService['notification']>,source?:Event){
+  const a=active;if(!a?.read||a.service.isReplacingOpen())return;
+  // During IME, never sample provisional content or publish intermediate
+  // document states. Invalidate an opted-in selection once per transition.
+  if(a.service.engine.a.transientEdit){
+   if(a.watchSelection&&a.last&&!a.last.composition){
+    a.last={...a.last,composition:true,hasSelection:false};
+    a.port.postMessage({type:'event',event:'selection-changed',sessionId:a.sessionId,sequence:++a.seq,...wire,state:a.last});
+   }
+   return;
+  }
+  const {last:state,lastSelection,lastLive}=snapshot??a.service.notification(source),last=a.last;
   if(a.service.printEnabled)win.document.dispatchEvent(new Event('onedit:print-state'));
-  const selectionChanged=!last||last.hasSelection!==state.hasSelection||
-   a.lastSelection!==undefined&&a.lastSelection!==JSON.stringify(a.service.engine.editor.selection);
-  const sel=JSON.stringify(a.service.engine.editor.selection);
-  a.lastSelection=sel;
+  const selectionChanged=!last||last.composition!==state.composition||last.hasSelection!==state.hasSelection||
+   a.lastSelection!==undefined&&a.lastSelection!==lastSelection;
   const push=(event:string)=>{a.port.postMessage({type:'event',event:eventName(event),sessionId:a.sessionId,sequence:++a.seq,...wire,state});};
   try{
-   if(force||state.binding.documentInstanceId!==last?.binding.documentInstanceId||state.binding.mutationRevision!==last?.binding.mutationRevision)push('documentChanged');
-   if(!force&&state.live&&JSON.stringify(state.live)!==JSON.stringify(last?.live))push('operationProgress');
-   if(!force&&selectionChanged)push('selectionChanged');
+   if(state.binding.documentInstanceId!==last?.binding.documentInstanceId||state.binding.mutationRevision!==last?.binding.mutationRevision)push('documentChanged');
+   if(state.live&&lastLive!==a.lastLive)push('operationProgress');
+   if(selectionChanged)push('selectionChanged');
    if(last&&state.dirty!==last.dirty)push('dirtyChanged');
   }catch{stop();}
-  a.last=state;
+  a.last=state;a.lastSelection=lastSelection;a.lastLive=lastLive;
  }
  const receive=async(event:MessageEvent)=>{
   const h=event.data;
@@ -92,6 +100,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
       if(!active&&permissions.includes('read')&&!h.feature){
         shared=await admitRoom(h.sessionProof,event.origin,sessionId,permissions.includes('edit'));
         shared.syncDetails=h.liveSync===true;
+        shared.idleDetails=h.liveIdle===true;
         const live=shared.hostState();
         host.binding={documentId:live.documentId,workingCopyId:live.room,baseVersion:String(live.edition)};
         granted=true;
@@ -106,9 +115,10 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   stop("replaced");used.add(sessionId);
   const service=new AIService(new ExternalHost(host),sessionId,event.origin,permissions,auth,options.adopt,options.busy,options.redraw,Date.now,true,h.feature===checkedOpenFeature,options.openGate);
   service.live=shared;
+  if(!shared)service.presentation=options.presentation;
   const read=permissions.includes('read');
   const connection={port,service,sessionId,read,seq:0,
-   ...(read?{last:service.state(),lastSelection:JSON.stringify(service.engine.editor.selection)}:{})};
+   ...(read?service.notification():{})};
   active=connection;
   if(h.memos===true&&read){
    service.memoEnabled=true;
@@ -143,8 +153,18 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
     win.parent.postMessage({type:'onedit-save-request-v1',sessionId},event.origin);
    };
   }
+  let suspended=false;
   port.onmessage=async ({data})=>{
    if(active!==connection||data?.sessionId!==sessionId)return;
+   if(data?.type==='suspend-live-v1'){
+    if(!shared||!read||!versionMatches(data)||!isId(data.requestId)||
+      !['auth-expired','viewer','revoked','room-expired'].includes(data.reason))return;
+    suspended=true;
+    const result=await shared.suspendHost(data.reason);
+    if(active===connection)answer({...wire,sessionId,type:'suspend-live-v1',requestId:data.requestId,result});
+    return;
+   }
+   if(suspended&&data.type!=='disconnect')return;
    if(data?.type==='diagnostics-v1'){
     if(!read||!versionMatches(data))return;
     if(data.action==='start'&&!monitor){
@@ -167,13 +187,18 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
      loading.metrics.load.add(performance.now()-started);
      if(!reply.data.ok)loading.metrics.failures++;
     }
+    if(data.method==='getState'&&reply.data.ok&&data.params?.selectionStatus===true)active.watchSelection=true;
     port.postMessage(reply.data,reply.transfer);
+    let snapshot:ReturnType<AIService['notification']>|undefined;
     if(reply.data.ok){
      const event=data.method==='acknowledgeSave'?'saved':data.method==='previewEdits'?'proposalReady':
        data.method==='openDocument'||data.method==='applyProposal'||data.method==='commitPreparedDocument'||data.method==='cancelOperation'?'operationProgress':null;
-     if(event&&connection.read)answer({type:'event',event:eventName(event),sequence:++connection.seq,sessionId,...wire,state:service.state()});
+     if(event&&connection.read){
+      snapshot=service.notification();
+      answer({type:'event',event:eventName(event),sequence:++connection.seq,sessionId,...wire,state:snapshot.last});
+     }
     }
-    publish();
+    publish(snapshot);
    }catch{stop();}
   };
   port.onmessageerror=()=>{if(active===connection)stop()};
@@ -183,24 +208,35 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  };
  win.addEventListener('message',receive);
  // Reuse current UI notification for native edits without logging content.
- const changed=()=>{if(active)try{publish()}catch{stop()}};
+ const changed=(event?:Event)=>{if(active)try{publish(undefined,event)}catch{stop()}};
  win.document.addEventListener('rhwp:editor-state',changed);
+ const ime=(event:Event)=>{
+  const session=active;
+  if(!session?.read||event.target!==win.document.getElementById('input'))return;
+  if(event.type==='compositionstart')session.service.presentation?.({matchesSaved:false});
+  if(session.watchSelection)queueMicrotask(()=>{if(active===session)changed()});
+ };
+ win.document.addEventListener('compositionstart',ime);
+ win.document.addEventListener('compositionend',ime);
  options.observeNative?.(changed);
  // A cached shared frame keeps its existing port. LiveBridge drops its socket
  // and reauthenticates on pageshow. Real exits and explicit disconnect still close.
  const leaving=(e:PageTransitionEvent)=>{if(!e.persisted||!shared)stop('pagehide')};
  win.addEventListener('pagehide',leaving);
- return ()=>{win.document.removeEventListener('onedit:host-save',save);closed=true;win.removeEventListener('message',receive);win.document.removeEventListener('rhwp:editor-state',changed);win.removeEventListener('pagehide',leaving);options.observeNative?.(undefined);stop()};
+ return ()=>{
+  win.document.removeEventListener('compositionstart',ime);
+  win.document.removeEventListener('compositionend',ime);
+  win.document.removeEventListener('onedit:host-save',save);closed=true;win.removeEventListener('message',receive);win.document.removeEventListener('rhwp:editor-state',changed);win.removeEventListener('pagehide',leaving);options.observeNative?.(undefined);stop()};
 }
 export function connectConfiguredAIHost(host:NextHostAdapter,adopt:Adopter,busy:()=>boolean,redraw:()=>void,
- observeNative?:(publish:(()=>void)|undefined)=>void){
+ observeNative?:(publish:(()=>void)|undefined)=>void,presentation?:HostPresentation){
  // Set only in deployment-owned editor HTML; no such tag is shipped by default.
  const next=document.querySelector<HTMLMetaElement>('meta[name="onedit-host-origins"]');
  if(window.parent===window||!next)return;
  const entry=next;
  const origins=entry.content.split(/\s+/).filter(validOrigin);
  if(!origins.length)return ()=>{}; // Explicit opt-in misconfiguration fails closed.
- return connectAIHost(window,host,{origins,permissions:hostRoom?['read','edit']:permissionSet,adopt,busy,redraw,observeNative,openGate:configuredHostOpenGate(host.adapter.doc),
+ return connectAIHost(window,host,{origins,permissions:hostRoom?['read','edit']:permissionSet,adopt,busy,redraw,observeNative,presentation,openGate:configuredHostOpenGate(host.adapter.doc),
   policy:sessionProof=>async (request:AuthorityRequest)=>{
    const response=await fetch('/api/onedit-ai/authorize',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{'content-type':'application/json'},body:JSON.stringify({...request,...version,sessionProof}),signal:AbortSignal.timeout(5000)});

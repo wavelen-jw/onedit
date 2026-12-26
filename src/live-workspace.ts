@@ -48,7 +48,7 @@ export function installWorkspace(
   // footprint even when room controls change. Embedded rooms use the footer.
   if (!hostRoom) {
     css.textContent += `
-      body.workspace-modern:has(#co-bar) > header {
+      body.workspace-modern > header[data-live-inset] {
         padding-inline-end: max(12px, var(--room-inset, 0px));
       }
       body.workspace-modern #co-bar:not(.co-attention) {
@@ -58,14 +58,23 @@ export function installWorkspace(
       @media (max-width:700px) {
         body.workspace-modern #co-bar:not(.co-attention) { max-width: min(50vw, calc(100vw - 152px)) }
       }`;
+    // Reserve space on the header alone. An inherited variable on body
+    // would invalidate the entire SVG and toolbar at every ACK transition.
+    let reservation=0;
     const reserve = () => {
+      if(reservation){cancelAnimationFrame(reservation);reservation=0}
+      const header=document.querySelector<HTMLElement>('body > header');
+      if(!header)return;
       const box = panel.getBoundingClientRect();
-      const inset = box.top < (document.querySelector('body > header')?.clientHeight ?? 0)
+      const inset = box.top < header.clientHeight
         ? Math.ceil(window.innerWidth - box.left) + 6 : 0;
-      document.body.style.setProperty('--room-inset', inset + 'px');
+      if(!header.hasAttribute('data-live-inset'))header.toggleAttribute('data-live-inset',true);
+      if(header.style.getPropertyValue('--room-inset')!==inset+'px')header.style.setProperty('--room-inset', inset + 'px');
     };
     new ResizeObserver(reserve).observe(panel);
-    new MutationObserver(reserve).observe(panel, {attributes: true, attributeFilter: ['class']});
+    new MutationObserver(()=>{
+      if(!reservation)reservation=requestAnimationFrame(reserve);
+    }).observe(panel, {attributes: true, attributeFilter: ['class']});
     window.addEventListener('resize', reserve);
   }
   const box = share.querySelector('input')!,
@@ -353,7 +362,11 @@ export function installWorkspace(
         }
         mountHostView(live,origin,digest);
         const bar=document.getElementById("co-bar")!;
-        new ResizeObserver(()=>document.body.style.setProperty("--co-height",bar.offsetHeight+"px")).observe(bar);
+        new ResizeObserver(()=>{
+          const height=bar.offsetHeight+"px";
+          if(document.body.style.getPropertyValue("--co-height")!==height)
+            document.body.style.setProperty("--co-height",height);
+        }).observe(bar);
         document.body.inert = false;
         live.showRecovery();
         return live;

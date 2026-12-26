@@ -279,3 +279,14 @@ test('workspace controls follow the live state, including unconfirmed work and e
   assert.equal(view({sealed:true}).resumeLink,true);
   assert.equal(view({issue:'ACCESS'}).mode,'stop');
 });
+
+test('receipt batching protects self ACK and the first edit after an idle interval',async()=>{
+  const {receiptDelay}=await import(source+'live-replay.js');
+  assert.equal(receiptDelay(true,true,true,0,1000),0);
+  assert.equal(receiptDelay(false,false,false,Infinity,0),0);
+  assert.equal(receiptDelay(false,false,false,60,200),0);
+  assert.equal(receiptDelay(false,true,false,100,200),18);
+  assert.equal(receiptDelay(false,false,false,17,7),18);
+  assert.equal(receiptDelay(false,false,false,12,35.1),36);
+  assert.equal(receiptDelay(false,false,false,5,400),54);
+});

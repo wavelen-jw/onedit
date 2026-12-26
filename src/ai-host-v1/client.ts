@@ -24,7 +24,26 @@ async function verifyTransfer(value:unknown){
  if(hash!==value.sha256)throw new AIError('INVALID_REQUEST','파일 SHA-256이 맞지 않습니다.');
 }
 
+type StopReason='auth-expired'|'viewer'|'revoked'|'room-expired';
+type StopReceipt={reason:StopReason;queued:number;awaitingAck:number;parked:number;composing:boolean;reviewRequired:boolean;backup:'saved'|'empty'|'unavailable'};
 export class OneditHostClient {
+ private suspended=false;
+ private stopping?:{id:string;finish:(r?:StopReceipt)=>void};
+ suspendLive(reason:StopReason):Promise<StopReceipt>{
+  if(this.closed||this.stopping||!['auth-expired','viewer','revoked','room-expired'].includes(reason))
+    return Promise.reject(new AIError('INVALID_REQUEST','공동편집 연결을 확인하세요.'));
+  return new Promise((resolve,reject)=>{
+   const id=crypto.randomUUID();
+   this.suspended=true;
+   const timer=setTimeout(()=>this.stopping?.finish(),5000);
+   this.stopping={id,finish:r=>{
+    clearTimeout(timer);this.stopping=undefined;
+    if(r)resolve(r);else reject(new AIError('TIMEOUT','보관 결과를 확인하지 못했습니다. 창을 유지하세요.'));
+   }};
+   try{this.port.postMessage({...version,sessionId:this.sessionId,type:'suspend-live-v1',requestId:id,reason})}
+   catch{this.stopping.finish()}
+  });
+ }
  private pending=new Map<string,Waiting>();
  private listeners=new Set<(e:HostEvent)=>void>();
  private closed=false;
@@ -33,7 +52,7 @@ export class OneditHostClient {
   port.onmessage=e=>void this.receive(e.data);
   port.onmessageerror=()=>this.close(false);port.start();
  }
- static async connect(frame:HTMLIFrameElement,origin:string,options:{sessionProof:string;permissions:Scope[];sessionId?:string;checkedOpen?:boolean;liveSync?:boolean;print?:boolean;memos?:boolean;memoAuthor?:string}){
+ static async connect(frame:HTMLIFrameElement,origin:string,options:{sessionProof:string;permissions:Scope[];sessionId?:string;checkedOpen?:boolean;liveSync?:boolean;liveIdle?:boolean;print?:boolean;memos?:boolean;memoAuthor?:string}){
   let target:URL;
   try{target=new URL(origin);}catch{throw new AIError('ORIGIN_NOT_ALLOWED','정확한 편집기 origin이 필요합니다.');}
   if(target.origin!==origin||!(target.protocol==='https:'||target.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(target.hostname))||
@@ -42,7 +61,7 @@ export class OneditHostClient {
   const sessionId=options.sessionId??crypto.randomUUID(),requestId=crypto.randomUUID();
   // A nested print surface inherits all sandbox restrictions.
   const print=options.print===true&&(!frame.hasAttribute('sandbox')||frame.sandbox.contains('allow-modals'));
-  const hello={...version,...(options.memos?{memos:true,...(options.memoAuthor?{memoAuthor:options.memoAuthor}:{})}:{}),...(print?{print:true}:{}),type:'connect',sessionId,requestId,permissions:options.permissions,sessionProof:options.sessionProof,...(options.liveSync?{liveSync:true}:{}),...(options.checkedOpen?{feature:checkedOpenFeature}:{})};
+  const hello={...version,...(options.memos?{memos:true,...(options.memoAuthor?{memoAuthor:options.memoAuthor}:{})}:{}),...(print?{print:true}:{}),type:'connect',sessionId,requestId,permissions:options.permissions,sessionProof:options.sessionProof,...(options.liveSync?{liveSync:true}:{}),...(options.liveIdle?{liveIdle:true}:{}),...(options.checkedOpen?{feature:checkedOpenFeature}:{})};
   check(connectSchema,hello);
   const ports=new MessageChannel(),client=new OneditHostClient(ports.port1,sessionId);
   try{
@@ -65,6 +84,16 @@ export class OneditHostClient {
  }
  private async receive(raw:unknown){
   if(!isObject(raw)||raw.sessionId!==this.sessionId||!versionMatches(raw))return;
+  if(raw.type==='suspend-live-v1'){
+   const r=raw.result;
+   if(this.stopping&&this.stopping.id===raw.requestId&&isObject(r)&&Object.keys(r).length===7&&
+     ['auth-expired','viewer','revoked','room-expired'].includes(String(r.reason))&&
+     ['saved','empty','unavailable'].includes(String(r.backup))&&
+     typeof r.reason==='string'&&typeof r.backup==='string'&&
+     [r.queued,r.parked,r.awaitingAck].every(n=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0)&&
+     typeof r.composing==='boolean'&&typeof r.reviewRequired==='boolean')this.stopping.finish(r as StopReceipt);
+   return;
+  }
   if(raw.type==='diagnostics-v1'){
    const d=this.diagnostic;
    if(!d||!isDiagnostic(raw.summary))return;
@@ -102,6 +131,7 @@ export class OneditHostClient {
   else w.reject(remoteError(raw.error));
  }
  async request<M extends Method>(method:M,params:Input[M],options:Options={}):Promise<Output[M]>{
+  if(this.suspended)throw new AIError('SESSION_CLOSED','중지된 공동편집 세션입니다. 다시 입장하세요.');
   const requestId=crypto.randomUUID();
   // Keep the caller's original file bytes. Copy to an owned transferable first.
   let payload:unknown=params,transfer:ArrayBuffer[]=[];
@@ -137,6 +167,7 @@ export class OneditHostClient {
   };
  }
  close(notify=true){
+  this.stopping?.finish();
   this.diagnostic?.done?.(false);this.diagnostic=undefined;
   if(this.closed)return;this.closed=true;
   if(notify)try{this.port.postMessage({...version,type:'disconnect',sessionId:this.sessionId});}catch{}

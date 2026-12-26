@@ -65,3 +65,33 @@ export class BinaryOutbox {
     }
   }
 }
+
+// Standalone text receipts only. Embedded sessions use encrypted HostDrafts.
+// Update the presence bit only after storage confirms the change.
+export class LocalOutbox {
+  private present = false;
+  constructor(readonly key: string) {}
+  read() {
+    const value = localStorage.getItem(this.key);
+    this.present = !!value;
+    return value;
+  }
+  save(value: string) {
+    localStorage.setItem(this.key, value);
+    this.present = true;
+  }
+  clear() {
+    if (!this.present) return;
+    localStorage.removeItem(this.key);
+    this.present = false;
+  }
+  // Check the compact receipt's budget under the rollback snapshot without
+  // publishing an uncommitted edit, even if the actual receipt already exists.
+  checkSize(required: number) {
+    const prior = localStorage.getItem(this.key)?.length ?? 0;
+    if (required <= prior) return;
+    const probe = this.key + '/quota';
+    localStorage.setItem(probe, ' '.repeat(required - prior));
+    localStorage.removeItem(probe);
+  }
+}

@@ -88,3 +88,102 @@ export function validRestoreHead(m:{logFrom?:number,restoredAt?:number,head:numb
   return m.logFrom===0&&Number.isSafeInteger(m.restoredAt)&&m.restoredAt>=0&&m.restoredAt<=m.head&&
     m.historyHead-m.edition===m.head-m.restoredAt;
 }
+
+// A remote burst can take longer to present than the normal one-frame
+// collection window. Reuse the last observed paint cost only for the next
+// burst, capped at two more frames. Never debounce a receipt that frees an
+// outgoing operation. A pending timer keeps its original deadline.
+const frameMs = 18;
+export function receiptDelay(ack:boolean, pending:boolean, scheduled:boolean, sincePaint:number, paintMs:number) {
+  if (ack) return 0;
+  const window = Math.min(3 * frameMs, Math.max(frameMs, Math.ceil(paintMs)));
+  if (!pending && !scheduled && sincePaint >= window) return 0;
+  return sincePaint < window ? window : frameMs;
+}
+
+// A collection timer can expire just after a writer has published new SVG.
+// Let that frame finish before doing another native replay. Only peer commits
+// may yield, and only up to the original burst budget, even in a hidden tab.
+// Never defer a self ACK or split model publication from its presentation.
+export class ReceiptTimer {
+  private timer?:ReturnType<typeof setTimeout>;
+  private frame?:number;
+  private yielded=false;
+  constructor(private readonly drain:()=>void){}
+  get scheduled(){return this.timer!==undefined}
+  get awaitingPaint(){return this.frame!==undefined}
+  inserted(){
+    if(this.awaitingPaint)return;
+    this.frame=requestAnimationFrame(()=>{
+      this.frame=undefined;
+      if(!this.yielded)return;
+      this.cancel();
+      this.timer=setTimeout(this.flush,0);
+    });
+  }
+  cancel(){
+    if(this.timer!==undefined)clearTimeout(this.timer);
+    this.timer=undefined;
+    this.yielded=false;
+  }
+  private readonly flush=()=>{
+    this.cancel();
+    this.drain();
+  };
+  later(delay:number,peerOnly=false){
+    if(this.scheduled)return;
+    if(!peerOnly){this.timer=setTimeout(this.flush,delay);return}
+    const deadline=performance.now()+3*frameMs;
+    this.timer=setTimeout(()=>{
+      const remaining=deadline-performance.now();
+      if(!this.awaitingPaint||remaining<=0)return this.flush();
+      this.yielded=true;
+      this.timer=setTimeout(this.flush,Math.ceil(remaining));
+    },delay);
+  }
+}
+
+// The journal reconstructs the complete document, including edits made by
+// this actor in older windows. Only the grant's own undo/redo suffix belongs
+// to this window. The server supplies a local sequence, not an actor serial.
+export class RecoveryWindow {
+  private prior?:Set<string>;
+  private constructor(readonly sourceSha:string, readonly undoFrom:number, private readonly actor:string){}
+  static ready(m:{recoveryBase?:boolean;sourceSha?:string;undoFrom?:number;head:number;actor:string},
+      embedded:boolean,first:boolean,previous?:RecoveryWindow){
+    if(m.recoveryBase!==true){
+      must(!previous,'SESSION');
+      return;
+    }
+    const {sourceSha,undoFrom,head,actor}=m;
+    must(embedded&&typeof sourceSha==='string'&&/^[a-f0-9]{64}$/.test(sourceSha)&&
+      Number.isSafeInteger(head)&&typeof undoFrom==='number'&&Number.isSafeInteger(undoFrom)&&
+      undoFrom>=0&&undoFrom<=head,'SESSION');
+    if(first)return new RecoveryWindow(sourceSha,undoFrom,actor);
+    must(previous&&previous.actor===actor&&previous.sourceSha===sourceSha&&
+      previous.undoFrom===undoFrom,'SESSION');
+    return previous;
+  }
+  depth(stack:readonly {id:string}[],journal:readonly Action[]){
+    if(!stack.length||journal.length<this.undoFrom)return 0;
+    if(!this.undoFrom)return stack.length;
+    if(!this.prior){
+      this.prior=new Set();
+      for(let i=0;i<this.undoFrom;i++){
+        const op=journal[i];
+        if(op.actor===this.actor)this.prior.add(op.group);
+      }
+    }
+    // New writes append undo groups and clear redo. Travel transfers only
+    // the top group, so inaccessible groups always form a stack prefix.
+    if(this.prior.has(stack[stack.length-1].id))return 0;
+    if(!this.prior.has(stack[0].id))return stack.length;
+    let lo=0,hi=stack.length-1;
+    while(lo+1<hi){
+      const mid=(lo+hi)>>>1;
+      if(this.prior.has(stack[mid].id))lo=mid;
+      else hi=mid;
+    }
+    return stack.length-hi;
+  }
+}

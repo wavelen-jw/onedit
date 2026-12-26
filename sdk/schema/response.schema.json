@@ -59,6 +59,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -503,6 +513,16 @@
             "live": {
               "type": "object",
               "properties": {
+                "idle": {
+                  "enum": [
+                    "active",
+                    "away",
+                    "warning",
+                    "parked",
+                    "resuming",
+                    "full"
+                  ]
+                },
                 "room": {
                   "type": "string",
                   "maxLength": 128,
@@ -1298,6 +1318,16 @@
                 "live": {
                   "type": "object",
                   "properties": {
+                    "idle": {
+                      "enum": [
+                        "active",
+                        "away",
+                        "warning",
+                        "parked",
+                        "resuming",
+                        "full"
+                      ]
+                    },
                     "room": {
                       "type": "string",
                       "maxLength": 128,
@@ -1554,6 +1584,59 @@
                   ],
                   "additionalProperties": false
                 },
+                "selectionStatus": {
+                  "type": "object",
+                  "properties": {
+                    "canAsk": {
+                      "type": "boolean"
+                    },
+                    "canEdit": {
+                      "type": "boolean"
+                    },
+                    "askReason": {
+                      "enum": [
+                        "OK",
+                        "NO_SELECTION",
+                        "MIXED_FORMAT",
+                        "MULTIPLE_PARAGRAPHS",
+                        "MULTIPLE_CELLS",
+                        "READ_ONLY",
+                        "COMPOSING",
+                        "SYNC_REQUIRED",
+                        "BUSY",
+                        "LIMIT",
+                        "UNSUPPORTED",
+                        "PERMISSION_DENIED"
+                      ]
+                    },
+                    "editReason": {
+                      "enum": [
+                        "OK",
+                        "NO_SELECTION",
+                        "MIXED_FORMAT",
+                        "MULTIPLE_PARAGRAPHS",
+                        "MULTIPLE_CELLS",
+                        "READ_ONLY",
+                        "COMPOSING",
+                        "SYNC_REQUIRED",
+                        "BUSY",
+                        "LIMIT",
+                        "UNSUPPORTED",
+                        "PERMISSION_DENIED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "canAsk",
+                    "canEdit",
+                    "askReason",
+                    "editReason"
+                  ],
+                  "additionalProperties": false
+                },
+                "matchesSaved": {
+                  "type": "boolean"
+                },
                 "handoff": {
                   "anyOf": [
                     {
@@ -1772,6 +1855,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -2808,6 +2901,11 @@
             "result": {
               "type": "object",
               "properties": {
+                "fileName": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "minLength": 5
+                },
                 "candidateId": {
                   "type": "string",
                   "maxLength": 128,
@@ -3372,6 +3470,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -4136,6 +4244,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -4585,6 +4703,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -7359,6 +7487,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -8197,6 +8335,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -8486,6 +8634,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -8892,6 +9050,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -9181,6 +9349,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -9766,6 +9944,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -10055,6 +10243,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -10461,6 +10659,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -10750,6 +10958,16 @@
                                         "live": {
                                           "type": "object",
                                           "properties": {
+                                            "idle": {
+                                              "enum": [
+                                                "active",
+                                                "away",
+                                                "warning",
+                                                "parked",
+                                                "resuming",
+                                                "full"
+                                              ]
+                                            },
                                             "room": {
                                               "type": "string",
                                               "maxLength": 128,
@@ -11309,6 +11527,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -11766,6 +11994,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,
@@ -12656,6 +12894,16 @@
                     "live": {
                       "type": "object",
                       "properties": {
+                        "idle": {
+                          "enum": [
+                            "active",
+                            "away",
+                            "warning",
+                            "parked",
+                            "resuming",
+                            "full"
+                          ]
+                        },
                         "room": {
                           "type": "string",
                           "maxLength": 128,

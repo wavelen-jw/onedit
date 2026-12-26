@@ -4,6 +4,7 @@ import {existsSync,lstatSync,readdirSync,unlinkSync,rmdirSync,statfsSync} from '
 import {join} from 'node:path';
 import {readLink,ended} from './room-access.mjs';
 import assert from 'node:assert/strict';
+import {recoveryTables} from './room-recovery.mjs';
 
 const grace=7*86400000;
 export function eligible(info,link,now){
@@ -61,6 +62,10 @@ export function collect(db,home,known,prune){
     try{
       assert.equal(db.prepare('SELECT head FROM anchor WHERE room=?').get(id)?.head,info.link.archive.head,'ARCHIVE_HEAD');
       db.prepare('INSERT INTO disposal VALUES(?)').run(id);
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='replay_proofs'").get())
+        db.prepare('DELETE FROM replay_proofs WHERE room=?').run(id);
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_bases'").get())
+        for(const table of recoveryTables)db.prepare('DELETE FROM '+table+' WHERE room=?').run(id);
       for(const table of ['host_decisions','edits','clients','revoked','anchor'])
         db.prepare('DELETE FROM '+table+' WHERE room=?').run(id);
       db.exec('COMMIT');

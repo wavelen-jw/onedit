@@ -41,7 +41,7 @@ function need(
 }
 const equal = (x: unknown, y: unknown) =>
   JSON.stringify(x) === JSON.stringify(y);
-const forbidden =
+export const forbiddenRangeText =
   /[\u0000-\u001f\u007f-\u009f\u2028\u2029\uFFFC\p{Surrogate}]/u;
 type Version = { documentInstanceId: string; mutationRevision: number };
 type Intent = { readonly rangeId: string; readonly replacement: string };
@@ -167,7 +167,7 @@ function inspectParagraph(a: RhwpAdapter, selection: Selection, mixed = false): 
   need(paragraph.length <= 200_000, "RANGE_TOO_LARGE");
   const scalars = Array.from(paragraph);
   need(
-    !forbidden.test(paragraph),
+    !forbiddenRangeText.test(paragraph),
     "UNSUPPORTED_RANGE",
     "CONTROL_OR_INVALID_TEXT",
   );
@@ -410,7 +410,7 @@ function inspect(a: RhwpAdapter, selection: Selection, mixed = false): CapturedR
 function replacementParts(r: CapturedRange, replacement: string) {
   need(
     typeof replacement === "string" &&
-      !forbidden.test(replacement.replaceAll("\n", "")),
+      !forbiddenRangeText.test(replacement.replaceAll("\n", "")),
     "INVALID_REPLACEMENT",
   );
   need([...replacement].length <= limits.selection, "CONTENT_LIMIT_EXCEEDED");
@@ -430,7 +430,7 @@ function replacementParts(r: CapturedRange, replacement: string) {
 
 function replaced(r: Range, replacement: string) {
   need(
-    typeof replacement === "string" && !forbidden.test(replacement),
+    typeof replacement === "string" && !forbiddenRangeText.test(replacement),
     "INVALID_REPLACEMENT",
   );
   need(
@@ -627,7 +627,7 @@ export class AiNativeRange {
       documentWriters.delete(record.doc);
     }
   }
-  // Validate a whole paragraph through the same admission path as a real selection.
+  // Discovered paragraphs and literal phrases use the same checks as a real selection.
   describeTarget(selection: Selection) {
     const r = inspectParagraph(this.editor.adapter, selection);
     need(!r.memo,"UNSUPPORTED_RANGE","EXPLICIT_MEMO_SELECTION_REQUIRED");
@@ -643,10 +643,8 @@ export class AiNativeRange {
       equal(now.properties,old.properties),"STALE_DOCUMENT");
     this.#ranges.set(rangeId,{...old,...now,doc:a.doc});
   }
-  async capture(target?: Selection, live=false, allowMemo=false) {
-    const a = this.editor.adapter,
-      doc = a.doc,
-      lifetime = this.#lifetime;
+  #inspectSelection(target: Selection | undefined, mixed:boolean, allowMemo:boolean) {
+    const a = this.editor.adapter;
     editable(a);
     // For supported text, resolve the Interaction-owned native selection
     // reference before sealing the range. No focus/DOM dependence thereafter.
@@ -661,8 +659,19 @@ export class AiNativeRange {
       s.kind === "text" && !nested(s.focus) && !nested(s.anchor)
         ? this.editor.capture().selection
         : s);
-    const range = inspect(a, selection, live);
+    const range = inspect(a, selection, mixed);
     need(!range.memo || (allowMemo && !target), "UNSUPPORTED_RANGE", "EXPLICIT_MEMO_SELECTION_REQUIRED");
+    return range;
+  }
+  // Use the same native owner, grapheme, length, control and shape checks as
+  // capture. A status query must not retain a range or consume a capture slot.
+  inspectForHost(allowMemo:boolean) {
+    const r=this.#inspectSelection(undefined,true,allowMemo);
+    return {source:r.text,mixed:(r.segments??[r]).some(part=>!!part.shapes&&!part.memo)};
+  }
+  async capture(target?: Selection, live=false, allowMemo=false, questionOnly=false) {
+    const a = this.editor.adapter, doc = a.doc, lifetime = this.#lifetime;
+    const range = this.#inspectSelection(target,live||questionOnly,allowMemo);
     const encoder = new TextEncoder();
     const [sourceHash, formatDigest] = await Promise.all([
       sha(encoder.encode(range.text)),
@@ -676,7 +685,7 @@ export class AiNativeRange {
     need(this.#ranges.size < 32, "RANGE_LIMIT");
     const rangeId = crypto.randomUUID();
     const targetId = crypto.randomUUID();
-    this.#ranges.set(rangeId, {
+    if(!questionOnly)this.#ranges.set(rangeId, {
       ...range,
       doc,
       rangeId,

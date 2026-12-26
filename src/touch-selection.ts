@@ -14,7 +14,7 @@ export function mountTouchSelectionHandles(document:Document,editor:Interaction,
     if(applying)return;
     if(drag&&drag.stamp!==stamp())drag=undefined;
     const s=editor.selection;
-    root.hidden=!options.active()||options.blocked()||s.kind!=='text'||samePosition(s.anchor,s.focus);
+    root.toggleAttribute('hidden', !options.active()||options.blocked()||s.kind!=='text'||samePosition(s.anchor,s.focus));
     if(root.hidden)return;
     try {if(s.kind!=='text')return;
       for(const[i,p]of[s.anchor,s.focus].entries()) {

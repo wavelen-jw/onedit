@@ -6,8 +6,8 @@ export type Capture={id:string;rangeId:string;targetId:string;source:string;sour
 export const current=(h:ExternalHost)=>({documentId:h.a.documentId,expectedRevision:h.a.revision});
 /** Host-facing context only. B owns all native owner, shape and Unicode write
  * admission. Verify its sealed source before retaining any adjacent text. */
-export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number,target?:import('../model.js').Selection,live=false,allowMemo=false):Promise<Capture>{
- const r=await native.capture(target,live,allowMemo);
+export async function captureRange(_h:ExternalHost,native:AiNativeRange,now:number,target?:import('../model.js').Selection,live=false,allowMemo=false,questionOnly=false):Promise<Capture>{
+ const r=await native.capture(target,live,allowMemo,questionOnly);
  return {id:crypto.randomUUID(),rangeId:r.rangeId,targetId:r.targetId,source:r.source,sourceHash:r.sourceHash,formatDigest:r.formatDigest,paragraph:r.paragraph,format:r.format,expiresAt:now+limits.snapshotMs,start:r.start,end:r.end};
 }
 export function readRange(c:Capture,context?:unknown){

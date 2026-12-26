@@ -99,12 +99,13 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     const label = state.saving ? "저장 중" : state.busy ? "파일 처리 중"
       : failure ? "저장 실패"
       : pendingCurrent ? "다운로드 요청됨"
+      : state.dirty && state.matchesSaved ? "저장본과 동일"
       : state.dirty ? (files.editor.liveText ? "HWPX 저장 전" : "저장 필요") : state.request?.status === "completed" ? "저장됨" : "변경 없음";
     // The host owns the durable file version. The live bar reports sync only.
     if (hostRoom) { saved.hidden=true; saved.textContent=''; saved.removeAttribute('title'); return; }
     if (saved.textContent !== label) saved.textContent = label;
     saved.dataset.state = state.busy ? "busy" : failure ? "error"
-      : pendingCurrent ? "pending" : state.dirty ? "dirty" : "clean";
+      : pendingCurrent ? "pending" : state.dirty && !state.matchesSaved ? "dirty" : "clean";
     const earlierDownload = saved.dataset.state === "dirty" && state.request &&
       state.request.documentId === files.adapter.documentId && (state.request.revision < files.adapter.revision || files.locationChangedAfterDownload) &&
       (state.request.status === "awaiting-file" || state.request.status === "completed");

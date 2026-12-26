@@ -40,7 +40,8 @@ export function mountWorkspaceChrome(doc: Document, readDocument: () => {name: s
     const state = readDocument(), text = state.name;
     if (title.textContent !== text) title.textContent = text;
     if (doc.title !== text) doc.title = text;
-    title.title = text; title.dataset.dirty = String(state.dirty);
+    if (title.title !== text) title.title = text;
+    if (title.dataset.dirty !== String(state.dirty)) title.dataset.dirty = String(state.dirty);
     // Full status and notice text remains accessible even when visually elided.
     for (const id of ["status", "selection", "clipboard-status"]) {
       const node = doc.getElementById(id); if (node && node.title !== node.textContent) node.title = node.textContent ?? "";

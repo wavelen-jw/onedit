@@ -1,20 +1,21 @@
-import {historyPages} from './room-delivery.mjs';
+import {historyPages,maxPeerWrites} from './room-delivery.mjs';
 // One checked document and its durable lineage. Only a worker (or the in-process
 // single-room test controller) imports this file. Never transfer a native handle.
 import {readFileSync,existsSync,lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {inflateRawSync} from 'node:zlib';
 import {isDeepStrictEqual as same} from 'node:util';
 import assert from 'node:assert/strict';
 import {History,configureLedger,createLedgerTables} from './room-history.mjs';
-import {actorFor,readLink,storeLink,createFile,createRecord} from './room-access.mjs';
+import {actorFor,initialLink,readLink,storeLink,createFile,createRecord} from './room-access.mjs';
 import {fileDigest} from './workspace-integrity.mjs';
 import {pin} from './workspace-assets.mjs';
-import {open,inspectFile,sha,checkedExport,validateCopy} from './source.mjs';
+import {open,inspectFile,discover,sha,checkedExport,validateCopy,keyOf} from './source.mjs';
 const {advance,affected,enhanced,projectJournal,structural,withTextOrigin}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-edit.js');
-const {Flow}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-flow.js');
+const {Flow,rich:readStyles,change,fieldText}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-flow.js');
 const {locateRange,unchangedHistory,affectedByRange,checkedWrite}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-range.js');
-const {Model,operation,patches,must,value,boundary,actorPattern,submission,anchoredEdit}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-model.js');
+const {redoGuard,Model,operation,patches,must,value,boundary,actorPattern,submission,anchoredEdit}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-model.js');
 
 const baseKeys='type actor id base target group reviewAt';
 const keys=extra=>new Set((baseKeys+' '+extra).split(' '));
@@ -31,7 +32,9 @@ export function checkEnvelope(op){
     for(const m of op.members){must(m?.type==='write'&&!m.members,'INVALID_OPERATION');checkEnvelope(m)}
   }
 }
-export function createDocument(folder,{storagePin=pin,credentials:access,expires,source,crashHook,trace,stage,connection,checked=inspectFile}){
+export function createDocument(folder,{storagePin=pin,credentials:access,expires,hostOnly,lifetime,history,session,source,crashHook,trace,stage,connection,reserveMiB,checked=inspectFile}){
+  const recovery=history==='recovery-base-v1';
+  assert(!recovery||hostOnly&&lifetime==='explicit-close-v1','LEDGER_POLICY');
   const room=access.room,tickets=access.tickets.map((t,i)=>[t,String.fromCharCode(65+i)]);
   const dbfile=join(folder,'changes.db');
   const documentFile=join(folder,'document.json'),originFile=join(folder,'original.hwpx');
@@ -45,16 +48,19 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   const plain=op=>op.type==='write'&&!op.hostReceipt&&!op.format&&!op.members&&
     !op.cut.length&&!op.text.includes('\n');
   let identity,keys,seed,styles,index,fileSha,bytes,edit,texts,checkedContent,initial,filename;
+  let contentChecks;
   let memberBytes,memberSha,attachment,retained=0,historyWeight=0;
   const editWeight=action=>768+Buffer.byteLength(JSON.stringify(action))+
     (action.text?.length??0)*240+(action.cut?.length??0)*16;
-  let journal;
+  let journal,epochFields;
   const pages=historyPages();
   let model,log,revision,db,doc;
   const origin=()=>({seed,styles,keys});
   const baselines=new WeakMap();
   function guard(d,f,m){
-    const state=checkedContent(d,true,f,m);
+    return compareGuard(checkedContent(d,true,f,m),f,m);
+  }
+  function compareGuard(state,f,m){
     assert.deepEqual(state.texts,m.texts());
     if(!baselines.has(f.keys)){
       const {grid,remaining,sec,para}=state;
@@ -117,7 +123,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   function prepareUpload(){
     const original=lstatSync(originFile,{throwIfNoEntry:false});
     const link=lstatSync(join(folder,'link.json'),{throwIfNoEntry:false});
-    const state={generation:0,closed:false,expires};
+    const state=initialLink({hostOnly,lifetime,expires});
     const previous=db.prepare('SELECT head FROM anchor WHERE room=?').get(room);
     if(original)must(original.isFile()&&original.size===bytes.length&&
       fileDigest(originFile,Buffer.alloc(65536))===fileSha,'ALREADY_OPEN');
@@ -130,20 +136,219 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     // History checks an existing anchor's full document, filename and ACL binding.
     return !previous;
   }
-  function boot(create=false){
+  function boot(create=false,fromBase=false){
     db=connection??new DatabaseSync(dbfile);
     if(!connection){configureLedger(db);createLedgerTables(db)}
     if(create&&!source)create=prepareUpload();
-    journal=new History(db,identity,actorPattern,crashHook,stage,{room,create});
+    journal=new History(db,identity,actorPattern,crashHook,stage,{room,create,recovery,reserveMiB});
+    if(fromBase)assert(journal.recovery?.floor>0&&journal.recovery.start?.bytes,'LEDGER_BASE');
     for(const row of db.prepare('SELECT actor FROM revoked WHERE room=?').all(room))writers.set(row.actor,false);
-    useVersion(replay(journal.head));
+    if(!recovery)useVersion(replay(journal.head));
+    else if(session){
+      // A live grant survived a worker cache eviction. Keep its exact atom
+      // identities, even if the durable recovery prefix has moved meanwhile.
+      assert(session.head===journal.head,'SESSION_STALE');
+      journal.edition=session.edition;
+      if(session.bytes)setSeed(session.bytes,new Set(session.continued));
+      const actions=session.blocks.flatMap(b=>JSON.parse(inflateRawSync(b).toString())).concat(session.tail);
+      assert(actions.length+session.edition===journal.head,'SESSION_STALE');
+      const proof=journal.recovery.meta,count=journal.recovery.floor-session.edition;
+      let resumed;
+      if(proof?.edition===session.edition&&count>=proofMinimum&&actions.every(scalar)){
+        try{resumed=rebuild(actions,count,{matches:h=>h===proof.sha})}
+        catch(e){if(e instanceof WebAssembly.RuntimeError)throw e}
+      }
+      useVersion(resumed??rebuild(actions));
+      session=undefined;
+    }else if(journal.head){
+      const input=journal.recovery.start?.bytes??bytes;
+      const tail=journal.actions(journal.head);
+      let result=input;
+      if(tail.length){
+        const d=open(input);
+        try{
+          for(const action of tail)applyForward(d,action.patch);
+          result=checkedExport(d);
+          validateCopy(d,open(result));
+        }finally{d.free()}
+      }
+      journal.recovery.start=undefined;
+      const continued=new Set(journal.recovery.meta?.continued);
+      for(const action of tail)continued.add(keyOf(action.patch.pos));
+      setSeed(result,continued);
+      // A fresh epoch has no inherited personal Undo or peer continuations.
+      // head never rewinds. The Host already binds requests to edition+revision.
+      journal.edition=journal.head;
+      useVersion(rebuild([]));
+      serialized={seq:0,bytes,sha:sha(bytes),continued:epochFields};
+      if(tail.length)journal.snapshot(serialized,'base');
+    }else useVersion(rebuild([]));
+    if(recovery)journal.recovery.start=undefined;
+  }
+  function continuedFields(flow){
+    const result=[];
+    for(const {position:p,lengths} of flow.byName.values()){
+      if(p.kind==='body'){
+        for(let i=0;i<lengths.length;i++)if(lengths[i]>2048)result.push(keyOf({...p,para:p.para+i}));
+      }else if(lengths.reduce((s,n)=>s+n+1,-1)>8192)result.push(keyOf(p));
+    }
+    return result.length?result:undefined;
+  }
+  function setSeed(data,continued){
+    // A previously editable field may now exceed the fresh admission size.
+    // Do not share this discovery result with the upload cache.
+    const input=inspectFile(data,continued);
+    assert.equal(input.attachment,attachment,'LEDGER_ATTACHMENT');
+    ({keys,seed,styles,bytes,edit,texts,checkedContent,contentChecks,initial,memberBytes}=input);
+    memberSha=memberBytes?sha(memberBytes):input.fileSha;
+    epochFields=continuedFields(new Flow(keys,seed));
+    baselines.set(keys,initial);
+    retained=128*1024+bytes.length*3+(memberBytes?.length??0)+
+      Object.values(seed).reduce((n,s)=>n+s.length*240,0)+input.counts.pages*48*1024;
+  }
+  // Persist only the physical, validated effect of a scalar edit. Replaying
+  // "undo group G" would require retaining every group back to the beginning.
+  // Splits, rich changes and non-contiguous effects take the checked native
+  // snapshot path instead of approximating a splice across boundaries.
+  function forward(t,diff,before,after){
+    if(diff.length!==1)return;
+    const [{from,to,put}]=diff;
+    if(/[\r\n\u2028\u2029]/u.test(put))return;
+    const pos=index.point(t,from),end=index.point(t,to);
+    if(end.offset-pos.offset!==to-from||end.para!==pos.para||end.cellPara!==pos.cellPara)return;
+    const start=from-pos.offset;
+    let stop=to;
+    while(stop<before.length&&before[stop].value!=='\n')stop++;
+    const putShapes=after.slice(from,from+[...put].length).map(a=>a.shape);
+    if(!putShapes.every(Number.isSafeInteger))return;
+    return {pos,end:end.offset,put,putShapes,before:sha(value(before.slice(start,stop)))};
+  }
+  function applyForward(d,patch){
+    const {pos,end,put,putShapes,before}=patch;
+    const current=fieldText(d,pos);
+    assert(typeof current==='string'&&sha(current)===before,'LEDGER_POSITION');
+    const positions={row:{...pos,offset:0}},values={row:current};
+    const old=new Model(values,readStyles(d,positions,values)).visible('row');
+    const from=pos.offset;
+    assert(from>=0&&from<=end&&end<=old.length&&[...put].length===putShapes.length,'LEDGER_RANGE');
+    const added=[...put].map((v,i)=>({value:v,id:'add'+i,shape:putShapes[i],owner:'',cuts:[]}));
+    const next=old.slice(0,from).concat(added,old.slice(end));
+    change(d,new Flow(positions,values),'row',old,next,[{from,to:end,put}]);
+  }
+  // Only durable, scalar prefixes are candidates. Rebuild a detached
+  // native handle from the last verified base, folding splices by physical
+  // paragraph. A projection is accepted only for a byte-identical export
+  // and the full round-trip checks against the captured copy-on-write model.
+  // Never mutate or restore a snapshot on the live document between calls.
+  function prepareBase(){
+    const r=journal.recovery;
+    if(!r?.due(journal.head,0)||journal.prepared)return;
+    const prefix=journal.freeze(),flow=index,frozen=model;
+    const witness=sha(checkedExport(doc));
+    function* detached(){
+      const stored=r.read.get(room,'base');
+      assert(stored?stored.seq===r.floor&&sha(stored.bytes)===r.meta.sha:r.floor===0,'LEDGER_BASE');
+      const d=open(stored?.bytes??bytes);
+      try{
+        yield;
+        const groups=new Map();
+        for(const action of journal.actions(prefix.seq)){
+          const patch=action.patch,k=JSON.stringify({...patch.pos,offset:0});
+          let group=groups.get(k);
+          if(!group)groups.set(k,group=[]);
+          group.push(patch);
+        }
+        yield;
+        for(const group of groups.values()){
+          const pos={...group[0].pos,offset:0},positions={row:pos},values={row:fieldText(d,pos)};
+          const old=new Model(values,readStyles(d,positions,values)).visible('row');
+          const next=old.slice();
+          for(const [i,p] of group.entries()){
+            const from=p.pos.offset;
+            assert(sha(value(next))===p.before&&from>=0&&from<=p.end&&p.end<=next.length,'LEDGER_POSITION');
+            const added=[...p.put].map((v,j)=>({value:v,id:'add'+i+':'+j,shape:p.putShapes[j],owner:'',cuts:[]}));
+            assert(added.length===p.putShapes.length,'LEDGER_RANGE');
+            next.splice(from,p.end-from,...added);
+            if(i%32===31)yield;
+          }
+          change(d,new Flow(positions,values),'row',old,next);
+          yield;
+        }
+        const expected=compareGuard(yield* contentChecks(d,true,flow,frozen),flow,frozen);
+        yield;
+        const b=checkedExport(d);
+        assert(witness===sha(b),'PROJECTION_CHANGED');
+        yield;
+        const fresh=open(b);
+        let owned=true;
+        try{
+          yield;
+          assert.equal(fresh.workspaceAttachmentProof(),attachment,'ROUNDTRIP_DRIFT');
+          assert.deepEqual(yield* contentChecks(fresh,true,flow,frozen),expected);
+          yield;
+          owned=false;
+          validateCopy(d,fresh);
+        }finally{if(owned)fresh.free()}
+        yield;
+        const copy={bytes:b,sha:witness,continued:continuedFields(flow)};
+        prefix.install(copy);
+      }finally{d.free()}
+    }
+    return {current:prefix.current,steps:detached()};
+  }
+  const proofMinimum=128;
+  const scalar=op=>op.type==='undo'||op.type==='redo'||(op.type==='write'&&
+    !op.format&&!op.members&&!op.hostReceipt&&!/[\r\n\u2028\u2029]/u.test(op.text));
+  // Reconstruct every atom, tombstone, actor group and original interval.
+  // Project the net difference only for a previously verified scalar prefix.
+  // It is usable solely if the actual checked export matches byte for byte.
+  function recoverPrefix(candidate,actions,count,proof){
+    const {doc,model,log,byId,recent}=candidate;
+    const touched=new Map();
+    for(let i=0;i<count;i++){
+      const action=actions[i],t=action.target,prev=model.visible(t);
+      if(!touched.has(t))touched.set(t,prev);
+      validateSource(action,candidate);
+      model.apply(action);
+      const seq=++candidate.revision;
+      rememberBefore(t,prev,seq,action.actor,recent);
+      const entry={action,seq};byId.set(action.id,entry);log.push(entry);
+    }
+    for(const [t,prev] of touched){
+      const now=model.visible(t);
+      const ps=patches(prev,now);
+      // A deletion crossing a paragraph boundary can move later anchors.
+      for(const p of ps)assert(!prev.slice(p.from,p.to).some(a=>a.value==='\n'),'MOVED_ANCHOR');
+      edit(doc,t,ps,candidate.index,prev,now);
+    }
+    candidate.index=candidate.index.updated(model,touched.keys());
+    const copy=verified(candidate);
+    assert(proof.matches(copy.sha),'PROJECTION_CHANGED');
+    if(count===actions.length)candidate.copy=copy;
   }
   function replay(at){
+    const actions=journal.actions(at);
+    if(at===journal.head&&actions.length>=proofMinimum&&actions.every(scalar)){
+      const proof=journal.checkpoint(pin);
+      const count=proof?actions.length-proof.tail:0;
+      if(count>=proofMinimum){
+        try{
+          const result=rebuild(actions,count,proof);
+          events.push({event:'replay-verified',count});
+          return result;
+        }catch(error){
+          if(error instanceof WebAssembly.RuntimeError)throw error;
+          events.push({event:'replay-fallback'});
+        }
+      }
+    }
+    return rebuild(actions);
+  }
+  function rebuild(actions,count=0,proof){
     const candidate={model:new Model(seed,styles),doc:open(bytes),index:new Flow(keys,seed),
       log:[],byId:new Map(),revision:0,recent:[]};
     const {doc,model,log,byId,recent}=candidate;
     try{
-      const actions=journal.actions(at);
       if(actions.some(op=>op.type==='edit'||op.format||op.members)){
         const frame=projectJournal(doc,origin(),actions);
         candidate.model=frame.model;candidate.index=frame.flow;
@@ -154,8 +359,10 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         return candidate;
       }
       withTextOrigin(doc,actions,after=>{
+        if(count)recoverPrefix(candidate,actions,count,proof);
         let prior;
-        for(const action of actions){
+        for(let i=candidate.revision;i<actions.length;i++){
+          const action=actions[i];
           const t=action.target,prev=model.visible(t);
           validateSource(action,candidate);
           model.apply(action);
@@ -179,13 +386,14 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     pages.clear();
     const prior=doc;
     ({model,index,doc,log,byId,revision,recent}=next);
+    serialized=next.copy;
     prior?.free();
     receipts.clear();
     for(const e of log)if(e.action.hostReceipt)receipts.set(e.action.hostReceipt,e);
     historyWeight=log.reduce((size,e)=>size+editWeight(e.action),0);
   }
   function attach(checked,name){
-    ({keys,seed,styles,fileSha,bytes,edit,texts,checkedContent,initial}=checked);
+    ({keys,seed,styles,fileSha,bytes,edit,texts,checkedContent,contentChecks,initial}=checked);
     baselines.set(keys,initial);
     ({memberBytes,attachment}=checked);
     assert.equal(!!memberBytes,!!attachment,'MISSING_PRESENTATION');
@@ -195,9 +403,30 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     // records, native document pages and the separate checked revision buffer.
     retained=128*1024+bytes.length*3+(memberBytes?.length??0)+
       Object.values(seed).reduce((n,s)=>n+s.length*240,0)+checked.counts.pages*48*1024;
-    identity=sha(JSON.stringify({pin:storagePin,fileSha,...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
-    if(!resume&&source)storeLink(folder,access,{generation:0,closed:false,expires},false);
+    bind();
+    if(!resume&&source)storeLink(folder,access,initialLink({hostOnly,lifetime,expires}),false);
     boot(!resume);
+  }
+  function bind(){
+    identity=sha(JSON.stringify({pin:storagePin,fileSha,...(recovery?{history}:{}),...(attachment?{attachment,memberSha}:{}),filename,room,keys,invite:sha(access.invite),acl:tickets.map(([t,a])=>[sha(t),a])}));
+  }
+  // With a verified replacement base the original is never served as the
+  // working document. Recompute its binding from checked bytes and physical
+  // targets, but don't export and re-open that unused snapshot a second time.
+  // History verifies the binding, base and tail before setSeed re-admits
+  // the actual working document with its full round-trip checks.
+  function recoverBase(original,state){
+    if(!recovery||session||!connection||
+        !connection.prepare("SELECT 1 FROM room_bases WHERE room=? AND kind='base' AND seq>0").get(room))return false;
+    const originalDoc=open(original);
+    try{
+      if(originalDoc.workspaceAttachmentProof()||originalDoc.macroPreservationProof())return false;
+      keys=discover(originalDoc).keys;
+      attachment='';fileSha=state.sha;filename=state.filename;
+      bind();
+    }finally{originalDoc.free()}
+    boot(false,true);
+    return true;
   }
   // A stale sender has seen its base plus its own queued edits. In an
   // insertion-only suffix, erasing peer insertions preserves the order of
@@ -272,7 +501,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     const from=op.left===null?0:v.findIndex(a=>a.id===op.left)+1;
     const to=op.right===null?v.length:v.findIndex(a=>a.id===op.right);
     must((op.left===null||from>0)&&from<=to&&same(v.slice(from,to).map(a=>a.id),op.cut),'SOURCE_MISMATCH');
-    must(boundary(v,from)&&boundary(v,to),'GRAPHEME');
+    must(boundary(v,from,to),'GRAPHEME');
   }
   // Rebuild a single ordinary scalar replacement from the current authoritative
   // flow. No action, native coordinates or character style IDs from the host.
@@ -292,7 +521,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     const id=job.actor+'.'+(journal.serial(job.actor)+1);
     return checkedWrite(doc,index,model,p.range,p.before,p.after,job.actor,id,revision,receipt);
   }
-  function handle(op,actor,joinedAt,until,approvedLayout,previous) {
+  function handle(op,actor,joinedAt,until,approvedLayout,previous,embedded,undoFrom) {
     must(writers.get(actor)!==false&&op.actor===actor,'ACCESS');
     // Validate the client envelope before duplicate comparison and journalling.
     must(!Object.hasOwn(op,'committed'),'INVALID_RECEIPT');
@@ -302,6 +531,12 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       events.push({event:'duplicate',seq:seen.seq,actor});return {entry:seen,duplicate:true};
     }
     if(op.inputAt!==undefined)must(op.type==='write'&&Number.isSafeInteger(op.inputAt)&&op.inputAt>0&&op.inputAt<=Date.now()+1000,'STALE_TARGET');
+    if(recovery){
+      must(Number(op.id.split('.')[1])>journal.serial(actor),'OP_CONFLICT');
+      if(op.group!==op.id||op.type==='undo'||op.type==='redo')
+        must(byId.get(op.group)?.seq>undoFrom,'NOT_OWN_TOP');
+    }
+    if(op.type==='redo'&&embedded)must(!redoGuard(log,op.group,recovery?undoFrom:joinedAt,model),'STALE_TARGET');
     const rich=enhanced(op,model);
     if(!model.fields.has(op.target)&&!anchoredEdit(op)&&!(rich&&['undo','redo'].includes(op.type)))throw Error('STALE_TARGET');
     validateSource(op,{model,log,revision,recent});
@@ -341,7 +576,9 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
           validateCopy(candidate,fresh);
         }
         if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
-        checkExpiry(until);journal.append(op);
+        checkExpiry(until);journal.append(op,journal.head,recovery?{
+          capture:()=>verified({doc:candidate,index:f.flow,model:f.model,revision:revision+1})
+        }:undefined);
       }catch(error){
         if(candidate!==original)candidate.free();
         if(snap!==null)original.restoreSnapshot(snap,true);
@@ -354,8 +591,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       recent=[];index=f.flow;model=f.model;
       return {entry,duplicate:false};
     }
-    const m=model.copy(),t=op.target;
-    m.apply(op,op.base>=joinedAt);
+    const {next:m,adopt}=model.prepareScalar(op,op.base>=joinedAt),t=op.target;
     const before=model.visible(t),after=m.visible(t),diff=patches(before,after);
     const advanced=index.updated(m,[t]);
     const entry={action:op,seq:revision+1};
@@ -379,13 +615,17 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       }
       if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
       checkExpiry(until);
-      journal.append(op);
+      journal.append(op,journal.head,recovery?{
+        defer:!!stage,
+        patch:!rewound&&!op.hostReceipt?forward(t,diff,before,after):undefined,
+        capture:()=>verified({doc:rewound??doc,index:advanced,model:m,revision:revision+1})
+      }:undefined);
     }catch(err){
       rewound?.free();
       doc.restoreSnapshot(snap,true);assert.deepEqual(texts(doc,index),model.texts());throw err;
     }finally{doc.discardSnapshot(snap)}
     if(rewound){doc.free();doc=rewound}
-    revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);model=m;
+    revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);model=adopt();
     index=advanced;rememberBefore(t,before,revision,actor);
     events.push({event:'commit',actor,id:op.id,seq:revision,base:op.base,type:op.type,t,changed:diff});
     if(checked)lastFit={revision,fit:checked};
@@ -394,7 +634,9 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   function verify(){
     lastFit=undefined;
     if(serialized?.seq===revision&&sha(serialized.bytes)===serialized.sha)return serialized;
-    return serialized=verified({doc,index,model,revision});
+    serialized=verified({doc,index,model,revision});
+    if(!recovery&&revision>=proofMinimum&&log.every(e=>scalar(e.action)))journal.remember(pin,serialized.sha,reserveMiB);
+    return serialized;
   }
   function verified({doc,index,model,revision}){
     const result=guard(doc,index,model);
@@ -406,7 +648,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     validateCopy(doc,verifyDoc);
     // The HTTP path only reuses this verified revision's compressed bytes.
     // Keeping the detached semantic graph would retain another copy of text.
-    return {seq:revision,bytes:b,sha:sha(b),...(trace?{content:result}:{})};
+    return {seq:revision,bytes:b,sha:sha(b),...(recovery?{continued:continuedFields(index)}:{}),...(trace?{content:result}:{})};
   }
   function dispose(){
     lastFit=undefined;
@@ -418,7 +660,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       const state=JSON.parse(readFileSync(documentFile));
       const original=readFileSync(originFile);
       assert.equal(sha(original),state.sha,'ORIGINAL_CHANGED');
-      attach(checked(original,state.sha),state.filename);
+      if(!recoverBase(original,state))attach(checked(original,state.sha),state.filename);
     }
   }catch(e){dispose();throw e}
 
@@ -445,9 +687,32 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     else must(prev.actor===actor,'IDENTITY');
     return {actor,id,draftEpoch:prev?.draft_epoch??0};
   }
+  function committedReceipt(receipt){
+    return receipts.get(receipt)||(recovery&&db.prepare('SELECT revision AS seq FROM applied_receipts WHERE room=? AND receipt=?').get(room,receipt));
+  }
   function execute(job){
     // Consume even for failed or non-edit jobs. No client-supplied field can
     // request reuse. This room cannot have two unacknowledged writers.
+    if(job.batch){
+      must(stage&&recovery&&job.kind==='submit'&&job.batch.length>=2&&job.batch.length<=maxPeerWrites,'ACCESS');
+      if(!same(job.expect,stamp()))throw Error('SESSION_STALE');
+      const items=[];
+      for(const row of job.batch){
+        const prior=journal.head;
+        must(row.embedded&&row.action?.type==='write'&&!row.batch&&!row.hostEdit,'ACCESS');
+        try{items.push(execute({...row,kind:'submit'}))}
+        catch(e){
+          // Only a normal command refusal can be isolated. A trap,
+          // expiry or an uncertain journal must fence this entire turn.
+          const reason=e?.message;
+          if(journal.head!==prior||e instanceof WebAssembly.RuntimeError||
+             !/^[A-Z][A-Z_0-9]{1,59}$/.test(reason)||reason.startsWith('LEDGER_')||
+             ['EXPIRED','SESSION_STALE','OFFLINE','CORE_DIVERGED','DURABILITY_FAILED'].includes(reason))throw e;
+          items.push({error:reason});
+        }
+      }
+      return {items};
+    }
     const previous=lastFit;lastFit=undefined;
     checkExpiry(job.until);
     if(job.expect&&!same(job.expect,stamp()))throw Error('SESSION_STALE');
@@ -486,7 +751,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
           if(row){
             if(row.receipt!==job.receipt||row.generation!==job.generation)result={status:'denied'};
             else{
-              const entry=receipts.get(row.receipt);
+              const entry=committedReceipt(row.receipt);
               if(entry)result={status:'committed',revision:entry.seq};
               else{
                 db.prepare('UPDATE host_decisions SET cancelled=1 WHERE room=? AND operation=?').run(room,job.operation);
@@ -499,7 +764,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e}
       }
       case 'lookup':{
-        const e=job.edition===journal.edition&&receipts.get(job.receipt);
+        const e=(recovery||job.edition===journal.edition)&&committedReceipt(job.receipt);
         return e?{status:'committed',revision:e.seq}:{status:'unknown'};
       }
       case 'status':return {};
@@ -507,10 +772,28 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         db.prepare('UPDATE clients SET draft_epoch=draft_epoch+1 WHERE room=? AND client=?').run(room,job.key);
         return {};
       case 'document':{
-        const seat=job.owner?{}:grant(job.key,job.occupied,job.available);
         const audience=!job.owner&&!!attachment;
         must(!audience||memberBytes,'ACCESS');
-        return {...seat,name:filename,sha:audience?memberSha:fileSha,bytes:audience?memberBytes:bytes};
+        const copy={name:filename,sha:audience||recovery&&!job.owner?memberSha:fileSha,bytes:audience?memberBytes:bytes};
+        if(job.owner)return copy;
+        if(!job.keys)return {...grant(job.key,job.occupied,job.available),...copy};
+        // Anonymous invitations do not reserve seats. Persist their
+        // independent identities together, with one immutable member copy
+        // and one durable commit. Socket admission is checked again on enter.
+        must(!hostOnly&&job.keys.length>1&&job.keys.length<=tickets.length,'ACCESS');
+        db.exec('BEGIN IMMEDIATE');
+        try{
+          const members=job.keys.map(key=>{
+            try{return grant(key,job.occupied,job.available)}
+            catch(e){
+              if(e.message==='LIMIT'||e.message==='DUPLICATE_WINDOW')return {reason:e.message};
+              throw e;
+            }
+          });
+          checkExpiry(job.until);
+          db.exec('COMMIT');
+          return {...copy,members};
+        }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e}
       }
       case 'enter':{
         const reset=job.edition!==journal.edition;
@@ -525,12 +808,18 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       }
       case 'submit':{
         if(job.hostEdit)job.action=approvedWrite(job);
-        const result=handle(job.action,job.actor,job.joinedAt,job.until,job.hostEdit?.proposal.layout,previous);
+        const result=handle(job.action,job.actor,job.joinedAt,job.until,job.hostEdit?.proposal.layout,previous,job.embedded,job.undoFrom);
         return enhanced(job.action,model)?{...result,lengths:lengths()}:{...result,length:result.length??model.visible(job.action.target).length};
       }
-      case 'save':
+      case 'confirmSave':
+        must(recovery,'ACCESS');
+        return journal.confirmSave(job);
+      case 'save':{
         must(job.actor==='A'||!attachment,'OWNER_ATTACHMENT_ONLY');
-        return verify();
+        const copy=verify();
+        if(job.registerExport&&recovery)journal.snapshot(copy,'pending');
+        return copy;
+      }
       case 'history':return journal.page(job.version||journal.head+1);
       case 'version':
       case 'restore':{
@@ -549,9 +838,23 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     }
   }
   return {
+    get epoch(){return recovery&&journal?.edition?bytes:undefined},
+    get continued(){return epochFields},
     run(job){const result=execute(job);return {result,stamp:stamp()}},
-    stamp,dispose,
-    get weight(){return retained+pages.weight+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+(r.atoms?.length??0)*8,0)},
+    stamp,dispose,prepareBase,
+    get prepared(){return journal?.prepared},
+    retirePrefix(proof){journal?.retirePrefix(proof)},
+    // Idle retirement only, never on a refusal, uncertain commit or trap.
+    checkpoint(){
+      if(recovery&&journal?.head>journal?.recovery.floor){
+        try{journal.snapshot(verify(),'base')}
+        catch(error){if(error instanceof WebAssembly.RuntimeError)throw error}
+      }
+      if(!recovery&&!serialized&&revision>=proofMinimum&&log.every(e=>scalar(e.action))){
+        try{verify()}catch(error){if(error instanceof WebAssembly.RuntimeError)throw error}
+      }
+    },
+    get weight(){return retained+(journal?.prepared?.bytes.length??0)+pages.weight+(serialized?.bytes.length??0)+historyWeight+recent.reduce((n,r)=>n+(r.atoms?.length??0)*8,0)},
     // Local controller only. None of these hooks are dispatched from the network.
     get log(){return log},get index(){return index},get texts(){return model.texts()},
     verify,failStorageOnce(){failNext=true},

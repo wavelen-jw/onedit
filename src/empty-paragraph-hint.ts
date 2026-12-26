@@ -18,7 +18,7 @@ export function mountEmptyParagraphHint(doc: Document, editor: Interaction, busy
 
   const life = new AbortController(), signal = life.signal;
   let composing = false, frame = 0;
-  const hide = () => { hint.hidden = true; };
+  const hide = () => { if (!hint.hidden) hint.hidden = true; };
   function sync() {
     const { kind, focus } = editor.selection;
     if (kind !== "caret" || focus.kind !== "body" || focus.offset !== 0 ||

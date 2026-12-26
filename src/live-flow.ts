@@ -342,6 +342,28 @@ export function change(d:Doc,flow:Flow,key:string,before:Atom[],after:Atom[],pie
   verifyRich(d,base,after,true);
 }
 
+// One reconciliation can contain several disjoint insertions, including
+// several paragraphs of a single flow. Only defer native pagination. Splices,
+// per-target protection, text/style checks and the outer rollback stay live.
+// Structural edits and soft line breaks retain their individual reflows.
+export function changeReceived(a:Pick<import('./adapter.js').RhwpAdapter,'doc'|'assertEditable'|'invalidateUpdateReads'>,
+    old:Flow,sets:ReturnType<typeof differences>){
+  const d=a.doc;
+  const work=sets.map(({t,was,now})=>({t,was,now,position:old.byName.get(t)!.position,pieces:patches(was,now)}));
+  const batch=(work.length>1||work[0]?.pieces.length>1)&&work.every(({position,pieces})=>
+    position.kind==='body'&&pieces.length>0&&pieces.every(p=>p.from===p.to&&!p.put.includes('\n')&&!p.put.includes(soft)));
+  if(batch)ok(d.beginBatch());
+  try{
+    for(const {t,was,now,position,pieces} of work){
+      a.assertEditable(position);
+      must(old.text(d,t)===value(was),'LOCAL_DRIFT');
+      try{change(d,old,t,was,now,pieces)}finally{a.invalidateUpdateReads()}
+    }
+  }finally{
+    if(batch)try{ok(d.endBatch())}finally{a.invalidateUpdateReads()}
+  }
+}
+
 export function differences(old:Model,now:Model){
   const result:{t:string,was:Atom[],now:Atom[]}[]=[];
   // Undo changes visibility even when the field shares its atom array.

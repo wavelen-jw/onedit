@@ -19,6 +19,7 @@ export function connectHostViewUI(doc: Document, busy: () => boolean) {
   const bar = doc.createElement("span"); bar.id = "page-navigation";
   bar.className = "host-view-navigation";
   bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "문서 보기·쪽 탐색");
+  doc.body.setAttribute("data-host-view-footer","");
   footer.classList.add("host-view-footer"); footer.append(bar);
   const binding = { busy, sync: () => {}, dispose: () => {} };
   const blocked = () => binding.busy() || !!doc.querySelector("dialog[open]") || status.dataset.viewBusy === "true";
@@ -33,10 +34,13 @@ export function connectHostViewUI(doc: Document, busy: () => boolean) {
   }
   const controls = mountStatusNavigation(doc, focus, blocked);
   const sync = () => {
+    const busyNow = blocked();
     for (const button of proxies) {
       const source = menu.querySelector<HTMLButtonElement>(`[data-view-action="${button.dataset.hostViewAction}"]`);
-      button.disabled = blocked() || !source || source.disabled;
-      button.title = !source ? "기존 보기 명령이 연결되지 않았습니다." : blocked() ? "입력·저장·대화상자 작업을 마친 뒤 사용하세요." : source.title || button.textContent!;
+      const disabled = busyNow || !source || source.disabled;
+      const title = !source ? "기존 보기 명령이 연결되지 않았습니다." : busyNow ? "입력·저장·대화상자 작업을 마친 뒤 사용하세요." : source.title || button.textContent!;
+      if (button.disabled !== disabled) button.disabled = disabled;
+      if (button.title !== title) button.title = title;
     }
     controls.sync();
   };
@@ -49,6 +53,7 @@ export function connectHostViewUI(doc: Document, busy: () => boolean) {
     observer.disconnect(); doc.removeEventListener("rhwp:editor-state", sync);
     doc.defaultView?.removeEventListener("pagehide", dispose);
     controls.dispose(); bar.remove(); footer.classList.remove("host-view-footer");
+    doc.body.removeAttribute("data-host-view-footer");
     bindings.delete(doc);
   };
   binding.sync = sync; binding.dispose = dispose; bindings.set(doc, binding);

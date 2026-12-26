@@ -1,16 +1,16 @@
 {
-  "ai-host-v1/client.d.ts": "4608b29a2efb4a511c94a9ed5410c9c099b6f4cfc65951de5ae43b5726b67975",
-  "ai-host-v1/client.js": "24de52eb4c83e529cfbe42f14b7138a21e820835e453b1f553e6113639d12691",
+  "ai-host-v1/client.d.ts": "acb0386087dd852a51bc2854bcd72d7fe2e19cff003e2be161e9dacc8483470b",
+  "ai-host-v1/client.js": "b3f192a315b9dea2c3c4069de404bb64b80e4816ff6cf89a2b23fd22f8c92a37",
   "ai-host-v1/diagnostics.d.ts": "d02ef6e9f00034e632a130790b9ebe00796fa7f8c6d1d7ade60f11a5f1ef547a",
   "ai-host-v1/diagnostics.js": "a59bd9b7e874c3f981f0b987fcd511a4f08adca19dacb3567b4bf6a2bfb6d627",
   "ai-host-v1/open.d.ts": "df88e5d0dcadc904307bcd0faca7f17d8d7ffe2bf159146b0032b78f21a93654",
   "ai-host-v1/open.js": "b3744785c8c9e5599ffcc67c8b7a5542aa716bffcf4d2dac7a6fa659bcf36fbc",
-  "ai-host-v1/wire.d.ts": "c8a5c83bc83c030a33a9c46a00a85ce2a74f1aa90abc6e349ef51943d892c284",
-  "ai-host-v1/wire.js": "e59cae07fcf17a964a5a06a9357e2499c9e46c806fea34bf675aa6dfdc0fdfef",
+  "ai-host-v1/wire.d.ts": "be12ebc0e6f2c787038e81b1f190a37073786d236e59f6c02c996ea82c9b3496",
+  "ai-host-v1/wire.js": "8fda0c31c696d77de6275636fdf9d7a5599d8af871da032d54a363b56ab9727e",
   "ai-integration/contract.d.ts": "93e8876d7d522754c4d030c4a13d33bd44d677540a6b953de0364e11d8e8f256",
   "ai-integration/contract.js": "9f4a0ff7451e46380e1761afa678f5706ff110a65224aa20e84f74020c745d22",
   "ai-integration/document-spec.d.ts": "db8e4923e2286cf3c05ef867f99c244040f6f460064230018ea5c94596f8a23d",
   "ai-merged-grid.d.ts": "d4f0dd7844e2ed15820201684b2a05d1df8c80d502b28229c2364a261b44d5a0",
-  "index.d.ts": "fc11b9b3e3df9d08a5fed869c38078d21a6586d0e23aa27a8d5eddd30e1d9e73",
+  "index.d.ts": "1db058830df7b256791044287dcaa91033117af552c54295deb7ba5d635f8627",
   "index.js": "e3442e53ed25c5dae0339aeeff0ebd4b22c86921c1b7f12986c9061eb690f9d4"
 }

@@ -1,11 +1,17 @@
 // Isolated proof, one file per room. Never edit or repackage a source to pass admission.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {workerData} from 'node:worker_threads';
+import {once} from 'node:events';
 import {sha,wasmSha} from './workspace-integrity.mjs';
 export {sha,wasmSha};
 const srcPath='./'+readFileSync('runtime.path','utf8').trim()+'/src/';
 const {loadWorkspaceCore,coreRuntimeSha256}=await import(srcPath+'core-runtime.js');
 assert.equal(coreRuntimeSha256,wasmSha,'CORE_WASM');
+if(workerData?.pooled&&workerData.corePort){
+ const port=workerData.corePort;
+ try{[workerData.core]=await once(port,'message')}finally{port.close()}
+}
 const core=await loadWorkspaceCore();
 export const nativeCapacity=core.capacity;
 export function open(bytes){
@@ -56,7 +62,7 @@ export function validateCopy(doc,fresh){
    throw Error('ROUNDTRIP_DRIFT',{cause:e});
  }finally{if(!transferred)fresh.free()}
 }
-export function discover(d){
+export function discover(d,continued){
  const keys={},meta={},seed={},skipped={},counts={sections:d.getSectionCount(),pages:d.pageCount(),paragraphs:0,body:0,physical:0,merged:0,selectableCells:0,selectableMerged:0,empty:0,nested:0,mixed:0,multi:0};
  const seen=new Set(),grids=new Map(),gaps=cellTextGaps(d);
  function skip(reason){skipped[reason]=(skipped[reason]||0)+1}
@@ -69,7 +75,8 @@ export function discover(d){
    const text=fieldText(d,k),n=a.n;
    // A single plain cell paragraph may use the existing whole-cell budget.
    // Keep the lower body admission cost and every rich/anchor check.
-   if(text===undefined||n>(k.kind==='cell'?8192:2048)||[...text].length!==n)return skip('complexText');
+   const limit=continued?.has(keyOf(k))?32768:k.kind==='cell'?8192:2048;
+   if(text===undefined||n>limit||[...text].length!==n)return skip('complexText');
    const mix=new Set(shapes(d,k,n)).size>1;
    return {text,n,join:a.join,mix,role:a.meta.style_id};
  }
@@ -115,7 +122,7 @@ export function discover(d){
    if(a.paraCount<1||a.paraCount>256){skip('capacity');continue}
    if(locked.has(p.para+'_'+(p.ancestors?.[0].controlIndex??p.control))||!cellAccess(d,p)){skip('restricted');continue}
    const lines=Array.from({length:a.paraCount},(_,i)=>describe(row(p,i)));
-   if(lines.reduce((s,v)=>s+(v?.n??0)+1,-1)>8192){skip('capacity');continue}
+   if(lines.reduce((s,v)=>s+(v?.n??0)+1,-1)>(continued?.has(keyOf(p))?32768:8192)){skip('capacity');continue}
    const meta={r:r+1,c:c+1,rs,cs};
    if(!lines.some((v,i)=>!v||(i&&!v.join))){admit(p,lines,meta);continue}
    let added=false;
@@ -130,12 +137,15 @@ export function discover(d){
  if(!Object.keys(keys).length)throw Error('NO_SAFE_TARGET');
  return {keys,meta,counts,skipped,seed};
 }
-export function inspectFile(bytes){
+export function inspectFile(bytes,continuation){
+// Only the server's verified checkpoint positions may keep the active edit
+// budget. User uploads and ordinary document checks never carry this set.
+const continued=continuation instanceof Set?continuation:undefined;
 const fileSha=sha(bytes);
 const source=open(bytes);
 const macroProof=source.macroPreservationProof();
 try{
-const {keys,meta,counts,skipped,seed}=discover(source),styles=rich(source,keys,seed);
+const {keys,meta,counts,skipped,seed}=discover(source,continued),styles=rich(source,keys,seed);
 const initialMap=new Flow(keys,seed);
 const texts=(d,index=initialMap)=>index.texts(d);
 function tables(lists,index){
@@ -148,12 +158,51 @@ function tables(lists,index){
  return new Map([...owners].map(([k,v])=>[k,[...v].sort((a,b)=>a-b)]));
 }
 const originalIdentities=tables(j(source.getCursorModel()).lists,initialMap);
+// A plain body flow can span many paragraphs. For the OTHER paragraphs
+// of a single-row insertion, prove both physical edges of every run in
+// one native, unrounded page projection. Never infer a position from a
+// neighbouring row, a cell, or an empty, wrapped or incomplete line.
+function bodyEdges(d,p,rows,edited){
+ if(edited===undefined||rows.length<3||d.pageCount()!==1||d.getSectionCount()!==1)return;
+ const page=j(d.getPageRenderTree(0,true));
+ const inside=(b,outer)=>b&&[b.x,b.y,b.w,b.h].every(Number.isFinite)&&
+   b.w>0&&b.h>0&&b.x>=outer.x&&b.y>=outer.y&&b.x+b.w<=outer.x+outer.w&&b.y+b.h<=outer.y+outer.h;
+ if(page.type!=='Page'||page.bbox?.x!==0||page.bbox.y!==0||!inside(page.bbox,page.bbox))return;
+ const bodies=page.children?.filter(c=>c.type==='Body');
+ if(bodies?.length!==1||!inside(bodies[0].bbox,page.bbox))return;
+ const columns=bodies[0].children;
+ if(columns?.length!==1||columns[0].type!=='Column'||!inside(columns[0].bbox,bodies[0].bbox))return;
+ const seen=new Set(),verified=new Set();
+ for(const line of columns[0].children??[]){
+  if(line.type!=='TextLine'||!Number.isSafeInteger(line.pi))continue;
+  const i=line.pi-p.para;
+  if(i===edited||!rows[i]||/[\u0000-\u001f\u2028\u2029]/u.test(rows[i]))continue;
+  if(seen.has(i)){verified.delete(i);continue}
+  seen.add(i);
+  if(!inside(line.bbox,columns[0].bbox))continue;
+  let offset=0,text='',right=line.bbox.x;
+  if(line.children?.every(run=>{
+   if(run.type!=='TextRun'||run.secIdx!==p.sec||run.pi!==line.pi||run.charStart!==offset||
+      typeof run.text!=='string'||!run.text||!inside(run.bbox,line.bbox)||run.bbox.x<right)return false;
+   offset+=[...run.text].length;text+=run.text;right=run.bbox.x+run.bbox.w;
+   return text.length<=rows[i].length;
+  })&&text===rows[i])verified.add(i);
+ }
+ return verified;
+}
 // Measure every affected line at the time of editing. Thousands of
 // unaffected cells never need individual geometry queries during import.
-function fit(d,p,rows,beforeInput=false){
+function fit(d,p,rows,beforeInput=false,edited){
  try{
   let pageCount;
+  let measured;
+  try{measured=bodyEdges(d,p,rows,edited)}
+  catch(e){
+   // An unavailable optional projection requires the original caret checks.
+   if(e instanceof WebAssembly.RuntimeError)throw e;
+  }
   for(let i=0;i<rows.length;i++){
+   if(measured?.has(i))continue;
    const n=[...rows[i]].length;
    for(const offset of n?[0,n]:[0]){
     const r=j(p.ancestors?d.getCursorRectByPath(p.sec,p.para,pathFor(row(p,i)),offset):
@@ -174,7 +223,14 @@ function fit(d,p,rows,beforeInput=false){
 // Each approved table generation has a different physical grid. Pin its
 // control order before export, including hosts moved by previous line breaks.
 const references=new WeakMap([[keys,originalIdentities]]);
-function checkedContent(d,checkEdits=false,index=initialMap,model){
+function checkedContent(...args){
+ const steps=contentChecks(...args);
+ let state;do{state=steps.next()}while(!state.done);
+ return state.value;
+}
+// A detached recovery projection can pause between fields. Interactive
+// edits and explicit saves consume these exact checks synchronously.
+function* contentChecks(d,checkEdits=false,index=initialMap,model){
  // Bind all room replays and server exports to the original opaque parts.
  assert.equal(d.macroPreservationProof(),macroProof,'ROUNDTRIP_DRIFT');
  const lists=j(d.getCursorModel()).lists,local=tables(lists,index);
@@ -243,6 +299,7 @@ function checkedContent(d,checkEdits=false,index=initialMap,model){
    if(checkEdits&&(k.includes('~')||model?.restyled.has(k)||out[k]!==index.seed[k]||model?.fields.get(k)?.some(a=>a.owner))){
      fit(d,p,rows,!out[k]&&!index.seed[k]);
      if(model)verifyRich(d,p,model.visible(k));
+     yield;
    }
  }
  return {texts:out,grid:hash(grid),remaining:hash(other),pages:d.pageCount(),sec,para};
@@ -259,7 +316,7 @@ if(attachment){
   assert(b.length>0&&b.length<=64*1024*1024&&sha(b)!==fileSha,'ROUNDTRIP_DRIFT');
   assert(guest.workspaceAttachmentProof()&&guest.workspaceAttachmentProof()!==attachment,'ROUNDTRIP_DRIFT');
   assert.deepEqual(checkedContent(guest),initial,'ROUNDTRIP_DRIFT');
-  assert.deepEqual(discover(guest).keys,keys,'ROUNDTRIP_DRIFT');
+  assert.deepEqual(discover(guest,continued).keys,keys,'ROUNDTRIP_DRIFT');
   assert.deepEqual(rich(guest,keys,seed),styles,'ROUNDTRIP_DRIFT');
  }finally{guest.free()}
  memberBytes=b;
@@ -270,17 +327,42 @@ const pristine=open(control);
 let roundtrip;
 try{assert.equal(pristine.workspaceAttachmentProof(),attachment,"ROUNDTRIP_DRIFT");roundtrip=checkedContent(pristine)}catch(e){pristine.free();throw e}
 validateCopy(source,pristine);
+// A short cell edit checks both edges before and after the splice. On
+// the server the pinned Core can look up both native carets in the same
+// complete tree in paragraph-mark mode. Scope it to ONE read-only fit:
+// entering and leaving that mode invalidate the tree. Never reuse it
+// across a mutation, roll-back, snapshot, save or another document.
+function editFit(d,p,rows,beforeInput,edited){
+ if(p.kind!=='cell'||p.ancestors||!rows.some(s=>s.length)||d.pageCount()!==1||
+    d.getShowParagraphMarks())return fit(d,p,rows,beforeInput,edited);
+ let warmed=false;
+ d.setShowParagraphMarks(true);
+ try{
+  // This narrow Core reader borrows the cached page without cloning the
+  // tree or serializing all text. No image bytes or keys leave this call.
+  // The actual checks still use getCursorRectInCell, including overflow,
+  // the native fallback for missing runs, and both physical endpoints.
+  try{d.getPageSourceImageKeys(0);warmed=true}catch(error){
+   if(error instanceof WebAssembly.RuntimeError)throw error;
+  }
+  if(warmed)return fit(d,p,rows,beforeInput,edited);
+ }finally{d.setShowParagraphMarks(false)}
+ return fit(d,p,rows,beforeInput,edited);
+}
 function edit(d,target,ps,index=initialMap,before,after,previousFit){
  const k=index.byName.get(target)?.position;assert.ok(k);
  if(before&&after){
    if(!ps.length)return;
+   const edited=k.kind==='body'&&ps.length===1&&ps[0].from===ps[0].to&&
+     !/[\r\n\u2028\u2029]/u.test(ps[0].put)?index.point(target,ps[0].from).para-k.para:undefined;
    // Only the engine can supply the immediately preceding strict post-check.
    // A new field address or document always requires a new pre-check.
-   if(previousFit?.doc!==d||previousFit.target!==target||previousFit.position!==k)
-     fit(d,k,index.text(d,target).split('\n'),true);
+   if(previousFit?.doc!==d||previousFit.target!==target||previousFit.position!==k||
+      previousFit.edited!==undefined&&previousFit.edited!==edited)
+     editFit(d,k,index.text(d,target).split('\n'),true,edited);
    change(d,index,target,before,after,ps);
-   fit(d,k,after.map(a=>a.value).join('').split('\n'));
-   return {doc:d,target,position:k};
+   editFit(d,k,after.map(a=>a.value).join('').split('\n'),false,edited);
+   return {doc:d,target,position:k,edited};
  }
  // Native one-line reference used by the independent legacy replay checker.
  const args=[k.sec,k.para,k.control,k.cell,k.cellPara];
@@ -292,6 +374,6 @@ function edit(d,target,ps,index=initialMap,before,after,previousFit){
  fit(d,k,[read(d,k)]);
 }
 assert.equal(hash(initial),hash(roundtrip),'ROUNDTRIP_DRIFT');
-return {bytes,fileSha,memberBytes,attachment,keys,meta,counts,skipped,texts,seed,styles,initial,checkedContent,control,roundtrip,edit};
+return {bytes,fileSha,memberBytes,attachment,keys,meta,counts,skipped,texts,seed,styles,initial,checkedContent,contentChecks,control,roundtrip,edit};
 }finally{source.free()}
 }

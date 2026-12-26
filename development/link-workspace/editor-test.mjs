@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {freshCredentials} from './room-access.mjs';
 import {createDocument} from './room-engine.mjs';
@@ -10,10 +11,11 @@ import {open,inspectFile} from './source.mjs';
 const bytes=readFileSync(process.env.ONEDIT_FILE||'공동작성.hwpx');
 const body='b0_6',cell='c0_5_0_4',next='c0_5_0_5';
 const data=JSON.parse;
-function lab(t){
+function lab(t,trace,wrap){
   const folder=mkdtempSync(join(tmpdir(),'editing-'));
   const source=inspectFile(bytes);
-  const room=createDocument(folder,{credentials:freshCredentials(2),source,expires:Date.now()+60000});
+  wrap?.(source);
+  const room=createDocument(folder,{credentials:freshCredentials(2),source,trace,expires:Date.now()+60000});
   t.after(()=>{room.dispose();rmSync(folder,{recursive:true,force:true})});
   const seq=()=>room.log.length;
   function submit(part,actor='A'){
@@ -32,8 +34,41 @@ function lab(t){
     assert.deepEqual(room.texts,before);
     assert.equal(room.verify().sha,copy.sha);
   };
-  return {room,edit,submit,travel,verify,seed:source.seed};
+  return {room,edit,submit,travel,verify,seed:source.seed,folder};
 }
+test('cold scalar checkpoint keeps both writers, suffix, undo and full fallback on damaged proof',t=>{
+  const trace=[];
+  const {room,submit,travel,seed,folder}=lab(t,trace);
+  const heads=new Map();
+  const insert=(target,actor)=>{
+    const op=submit({type:'write',target,text:'가',cut:[],left:null,
+      right:heads.get(target)??(seed[target]?target+'@0':null)},actor);
+    heads.set(target,op.id+':0');return op;
+  };
+  for(let i=0;i<128;i++)insert('b0_0',i%2?'A':'B');
+  room.checkpoint();
+  const copy=room.verify();
+  room.restart();
+  assert.equal(trace.at(-1).event,'replay-verified');
+  assert.equal(room.verify().sha,copy.sha);
+  const own=insert(body,'A');
+  insert(body,'B');
+  room.restart();
+  assert.equal(trace.at(-1).count,128);
+  assert.equal(room.texts[body],'가가'+seed[body]);
+  travel(own);assert.equal(room.texts[body],'가'+seed[body]);
+  room.restart();assert.equal(room.texts[body],'가'+seed[body]);
+  travel(own,'redo');
+  const saved=room.verify();
+  assert.equal(inspectFile(saved.bytes).seed[body],'가가'+seed[body]);
+  const db=new DatabaseSync(join(folder,'changes.db'));
+  try{assert.equal(db.prepare("UPDATE replay_proofs SET proof='corrupt'").run().changes,1)}
+  finally{db.close()}
+  room.restart();
+  assert.equal(trace.at(-1).event,'replay-fallback');
+  assert.equal(room.verify().sha,saved.sha);
+  assert.equal(room.log.length,132);
+});
 const range=target=>({kind:'text',anchor:{target,offset:0},offset:2});
 const bold={type:'char',props:{bold:true}};
 const merge={type:'table-edit',operation:'merge'};
@@ -121,4 +156,43 @@ test('Auto-height split preserves text and a centered table grows at the margin'
   const vertical=edit(split,target,at,'B');
   verify(d=>assert.equal(data(d.getTableDimensions(0,7,0)).cellCount,5));
   travel(vertical);travel(table);verify();assert.deepEqual(room.texts,seed);
+});
+test('single-page cell edits reuse only equivalent native bounds, restore view state and still reject overflow',t=>{
+  const seen=[],marks=[];
+  let mode='compare',fallback=0;
+  const {room,submit,verify,seed}=lab(t,undefined,source=>{
+    const edit=source.edit;
+    source.edit=(d,...args)=>{
+      const on=d.setShowParagraphMarks.bind(d),rect=d.getCursorRectInCell.bind(d),warm=[];
+      d.getCursorRectInCell=(...pos)=>{
+        const value=rect(...pos);
+        if(d.getShowParagraphMarks()){
+          if(mode==='overflow')return JSON.stringify({...JSON.parse(value),cellOverflowed:true});
+          warm.push([pos,value]);
+        }
+        return value;
+      };
+      d.setShowParagraphMarks=flag=>{
+        on(flag);
+        if(!flag)for(const [pos,hot] of warm.splice(0))seen.push([pos.at(-1),hot,rect(...pos)]);
+      };
+      if(mode==='fallback')d.getPageSourceImageKeys=()=>{fallback++;throw Error('NO_CACHE')};
+      try{return edit(d,...args)}
+      finally{
+        delete d.getCursorRectInCell;delete d.setShowParagraphMarks;delete d.getPageSourceImageKeys;
+        marks.push(d.getShowParagraphMarks());
+      }
+    };
+  });
+  const insert=target=>submit({type:'write',target,text:'한',cut:[],left:null,right:seed[target]?target+'@0':null});
+  insert(cell);insert(next);
+  assert(seen.length>=4);assert(seen.some(([pos])=>pos===0));assert(seen.some(([pos])=>pos>0));
+  for(const [,hot,cold] of seen)assert.equal(hot,cold);
+  mode='overflow';
+  const before=room.texts;
+  assert.throws(()=>insert('c0_5_0_6'),/CELL_FIT/);
+  assert.deepEqual(room.texts,before);
+  mode='fallback';insert('c0_5_0_6');assert(fallback>0);
+  assert(marks.every(v=>v===false));
+  verify();
 });

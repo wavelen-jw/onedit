@@ -652,6 +652,58 @@ test('old gaps survive compacted insertions, intervening targets, undo and resta
   other.verify();
 });
 
+test('body edges require exact geometry, matching text and offsets, and the edited row always gets caret checks',t=>{
+  const source=inspectFile(bytes),folder=mkdtempSync(join(tmpdir(),'fit-edges-'));
+  const edit=source.edit,queries=[];
+  let fault,failRow,measurements=0;
+  source.edit=(d,...args)=>{
+    const cursor=d.getCursorRect,render=d.getPageRenderTree;
+    d.getCursorRect=function(sec,para,offset){
+      queries.push([para,offset]);
+      if(para===failRow)throw Error('missing geometry');
+      return cursor.call(this,sec,para,offset);
+    };
+    d.getPageRenderTree=function(page,exact){
+      assert.equal(exact,true);measurements++;
+      const raw=render.call(this,page,exact);
+      if(!fault)return raw;
+      const tree=JSON.parse(raw);
+      const lines=tree.children.find(v=>v.type==='Body').children[0].children;
+      const line=lines.find(v=>v.type==='TextLine'&&v.pi===2);
+      fault(line.children[0],line,lines);
+      return JSON.stringify(tree);
+    };
+    try{return edit(d,...args)}
+    finally{d.getCursorRect=cursor;d.getPageRenderTree=render}
+  };
+  const room=createDocument(folder,{credentials:freshCredentials(2),source,expires:Date.now()+60000});
+  t.after(()=>{room.dispose();rmSync(folder,{recursive:true,force:true})});
+  const state=startFrame(source).model;
+  function insert(row){
+    const i=room.log.length;
+    const offset=[...room.texts[body].split('\n').slice(0,row).join('\n')].length+(row?1:0);
+    const action=operation(state,'A','A.'+(i+1),i,body,offset,offset,'검');
+    room.run({kind:'submit',joinedAt:0,actor:'A',action});state.apply(action);
+  }
+  const length=[...room.texts[body].split('\n')[0]].length;
+  insert(0);
+  assert.equal(measurements,2);
+  assert.deepEqual(queries.filter(([row])=>row===0),[[0,0],[0,length],[0,0],[0,length+1]]);
+  assert(!queries.some(([row])=>row===2));
+  const before=room.texts;
+  failRow=2;
+  assert.throws(()=>insert(2),/CELL_FIT/);
+  for(fault of [run=>run.charStart++,run=>run.text+='x',run=>run.secIdx++,
+      run=>run.bbox.x=-0.001,run=>run.bbox.w=0,(_run,line,lines)=>lines.push(line)]){
+    assert.throws(()=>insert(0),/CELL_FIT/);
+    assert.deepEqual(room.texts,before);
+  }
+  fault=failRow=undefined;
+  queries.length=0;insert(2);
+  assert.equal(queries.filter(([row])=>row===2).length,4);
+  const hash=room.verify().sha;room.restart();assert.equal(room.verify().sha,hash);
+});
+
 test('consecutive insert checks are per revision and never skip the post-fit',t=>{
   const source=inspectFile(bytes),folder=mkdtempSync(join(tmpdir(),'fit-proof-'));
   const edit=source.edit,proofs=[];
@@ -692,4 +744,94 @@ test('consecutive insert checks are per revision and never skip the post-fit',t=
   add('마');assert.equal(proofs.at(-1),full);
   const saved=room.verify().sha;
   room.restart();assert.equal(room.verify().sha,saved);
+});
+
+const {extendConfirmed}=await import(src+'live-journal.js');
+test('a confirmed run with formatting and a table edit matches strict full replay and retains private undo groups',t=>{
+  const q=lab(t),first=q.proc({type:'paragraph',props:{alignment:'center'}},q.caret('b0_6'));
+  const second=q.proc(add,q.caret(cell),'B');
+  const last=q.proc(bold,q.interval(peer,0,2));
+  const acts=[first,second,last].map(action=>q.post(action));
+  const file=q.verify(true);
+  const receiver=open(bytes),baseline=open(bytes);
+  t.after(()=>{receiver.free();baseline.free()});
+  const initial=startFrame(q.source),original=initial.model.texts();
+  const entries=acts.map((action,i)=>({seq:i+1,action}));
+  let slow=0;
+  const next=extendConfirmed(receiver,initial,0,entries,advance,()=>{slow++;assert.fail('unexpected cold replay')});
+  const projected=projectJournal(baseline,q.source,acts);
+  assert.equal(slow,0);assert.equal(initial.model.seen.size,0);assert.deepEqual(initial.model.texts(),original);
+  assert.deepEqual(next.model.texts(),projected.model.texts());
+  assert.deepEqual(next.model.undo,projected.model.undo);
+  assert.deepEqual(next.model.redo,projected.model.redo);
+  assert.equal(sha(checkedExport(receiver)),file);
+  assert.equal(sha(checkedExport(baseline)),file);
+  q.travel(last);q.verify();q.travel(last,'redo');assert.equal(q.verify(),file);
+});
+
+test('confirmation batches reject gaps, base movement and withdrawn or unverified edits before touching Core',t=>{
+  const q=lab(t);
+  const a=q.proc({type:'paragraph',props:{alignment:'center'}},q.caret('b0_6'));
+  const b=q.proc(bold,q.interval(peer,0,2),'B');
+  const initial=startFrame(q.source);
+  for(const bad of [
+    {seq:3,action:b}, {seq:2,action:{...b,base:0}}, {seq:2,action:{...b,type:'undo'}},
+    {seq:2,action:{...b,committed:b.record}}, {seq:2,action:{...b,record:undefined}},
+    {seq:2,action:{...b,hostReceipt:'e'.repeat(64)}}, {seq:2,action:{...b,batch:{}}},
+  ]){
+    let fallback=0;
+    const result=extendConfirmed(q.d,initial,0,[{seq:1,action:a},bad],
+      ()=>assert.fail('unsafe fast path'),()=>{fallback++;return initial});
+    assert.equal(result,initial);assert.equal(fallback,1);
+  }
+});
+
+test('failure on a later command restores the source before strict replay, with no visible partial change',t=>{
+  const q=lab(t),first=q.proc({type:'paragraph',props:{alignment:'center'}},q.caret('b0_6'));
+  const second=q.proc(bold,q.interval(peer,0,2),'B');
+  const receiver=open(bytes);t.after(()=>receiver.free());
+  const initial=startFrame(q.source),entries=[first,second].map((action,i)=>({action,seq:i+1}));
+  const saved=receiver.saveSnapshot(),origin=sha(checkedExport(receiver));
+  const rollback=()=>assert(JSON.parse(receiver.restoreSnapshot(saved,true)).ok);
+  let fallback=0,calls=0;
+  const result=extendConfirmed(receiver,initial,0,entries,(...args)=>{
+    if(++calls===2)throw Error('interrupted');
+    return advance(...args);
+  },()=>{fallback++;rollback();return projectJournal(receiver,q.source,[first,second])});
+  assert.equal(calls,2);assert.equal(fallback,1);assert.equal(result.model.seen.size,2);
+  assert.equal(initial.model.seen.size,0);assert.equal(sha(checkedExport(receiver)),sha(checkedExport(q.d)));
+  rollback();
+  const altered=wire(entries);altered[1].action.record.effect='0'.repeat(64);
+  assert.throws(()=>extendConfirmed(receiver,initial,0,altered,advance,()=>{
+    rollback();
+    try{return projectJournal(receiver,q.source,altered.map(e=>e.action))}
+    finally{rollback()}
+  }),/TRANSACTION_MISMATCH/);
+  assert.equal(sha(checkedExport(receiver)),origin);
+  receiver.discardSnapshot(saved);
+});
+
+test('five identical exports share exactly the verified object until a new revision, undo, redo or restart',t=>{
+  const q=lab(t);
+  const five=previous=>{
+    const first=q.room.verify();
+    if(previous)assert.notStrictEqual(first,previous);
+    for(let j=1;j<5;j++)assert.strictEqual(q.room.verify(),first);
+    assert.equal(sha(first.bytes),first.sha);
+    const copy=open(first.bytes);
+    try{assert(copy.pageCount()>0)}finally{copy.free()}
+    return first;
+  };
+  const initial=five();
+  const op=q.post(q.proc(add,q.caret(cell)));
+  const saved=five(initial);
+  assert.notEqual(saved.sha,initial.sha);
+  q.travel(op);
+  const undone=five(saved);
+  assert.equal(undone.sha,initial.sha);
+  q.travel(op,'redo');
+  const redone=five(undone);
+  assert.equal(redone.sha,saved.sha);
+  q.room.restart();
+  assert.equal(five(redone).sha,saved.sha);
 });

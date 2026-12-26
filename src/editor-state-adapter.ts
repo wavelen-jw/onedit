@@ -200,6 +200,7 @@ export function publishEditorChanges(files: FileLifecycle, document: Document,
     dormantTableToolsEvents.set(event,dormantTableTools);
   try { document.dispatchEvent(event); }
   finally { if(dormantTableTools)dormantTableToolsEvents.delete(event); readLegacy = undefined; }
+  return true; // The synchronous editor-state event also reached the Host bridge.
 }
 
 const published = new WeakMap<Document, string>();

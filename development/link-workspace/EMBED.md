@@ -1,5 +1,5 @@
 # 온편집 공동편집 임베드 v1
-온편집 2.0.27, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
+온편집 2.1.0, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
 
 ## Host 프록시
 전용 편집기 origin의 /ai/live/ 에 runtime index를 제공한다. URL 인자와 fragment 없음. 개인판과 같은 절대 정적 자산 경로를 유지하고 meta onedit-host-origins 에 정확한 부모 origin 하나, onedit-embed-chrome 에 modern-v1을 넣는다. 이 경로만 CSP frame-ancestors에 그 부모를 허용하며 connect-src에는 self와 이 편집기 wss origin을 허용한다. 독립판 frame-ancestors 'none' 유지. HTTPS 또는 개발용 127.0.0.1. iframe load 뒤 example.ts의 connect를 한 번만 호출한다. 패널 숨김 시 iframe 유지, 문서 교체 시 미전송 입력 확인 후 client.close()와 iframe 제거. 같은 iframe 재인증 금지. 접속 실패 시 새 입장권과 새 iframe 사용. 미지원이면 별도 탭 또는 저장본 열람.
@@ -100,3 +100,136 @@ previewEdits.replacement는 JSON.stringify({operations,values,tableSteps,stepVal
 
 ### 임베드 인쇄
 서버 입장권의 editor 권한과 read, edit을 확인하고 호스트 정책이 허용하면 iframe sandbox에 allow-modals를 추가한 뒤 로드하고 connect 옵션에 print:true를 지정합니다. getCapabilities의 notes에 embed-print-v1이 있어야 합니다. 기존 호스트에 대한 기본값은 꺼짐이며 서버 문서 저장 API는 호출하지 않습니다. 상세 조건은 SDK API_REFERENCE.md를 참조하세요.
+
+## 2.0.30 이후의 추가 계약
+
+* status.extensions의 duplicate-view-v1 확인 후 같은 계정·출처의 편집 창이 연결된 경우에만 admit의 role을 viewer, duplicateView를 true로 두어 열람 창 한 개를 추가할 수 있다. 일반 권한 하향에는 이 옵션을 사용하지 않는다. revoke는 양쪽에 적용된다.
+* draft-version-v1이 있으면 admit에 서버가 확인한 기준 판본 draftVersion을 항상 전달한다. 영숫자와 ._- 조합 1~96자. 기존 키와 분리되므로 미전송분을 먼저 확인한다. 동일 판본·원본·세대·작성자에 대한 재승인 후 사용자가 복구를 선택한다.
+* 공동 read 연결의 getCapabilities().notes에서 suspend-live-v1 확인 후 await client.suspendLive(reason)을 호출한다. auth-expired, viewer, revoked, room-expired 중 하나를 사용한다. 현재 연결은 재개하지 않는다. queued, awaitingAck, parked, composing, reviewRequired, reason, backup을 반환한다. saved는 기기 암호화 보관, empty는 보관 대상 없음, unavailable 또는 시간 초과는 창 유지와 별도 확인이 필요하다. 이미 전송된 건은 확정 이력을 다시 확인한다. 실제 권한 변경은 서버에서 즉시 revoke한다. 권한 회수로 폐기된 키는 되살리지 않는다.
+
+## 2.0.32 · 호스트 전용 방의 명시 종료
+
+- 서버 간 인증된 빈 POST /workspace/rooms의 응답 헤더 X-Onedit-Lifetime 값이 explicit-close-v1일 때만 사용한다. 이전 서버는 알 수 없는 헤더를 무시할 수 있다.
+- 빈 POST /workspace/new에 X-Onedit-Mode: host-only-v1 및 X-Onedit-Lifetime: explicit-close-v1을 함께 보낸다. 201 응답의 hostOnly가 true이고 lifetime이 explicit-close-v1인지 확인한 후 기존 shared/start를 한 번만 호출한다. 업로드 전까지는 기존 예약 기한을 적용한다. 생략 시 기존 유한 방으로 생성한다.
+- 시작 후 status에 lifetime과 extensions의 explicit-close-v1이 표시된다. expiresAt, recoverUntil은 null이고 recoverable은 false다. 종료 여부는 closed와 reason으로 판단한다. 퇴장, 로그아웃, 사용자 만료, 서버 재시작은 관리자 종료가 아니다.
+- 권한 확인 후 유한 expiresAt으로 admit 또는 refresh-session-v1의 refresh를 사용한다. roomUntil은 생략한다. 응답의 roomUntil은 null이다. 개별 권한 변경은 revoke로 처리한다. 사용자별 세션, 입장권, 승인, 로컬 백업 기한은 늘리지 않는다.
+- 같은 빌드와 저장 경로로 --resume한 후 저장된 room과 owner를 사용해 status를 확인하고 새 admit로 입장한다. 이전 서버의 작업 디렉터리나 pin을 덮어쓰지 않는다.
+- 명시 종료만 호스트 서버에서 관리자 권한을 확인하고 최신 상태로 export, 저장 검증, finish 순으로 처리한다. 아카이브 영수증을 사용하는 경우 원래의 archive-finished-v1 규칙을 유지한다. 서버 재시작이나 유휴 회수로 직전 내보내기 영수증이 없어지면 같은 최신 상태에서 다시 export해 SHA를 대조한다.
+
+## 2.0.33 · 자리 비움과 재참여
+
+- 새 수명 정책을 사용하는 hostOnly 방에서만 shared/status.extensions에 idle-session-v1이 있다. 생성 헤더와 권한 계약은 2.0.32와 같다.
+- 편집기에서 본인이 입력·클릭·스크롤하지 않은 채 10분이 지나면 참여자 목록에 자리 비움이 표시된다. 30분에 계속 참여 안내를 띄우고 1분의 유예 뒤 해당 연결과 좌석을 반환한다. 동료 입력이나 probe는 활동으로 세지 않는다. 미반영 입력, 조합, 충돌 검토 및 보관 중인 작업은 보호한다. 보류 중에도 권한 만료·회수는 유효하다.
+- 같은 버전 SDK의 connect에 liveIdle:true를 주면 state.live.idle에 active, away, warning, parked, resuming, full이 전달된다. 기존 연결 옵션에서는 이 필드를 보내지 않는다. parked, full, resuming에서는 기존 status가 reconnecting이다. 방 종료·저장·연장을 요청하지 말고 iframe을 유지한다. 자동 재접속은 사용자의 첫 동작으로 시작한다. 그 동작은 문서에 입력되지 않는다.
+- WebSocket 프록시는 모든 재연결 때 계정 권한과 문서·방 매핑을 다시 확인하고 종료 코드를 유지한다. 서버는 기존 유한 세션 유효성, 좌석, 서명된 방 상태와 원본을 검사한다. 4008은 유휴 해제, 4009는 정원 초과다. 세션 만료·권한 변경·명시 종료는 기존 방식으로 처리한다. 사라진 권한은 복원하지 않는다. 유효한 새 권한이 있을 때만 새 admit와 iframe을 사용한다.
+
+## 정식 판본을 보관하는 Host의 복구 이력 선택 사항
+
+2.0.38의 Host 서버는 관리자 전용 `POST /workspace/rooms` 응답에
+`X-Onedit-History: recovery-base-v1`을 광고한다. 같은 빌드의 클라이언트와
+서버를 사용할 때만 새 방 생성에 다음 헤더를 함께 지정한다.
+
+```http
+X-Onedit-Mode: host-only-v1
+X-Onedit-Lifetime: explicit-close-v1
+X-Onedit-History: recovery-base-v1
+```
+
+생성 응답의 `history` 및 `shared/status`의 `history`·`extensions`를 확인한다.
+기존 방과 독립판은 원래 판본·복원 정책을 유지한다. 이 방에서는 제출본과
+정식 판본의 보관·복원을 Host가 담당한다. 세부 시점 복원은 제공하지 않는다.
+
+1. Host 서버에서 방별 정식 저장을 직렬화한다. 현재 status의
+   `room,source,generation,edition,revision,head`로 기존 `shared/export`를 호출하고
+   반환 식별자와 실제 HWPX의 SHA-256을 확인한다. 내보내기는 저장 확인이 아니다.
+2. 권한·기준 판본을 재확인하고 파일·판본·저장자·시각을 Host에서 확정한다.
+   실패·취소 시 확인을 보내지 않는다.
+3. 성공 후에만 같은 소유자 인증으로 `POST /r/{room}/shared/confirm-save`를
+   호출한다. 기존 인증 및 Origin, `X-Onedit-Room: 1`과 JSON 형식을 유지한다.
+   본문은 1번에서 고정한 여섯 필드와 `sha`(소문자 64자리)이다.
+   응답은 `{confirmed:true,head,sha,base}`이다. base는 장애 복구 기준점이며
+   더 뒤에서 이미 자동 확정될 수 있다. 같은 확인은 재시도할 수 있다.
+   방당 마지막 내보내기 한 건만 확인 대기한다. 409 STALE_SAVE이면 이미 저장한
+   판본을 재생성하지 말고 해당 영수증과 최신 상태를 대조한다. 확인을 재시도할
+   때 새 head를 넣지 않는다. 사용자 세션·브라우저에 소유자 키를 주지 않는다.
+
+head는 방 전체에서 증가한다. 새로 입장할 때 status에서 edition과 revision을
+다시 읽는다. 기존 활성 세션과 이력이 없는 시점에는 복구한 head가 edition이 되고
+revision은 0부터 이어진다. 원본 source는 유지한다. 과거 위치·선택·승인·미전송
+연산을 새 기준점에 재적용하지 않는다. 같은 문서 및 권한으로 열리는 이전
+기준점의 암호화 텍스트 임시본은 백업만 허용한다. 권한 회수나 draftVersion
+변경 시 기존 접근 차단을 유지한다.
+
+서버는 일반 입력 512건 또는 누적 약 1 MiB에 도달하면 검증한 HWPX와
+후속 차이만 남긴다. 구조 변경, 여러 범위에 걸친 취소 등 단일 문단 차이로
+정확히 표현할 수 없는 작업은 즉시 기준본을 만든다. SQLite 원장·기준본·
+정리 작업은 같은 트랜잭션으로 확정한다. 자동 기준본은 정식 판본이 아니다.
+활성 창에서만 자기 작업을 취소한다. 작업자 교체 시 동시 편집 검증에 필요한
+현재 세션 기록을 메모리에 한시 보관한다. 재개 캐시 한도는 방당 64 MiB,
+전체 128 MiB이다. 한도를 넘긴 상태에서 작업자가 교체되면 재입장이 필요하다.
+
+### 2.0.39 서버 내부 처리
+
+Host 계약과 저장 확인 절차는 2.0.38과 같다. 복구 기준본 정책을 선택한 방에서만
+이미 대기하는 서로 다른 편집자의 짧은 일반 입력을 최대 다섯 건씩 순서대로
+검증해 한 트랜잭션으로 기록한다. 기다리는 타이머를 추가하지 않는다.
+각 작업의 식별자, 순번, 거절 결과와 취소 단위는 독립적이다. 모든 수락 건은
+SQLite FULL 커밋 이후에만 알린다.
+
+512건 또는 약 1 MiB에 이르면 확정된 변경분을 독립 문서에 투영한다.
+실제 내보내기와 바이트가 일치하고 내용·서식과 재열기 검증을 통과한
+접두 구간만 정리한다. 작업자가 바쁘거나 검증에 실패하면 기존 변경분을
+유지한다. 1,024건 또는 약 2 MiB까지 완료되지 않으면 동기 검증으로
+전환한다. 단일 문단에 표현할 수 없는 구조 변경은 계속 즉시 검증한다.
+
+서버 내부 runtimeStats().pool의 bases는 지연 검증 완료·실패 및 즉시 검증
+건수를 집계한다. commits.maxCommitMs와 commits.commitOver100Ms는
+쓰기 전용 작업자의 SQLite COMMIT 최대 소요 시간과 100ms 이상 발생 횟수다.
+문서 원문이나 사용자 식별자는 수집하지 않는다.
+
+### 2.0.40 서버 내부 처리
+
+이 절은 2.0.39의 동시 입력 처리와 주기적 기준본 정리를 갱신한다.
+Host 요청과 응답은 유지한다. 같은 방에서 최근 입력이 겹친 경우에만
+짧은 일반 입력을 최대 여섯 건까지 한 I/O 순회에서 모은다.
+전송 순번과 권한은 개별 검사하고 SQLite FULL 확정 후 기존 프레임을 그대로 보낸다.
+
+편집 작업자는 주기적 기준본을 검증한다. 검증된 구간의 저장과 정리는
+전용 기록 작업자가 다음 입력과 같은 트랜잭션에서 수행한다. 후속 입력이
+없으면 별도 기록으로 마무리한다. 정식 판본과 복구 기준본은 구분한다.
+기준본 검증과 기록 사이에 종료되면 확정된 변경 기록으로 복구한다.
+
+서버 내부 runtimeStats().pool.stages는 방 안의 순서 대기(mailbox),
+작업자 큐(queue), 메시지 전달부터 실행 시작까지(dispatch), 실행(work),
+스레드 CPU(cpu), 실행 중 CPU 외 경과시간(nonCpu), 회신 전달(return)을 집계한다.
+commits.stages에는 기록 작업자의 각 구간과 SQLite 쓰기 잠금 획득(lock),
+확정(commit)이 포함된다. 시간 단위는 ms이며 lock·commit은 work에 포함된다.
+CPU 사용량을 제공하지 않는 Node 환경에서는 cpu와 nonCpu가 생략된다.
+nonCpu에는 I/O와 스케줄링이 함께 포함되며 commit은 디스크 장치만의 시간이 아니다.
+각 단계는 건수, 누적, 최대, 100ms 이상 횟수만 집계하며 문서 내용과 사용자 ID를 남기지 않는다.
+
+## 2.0.44 공동편집 서버
+
+기본 설정에서는 브라우저별 보관 개수, 서버 등록 누계, 활성 방 수에 고정 상한을 적용하지 않는다. 기존 `roomLimit` 또는 `ONEDIT_ROOM_LIMIT`을 설정한 운영자는 기존 정책을 유지한다. 기본 동작을 사용하려면 이 설정을 생략한다. 방별 참여자 수, 권한, 초대 만료와 저장 정책은 유지한다.
+
+`startWorkspace`의 `connectionLimit`은 서버의 동시 WebSocket 연결 예산이다. 독립 웹 개발 후보는 기존 연결 예산 3,300개와 상주 문서 상한 300개를 유지한다. 등록 및 입장 가능 여부는 디스크, 짧은 시간의 요청량, 전송량과 실행 중인 작업 등 실제 자원 상황의 영향을 받는다. 이는 동시 처리 성능을 보장하지 않는다.
+
+## 2.0.43 공동편집 서버
+
+호스트 요청 형식과 저장 승인 절차는 그대로다. 서버는 공용 Core 컴파일과 작업자 초기화를 병행한다. 검증을 마친 모듈을 받기 전에는 문서를 열지 않는다. 편집 중 단일 쪽의 일반 셀에서 양 끝의 커서 위치를 확인할 때 그 검사 안에서만 같은 조판 결과를 읽는다. 수정과 저장 사이에는 공유하지 않는다.
+
+복구 기준본이 확정된 방은 재시작 시 원본 해시, 문서와 권한 결속, 기준본과 후속 입력의 검증을 거친다. 이때 사용하지 않는 초기 원본을 다시 내보내는 과정만 생략한다. 매크로나 첨부 개체가 있는 원본, 복구 기준본이 없는 방에는 기존 검증을 모두 적용한다. 기존 운영 방의 런타임 고정 및 버전 전환 규칙은 변경하지 않는다.
+
+### Linux glibc 서버의 메모리 회수 설정
+
+Linux glibc에서 새 서버를 시작할 때 `sh start-workspace-linux.sh --new`, 같은 서버를 다시 열 때 `sh start-workspace-linux.sh --resume work-XXXXXX`로 실행할 수 있다. 기존 Node 실행 파일과 인자·시그널을 그대로 사용한다. 이미 정한 환경 변수는 우선하며 glibc를 확인하지 못하면 추가 설정을 적용하지 않는다.
+
+별도의 Host 실행기가 서버를 불러오는 경우 같은 효과를 내려면 해당 Node 프로세스를 시작하기 전에 그 프로세스에만 `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`를 설정한다. glibc가 여러 스레드에 따로 잡는 메모리 영역 수와 사용이 끝난 힙을 돌려주는 기준이다. 문서, 작업자 수, 전체 메모리의 상한을 정하는 값은 아니다. 프로세스 시작 후 JS에서 바꿔도 이미 할당자가 초기화돼 있다. 다른 할당자나 많은 CPU를 쓰는 환경은 효과와 경합을 따로 측정한다. 기존 `node start-workspace.mjs` 실행법과 배포 설정은 그대로 유지한다.
+
+### 기본 상주 수와 최대 상주 수
+
+기존 `maxDocs` 또는 `slots`는 계속 절대 상한이다. 기본값은 기존과 같다. `startWorkspace` 호출 시 선택적으로 `residentTarget`을 더 작게 지정하면 문서 수만으로 최근 작업을 밀어내는 현상을 줄일 수 있다. 단독 웹 실행 설정의 개발 후보는 작업자 2개, 기본 96문서, 최대 300문서, 각 240MiB를 사용한다. 갈피 호스트 설정은 자동 변경되지 않는다.
+
+작업자별 문서 추정 비용과 WASM 용량, 사용 중인 JS 힙을 보수적으로 더한다. 합계가 예산의 절반 이하면 추가 보관을 허용하고 75% 이상이면 기본 수로 축소한다. 중간 구간에서는 직전 정책을 유지한다. 총합은 중복 계상이 가능하고 프로세스 RSS 보장값이 아니다. 기존 추정 비용 상한은 항상 적용한다. 기본 수를 넘은 문서는 유휴 시간의 3분의 1이 지나면 다음 정리 시 사용이 오래된 순서로 회수한다. 대기·기록·복구 기준본 확정 중인 방은 이 정리에서 제외한다.
+
+상한에 도달하면 새로 읽은 문서 한 개를 먼저 교체 후보로 두고, 다시 입력이 들어오면 일반 문서처럼 유지한다. 오래된 문서를 계속 보호하지 않도록 연속 교체가 작업자의 최대 문서 수에 도달하면 가장 오래 사용하지 않은 문서로 교체 대상을 바꾼다. 서버의 저널, 실행 취소 정보, 저장 검증, 권한 및 방별 처리 순서는 유지한다.

@@ -86,3 +86,54 @@ export function streamHistory(s,from,edition,{admit,read,current,finish}){
   }).catch(()=>s.terminate());
   void more();
 }
+
+// Limit a turn to 24 KiB of ordinary input (six <=4 KiB messages).
+// A receipt and authorization decision remain separate for each edit.
+export const maxPeerWrites=6;
+
+// Room-local HTTP and socket operations share this queue. A failed command
+// must release its own reservation and leave later requests runnable.
+export function roomMailbox({reserve,maxCommandBytes,closed,generation,settled}){
+  let inflight=0,queuedBytes=0,tail=Promise.resolve(),waiting;
+  const admit=(work,bytes=0,group)=>{
+    // Only one expanded media operation may occupy this mailbox on its own.
+    // Charge the expanded action to the shared worker budget.
+    if(closed()||inflight>=256||bytes>maxCommandBytes||queuedBytes+bytes>Math.max(8*1024*1024,bytes))return Promise.reject(Error('CAPACITY'));
+    const release=bytes?reserve(bytes,'edits'):null;
+    if(bytes&&!release)return Promise.reject(Error('CAPACITY'));
+    const at=generation();
+    inflight++;queuedBytes+=bytes;
+    // Only adjacent requests already waiting in this mailbox share a turn.
+    // No timer, no crossing a command, reset, repeated writer or started job.
+    const finish=()=>{inflight--;queuedBytes-=bytes;release?.()};
+    if(group&&waiting?.work===work&&waiting.at===at&&waiting.items.length<group.limit&&
+        !waiting.keys?.has(group.key)){
+      waiting.items.push(group.item);
+      waiting.keys?.add(group.key);
+      waiting.releases.push(finish);
+      return waiting.job;
+    }
+    const current=waiting=group?{work,at,items:[group.item],releases:[finish],
+      keys:group.key===undefined?undefined:new Set([group.key])}:undefined;
+    // A new burst from several live editors can span multiple socket
+    // callbacks in this poll. Let those callbacks join the first turn;
+    // never add a timer, or yield behind an already queued request.
+    // Two check-phase callbacks span one complete I/O poll, even if
+    // this message was the last event in the current poll.
+    const start=group?.poll&&inflight===1
+      ?new Promise(resolve=>setImmediate(()=>setImmediate(resolve))):tail;
+    const job=start.then(()=>{
+      if(waiting===current)waiting=undefined;
+      if(closed()||at!==generation())throw Error('OFFLINE');
+      return current?work(current.items):work();
+    }).finally(()=>{
+      if(current)for(const done of current.releases)done();
+      else finish();
+      settled();
+    });
+    if(current)current.job=job;
+    tail=job.catch(()=>{});
+    return job;
+  };
+  return {admit,downloads:(work,item,limit)=>admit(work,0,{item,limit}),get inflight(){return inflight},get tail(){return tail}};
+}

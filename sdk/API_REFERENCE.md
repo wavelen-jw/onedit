@@ -1,10 +1,18 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.0.27`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.1.0`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
 
+
+## 선택 기능과 판본 확인
+
+먼저 `getCapabilities().notes`에 아래 항목이 있는지 확인합니다. 미지원 키트에 추가 필드를 보내지 않습니다. 기존 호출에는 결과 필드도 추가되지 않습니다.
+
+- 개인 편집의 `document-name-v1`은 `prepareDocument`에 `fileName`을 선택적으로 받습니다. 경로 없는 .hwpx 이름을 사용합니다. 반환된 이름은 사용자에게 검토할 후보와 함께 보여 줍니다. 이름을 바꾸려면 다시 준비하고 승인합니다. 최초 저장 등에서 `acknowledgeSave`에 서버가 확정한 `fileName`을 포함하면 인가 서버도 `receipt.fileName`을 저장 기록과 대조해야 합니다. 오래된 판본에 새 이름을 적용하지 않습니다. `source.fileName`은 열었던 원본의 기록입니다.
+- 개인 편집의 `saved-match-v1`은 read와 save 권한이 모두 필요합니다. 호스트 서버에서 현재 문서·작업본의 최신 정식 저장본을 확인한 경우에만 `getState({compareSaved:{binding,exportId,hostVersion,sha256}})`을 요청합니다. binding과 exportId는 현재 내보내기에서, hostVersion과 sha256은 서버의 최신 정식 저장본에서 가져옵니다. 인가 서버에는 `getState`의 binding과 comparison이 전달됩니다. HWPX 열기 또는 승인된 실제 저장을 기준으로 전체 파일의 SHA-256이 일치한 경우에만 matchesSaved가 true입니다. 임시본이나 복구본을 정식 저장본으로 간주하지 마세요. 판본 변경이나 불확실한 결과는 즉시 `getState({compareSaved:{binding,clear:true}})`로 표시를 해제합니다. 비교 후 내보내기 핸들은 releaseExport로 반환합니다. 실제 dirty, 이탈 보호, Undo, 저장 영수증은 바뀌지 않습니다.
+- 개인·공동의 `selection-status-v1`은 `getState({selectionStatus:true})`로 현재 binding, selectionRevision과 함께 selectionStatus의 canAsk, canEdit, askReason, editReason을 반환합니다. 사유는 SDK SelectionReason을 참조하세요. 상태 이벤트에는 선택 원문을 싣지 않습니다. 선택, 조합, 동기화나 판본이 바뀌면 앞선 응답을 폐기하고 다시 조회합니다. 질문용 `captureSelection({selectionRevision,purpose:'question'})`은 수정 제안이나 블록 누적에 사용할 수 없습니다. 수정용은 purpose를 생략합니다. 둘 다 조회한 binding을 사용하고 readSelection 시 재확인하며 전송 확인과 변경안 승인을 생략하지 않습니다. 여러 문단이나 셀의 지원 여부는 실제 선택 구조와 편집 환경에 따릅니다. 조판 및 제안의 최종 판정은 previewEdits와 applyProposal에서 이뤄집니다.
 ## 연결과 상태
 
 `onedit-host` / `transportVersion: 2` / `apiVersion: '1.0'`의 명시적 opt-in입니다. 구성된 편집기 HTML의 `meta[name=onedit-host-origins]`와 CSP `frame-ancestors`에 정확한 부모 origin을 설정해야 합니다. 즉시 부모만 연결할 수 있고, 세션은 하나의 `MessagePort`에 결속됩니다. `targetOrigin: '*'`는 사용하지 않습니다. `checkedOpen: true`를 요청해도 검증된 네이티브 검사기가 없거나 `lifecycle` 권한이 없으면 열기는 광고되지 않습니다. 두 구세대/신세대 opt-in을 한 HTML에 동시에 설정하면 닫힙니다. 기존 `onedit-ai/1.0` 및 legacy embed는 이 계약과 별개입니다.
@@ -21,8 +29,8 @@ Binding은 `documentId, documentInstanceId, workingCopyId, mutationRevision, hos
 | `listMemos` | memo-v1 + read | `{start:0}` | 현재 판본의 메모 조회 |
 | `selectMemo` | memo-v1 + read | `{id}` | 인용 위치로 이동 |
 | `editMemo` | memo-v1 + edit | `{action,...}` | 메모 생성·수정·삭제 |
-| `listTargets` | targets-v1 + read + edit | `{kind:"body" 또는 "cell",start,count}` → `{binding,entries,expiresAt,more}` | 1부터 시작, 1~8문단. 제목도 본문 순서로 조회. 미지원 항목은 원문과 ID 미제공. |
-| `pinTarget` | targets-v1 + read + edit | `{id}` → `Snapshot` | 마지막 조회의 지원 문단 하나. 세션·Binding 변경 또는 만료 시 재조회. 같은 문구가 여럿이면 사용자 확인 없이 자동 지정 금지. |
+| `listTargets` | targets-v1 + read + edit | `{kind:"body" 또는 "cell",start,count,includeCellInfo?,exactText?}` → `{binding,entries,expiresAt,more}` | 1부터 시작, 1~8문단. 제목도 본문 순서로 조회. 기본 조회에서 미지원 항목은 원문과 ID 미제공. |
+| `pinTarget` | targets-v1 + read + edit | `{id, includeCellInfo?}` → `Snapshot` | 마지막 조회의 지원 문단 또는 정확한 구절 하나. 세션·Binding 변경 또는 만료 시 재조회. 같은 문구가 여럿이면 사용자 확인 없이 자동 지정 금지. |
 | `getState` | read | `{}` → `State` | 현재 Binding, selection revision, readonly/dirty, Undo/Redo, 열기 형식. |
 | `openDocument` | lifecycle (+edit for edit scope) | `FileTransfer + OpenMetadata + OpenApproval` → `{state,displayRefreshed}` | 검사기가 연결된 opt-in. HWP5/HWPX 일부, `edit`/명시 `readonly`. 새 작업본만, 미저장 덮어쓰기 금지. |
 | `getLayoutReport` | read | `{}` → `Layout` | 현재 쪽 수. 일반 조회의 `overflow:null`은 미확인, 글꼴 경고는 네이티브 한/글 일치 증명이 아님. |
@@ -82,7 +90,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.0.27`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.1.0`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -141,6 +149,37 @@ await client.request('commitPreparedDocument', {
 Host의 새 문서 개방은 기존 문서 전환 정책을 따릅니다. 기존 작업본의 편집기 메뉴 적용은 한 번의 실행 취소와 다시 실행을 지원합니다. 설치형 한/글과 로컬 글꼴 차이는 별도 검증 대상입니다.
 
 
+
+## exact-text-target-v1
+
+개인 편집에서 사용자가 수정할 원문을 정확히 지정했을 때만 사용한다. SDK와 런타임 모두 이 확장을 지원하고 연결에 `targets-v1`, `read`, `edit` 권한이 있어야 한다. `getCapabilities().notes`에 `exact-text-target-v1`이 없거나 공동편집·이전 SDK이면 기존의 사용자 직접 선택 경로를 사용한다. 읽기 전용 문서는 수정할 수 없다.
+
+`listTargets`의 `exactText`를 생략하면 종전 문단 조회와 응답을 그대로 유지한다. 지정한 경우 다음 규칙을 적용한다.
+
+- `kind`, `start`, `count`는 호스트가 허가한 본문 또는 최상위 셀 문단 창이다. `start`는 1부터, `count`는 1~8이다. `entries`는 이 창에서 찾은 **구절 한 개 또는 빈 배열**이다. `ordinal`은 기존 문단 순번이다. 응답의 `more`는 현재 종류의 다음 문단이 있다는 뜻이다. 다음 허용 창은 `start + count`로 진행한다. 대상을 발견하면 다음 조회 전에 즉시 `pinTarget`으로 고정한다.
+- 구절은 1~4,000 유니코드 코드포인트다. 대소문자·공백·정규화 형태를 그대로 대조한다. 공백뿐인 요청, 개행, 제어문자 및 잘못된 유니코드는 거절한다. 위치나 정규식은 받지 않는다. 문단·셀 경계에서 텍스트를 연결하지 않는다.
+- 문서 본문과 셀의 다른 문단, 보호된 셀과 중첩 셀 등 편집기가 식별하는 텍스트에서도 중복을 확인한다. 겹치는 출현도 중복이다. 고유성을 증명하지 못하거나 구절 내부 서식이 섞인 경우, 보호·중첩·구조 개체·메모 등 지원 밖의 위치이거나 글자 경계를 쪼갠 경우에는 편집 ID를 발급하지 않는다. 구절 양옆의 다른 서식은 허용한다.
+- 기존 인가 요청의 `targetRequest`에 조회 창 및 `exactTextOnly:true`가 들어간다. 구절 원문은 인가 서버에 보내지 않는다. 정책이 이 선택 필드를 거절하면 권한을 우회하지 않는다. `pinTarget` 인가는 기존 ID를 사용한다.
+- 예시의 `binding`은 사용자가 요청한 문서나 사본에서 고정한 값이다. `documentId`, `documentInstanceId`, `workingCopyId`, `mutationRevision`, `hostVersion`을 유지한다. 중간에 판본이 바뀌면 이전 제안과 승인을 폐기하고 사용자가 다시 확인한다. ID는 현재 세션과 마지막 조회에서만 유효하다. 누락·중복·다른 서식은 수동 선택을 요청한다. 저장은 기존 계약을 따른다.
+
+```ts
+// 예시는 허가된 첫 8개 본문 문단을 조회한다. 호스트가 요청과 원문을 확인한 뒤 호출한다.
+const caps = await client.request("getCapabilities", {})
+if (!caps.notes.includes("exact-text-target-v1")) throw Error("직접 선택 필요")
+const page = await client.request("listTargets",
+  {kind: "body", start: 1, count: 8, exactText}, {binding})
+const hit = page.entries[0]
+if (!hit?.supported || hit.text !== exactText) throw Error("이 범위에서 직접 선택 필요")
+const snap = await client.request("pinTarget", {id: hit.id}, {binding})
+const result = await client.revisePinnedSelection(snap,
+  async ({text, segmentKey}) => {
+    if (text !== exactText) throw Error("원문 재확인 필요")
+    return {segmentKey, replacement}
+  },
+  draft => reviewAndRequestApproval(draft, binding, client.sessionId))
+```
+
+`reviewAndRequestApproval`은 기존 호스트 확인 화면에서 변경 전후를 보여준다. 취소하면 `null`, 명시적 승인 뒤에만 신뢰된 서버가 발급한 해당 제안의 `Approval`을 반환한다. `revisePinnedSelection`은 원문 확인, 미리보기, 승인 적용, 정리를 처리한다. 취소 뒤에는 구절을 다시 조회한다.
 ## HWPX 내장 그림
 
 checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사합니다. 허용된 두 형식의 확장자와 내용이 다르면 사본을 저장할 때 원래 압축 데이터를 유지하면서 형식 정보를 정정합니다. 그림 한 장은 400만 화소, 미리보기를 포함한 합계는 800만 화소까지 허용합니다. 크기·할당량 제한도 적용됩니다. 열기 거부 시 기존 UNSUPPORTED_UNSAFE_FILE과 함께 제공되는 안전한 message로 손상과 화소 초과 등을 구분할 수 있습니다.
@@ -149,7 +188,7 @@ checked-open-v1은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.0.27/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.0/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -219,7 +258,7 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 
 개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.
-# 온편집 2.0.27 진단 계약 · diagnostics-v1
+# 온편집 2.1.0 진단 계약 · diagnostics-v1
 
 Host 1.0 / wire 2. 기존 connect 인자 변경 없음. 인증된 read 권한의 기존 MessagePort에서만 사용. 아래 subscribe 직후 openDocument를 순서대로 보낸다. 한 클라이언트 한 구독. 구버전은 생략한다.
 
@@ -267,3 +306,22 @@ type DiagnosticSummary = {
 - participantsMax는 자신 포함 구간 최고 인원이다. cursorMissingMs는 전달받은 동료 커서를 현재 문서에 매핑하지 못한 시간의 합집합이다. 화면 밖 커서, 처음 위치가 오기 전, 명시적 blur, 숨긴 탭은 제외한다. 전송 자체가 없었던 커서나 물리 화면의 가림은 판별할 수 없다.
 - reconnects는 재접속 성공, holds는 편집 보류, conflicts는 충돌 검토·겹친 교체·대체 알림 건수다. 같은 상황에서도 복수 분류가 가능하다. failures는 열기·작성 적용 실패, 렌더 예외, 공동 반영 거절·중단 건수다. 단절은 detail.disconnects로 집계한다.
 - 정수 ms 도수분포의 nearest-rank 백분위다. 60초 초과 구간은 백분위에서 60000으로 모으고 max는 실제값을 남긴다. detail은 완료 지연 2초 초과, 보류·충돌·단절·실패 구간에서만 나온다. 타이머는 브라우저에서 지연될 수 있어 durationMs를 사용한다.
+
+## Shared room inactivity (2.0.33, Host 1.0, wire 2)
+
+In a matching 2.0.33 kit, the collaboration server advertises `idle-session-v1` in
+`shared/status.extensions` for started `explicit-close-v1` Host rooms only.
+The policy is automatic in these rooms. For lifecycle reporting also pass
+`liveIdle:true` to `OneditHostClient.connect`. This optional field requires a
+matching runtime. Existing clients receive no extra state field. No new methods.
+
+Inspect `state.live.idle` in getState and operation-progress events. Values are
+`active`, `away` (10 min), `warning` (30 min), `parked` (connection and seat
+released), `resuming` (user returned), and `full` (retry when a seat opens).
+While parked, full or resuming the shared status is reconnecting. Keep the iframe
+and the room. Do not refresh a disconnected grant, save on its behalf, finish
+the room or infer loss of access from idleness. Keep enforcing login expiry
+and immediate revoke. Revalidate ACL on every proxy upgrade. The server checks
+the current finite grant and the room before resuming. Expired or invalidated
+credentials require a fresh authorized admit and frame. Never replay the
+first wake gesture or a previous approval as a new edit.

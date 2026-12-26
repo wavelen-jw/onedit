@@ -90,6 +90,11 @@ export class HostDrafts {
     this.state='saving';
     if(!this.writing)void this.flush();
   }
+  private settled=new Set<()=>void>();
+  async checkpoint(){
+    if(this.writing)await new Promise<void>(resolve=>this.settled.add(resolve));
+    return this.state;
+  }
   private async flush(){
     this.writing=true;
     try{
@@ -112,6 +117,6 @@ export class HostDrafts {
       this.state='unavailable';
       // Keep the last committed prefix and retry cleanup on ACK.
       this.occupied=true;
-    }finally{this.writing=false;this.changed();if(this.queued!==undefined)void this.flush()}
+    }finally{this.writing=false;for(const done of this.settled)done();this.settled.clear();this.changed();if(this.queued!==undefined)void this.flush()}
   }
 }

@@ -52,3 +52,25 @@ test('history reads validate previous digest across restore branches',()=>{
  h.db.exec("UPDATE edits SET digest='bad' WHERE seq=2");
  assert.throws(()=>h.actions(3),/LEDGER_CORRUPT/);h.db.close();
 });
+test('replay witness is optional, build/lineage bound and never ahead of a durable head',()=>{
+ const h=create(),db=h.db,pin={app:'test',ui:'render',wasm:'layout'};
+ h.append(entry(1));
+ db.exec('DROP TABLE replay_proofs'); // old workspace
+ assert.equal(h.checkpoint(pin),undefined);
+ h.remember(pin,'first');
+ assert(h.checkpoint(pin).matches('first'));
+ assert(!h.checkpoint({...pin,wasm:'other'}).matches('first'));
+ h.append(entry(2));
+ assert.equal(h.checkpoint(pin).tail,1);
+ h.append(null,1);
+ assert.equal(h.checkpoint(pin),undefined);
+ h.append(entry(3));h.remember(pin,'newest');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM replay_proofs').get().n,1);
+ assert(h.checkpoint(pin).matches('newest'));
+ h.stage=()=>{};h.append(entry(4));h.remember(pin,'uncommitted');
+ const stable=create(db);
+ assert.equal(stable.head,4);
+ assert(stable.checkpoint(pin).matches('newest'));
+ assert.deepEqual(stable.actions(4),[entry(1),entry(3)]);
+ db.close();
+});
