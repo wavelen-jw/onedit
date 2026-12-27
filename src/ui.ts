@@ -65,7 +65,6 @@ import {
   clipboardSupport,
   mayRestoreClipboardFocus,
 } from "./clipboard-ui-state.js";
-import { mountWorkingCopyRecovery } from "./working-copy-recovery.js";
 import { FileLifecycle, downloadHwpx } from "./file-lifecycle.js";
 import { type FormatKind, type FormatState } from "./formatting.js";
 import { formatInputGuard } from "./integration/a-format-input-guard.js";
@@ -105,7 +104,12 @@ mountCaretVisibility(input,pages);
 startupMark('ui-start');
 startFontSupply(!hostRoom);
 declareReportingRuntime(coreRuntimeSha256);
-const core = await loadCoreRuntime();
+// Recovery is standalone-only. Start it alongside the runtime on that
+// surface and keep its storage/UI module out of both embedded boot graphs.
+const [core, recoveryUI] = await Promise.all([
+  loadCoreRuntime(),
+  window.top === window ? import("./working-copy-recovery.js") : undefined,
+]);
 // Private local-edit/IME trial only; adoption depends on the fixed Core proof.
 const adapter = new RhwpAdapter(core.createDocument(), {localBodyText: true, passiveOwnerBatchFor:core.ownerBatchPortFor, focusedCellPortFor:core.focusedCellPortFor,
   localBodyEnvironment: () => `${fontSupplyRevision()}:${devicePixelRatio}`});
@@ -359,7 +363,8 @@ function stableTableDragLayout(page:HTMLElement): string | undefined {
 }
 // Presentation policy, not a retained layout/geometry receipt. Every render
 // still completes Core layout and reads current dimensions. A new document
-// starts with the original full font discovery/render path.
+// still starts with full font discovery. Large admitted room documents
+// can use the same on-demand SVG path immediately after that check.
 let fontViewportDocument: {doc: RhwpAdapter['doc']; id: string} | undefined;
 function fontViewportActive() {
   const owner = fontViewportDocument;
@@ -544,6 +549,18 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
   const fixed = sheet && pagePresenter.samePaper(pages.firstElementChild as HTMLElement, sheet);
   const previous = fixed ? undefined : {top:viewport.scrollTop,left:viewport.scrollLeft};
   if (fontViewportDocument && !fontViewportActive()) fontViewportDocument = undefined;
+  // The admitted source already passed the complete native, structure
+  // and font checks. For long documents use the existing viewport renderer
+  // before the socket handshake, not hundreds of synchronous offscreen SVGs.
+  // Only the display policy changes. Keep short documents eager, and never
+  // re-arm the viewport path on its hidden-frame fallback.
+  if (hostRoom && replaced && files.publishingLocalOpen && pageCount > 16 &&
+      editor.selection.kind === "caret" && adapter.scope === "edit") {
+    const bounds = viewport.getBoundingClientRect();
+    if (bounds.width > 0 && bounds.height > 0 &&
+        [bounds.top, bounds.bottom, bounds.left, bounds.right].every(Number.isFinite))
+      fontViewportDocument = {doc: adapter.doc, id: adapter.documentId};
+  }
   // Ordinary input must not immediately drain the offscreen work left by a
   // font update. Keep the current document in this demand presentation mode.
   // Non-caret/unknown cases retain the authoritative full renderer.
@@ -715,7 +732,8 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
       revision:adapter.revision,generation:renderGeneration,environment,epoch,fonts:fontRevision,dpr:devicePixelRatio,
       dimensions:infos.map(info=>({width:info.width,height:info.height}))};
   }
-  requestPageFonts(adapter, pages, textEditPresentation && !files.busy);
+  if (!hostRoom || adapter.documentId !== inertPlaceholderId)
+    requestPageFonts(adapter, pages, textEditPresentation && !files.busy);
   // A standalone file open has now validated and published every page and
   // collected its font demand. Retire offscreen ink before accepting input.
   if(replaced && files.busy && !prioritize && reusePages && activeWorkset(document) &&
@@ -1976,9 +1994,11 @@ connectConfiguredAIHost(externalHost, (bytes,binding,_generated,source,prepared,
 installMarkdownImport(externalHost, files);
 queueMicrotask(()=>mountReviewMemos(editor,()=>files.busy||clipboardBusy||composing||hasOpenDialog(document),()=>files.ui.change(true)));
 // A room can open directly from a link and later become a private document.
-let sharedRecovery = !!workspaceSession();
-document.addEventListener('onedit:session-change', () => { sharedRecovery = !!editor.liveText; });
-mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy, () => sharedRecovery || !!editor.liveText);
+if (recoveryUI) {
+  let sharedRecovery = !!workspaceSession();
+  document.addEventListener('onedit:session-change', () => { sharedRecovery = !!editor.liveText; });
+  recoveryUI.mountWorkingCopyRecovery(document, files, () => composing || clipboardBusy, () => sharedRecovery || !!editor.liveText);
+}
 // D mounts workspace menus in its existing FileLifecycle adapter microtask.
 // Connect only after those exact U24 launchers and toolbar mirrors exist.
 queueMicrotask(() => {

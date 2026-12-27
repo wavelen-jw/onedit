@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {EventEmitter} from 'node:events';
 import {copyFileSync,writeFileSync,readFileSync,mkdtempSync,mkdirSync,rmSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
@@ -47,6 +48,22 @@ test('one verified read and one compilation for concurrent requests, clear on re
  assert.equal(files.stats().reads,1);assert.equal(files.stats().compileCount,1);
  assert.equal(files.stats().bytes,group[0].size);assert(files.stats().bytes<=files.stats().limit);
  files.clear();assert.equal(files.stats().bytes,0);assert(!files.stats().hasCore);
+});
+test('a mismatched binding blocks compilation and an intact binding can be retried',async t=>{
+ const dir=temporary(t),core=join(dir,'app/development/core');
+ mkdirSync(core,{recursive:true});
+ for(const name of ['workspace-assets.mjs','workspace-integrity.mjs'])
+   copyFileSync(new URL('./'+name,import.meta.url),join(dir,name));
+ const file=join(core,'rhwp_bg.wasm');
+ writeFileSync(file,'corrupted');
+ const {createRuntimeFiles:isolated}=await import(pathToFileURL(join(dir,'workspace-assets.mjs')).href);
+ const files=isolated();
+ await assert.rejects(files.core(),/CORE_WASM/);
+ assert.equal(files.stats().hasCore,false);
+ assert.equal(files.stats().compileCount,0);
+ copyFileSync(join(runtime,wasm),file);
+ assert.equal((await files.core()).sha,pin.wasm);
+ assert.equal(files.stats().compileCount,1);
 });
 test('no reads for private files, traversal, invalid URL, or non-GET operations',async()=>{
  const files=createRuntimeFiles();

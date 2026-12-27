@@ -84,11 +84,18 @@ function matchesSelectionStep(plan:Fields,r:TrackRequest) {
     if(!record(range)||range.columnStart!==start||range.columnEnd!==start+count||r.delta!==delta*count)return false;
   }else if(r.intent!=="selectedTracks"||count!==1||r.tracks.length!==1||
            r.tracks[0].track!==start||r.tracks[0].delta!==delta)return false;
+  const limit=plan.growthLimitHU;
+  if(limit!==undefined && (!uint(limit)||!limit||delta<=0||r.path.length<2||
+     limit>=delta*count||plan.outerAfter-plan.outerBefore!==limit))return false;
   let sum=0;
   for(const [i,change] of changes.entries()){
     if(!Number.isSafeInteger(change))return false;
     if(i<start||i>=start+count){if(change!==0)return false;continue;}
-    if(delta>0 ? change!==delta : change<delta||change>0)return false;
+    // A nested selection can exhaust its parent's inner width mid-step.
+    // Recompute each share, including the last HU, from the signed receipt.
+    const growth=limit===undefined?delta:
+      Math.floor(limit*(i-start+1)/count)-Math.floor(limit*(i-start)/count);
+    if(delta>0 ? change!==growth : change<delta||change>0)return false;
     sum+=change;
   }
   return sum!==0 && plan.outerAfter-plan.outerBefore===sum;
@@ -99,7 +106,7 @@ function matchesSelectionStep(plan:Fields,r:TrackRequest) {
 // receipt for one action authorize a different action or an absolute edit.
 function matchesMotion(plan:Fields,r:TrackRequest) {
   if(r.selectionStep!==undefined)return matchesSelectionStep(plan,r);
-  if(plan.selectionStep!==undefined)return false;
+  if(plan.selectionStep!==undefined||plan.growthLimitHU!==undefined)return false;
   const single=r.keyStep!==undefined;
   if(!single && r.dragStep===undefined)return plan.drag===undefined && plan.keyStep===undefined;
   if(!isSharedBoundary(r.intent)||!("delta" in r))return false;

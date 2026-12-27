@@ -113,12 +113,13 @@ function retainText(model:Model,k:string,text:string,transaction:string){
 
 // A surviving field retains even its *hidden* atoms and its personal history.
 // Never infer survival from equal text: two empty cells are not interchangeable.
-export function reconcileFields(d:Doc,f:FrameView,before:EditGraph,after:EditGraph,transaction:string){
+export function reconcileFields(d:Doc,f:FrameView,before:EditGraph,after:EditGraph,transaction:string,resizedGrid?:string){
   const {model,flow}=f;
   const add:Keys={},fresh:Seed={},map:Keys={},seed:Seed={};
   const keep=new Set<string>(),claimed=new Set<Entity>(),refresh=new Set<string>(),rebased=new Set<string>();
   const allowed=lockCheck(d),gaps=cellTextGaps(d);
   const changedGrids=new Set<string>();
+  if(resizedGrid)changedGrids.add(resizedGrid);
   for(const item of after.nodes){
     if(item.kind!=='t')continue;
     const old=before.ids.get(item.id);
@@ -209,7 +210,9 @@ export function reconcileFields(d:Doc,f:FrameView,before:EditGraph,after:EditGra
   const stable=keep.size===flow.byName.size&&!born.fields.size&&after.nodes.length===before.nodes.length&&
     after.nodes.every((e,i)=>e.id===before.nodes[i].id&&e.slot===before.nodes[i].slot&&
       e.parent?.id===before.nodes[i].parent?.id);
-  if(stable)f.flow=flow.updated(model,rebased);
+  // A seam can change logical coordinates while retaining every physical
+  // owner. Re-pin only the grid in that case, keeping all text guards intact.
+  if(stable)f.flow=flow.updated(model,rebased,!!resizedGrid);
   else {
     const keys=Object.fromEntries(Object.entries({...map,...add}).sort(([,a],[,b])=>a.sec-b.sec||a.para-b.para));
     // A new physical grid takes a new, independently verified baseline.

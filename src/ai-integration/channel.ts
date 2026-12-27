@@ -1,10 +1,12 @@
+import {configuredHostOrigins,validOrigin} from '../host-origins.js';
+export {validOrigin} from '../host-origins.js';
 import {attachDiagnostics,EditorDiagnostics} from '../editor-diagnostics.js';
 import {diagnosticEnd,type DiagnosticReason} from '../ai-host-v1/diagnostics.js';
 import type {LiveBridge} from '../live-bridge.js';
 import {setPrintGrant} from '../embedded-print.js';
 import {admitRoom,hostRoom} from '../live-host.js';
 import {AIService,type Adopter,type HostPresentation,type Authority,type AuthorityRequest} from './service.js';
-import {exact,isId,methods,type Permission} from './contract.js';
+import {AIError,exact,isId,methods,type Permission} from './contract.js';
 import {ExternalHost} from '../host-v2.js';
 import {check,connectSchema,disconnectSchema,version,versionMatches} from '../ai-host-v1/wire.js';
 import {routeHostV1} from '../ai-host-v1/bridge.js';
@@ -13,10 +15,6 @@ import {checkedOpenFeature,type HostOpenGate} from '../ai-host-v1/open.js';
 import {configuredHostOpenGate} from '../ai-host-v1/open-gate.js';
 
 const permissionSet=['read','edit','lifecycle','save','targets-v1','release-export-v1'] as const;
-export function validOrigin(o:string){
- try{const u=new URL(o);return u.origin===o&&(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))}
- catch{return false}
-}
 type Options={origins:readonly string[];permissions:readonly Permission[];
  openGate?:HostOpenGate;observeNative?:(publish:(()=>void)|undefined)=>void;
  presentation?:HostPresentation;
@@ -31,6 +29,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;watchSelection?:boolean;seq:number;lastLive?:string;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
  let shared:LiveBridge|undefined;
  let pending=false,closed=false;
+ let admitting:AbortController|undefined;
  const requestOpen=win.document.querySelector('meta[name="onedit-host-open"][content="request-v1"]');
  let clearOpen:(()=>void)|undefined;
  const requestSave=win.document.querySelector('meta[name="onedit-host-save"][content="request-v1"]');
@@ -44,6 +43,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const d=monitor;monitor=undefined;attachDiagnostics(undefined);d.close(reason);
  }
  function stop(reason:DiagnosticReason='disconnect'){
+  admitting?.abort();
   finish(reason);
   const a=active;if(!a)return;active=undefined;
   clearOpen?.();clearOpen=undefined;
@@ -95,10 +95,37 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const auth:Authority=hostRoom?async()=>!!shared:options.policy(h.sessionProof);
   pending=true;
   let granted=false;
+  let rejected:AIError|undefined;
   try{
     if(hostRoom){
       if(!active&&permissions.includes('read')&&!h.feature){
-        shared=await admitRoom(h.sessionProof,event.origin,sessionId,permissions.includes('edit'));
+        const admission=admitting=new AbortController();
+        const cancel=()=>admission.abort();
+        let acceptLoad:(()=>void)|undefined;
+        const control=({data}:MessageEvent)=>{
+          if(!versionMatches(data)||data.sessionId!==sessionId)return;
+          if(data.type==='disconnect'){
+            try{check(disconnectSchema,data);cancel()}catch{}
+          }else if(data.type==='live-load-ack-v1'&&data.connectId===h.requestId&&
+                   Object.keys(data).length===Object.keys(wire).length+3){
+            acceptLoad?.();
+            acceptLoad=undefined;
+          }
+        };
+        port.addEventListener('close',cancel,{once:true});
+        port.addEventListener('message',control);
+        port.start();
+        try{
+          shared=await admitRoom(h.sessionProof,event.origin,sessionId,permissions.includes('edit'),admission,
+            accept=>{
+              acceptLoad=accept;
+              answer({type:'live-load-v1',...wire,sessionId,connectId:h.requestId});
+            });
+        }finally{
+          port.removeEventListener('message',control);
+          port.removeEventListener('close',cancel);
+          admitting=undefined;
+        }
         shared.syncDetails=h.liveSync===true;
         shared.idleDetails=h.liveIdle===true;
         const live=shared.hostState();
@@ -106,10 +133,10 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
         granted=true;
       }
     }else granted=await auth({method:'connect',sessionId,origin:event.origin,permissions})===true;
-  }catch{}
+  }catch(e){if(hostRoom&&e instanceof AIError)rejected=e}
   finally{pending=false;}
   if(closed||!granted){
-   if(!closed)answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:false,error:{code:'PERMISSION_DENIED',message:'연결 권한을 확인할 수 없습니다.',retryable:false,recovery:'none'}});
+   if(!closed)answer({type:'connected',...wire,requestId:h.requestId,sessionId,ok:false,error:rejected?.toWire()??{code:'PERMISSION_DENIED',message:'연결 권한을 확인할 수 없습니다.',retryable:false,recovery:'none'}});
    port.close();return;
   }
   stop("replaced");used.add(sessionId);
@@ -231,10 +258,8 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
 export function connectConfiguredAIHost(host:NextHostAdapter,adopt:Adopter,busy:()=>boolean,redraw:()=>void,
  observeNative?:(publish:(()=>void)|undefined)=>void,presentation?:HostPresentation){
  // Set only in deployment-owned editor HTML; no such tag is shipped by default.
- const next=document.querySelector<HTMLMetaElement>('meta[name="onedit-host-origins"]');
- if(window.parent===window||!next)return;
- const entry=next;
- const origins=entry.content.split(/\s+/).filter(validOrigin);
+ const origins=configuredHostOrigins(document);
+ if(window.parent===window||!origins)return;
  if(!origins.length)return ()=>{}; // Explicit opt-in misconfiguration fails closed.
  return connectAIHost(window,host,{origins,permissions:hostRoom?['read','edit']:permissionSet,adopt,busy,redraw,observeNative,presentation,openGate:configuredHostOpenGate(host.adapter.doc),
   policy:sessionProof=>async (request:AuthorityRequest)=>{

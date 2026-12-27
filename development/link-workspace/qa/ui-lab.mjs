@@ -8,7 +8,7 @@ import {selection,sha,keys as positions,file,seed} from './fixture.mjs';
 import {pin,startRoom} from './room.mjs';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('./app/node_modules/playwright-core');
-export const startChrome=(headless=true)=>chromium.launch({channel:'chrome',headless,chromiumSandbox:true,args:['--disable-background-networking','--disable-component-update','--disable-sync','--disable-breakpad','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',...(headless?[]:['--ozone-platform=x11','--window-size=1360,920','--enable-features=UseOzonePlatform'])]});
+export const startChrome=(headless=true)=>chromium.launch({...(process.env.ONEDIT_CHROMIUM_EXECUTABLE?{executablePath:process.env.ONEDIT_CHROMIUM_EXECUTABLE}:{channel:'chrome'}),headless,chromiumSandbox:true,args:['--disable-background-networking','--disable-component-update','--disable-sync','--disable-breakpad','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',...(headless?[]:['--ozone-platform=x11','--window-size=1360,920','--enable-features=UseOzonePlatform'])]});
 export {delay};
 export const fingerprint=d=>sha(JSON.stringify(Object.entries(d).sort()));
 export async function position(page,t,i){

@@ -5,7 +5,7 @@ import { cellPath, sameTable, type CellBox, type Position } from './model.js';
 import { UnsupportedTableOperation } from './table-capability.js';
 
 type Cell = Extract<Position, {kind:'cell'}>;
-type Track = { axis:'row'|'column'; index:number; count?:number; delta:number };
+type Track = { axis:'row'|'column'; index:number; count?:number; delta:number; local?:true };
 type StoredCell = {cellIndex:number; row:number; col:number; rowSpan:number; colSpan:number; width:number; height:number};
 type Grid = {rowCount:number; colCount:number; cells:StoredCell[]};
 
@@ -64,6 +64,36 @@ function axisBoundaries(grid: Grid, axis: Track['axis']) {
   const result = Array.from({length:count+1},(_,index) => boundaries.get(index) ?? NaN);
   if (result.some((size,i) => !Number.isSafeInteger(size) || (i>0 && size<=result[i-1]))) return;
   return result;
+}
+
+// A local seam is a transfer between two physical cells, not a whole-column
+// resize. The split child may have no painted parent box on this page.
+// Reconstruct the pair on both pointer pick and command replay. A repeated
+// heading or a cut cell cannot be identified by page-local proximity alone.
+export function splitChildPair(boxes:readonly CellBox[], owner:Cell, page:number) {
+  if (!owner.ancestors?.length || !boxes.some(b=>b.pageIndex!==page)) return;
+  const left = boxes.filter(b=>b.cellIdx===owner.cell);
+  if (left.length!==1 || left[0].pageIndex!==page) return;
+  const cell=left[0];
+  if (cell.rowSpan!==1 || cell.colSpan!==1) return;
+  const right=boxes.filter(b=>b.row===cell.row && b.col===cell.col+1);
+  if (right.length!==1) return;
+  const peer=right[0];
+  if (peer.pageIndex!==page || peer.rowSpan!==1 || peer.colSpan!==1 ||
+      boxes.some(b=>b!==peer && b.cellIdx===peer.cellIdx) ||
+      cell.y!==peer.y || cell.h!==peer.h || Math.abs(cell.x+cell.w-peer.x)>.2) return;
+  return {cell,peer};
+}
+
+// A row-local drag can leave different column widths in different rows.
+// Retain that freedom only for a complete unmerged grid whose rows all
+// close to the same exact HU total. Each changed cell is checked below.
+function independentColumnWidth(grid:Grid) {
+  if (grid.cells.some(c=>c.rowSpan!==1 || c.colSpan!==1)) return;
+  const rows=Array<number>(grid.rowCount).fill(0);
+  for (const c of grid.cells) rows[c.row]+=c.width;
+  if (rows.some(width=>width!==rows[0])) return;
+  return rows[0];
 }
 
 const inside = (x:number,y:number,w:number,h:number, b:{left:number;top:number;right:number;bottom:number}) =>
@@ -175,8 +205,14 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   const grid = structure(a, owner);
   if (!completeGrid(grid)) return;
   const boundaries = axisBoundaries(grid,track.axis);
+  const independent = !boundaries && track.axis==='column' ? independentColumnWidth(grid) : undefined;
   const stop = track.index + (track.count ?? 1);
-  if (!boundaries || boundaries[stop] === undefined) return;
+  if (independent!==undefined ? stop>grid.colCount : boundaries?.[stop]===undefined) return;
+  const pair=track.local ? splitChildPair(a.cells(owner),owner,page) : undefined;
+  if (track.local) {
+    if (!pair || track.axis!=='column' || pair.cell.col!==track.index || stop!==pair.peer.col) return;
+    a.assertEditable({...owner,cell:pair.peer.cellIdx,cellPara:0,offset:0});
+  }
 
   const path = a.path(owner);
   const parent = a.readModel('getCellOwnPropertiesByPath', owner.sec, owner.para, JSON.stringify(owner.ancestors));
@@ -207,14 +243,16 @@ export function prepareNestedTrackResize(a: RhwpAdapter, owner: Cell, page: numb
   const measured = cutRow ? Math.round(physical/scale) : 0;
   const expected = grid.cells.map(cell => {
     const [start,end] = trackRange(cell,track.axis);
-    const affected = Math.max(0,Math.min(end,stop)-Math.max(start,track.index));
+    const affected = !pair ? Math.max(0,Math.min(end,stop)-Math.max(start,track.index))
+      : cell.cellIndex===owner.cell ? 1 : cell.cellIndex===pair.peer.cellIdx ? -1 : 0;
     const base = cutRow&&affected ? Math.max(cell.height,measured) : cell[dimension];
     return {...cell,[dimension]:base + affected * track.delta};
   });
-  if ((!cutRow&&boundaries.slice(track.index,stop).some((start,i)=>boundaries[track.index+i+1]-start+track.delta<200)) ||
+  if ((!cutRow&&!pair&&boundaries?.slice(track.index,stop).some((start,i)=>boundaries[track.index+i+1]-start+track.delta<200)) ||
       expected.some(cell => cell[dimension] < 200 || cell[dimension] > 2147483647))
     throw refusal(track.axis === 'row' ? 'contentHeightFloor' : 'contentWidthFloor');
-  if (track.axis === 'column' && boundaries.at(-1)! + (stop-track.index)*track.delta > parent.width - parent.paddingLeft - parent.paddingRight)
+  const increase=pair ? 0 : (stop-track.index)*track.delta;
+  if (track.axis === 'column' && (independent ?? boundaries!.at(-1)!) + increase > parent.width - parent.paddingLeft - parent.paddingRight)
     throw refusal('exceedsFrame');
 
   const updates = expected.flatMap((cell,i) => cell[dimension] === grid.cells[i][dimension] ? [] : [{

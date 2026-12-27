@@ -1,12 +1,11 @@
 import { huToPixels } from "./layout-units.js";
-import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
 import type {RhwpAdapter} from './adapter.js';
-import {coreRuntimeIdentity,isWorkspaceOwner,tableTrackResizeOptIn} from './core-runtime.js';
+import {coreRuntimeSupportsTrackResize,tableTrackResizeOptIn} from './core-runtime.js';
 import {cellPath, sameCellPath, sameTable,type CellBox,type Position,type Selection} from './model.js';
 import {cellBlockRectangle} from './cell-block-scope.js';
 import {selectedEdgeScope} from './table-edge-scope.js';
 import {UnsupportedTableOperation} from './table-capability.js';
-import {prepareNestedTrackResize} from './fragmented-child-track-resize.js';
+import {prepareNestedTrackResize,splitChildPair} from './fragmented-child-track-resize.js';
 import {bodyPageBounds} from './body-corner-guides.js';
 import {prepareInlineTableRecovery} from './inline-table-recovery.js';
 
@@ -20,11 +19,9 @@ export type NativeResizeEdge=Readonly<{owner:Cell;page:number;axis:Axis;boundary
   intent:BoundaryIntent;rangeEnd?:Cell;sharedTrackPreview?:true}>;
 type CorePort={oneditResizeTableTracksV1:(request:string)=>string};
 // Admit only documents constructed by the matched, verified Core runtime.
-const resizeTrackCoreDigest=rootEditorCoreSha256;
 const cellAxis=(c:CellBox,axis:Axis)=>axis==='column'?[c.col,c.colSpan]:[c.row,c.rowSpan];
 function port(a:RhwpAdapter):CorePort|undefined {
-  if((typeof window==='undefined'?!isWorkspaceOwner(a.doc):window.parent!==window)||
-    !resizeTrackCoreDigest||coreRuntimeIdentity(a.doc)?.sha256!==resizeTrackCoreDigest)return;
+  if(!coreRuntimeSupportsTrackResize(a.doc))return;
   const d=a.doc as unknown as Partial<CorePort>;
   if(typeof d.oneditResizeTableTracksV1==='function')return d as CorePort;
 }
@@ -158,6 +155,12 @@ export function assertSplitTrackEditable(a:RhwpAdapter,owner:Cell,grid:readonly 
   }
 }
 
+function singleChildBlock(s:Selection, owner:Cell) {
+  return s.kind==='cells' && s.phase===1 && !!owner.ancestors?.length &&
+    sameTable(s.anchor,owner) && sameTable(s.focus,owner) &&
+    s.anchor.cell===owner.cell && s.focus.cell===owner.cell;
+}
+
 // Geometry is used for picking only; the exact native layout verifies the
 // complete boundary, its current owner, span constraints and all writes.
 export function pickNativeTrackEdge(a:RhwpAdapter,p:Cell,selection:Selection,page:number,x:number,y:number,tolerance:number){
@@ -194,18 +197,21 @@ export function pickNativeTrackEdge(a:RhwpAdapter,p:Cell,selection:Selection,pag
       }
     }
   }
+  const pair=split&&singleChildBlock(selection,p) ? splitChildPair(all,p,page) : undefined;
   const hits=[];
   for(const axis of ['column','row'] as const){
     // X is drawn on this page, but the index belongs to the logical table.
     // Native plan/apply still proves every affected fragment and cell.
     const splitRow=split&&axis==='row';
     const localRow=axis==='row'&&!!selected&&split;
+    const localColumn=axis==='column'&&pair;
     const completeTrack=wholeOwnerChain;
-    if(!completeTrack&&!localRow&&((!trial&&!splitRow)||(splitRow&&!caret)))continue;
-    if(split&&!localRow&&(!hasSplitTableFrames(p,all)||all.some(c=>c.rowSpan!==1)))continue;
+    if(!completeTrack&&!localRow&&!localColumn&&((!trial&&!splitRow)||(splitRow&&!caret)))continue;
+    if(split&&!localRow&&!localColumn&&(!hasSplitTableFrames(p,all)||all.some(c=>c.rowSpan!==1)))continue;
     const horizontal=axis==='column',point=horizontal?x:y,cross=horizontal?y:x;
     const max=Math.max(...all.map(c=>{const [i,n]=cellAxis(c,axis);return i+n;}));
     for(const c of fragment){
+      if(localColumn && c!==localColumn.cell)continue;
       const [i,n]=cellAxis(c,axis),line=horizontal?c.x+c.w:c.y+c.h;
       const start=horizontal?c.y:c.x,end=start+(horizontal?c.h:c.w),boundary=i+n;
       if(Math.abs(point-line)>tolerance||cross<=start+tolerance||cross>=end-tolerance||boundary<=0)continue;
@@ -213,6 +219,7 @@ export function pickNativeTrackEdge(a:RhwpAdapter,p:Cell,selection:Selection,pag
       const sharedTrackPreview=completeTrack&&boundary!==max;
       const scope=boundary!==max&&selection.kind==='cells'&&selection.phase!==3&&
         (sharedTrackPreview||horizontal) ? selectedEdgeScope(all,selection,axis,c) : undefined;
+      if(localColumn && (scope?.intent!=='cellRowBoundary'||scope.rangeEnd))continue;
       if(completeTrack&&!sharedTrackPreview&&!trial)continue;
       if(sharedTrackPreview){
         const along=(o:CellBox)=>horizontal?o.x:o.y;
@@ -321,7 +328,11 @@ export function prepareNativeTrackResize(a:RhwpAdapter,s:Selection,c:ResizeOptio
   if(reply.status==='refused'){
     if(owner.ancestors?.length&&['unavailableFrame','splitOrMovedFrame','incompleteFrame','unprovenFragmentAncestor'].includes(reply.reason)){
       const rowStep=(value:number)=>splitRowStep(c,axis,value);
-      if(request.intent==='selectedTracks'&&request.tracks.length===1){
+      if(request.intent==='cellRowBoundary'&&axis==='column'&&c.nativeEdge&&!c.nativeEdge.sharedTrackPreview&&
+          !request.rangeEnd&&singleChildBlock(s,owner)&&request.delta%hancomTrackStepHU===0){
+        const child=prepareNestedTrackResize(a,owner,page,{axis,index:request.boundary-1,delta:request.delta,local:true});
+        if(child)return child;
+      }else if(request.intent==='selectedTracks'&&request.tracks.length===1){
         const [{track,delta}]=request.tracks;
         const child=prepareNestedTrackResize(a,owner,page,{axis,index:track,delta:rowStep(delta)});
         if(child)return child;

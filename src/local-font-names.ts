@@ -3,23 +3,29 @@ import { normalizeFontName } from './font-name.js';
 // Detection reads only bounded SFNT header/directory/name slices. Full face bytes
 // are still acquired and verified by localFaceBytes only when actually selected.
 type LocalFontNames = {aliases:string[]; koreanFamily?:string};
-export async function readLocalFontNames(face:{postscriptName:string;blob?:()=>Promise<Blob>},valid:(name:unknown)=>name is string):Promise<LocalFontNames>{
+export async function readLocalFontNames(face:{postscriptName:string;blob?:()=>Promise<Blob>},valid:(name:unknown)=>name is string,signal?:AbortSignal):Promise<LocalFontNames>{
   const unknown: LocalFontNames = {aliases:[]};
   try{
-    if(!face.blob)return unknown;
+    if(!face.blob||signal?.aborted)return unknown;
     const blob=await face.blob();
+    // FontData.blob() itself cannot be cancelled. Stop at every async
+    // boundary before allocating another slice or parsing a late result.
+    if(signal?.aborted)return unknown;
     // Name lookup uses bounded slices. Full-face decoding keeps its own size limit.
     if(blob.size<12)return unknown;
     const header=new DataView(await blob.slice(0,12).arrayBuffer()),signature=header.getUint32(0);
+    if(signal?.aborted)return unknown;
     if(![0x00010000,0x4f54544f,0x74727565].includes(signature))return unknown; // TTC face addresses remain unsupported.
     const count=header.getUint16(4),end=12+count*16;
     if(count>4096||end>blob.size)return unknown;
     const directory=new DataView(await blob.slice(12,end).arrayBuffer());
+    if(signal?.aborted)return unknown;
     for(let i=0;i<count;i++){
       const at=i*16;if(directory.getUint32(at)!==0x6e616d65)continue;
       const offset=directory.getUint32(at+8),length=directory.getUint32(at+12);
       if(length<6||length>1024*1024||offset<end||offset>blob.size||length>blob.size-offset)return unknown;
       const table=new DataView(await blob.slice(offset,offset+length).arrayBuffer()),n=table.getUint16(2),start=table.getUint16(4);
+      if(signal?.aborted)return unknown;
       if(6+n*12>length||start<6+n*12||start>length)return unknown;
       const names=new Set<string>(),postscript=new Set<string>();
       const koreanFamilies=new Map<number,string>();

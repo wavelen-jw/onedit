@@ -1,5 +1,5 @@
 # 온편집 공동편집 임베드 v1
-온편집 2.1.1, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
+온편집 2.1.12, Host 1.0, wire 2. SDK, runtime, Link Workspace를 같은 릴리스에서 설치한다. 개인 /ai/editor/와 독립판은 기존 연동을 유지한다. 사용 가능한 기능은 연결 후 getCapabilities()로 확인한다. 예제는 qa/host-embed/example.ts에 있다.
 
 ## Host 프록시
 전용 편집기 origin의 /ai/live/ 에 runtime index를 제공한다. URL 인자와 fragment 없음. 개인판과 같은 절대 정적 자산 경로를 유지하고 meta onedit-host-origins 에 정확한 부모 origin 하나, onedit-embed-chrome 에 modern-v1을 넣는다. 이 경로만 CSP frame-ancestors에 그 부모를 허용하며 connect-src에는 self와 이 편집기 wss origin을 허용한다. 독립판 frame-ancestors 'none' 유지. HTTPS 또는 개발용 127.0.0.1. iframe load 뒤 example.ts의 connect를 한 번만 호출한다. 패널 숨김 시 iframe 유지, 문서 교체 시 미전송 입력 확인 후 client.close()와 iframe 제거. 같은 iframe 재인증 금지. 접속 실패 시 새 입장권과 새 iframe 사용. 미지원이면 별도 탭 또는 저장본 열람.
@@ -233,3 +233,7 @@ Linux glibc에서 새 서버를 시작할 때 `sh start-workspace-linux.sh --new
 작업자별 문서 추정 비용과 WASM 용량, 사용 중인 JS 힙을 보수적으로 더한다. 합계가 예산의 절반 이하면 추가 보관을 허용하고 75% 이상이면 기본 수로 축소한다. 중간 구간에서는 직전 정책을 유지한다. 총합은 중복 계상이 가능하고 프로세스 RSS 보장값이 아니다. 기존 추정 비용 상한은 항상 적용한다. 기본 수를 넘은 문서는 유휴 시간의 3분의 1이 지나면 다음 정리 시 사용이 오래된 순서로 회수한다. 대기·기록·복구 기준본 확정 중인 방은 이 정리에서 제외한다.
 
 상한에 도달하면 새로 읽은 문서 한 개를 먼저 교체 후보로 두고, 다시 입력이 들어오면 일반 문서처럼 유지한다. 오래된 문서를 계속 보호하지 않도록 연속 교체가 작업자의 최대 문서 수에 도달하면 가장 오래 사용하지 않은 문서로 교체 대상을 바꾼다. 서버의 저널, 실행 취소 정보, 저장 검증, 권한 및 방별 처리 순서는 유지한다.
+
+### 2.1.11 글꼴과 클립보드
+
+공동편집 iframe도 개인 편집과 같은 [설치 글꼴 및 붙여넣기 정책](../../sdk/EXTERNAL-HOST.md)을 사용합니다. 공개판에는 시험용 글꼴이 포함되지 않습니다. 사용자 동작으로 시작한 감지는 취소·재시도가 가능하며 클립보드 읽기 권한이 없으면 편집기가 붙여넣기 단축키를 안내합니다.

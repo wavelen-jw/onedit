@@ -2,9 +2,11 @@
 // authentication response, or shared download enters the static cache.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {open,readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {setImmediate as yieldIO} from 'node:timers/promises';
 import {join,extname} from 'node:path';
-import {sha,wasmSha,fileDigest} from './workspace-integrity.mjs';
+import {sha,wasmSha} from './workspace-integrity.mjs';
 
 export const runtime=process.env.ONEDIT_BASELINE==='1'?'app/baseline':readFileSync('runtime.path','utf8').trim();
 const inventory=JSON.parse(readFileSync(join(runtime,'runtime-files.json'),'utf8'));
@@ -23,6 +25,35 @@ const mime={'.js':'text/javascript','.wasm':'application/wasm','.css':'text/css'
   '.ttf':'font/ttf','.otf':'font/otf'};
 const blockSize=64*1024;
 const cacheLimit=48*1024*1024;
+
+// Verify the second, independent copy without reading the entire binding
+// synchronously on the listener. Never publish a module before BOTH hashes
+// match. One bounded scratch allocation is shared across all reads here.
+async function verifyBinding(){
+  const fd=await open(new URL('./app/development/core/rhwp_bg.wasm',import.meta.url),'r');
+  try{
+    const scratch=Buffer.allocUnsafe(4*blockSize),hash=createHash('sha256');
+    for(;;){
+      const {bytesRead}=await fd.read(scratch,0,scratch.length,null);
+      if(!bytesRead)break;
+      hash.update(scratch.subarray(0,bytesRead));
+    }
+    assert.equal(hash.digest('hex'),wasmSha,'CORE_WASM');
+  }finally{await fd.close()}
+}
+
+// Let pending HTTP and socket events progress during validation. Keep a
+// single backing buffer for concurrent static readers and compilation.
+async function runtimeDigest(data){
+  const stride=1024*1024;
+  if(data.length<=stride)return sha(data);
+  const hash=createHash('sha256');
+  for(let pos=0;pos<data.length;pos+=stride){
+    if(pos)await yieldIO();
+    hash.update(data.subarray(pos,pos+stride));
+  }
+  return hash.digest('hex');
+}
 
 // The view passed to write() shares the original bytes; a slow TLS socket only
 // queues up to the next backpressure signal. No copy per recipient.
@@ -50,7 +81,7 @@ export function createRuntimeFiles(){
     const hash=inventory[key];
     const data=await readFile(join(runtime,key));
     reads++;readBytes+=data.length;
-    assert.equal(sha(data),hash,'RUNTIME_HASH');
+    assert.equal(await runtimeDigest(data),hash,'RUNTIME_HASH');
     return data;
   };
   function asset(key,retain=true){
@@ -97,9 +128,7 @@ export function createRuntimeFiles(){
       // The server binding and browser asset must both match the pinned
       // build. Only code is shared. Workers create independent instances.
       const pending=(async()=>{
-        assert.equal(fileDigest(new URL('./app/development/core/rhwp_bg.wasm',import.meta.url),
-          Buffer.allocUnsafe(blockSize)),wasmSha,'CORE_WASM');
-        const bytes=await asset(wasmKey,false);
+        const [bytes]=await Promise.all([asset(wasmKey,false),verifyBinding()]);
         const module=await WebAssembly.compile(bytes);
         compileCount++;
         return {module,sha:wasmSha};
@@ -111,6 +140,6 @@ export function createRuntimeFiles(){
   }
   return {serveStatic,core,
     stats:()=>({files:cache.size,bytes:size,limit:cacheLimit,reading:reading.size,reads,readBytes,compileCount,hasCore:!!compiled}),
-    clear(){cache.clear();reading.clear();size=0;compiled=undefined}
+    clear({keepCore=false}={}){cache.clear();reading.clear();size=0;if(!keepCore)compiled=undefined}
   };
 }

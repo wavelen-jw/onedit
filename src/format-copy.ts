@@ -4,6 +4,7 @@ import type { HwpBodyClipboard, HwpDocument, OneditPrivateFormatSnapshotV1 } fro
 import { RhwpAdapter } from "./adapter.js";
 import { coreRuntimeIdentity, fragmentForDocument, siblingDocument } from "./core-runtime.js";
 import { formatSnapshotCoreSha256, formatSnapshotOptIn } from "./format-snapshot-binding.js";
+import { hasSelectedCoreAdmission } from "./root-editor-core-binding.js";
 import {activeWorkset} from './active-workset.js';
 import type { SelectionRead } from "./menu-read.js";
 import type { Interaction } from "./interaction.js";
@@ -77,7 +78,12 @@ export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode, cel
   if (!["char", "paragraph", "both", "cell"].includes(mode)) throw Error("지원하지 않는 모양 복사 항목입니다.");
   const reason = formatCopySelectionReason(editor); if (reason) throw Error(reason);
   if (editor.selection.kind !== "caret") throw Error("원본 글자 바로 뒤에 커서를 두세요.");
-  return captureFormatAt(editor.adapter,editor.selection.focus,mode,cell,formatSnapshotOptIn());
+  // Retain text formatting locally, including the text-free shape fragment
+  // needed when a native template cannot provide a document snapshot.
+  // This does not enable inter-window sharing or cell-property capture.
+  const localText = mode !== "cell" && !cell &&
+    hasSelectedCoreAdmission(coreRuntimeIdentity(editor.adapter.doc)?.sha256, "editor-format-snapshot");
+  return captureFormatAt(editor.adapter,editor.selection.focus,mode,cell,formatSnapshotOptIn() || localText);
 }
 
 // A shared command carries the identity of an admitted source, never a
@@ -275,8 +281,10 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
         : undefined;
       const next = captureFormatCopy(editor, mode, parts);
       guard.consume(); discardSample(); sample = next;
-      shared = { stamp: performance.timeOrigin + performance.now(), transfer: next.transfer };
-      channel?.postMessage({kind:"entry", ...shared});
+      if (channel) {
+        shared = { stamp: performance.timeOrigin + performance.now(), transfer: next.transfer };
+        channel.postMessage({kind:"entry", ...shared});
+      }
       closeEditorDialog(dialog); update();
     } catch (error) {
       const text = editorFeedbackText(error);

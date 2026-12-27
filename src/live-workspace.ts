@@ -7,6 +7,7 @@ import { hwpxName, type FileLifecycle } from './file-lifecycle.js';
 import { largeDesktopHwpx, localHwp } from './core-runtime.js';
 import { captureDocumentVersion } from './document-version.js';
 import { exportDocumentHwpx } from './adapter-save.js';
+import { AIError } from './ai-integration/contract.js';
 import { hostRoom, mountAdmission } from './live-host.js';
 import { LiveBridge } from './live-bridge.js';
 import {
@@ -305,15 +306,25 @@ export function installWorkspace(
   if (hostRoom) {
     css.textContent +=
       'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}[data-viewer-disabled]{opacity:.42!important;cursor:not-allowed!important}#co-help{top:auto;bottom:calc(var(--co-height,60px) + 42px);max-width:min(460px,calc(100vw - 48px))}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}@media(max-width:670px){#co-bar #co-status{display:block}}';
-    mountAdmission(async (proof, origin, sessionId, edit) => {
+    mountAdmission(async (proof, origin, sessionId, edit, admission, verified) => {
       if (!/^[a-f0-9]{36}\.[a-f0-9]{36}$/.test(proof) || location.hash || location.search)
         throw Error('DENIED');
       const [roomId, grant] = proof.split('.');
       setRoom(roomId);
       credential = grant;
-      const end = Date.now() + 9000;
+      // Only an authenticated, integrity-checked response may start the
+      // separate open/replay budget. Never renew a grant or an enter ticket.
+      let end = performance.now() + 9000;
+      let timedOut=false, denied=false;
+      const {signal}=admission;
+      const disconnect=()=>live.disconnectHost();
+      signal.addEventListener('abort',disconnect,{once:true});
+      const checkAdmission=()=>{
+        if (signal.aborted || memberPath !== roomId || live.terminal) throw Error('DENIED');
+        if (performance.now() >= end) throw new AIError('TIMEOUT','');
+      };
       const wait = async () => {
-        if (Date.now() >= end || live.terminal) throw Error('OFFLINE');
+        checkAdmission();
         await new Promise<void>((resolve) => {
           const finish=()=>{
             clearTimeout(timer);
@@ -324,42 +335,71 @@ export function installWorkspace(
           document.addEventListener('rhwp:editor-state',finish,{once:true});
         });
       };
+      const cancel=()=>{denied=true;admission.abort()};
+      const timeout=()=>{timedOut=true;admission.abort()};
+      let timer=setTimeout(timeout,8000);
       connecting = true;
       try {
-        const res = await roomPost('redeem', credential, {
+        checkAdmission();
+        const redeem = roomPost('redeem', credential, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ origin, sessionId }),
-          timeout: 8000,
+          signal,
         });
+        if (document.head.querySelector('meta[name="onedit-live-transport"][content="parallel-redeem-v1"]'))
+          live.preconnectHostTransport(cancel);
+        const res = await redeem;
+        if (res.status===408||res.status===504) throw new AIError('TIMEOUT','');
+        if (res.status===429||res.status>=500) throw new AIError('BUSY','');
         if (!res.ok) throw Error('DENIED');
         const b = new Uint8Array(await res.arrayBuffer()),
-          digest = await hash(b),
           role = res.headers.get('X-Role');
+        clearTimeout(timer);
+        const ticket=res.headers.get('X-Ticket')??'';
         if (
-          digest !== res.headers.get('X-Sha') ||
+          !/^[a-f0-9]{36}$/.test(ticket) ||
           !res.headers.get('X-Document') ||
           (role !== 'editor' && role !== 'viewer') ||
           edit !== (role === 'editor')
         )
           throw Error('DENIED');
+        const digest = await hash(b);
+        checkAdmission();
+        if (digest !== res.headers.get('X-Sha')) throw new AIError('SOURCE_MISMATCH','');
+        // Old clients never confirm the longer wait. Keep their original
+        // deadline and start opening immediately (no extra blocking trip).
+        const loadEnd=performance.now()+30000;
+        timer=setTimeout(timeout,Math.ceil(end-performance.now()));
+        verified(()=>{
+          if(signal.aborted||performance.now()>=end)return;
+          end=loadEnd;
+          clearTimeout(timer);
+          timer=setTimeout(timeout,Math.ceil(end-performance.now()));
+        });
         while (
           !document.querySelector('#pages .page') ||
           document.documentElement.dataset.workspaceStartup ||
           held()
         )
           await wait();
+        checkAdmission();
         live.hostDocument = res.headers.get('X-Document')!;
         live.hostRole = role;
         live.warmHostTransport();
-        if (!(await files.openAdmittedRoom(new File([b], decodeURIComponent(res.headers.get('X-Name')!)))))
-          throw Error('LOCAL_CHANGED');
+        const file=new File([b],decodeURIComponent(res.headers.get('X-Name')!));
+        const opened=await files.openAdmittedRoom(file,signal);
+        checkAdmission();
+        if (!opened) throw new AIError('UNSUPPORTED_UNSAFE_FILE','');
         await prepared;
-        if (sourceDigest !== digest) throw Error('LOCAL_CHANGED');
-        ready(res.headers.get('X-Ticket')!);
+        checkAdmission();
+        if (sourceDigest !== digest) throw new AIError('SOURCE_MISMATCH','');
+        ready(ticket);
         while (live.hostState().status !== 'online') {
-          if (live.hostState().status === 'error') throw Error('DENIED');
+          if (live.hostState().status === 'error') throw new AIError(live.admissionTimedOut?'TIMEOUT':'SESSION_CLOSED','');
           await wait();
         }
+        checkAdmission();
+        live.finishHostAdmission();
         mountHostView(live,origin,digest);
         const bar=document.getElementById("co-bar")!;
         new ResizeObserver(()=>{
@@ -369,11 +409,24 @@ export function installWorkspace(
         }).observe(bar);
         document.body.inert = false;
         live.showRecovery();
+        // Header and product dialog share the same local brand asset.
+        document.querySelectorAll<HTMLImageElement>('.product-brand-logo[data-src]').forEach(logo => {
+          if (logo.dataset.src) logo.src = logo.dataset.src;
+        });
         return live;
       } catch (e) {
+        const revoked=denied||live.terminal==='revoked';
         live.disconnectHost();
-        throw e;
+        if (timedOut) throw new AIError('TIMEOUT','');
+        if (revoked) throw new AIError('PERMISSION_DENIED','');
+        if (signal.aborted) throw new AIError('OPERATION_CANCELLED','');
+        if (e instanceof AIError) throw e;
+        if (e instanceof Error&&e.message==='DENIED') throw new AIError('PERMISSION_DENIED','');
+        if (e instanceof Error&&e.message==='LOCAL_CHANGED') throw new AIError('STALE_DOCUMENT','');
+        throw new AIError('SESSION_CLOSED','');
       } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort',disconnect);
         connecting = false;
       }
     });

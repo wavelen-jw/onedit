@@ -3,7 +3,7 @@ export {withTextOrigin} from './live-journal.js';
 import {cellBlock,selectedBlockCells,uniqueCells} from './cell-block-scope.js';
 import {bodyParagraphIndex} from './body-paragraph-owners.js';
 import {adjacentBodyObject,assertInlineTableRemoval,wholeBodySection,crossSectionTextSegments} from './body-selection.js';
-import {bodyRangeEdit,fitsTextStream} from './command-transaction.js';
+import {bodyRangeEdit,fitsTextStream,plainPaste} from './command-transaction.js';
 import {maxCommandBytes} from './command-payload.js';
 import {recaptureCut,releaseFormat} from './command-clipboard.js';
 import {transferable} from './command-transfer.js';
@@ -20,7 +20,7 @@ import {Interaction} from './interaction.js';
 import {RhwpAdapter} from './adapter.js';
 import type {LiveCommand as Command} from './live-model.js';
 import {applyGripMove,type NestedDrop} from './object-handles.js';
-import {samePosition,sameTable,isTextRangeFormatCommand,type Position,type Selection,type Props} from './model.js';
+import {crossSectionBounds,samePosition,sameTable,isTextRangeFormatCommand,type Position,type Selection,type Props} from './model.js';
 import {structural,cellCommand,refusal,int,only,propsOk,allowed,requiresTransaction,usesTyping} from './live-command-policy.js';
 export {structural,enhanced,requiresTransaction} from './live-command-policy.js';
 
@@ -66,7 +66,10 @@ export function editAction(i:Interaction,s:Selection,c:Command,f:Frame,actor:str
     const {nativeEdge:e,nativeEdgePlan,...rest}=c;
     if(e.sharedTrackPreview){
       const preview=previewSharedTrackBoundary(i.adapter,e,c.width||c.height);
-      must(preview.delta!==0&&sameTrackPlan(preview.plan,nativeEdgePlan),refusal);
+      // An immovable seam is a normal no-op. Never turn a formerly
+      // movable preview or a protection refusal into a silent no-op.
+      must(!preview.refused&&(preview.delta===0?nativeEdgePlan===undefined:
+        sameTrackPlan(preview.plan,nativeEdgePlan)),refusal);
     }
     edge={owner:address(e.owner),page:e.page,boundary:e.boundary,axis:e.axis,intent:e.intent,
       ...(e.sharedTrackPreview?{preview:true}:{}),...(e.rangeEnd?{end:address(e.rangeEnd)}:{})};
@@ -126,7 +129,10 @@ function resolve(f:Frame,op:EditorAction,d:Doc,graph:EditGraph,projecting:boolea
   if(op.drawing){
     must(!op.anchor&&!op.edge&&!op.phase,refusal);
     if(op.kind==='caret'||op.kind==='text'){
-      must(['insert','delete','break'].includes(op.command.type)||isTextRangeFormatCommand(op.command.type),refusal);
+      const c=op.command;
+      must(isTextRangeFormatCommand(c.type)||
+        ['insert','delete','break','delete-word','delete-line-end','paragraph-current-position'].includes(c.type)||
+        c.type==='paste'&&!c.cellPasteMode&&!c.structured,refusal);
       return drawingSelection(new RhwpAdapter(d),graph,op);
     }
     must(['move-grip','control-key','control-offset','textbox-edit','delete','cut-object','shape-size',
@@ -206,7 +212,7 @@ function resolve(f:Frame,op:EditorAction,d:Doc,graph:EditGraph,projecting:boolea
       op.phase&&(op.phase===1||op.phase===2||op.phase===3))return {kind:'cells',anchor,focus,phase:op.phase};
   must(op.kind==='text'&&(op.target===op.anchor.target||
     (focus.kind==='body'&&anchor.kind==='body'&&(focus.sec===anchor.sec||
-      op.command.type==='delete'||op.command.type==='paste'&&!op.command.structured&&!op.command.markdown&&!op.command.html))),'STALE_TARGET');
+      isTextRangeFormatCommand(op.command.type)||op.command.type==='delete'||op.command.type==='paste'&&!op.command.structured&&!op.command.markdown&&!op.command.html))),'STALE_TARGET');
   return {kind:'text',anchor,focus};
 }
 
@@ -305,8 +311,9 @@ export function affected(f:Frame,op:EditorAction,d:Doc,before=inspectEntities(d,
   }
   if(cmd.type==='clear-cells')must(s.kind==='cells'||s.kind==='table',refusal);
   if(cmd.type==='insert-table')must(
-    s.kind==='caret'&&p.kind==='body'||
-    (s.kind==='caret'||s.kind==='table'||s.kind==='cells')&&p.kind==='cell'&&!p.textbox&&
+    (s.kind==='caret'||s.kind==='text'&&s.anchor.kind==='body'&&s.anchor.sec===p.sec)&&p.kind==='body'||
+    p.kind==='cell'&&!p.textbox&&(s.kind==='caret'||s.kind==='table'||s.kind==='cells'||s.kind==='text'&&s.anchor.kind==='cell'&&
+      sameTable(s.anchor,p)&&s.anchor.cell===p.cell)&&
       cmd.widthHu===undefined&&!cmd.useEmptyBodyHost&&!cmd.htmlColumnWidthsHu,refusal);
   else if(cmd.type==='paste'||cmd.type==='textbox-insert'||cmd.type==='picture'||op.drawing){
     must(op.drawing||s.kind==='caret'||s.kind==='text'||cmd.type==='paste'&&(s.kind==='cells'||s.kind==='table'),refusal);
@@ -361,17 +368,44 @@ function native(a:RhwpAdapter,s:Selection,c:Command,flow:Flow,typing?:Props,cut?
       if(!drop||'kind' in drop&&drop.kind==='cell')throw Error(refusal);
       applyGripMove(i,s,c.sourcePage,drop);
     }else i.execute(c,cut?recaptureCut(i,s,cut):
-      c.type==='delete'&&c.confirmedCellTable!==undefined?i.capture():undefined);
+      c.type==='cut-object'||c.type==='delete'&&c.confirmedCellTable!==undefined?i.capture():undefined);
     a.completeLocalBodyFlow();
     return {selection:i.selection,typing:i.typing,changed:a.revision!==0};
   }finally{if(c.type==='format-copy')releaseFormat(c.sample);i.history.clear()}
 }
 
+// A row-local seam can add or retire a logical track with no physical
+// insertions. Compare the Core's two grids, never a peer's list of cells.
+// Reuse the cursor-model scan for protection checks. Moving a horizontal
+// seam can reorder physical slots. Match by surviving native owner, not index.
+type Cells=ReturnType<typeof tableCells>;
+function resizedTable(p:Position,prior:Cells,next:Cells,before:EditGraph,after:EditGraph,record:ChangeRecord){
+  const fail='TRANSACTION_MISMATCH';
+  must(prior.length===next.length,fail);
+  const byOwner=new Map<string,Cells[number]['list']>();
+  for(const {p:q,list} of next){
+    const owner=after.cells.get(fieldKey(q));
+    must(owner&&!byOwner.has(owner.id),fail);
+    byOwner.set(owner.id,list);
+  }
+  let table:string|undefined;
+  for(const {p:q,list:a} of prior){
+    const old=before.cells.get(fieldKey(q));
+    must(old?.parent,fail);
+    const current=after.ids.get(old.id),b=byOwner.get(old.id);
+    must(current?.parent?.id===old.parent.id&&b&&a.paraCount===b.paraCount,fail);
+    if(old.slot===current.slot&&a.row===b.row&&a.col===b.col&&a.rowSpan===b.rowSpan&&a.colSpan===b.colSpan)continue;
+    must(sameTable(p,q)&&record.checkCopy,fail);
+    table=old.parent.id;
+  }
+  return table;
+}
+
 // Structural operations may renumber protected siblings but must not drop,
 // unlock, edit, duplicate or reorder them. Native grid checks still apply.
-function reserved(d:Doc,p:Position,graph:EditGraph){
+function reserved(d:Doc,p:Position,cells:Cells,graph:EditGraph){
   if(p.kind!=='cell'||p.textbox)return [];
-  return tableCells(d).filter(c=>tableContains(p,c.p)&&!cellAccess(d,c.p)).map(({p:q,list})=>{
+  return cells.filter(c=>tableContains(p,c.p)&&!cellAccess(d,c.p)).map(({p:q,list})=>{
     const owner=graph.cells.get(fieldKey(q));
     must(owner?.parent,'PROTECTED_CELL');
     const props=JSON.parse(d.getCellOwnPropertiesByPath(q.sec,q.para,pathFor(q)));
@@ -485,21 +519,29 @@ export function executeEdit(d:Doc,frame:Frame,op:EditorAction,typing?:Props,repl
     };
     const nativeEdge={...rest,owner:cell(owner),rangeEnd:end&&cell(end),sharedTrackPreview:preview};
     const plan=preview&&previewSharedTrackBoundary(new RhwpAdapter(d),nativeEdge,command.width||command.height);
-    if(plan)must(plan.delta===(command.width||command.height)&&plan.plan,refusal);
+    // readTrackOutcome checks the requested distance, step, limit and
+    // resulting motion. Replay the same checked plan as ordinary editing,
+    // including a legal shorter move. Only local no-ops have no receipt.
+    if(plan)must(!plan.refused&&(plan.delta!==0?plan.plan:!op.record&&!replaying),refusal);
     command={...command,nativeEdge,nativeEdgePlan:plan?.plan};
   }
   const host=op.target==='@body'&&(s.kind==='caret'||s.kind==='text'&&
     op.pin?.anchor===op.pin?.focus&&!wholeBodySection(local,s))?hostChange(local,s,command,f.flow):undefined;
-  const saved=reserved(d,s.focus,before);
+  const priorCells=s.focus.kind==='cell'&&!s.focus.textbox?tableCells(d):[];
+  const saved=reserved(d,s.focus,priorCells,before);
   if(op.fitColumn)must(op.hostReceipt&&command.type==='table-edit'&&command.operation==='col-add','FIT_COLUMN');
   const fit=op.fitColumn?columnFit(local,s.focus):undefined;
   const result=native(local,s,command,f.flow,usesTyping(command.type)?op.typing:typing,op.cut,nestedDrop);
   fit?.();
   if(!result.changed&&!replaying)return {...result,frame};
   const after=new EditGraph(d);
-  trackEntities(before,after,op.id,command.type==='move-grip'?[s,result.selection]:undefined);
-  if(saved.length)checkReserved(saved,reserved(d,s.focus,after),command,before,s.focus);
+  const join=command.type==='delete'||command.type==='paste'&&plainPaste(command)?crossSectionBounds(s):undefined;
+  trackEntities(before,after,op.id,command.type==='move-grip'?[s,result.selection]:undefined,join);
   const record=changes(d,before,after,s);
+  const resize=command.type==='resize'&&priorCells.length>0;
+  const nextCells=resize||saved.length?tableCells(d):[];
+  if(saved.length)checkReserved(saved,reserved(d,s.focus,nextCells,after),command,before,s.focus);
+  const regrid=resize?resizedTable(s.focus,priorCells,nextCells,before,after,record):undefined;
   if(host){
     const prior=before.paragraph(s.focus),next=after.paragraph(s.focus);
     const earlier=f.model.hostEdits.get(host.key);
@@ -530,7 +572,7 @@ export function executeEdit(d:Doc,frame:Frame,op:EditorAction,typing?:Props,repl
       op.committed=committed;
     }
   }
-  reconcileFields(d,f,before,after,op.id);
+  reconcileFields(d,f,before,after,op.id,regrid);
   return {...result,frame:f};
 }
 

@@ -68,15 +68,15 @@ type RoomOperation =
   | 'preview'
   | 'operation'
   | 'apply';
-type RequestOptions = { headers?: Record<string, string>; body?: BodyInit; timeout?: number };
-function post(url: string, key: string, { headers, body, timeout }: RequestOptions) {
+type RequestOptions = { headers?: Record<string, string>; body?: BodyInit; timeout?: number; signal?: AbortSignal };
+function post(url: string, key: string, { headers, body, timeout, signal }: RequestOptions) {
   return fetch(url, {
     method: 'POST',
     redirect: 'error',
     cache: 'no-store',
     body,
     headers: { ...headers, 'X-Onedit-Room': '1', Authorization: 'Bearer ' + key },
-    signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+    signal: timeout ? AbortSignal.timeout(timeout) : signal,
   });
 }
 export function roomPost(

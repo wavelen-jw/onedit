@@ -6,9 +6,11 @@ import {ReplacementInbox,displaced} from './live-replacements.js';
 import {HostPublication,paintStatus,statusView} from './live-status.js';
 import {baseKey,memberPath,sessionKey,channel,roomPost} from './live-connection.js';
 import {RecoveryWindow,ReceiptTimer,receiptDelay,validRestoreHead,HistoryInbox,collectReceipts,acknowledged,type ReplayBatch,type Rejection} from './live-replay.js';
+import {resizeHistorySelection,formatHistorySelection} from './history-selection.js';
 import {projectTextSelection} from './live-selection.js';
 import {smallDraft,packDrafts,readBackup,draftCount,draftText,type Draft,type PendingBackup,type Review} from './live-drafts.js';
 import {largeCommand,maxCommandBytes,packBinary,unpackBinary} from './command-payload.js';
+import {pendingUpgrade} from './live-host.js';
 import {HostDrafts} from './live-host-drafts.js';
 import {BinaryOutbox,LocalOutbox} from './live-outbox.js';
 import {sameSelection} from './selection-identity.js';
@@ -302,6 +304,7 @@ export class LiveBridge implements SharedSession{
     return {reason,queued,awaitingAck,parked,composing,reviewRequired,backup};
   }
   disconnectHost(){
+    this.upgrade?.close();this.upgrade=undefined;
     if(this.hostRole)void this.suspendHost('room-expired')
   }
   private room='';private actor='';private documentId='';private socket?:WebSocket;
@@ -393,6 +396,9 @@ export class LiveBridge implements SharedSession{
     s.close();
   }
   offlineNow(){this.interrupted()}
+  private hostAdmitted=false;
+  finishHostAdmission(){this.hostAdmitted=true}
+  get admissionTimedOut(){return !this.hostAdmitted&&this.issue==='ENTER_TIMEOUT'}
   private disconnected(s:WebSocket,code:number){
     if(s!==this.socket)return;
     if(this.hostRole&&[4003,1008].includes(code)){void this.suspendHost('revoked');return}
@@ -400,6 +406,9 @@ export class LiveBridge implements SharedSession{
     this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');diagnostics?.offline();
     this.peers.clear();this.laterPeers.clear();this.others=[];this.previousCursor=undefined;
     this.probeSince=this.joiningSince=0;
+    // A failed first connection consumes the admission. Reconnection is for
+    // an already established session only, including after the first replay.
+    if(this.hostRole&&!this.hostAdmitted)return this.stop(Error('OFFLINE'));
     if(this.idle?.waking&&code!==4009&&code!==4008){
       // A proxy denial can arrive as an abnormal close before authentication.
       // Never keep retrying a dormant grant in the background.
@@ -437,7 +446,10 @@ export class LiveBridge implements SharedSession{
   private watch(){
     if(this.joiningSource&&!this.sameSource())return this.stop(Error('LOCAL_CHANGED'));
     const now=Date.now();
-    if(this.joiningSince&&now-this.joiningSince>20000){this.interrupted();return}
+    if(this.joiningSince&&now-this.joiningSince>20000){
+      if(this.hostRole&&!this.hostAdmitted)return this.stop(Error('ENTER_TIMEOUT'));
+      this.interrupted();return;
+    }
     if(!this.active||!this.probeSupported)return;
     if(this.probeSince){
       if(now-this.probeSince>6000)this.interrupted();
@@ -883,6 +895,7 @@ export class LiveBridge implements SharedSession{
   private stop(e:unknown){
     this.idle?.dispose();this.idle=undefined;
     this.releaseDraftDb();
+    this.upgrade?.close();this.upgrade=undefined;
     this.warming?.close();this.warming=undefined;
     this.replacements.clear();
     this.issue=e instanceof Error?e.message:String(e);this.active=false;
@@ -1051,6 +1064,11 @@ export class LiveBridge implements SharedSession{
     return new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+channel('/live'));
   }
   private warming?:WebSocket;
+  private upgrade?:ReturnType<typeof pendingUpgrade>;
+  preconnectHostTransport(cancel:()=>void){
+    if(!memberPath||this.hostRole||this.connectionWanted()||this.socket||this.upgrade)return;
+    this.upgrade=pendingUpgrade(memberPath,()=>this.transport(),cancel);
+  }
   private draftDb?:ReturnType<typeof HostDrafts.warm>;
   private releaseDraftDb(){
     void this.draftDb?.then(db=>db?.close());
@@ -1059,6 +1077,7 @@ export class LiveBridge implements SharedSession{
   warmHostTransport(){
     if(!this.hostRole||this.connectionWanted()||this.socket||this.warming)return;
     if(this.hostRole==="editor")this.draftDb=HostDrafts.warm();
+    if(this.upgrade)return;
     try{this.warming=this.transport()}catch{/* connect retries normally */}
   }
   connect(manual=false){
@@ -1069,7 +1088,8 @@ export class LiveBridge implements SharedSession{
     this.joiningSince=Date.now();
     clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
     let s:WebSocket;
-    const warm=this.warming;this.warming=undefined;
+    const warm=this.upgrade?.take(memberPath)??this.warming;
+    this.upgrade=undefined;this.warming=undefined;
     try{s=warm&&warm.readyState<=1?warm:this.transport()}
     catch(e){if(this.idle?.waking){this.joiningSince=0;this.idle.park(false,true);return}return this.stop(e)}
     this.socket=s;this.offline=false;this.status();
@@ -1250,9 +1270,18 @@ export class LiveBridge implements SharedSession{
     try{return drawingAddress(this.a,inspectEntities(this.a.doc,{model:this.model,flow:this.flow}),s)}
     catch{return undefined}
   }
-  private commitFrame(run:()=>{frame:Frame,selection?:Selection,typing?:Props},unchanged?:()=>boolean){
+  // Direct format Redo collapses its block to a caret. Only its immediate
+  // inverse may restore that local range, never a cursor that moved since.
+  private formatRange?:{id:string,selection:Selection,epoch:number,revision:number,connection:number};
+  private commitFrame(run:()=>{frame:Frame,selection?:Selection,typing?:Props},unchanged?:()=>boolean,
+      travel?:{edit:EditorAction,redo:boolean}){
     const a=this.a,old=this.flow,prev=this.model;
     const state=this.editor.captureEditingState(),original=state.selection;
+    const saved=this.formatRange;
+    const repeat=saved&&travel&&!travel.redo&&saved.id===travel.edit.id&&
+      saved.connection===this.generation&&saved.revision===a.revision&&
+      saved.epoch===this.editor.currentSelectionGeneration?saved.selection:undefined;
+    let collapsed:Selection|undefined;
     const graphic=this.drawingBookmark(original);
     const grouped=(p:Position)=>{
       const k=old.name(p);
@@ -1319,6 +1348,30 @@ export class LiveBridge implements SharedSession{
             if(!focus)state.typing={};
           }
         }
+        // Only a local history traversal may resume typing. Keep the peer's
+        // own selection, an interrupted range or a newly selected target intact.
+        if(travel&&!interrupted&&!this.reselectRequired&&original.kind===state.selection.kind){
+          const {edit,redo}=travel, sel=state.selection;
+          if(repeat&&original.kind==='caret'&&sameSelection(original,sel)){
+            state.selection=repeat;
+            state.block=false;state.typing={};
+          }else if(original.kind===edit.kind&&old.name(original.focus)===edit.target&&
+              old.offset(edit.target,original.focus)===edit.offset&&
+              (!edit.anchor||'anchor' in original&&original.anchor&&old.name(original.anchor)===edit.anchor.target&&
+               old.offset(edit.anchor.target,original.anchor)===edit.anchor.offset)){
+            const kind=edit.command.type==='line-spacing-step'?'paragraph-relative':edit.command.type;
+            const restore=kind==='resize'?resizeHistorySelection(sel):
+              kind==='char'||kind==='paragraph'||kind==='char-relative'||kind==='paragraph-relative'
+                ?formatHistorySelection(kind,sel,()=>this.editor.cells(sel).map(c=>c.cellIdx)):undefined;
+            const resumed=redo?restore?.redoSelection:restore?.undoSelection;
+            if(resumed){
+              if(redo&&(restore?.undoSelection.kind==='text'||restore?.undoSelection.kind==='cells'))
+                collapsed=restore.undoSelection;
+              state.selection=typeof resumed==='function'?resumed(sel):resumed;
+              state.block=false;state.typing={};
+            }
+          }
+        }
         state.preferredX=undefined;
         a.validate(state.selection.focus);
         if(state.selection.kind==='text'||state.selection.kind==='cells')a.validate(state.selection.anchor);
@@ -1326,6 +1379,9 @@ export class LiveBridge implements SharedSession{
       },unchanged);
       this.flow=frame.flow;this.fields=frame.flow.keys;
       this.restoreSelection(state,interrupted);
+      this.formatRange=collapsed&&travel&&state.selection.kind==='caret'?
+        {id:travel.edit.id,selection:collapsed,epoch:this.editor.currentSelectionGeneration,
+          revision:a.revision,connection:this.generation}:undefined;
       return frame.model;
     }finally{this.busy=false}
   }
@@ -1464,6 +1520,16 @@ export class LiveBridge implements SharedSession{
     const outstanding:Action[]=[],retiredOps:Action[]=[];
     const ack=!reset&&!reject&&!remaining.length&&entries.length===mine.size&&mine.size===this.pending.length&&
       this.model.seen.size===head&&entries.every(e=>this.model.seen.has(e.action.id)&&!(e.action.type==='edit'&&e.action.committed));
+    // A paragraph carrying an object is edited as @body, outside Flow.
+    // If a receipt confirms only the front of the local queue we replay the
+    // suffix. The native caret still belongs to that paragraph, not to the
+    // first spliceable field (which may be a completely unrelated cell).
+    const caret=this.editor.selection;
+    const ownPrefix=!reset&&!reject&&!this.needsSync&&entries.length>0&&remaining.length>0&&
+      entries.length===mine.size&&entries.every(({action},i)=>this.pending[i]?.id===action.id&&
+        !(action.type==='edit'&&action.committed));
+    const owner=ownPrefix&&caret.kind==='caret'&&caret.focus.kind==='body'&&!this.flow.name(caret.focus)
+      ?inspectEntities(this.a.doc,{model:this.model,flow:this.flow}).paragraph(caret.focus):undefined;
     if(ack)confirmed={model:this.model,flow:this.flow};
     else this.model=this.commitFrame(()=>{
       // A single formatted insertion can advance the confirmed frame just
@@ -1502,6 +1568,14 @@ export class LiveBridge implements SharedSession{
         }
         if(!retired){outstanding.push(op);continue}
         retiredOps.push(op);
+      }
+      if(owner&&outstanding.length===remaining.length&&frame.model.seen.size===this.model.seen.size&&
+          remaining.every(op=>frame.model.seen.has(op.id))){
+        const restored=inspectEntities(this.a.doc,frame).ids.get(owner.id);
+        if(restored?.position?.kind==='body'&&restored.stamp===owner.stamp&&
+            restored.position.sec===caret.focus.sec&&restored.position.para===caret.focus.para){
+          return {frame,selection:caret,typing:this.editor.typing};
+        }
       }
       return {frame};
     });
@@ -1709,17 +1783,20 @@ export class LiveBridge implements SharedSession{
       if(conflict==='stale')throw Error('이전 연결의 작업을 다시 실행할 수 없습니다.');
       if(conflict)return this.compareRedo(conflict);
     }
-    if(this.model.commands.has(op.group)){
+    const edit=this.model.commands.get(op.group);
+    if(edit){
       let next:Model;
-      try{next=this.commitFrame(()=>({frame:this.project([...this.journal,...this.pending,op])}))}
+      try{next=this.commitFrame(()=>({frame:this.project([...this.journal,...this.pending,op])}),undefined,
+        edit.actor===this.actor&&!edit.batch&&!edit.hostReceipt?{edit,redo}:undefined)}
       catch{throw Error('다른 참여자의 편집이 남아 있어 표나 서식 변경을 되돌릴 수 없습니다.')}
       this.emit(next,op,{before:'',after:''});return;
     }
     must(this.model.fields.has(op.target),'표 구조가 변경되어 이 입력을 되돌릴 수 없습니다.');
     const next=this.model.copy();next.apply(op);
-    this.install(next);this.emit(next,op);
+    const restored=redo&&!this.reselectRequired&&!next.batches.has(op.group)?next.stack(this.actor).at(-1):undefined;
+    this.install(next,restored);this.emit(next,op);
   }
-  private install(next:Model){
+  private install(next:Model,restored?:{target:string,id:string,tail:string|null}){
     const a=this.a, prev=this.model, old=this.flow, sets=differences(prev,next);
     if(!sets.length)return false;
     const nextFlow=old.updated(next,sets.map(s=>s.t));
@@ -1741,8 +1818,20 @@ export class LiveBridge implements SharedSession{
       must(text,'SELECTION');
       state.selection=text.selection;
       interrupted=text.interrupted;
-    }else if(sel.kind==='caret')sel.focus=shift(sel.focus);
-    else if(sel.kind==='cells'||sel.kind==='table'){
+    }else if(sel.kind==='caret'){
+      // A local Redo at the insertion gap follows its own restored text.
+      // Remote input, a moved cursor and an obscured group keep normal affinity.
+      const p=sel.focus;
+      sel.focus=shift(p);
+      if(restored?.tail&&old.name(p)===restored.target){
+        const g=sets.find(s=>s.t===restored.target);
+        if(g){
+          const end=1+g.now.findIndex(atom=>atom.owner===restored.id&&atom.id===restored.tail);
+          if(end>0&&boundary(g.now,end)&&project(end,g.now,g.was)===old.offset(g.t,p))
+            sel.focus=nextFlow.point(g.t,end);
+        }
+      }
+    }else if(sel.kind==='cells'||sel.kind==='table'){
       const focus=shift(sel.focus);must(focus.kind==='cell','SELECTION');
       sel.focus=focus;
       if(sel.kind==='cells'){

@@ -93,12 +93,26 @@ function epochCache(){
   };
 }
 
-export function createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,residentTarget=maxDocs,maxBytes,idleMs,limit}){
+export function createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,residentTarget=maxDocs,maxBytes,idleMs,limit,
+    warmIdleMs=0,warmReserveMiB=256,warmRssMiB=768}){
+  const warmup={idleMs:warmIdleMs,reserveMiB:warmReserveMiB,rssMiB:warmRssMiB,
+    prestarts:0,skipped:0,reuses:0,pressureRetired:0,idleRetired:0};
+  // Only the opt-in, speculative worker uses this budget. Never deny an
+  // ordinary authenticated request or raise the configured worker limit.
+  // Leave additional space before launch for the isolate and verified WASM.
+  function hasHeadroom(starting=false){
+    const mib=1024*1024,extra=starting?96:0;
+    try{
+      const available=process.availableMemory(),rss=process.memoryUsage.rss();
+      return Number.isFinite(available)&&available>=(warmReserveMiB+extra)*mib&&
+        rss>0&&rss+extra*mib<=warmRssMiB*mib;
+    }catch{return false}
+  }
   const lanes=Array.from({length:workers},(_,i)=>({
     target:Math.floor(residentTarget/workers)+(i<residentTarget%workers?1:0),
     limit:Math.floor(maxDocs/workers)+(i<maxDocs%workers?1:0),
     rooms:new Set(),cache:new Map(),jobs:[],active:null,worker:null,starting:false,retiring:false,
-    last:0,ahead:0,weight:0,wasmBytes:0,heapBytes:0
+    last:0,ahead:0,weight:0,wasmBytes:0,heapBytes:0,ready:false,standby:false
   }));
   const commits=createCommitter(home,identity,reserveMiB);
   const epochs=epochCache(),stages=durations();
@@ -123,7 +137,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     compacting.set(id,barrier);
   }
   const affinity=new Map(),pending=new Set();
-  let stopping=false,turn=0;
+  let stopping=false,turn=0,scheduled;
   const bases={completed:0,failed:0,inline:0};
   const totals={rerouted:0,starts:0,exits:0,failures:0,evictions:0,warm:0,cold:0,completed:0,
     peakExports:0,peakOpening:0,peakResident:0,peakQueued:0,priority:0,maxWaitMs:0,elapsedMs:0,submitMs:0,openMs:0,kinds:{}};
@@ -142,7 +156,8 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     w=lanes[first];
     for(let j=1;j<width;j++){
       const other=lanes[(first+j)%width];
-      if(other.rooms.size/other.limit<w.rooms.size/w.limit)w=other;
+      const load=other.rooms.size/other.limit,current=w.rooms.size/w.limit;
+      if(load<current||load===current&&other.standby&&!other.retiring&&!w.standby)w=other;
     }
     affinity.set(id,w);w.rooms.add(id);
     return w;
@@ -150,6 +165,8 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
   function resident(){return lanes.reduce((n,w)=>n+w.cache.size,0)}
   function stats(){
     return {...totals,stages:stages.read(),bases:{...bases},commits:commits.stats(),epochs:epochs.stats(),kinds:{...totals.kinds},workers:lanes.filter(w=>w.worker).length,
+      warmup:{...warmup,ready:lanes.filter(w=>w.ready&&!w.retiring).length,
+        standby:lanes.filter(w=>w.ready&&w.standby&&!w.retiring).length},
       maxWorkers:workers,maxResident:maxDocs,residentTarget,bytesPerWorker:maxBytes,
       resident:resident(),pending:pending.size,
       lanes:lanes.map(w=>({rooms:w.rooms.size,resident:w.cache.size,queued:w.jobs.length,
@@ -230,8 +247,9 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     else if(!w.retiring){w.retiring=true;worker.postMessage({stop:true})}
     return w.done;
   }
-  async function spawn(w){
-    w.starting=true;
+  async function spawn(w,standby=false){
+    const boot=performance.now();
+    w.starting=true;w.standby=standby;w.last=Date.now();
     try{
       // Overlap isolate/module loading with the single verified compile.
       // The startup port never carries jobs. Nothing can open a document
@@ -251,7 +269,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
         if(w.crashed||(!w.retiring&&code!==0))totals.failures++;
         for(const [id,lane] of owners)if(lane===w)owners.delete(id);
         w.cache.clear();w.weight=w.wasmBytes=w.heapBytes=0;
-        w.worker=null;w.retiring=w.crashed=false;w.ahead=0;
+        w.worker=null;w.ready=w.standby=w.retiring=w.crashed=false;w.ahead=0;
         if(w.active){finish(w.active,'OFFLINE');w.active=null}
         done();wake();
       }));
@@ -262,6 +280,10 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
           if(w.cache.delete(id))totals.evictions++;
         }
         w.weight=m.weight;w.wasmBytes=m.wasmBytes;w.heapBytes=m.heapBytes;
+        if(m.ready){
+          w.ready=true;
+          stages.add('workerReady',performance.now()-boot);
+        }
         if(m.base==='failed')bases.failed++;
         if(m.maintenance)compact(w,worker,m.maintenance);
         if(m.id===null)return;
@@ -275,7 +297,22 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
         totals[m.hit?'warm':'cold']++;totals.completed++;
         totals.elapsedMs+=m.workMs??0;
         const kind=task.job.kind;
-        if(kind==='enter'&&!m.error)commits.warm();
+        if(!m.error){
+          if(m.entryTimings){
+            for(const name of ['sourceInspect','sourceRegister','sourceRestore'])
+              stages.add(name,m.entryTimings[name]);
+          }
+          if(kind==='enter'||kind==='start'){
+            const stage=kind==='start'?'new':'existing';
+            stages.add(stage+'Queue',task.sent-task.at);
+            stages.add(stage+'Load',m.loadMs);
+            stages.add(stage+'Work',m.workMs);
+            if(kind==='enter'){
+              stages.add(m.hit?'existingHit':'existingCold',performance.now()-task.at);
+              commits.warm();
+            }
+          }
+        }
         if(kind==='submit'){
           totals.submitMs+=m.workMs??0;
           for(const row of task.job.batch??[task.job])stages.add('mailbox',row.mailboxMs);
@@ -292,7 +329,9 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
         if(expensive(task)||kind==='start')wake();else pump(w);
       });
       try{
+        const start=performance.now();
         const core=await files.core();
+        stages.add('coreReady',performance.now()-start);
         if(w.worker===worker)port1.postMessage(core);
       }catch(e){
         if(w.worker===worker)await retire(w,true);
@@ -344,6 +383,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
       }
     }
     // Upload buffers are allocated once by the gateway, never pooled slabs.
+    if(w.standby){w.standby=false;warmup.reuses++}
     task.sent=performance.now();
     try{w.worker.postMessage(session?{id,job,session}:{id,job},job.kind==='start'?[job.bytes.buffer]:[])}
     catch{w.active=null;finish(task,'OFFLINE');void retire(w,true)}
@@ -393,10 +433,23 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
   function sweep(now,keepEpoch){
     if(stopping)return;
     epochs.sweep(keepEpoch);
+    // First observe the usual room timeout. A standby lane keeps only
+    // the validated Core and the empty isolate, never idle documents.
+    let retained,available;
     for(const w of lanes){
       if(!w.worker||w.retiring)continue;
-      if(!w.active&&!w.jobs.length&&w.last+idleMs<=now&&![...w.rooms].some(id=>pending.has(id)||compacting.has(id))){
-        void retire(w);continue;
+      if(!w.active&&!w.jobs.length&&(w.standby||w.last+idleMs<=now)&&
+          ![...w.rooms].some(id=>pending.has(id)||compacting.has(id))){
+        if(!warmIdleMs||retained||w.last+warmIdleMs<=now){
+          if(w.standby)warmup.idleRetired++;
+          void retire(w);continue;
+        }
+        available??=hasHeadroom();
+        if(!available||w.wasmBytes+w.heapBytes>maxBytes){
+          warmup.pressureRetired++;
+          void retire(w);continue;
+        }
+        retained=w;w.standby=true;
       }
       // One busy room must not pin idle siblings. Pending covers queued
       // jobs, the current job and responses awaiting durable publication.
@@ -414,9 +467,24 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
       }
       evict(w,expire);
     }
-    if(!pending.size&&lanes.every(w=>!w.worker||w.retiring)&&!commits.idle())void commits.stop();
+    if(!pending.size&&!compacting.size&&lanes.every(w=>!w.worker||w.retiring||w.standby)&&!commits.idle())void commits.stop();
   }
   return {run,stats,sweep,
+    prime(){
+      if(!warmIdleMs||scheduled||stopping||lanes.some(w=>w.worker||w.starting))return;
+      if(!hasHeadroom(true)){warmup.skipped++;return}
+      // Hand the checked listener to its caller first. Immediate demand
+      // owns the normal lane and supersedes the hint. Later demand uses
+      // that same lane even if its worker is still starting.
+      scheduled=setImmediate(()=>{
+        scheduled=undefined;
+        if(stopping||pending.size||lanes.some(w=>w.worker||w.starting))return;
+        if(!hasHeadroom(true)){warmup.skipped++;return}
+        warmup.prestarts++;void spawn(lanes[0],true);
+      });
+      scheduled.unref();
+    },
+    get standby(){return !pending.size&&lanes.some(w=>w.standby&&!w.retiring)&&lanes.every(w=>!w.worker||w.retiring||w.standby)},
     get idle(){return commits.idle()&&!pending.size&&!lanes.some(w=>w.worker||w.starting)},
     forget(id,parked=false){
       if(!parked)epochs.drop(id);
@@ -428,7 +496,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     },
     async stopWorker(id){const w=affinity.get(id);if(w)await retire(w,true)},
     async close(){
-      stopping=true;epochs.clear();
+      stopping=true;if(scheduled)clearImmediate(scheduled);epochs.clear();
       for(const w of lanes)for(const job of w.jobs.splice(0))finish(job,'OFFLINE');
       await Promise.all(compacting.values());
       await Promise.all(lanes.map(w=>retire(w)));

@@ -42,7 +42,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   if(resume&&!connection)assert(existsSync(dbfile),'LEDGER_STATE');
   const events=trace??{push(){}};
   const writers=new Map();
-  let failNext=false,serialized,lastFit;
+  let failNext=false,serialized,lastFit,inherited;
   // A strict post-check proves the weaker precondition of the very next
   // plain insertion. Never carry a proof across a rollback, Undo or export.
   const plain=op=>op.type==='write'&&!op.hostReceipt&&!op.format&&!op.members&&
@@ -56,7 +56,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
   const pages=historyPages();
   let model,log,revision,db,doc;
   const origin=()=>({seed,styles,keys});
-  const baselines=new WeakMap();
+  const baselines=new WeakMap(),grids=new WeakMap();
   function guard(d,f,m){
     return compareGuard(checkedContent(d,true,f,m),f,m);
   }
@@ -66,7 +66,13 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       const {grid,remaining,sec,para}=state;
       baselines.set(f.keys,{grid,remaining,sec,para});
     }
-    for(const k of ['grid','remaining','sec','para'])assert.deepEqual(state[k],baselines.get(f.keys)[k]);
+    // A checked edge move can split a logical column without changing the
+    // physical owners. Only that grid gets a new baseline. All other guards
+    // continue to compare against the same original document and fields.
+    for(const k of ['remaining','sec','para'])assert.deepEqual(state[k],baselines.get(f.keys)[k]);
+    if(f.gridKey===f.keys)assert.deepEqual(state.grid,baselines.get(f.keys).grid);
+    else if(!grids.has(f.gridKey))grids.set(f.gridKey,state.grid);
+    else assert.deepEqual(state.grid,grids.get(f.gridKey));
     return state;
   }
   // Near-simultaneous commits need only the original visible atoms of the
@@ -355,7 +361,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         for(const action of actions){
           const entry={action,seq:++candidate.revision};byId.set(action.id,entry);log.push(entry);
         }
-        guard(doc,frame.flow,frame.model);
+        candidate.inherited=guard(doc,frame.flow,frame.model).inherited;
         return candidate;
       }
       withTextOrigin(doc,actions,after=>{
@@ -385,7 +391,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
     lastFit=undefined;
     pages.clear();
     const prior=doc;
-    ({model,index,doc,log,byId,revision,recent}=next);
+    ({model,index,doc,log,byId,revision,recent,inherited}=next);
     serialized=next.copy;
     prior?.free();
     receipts.clear();
@@ -557,12 +563,17 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       const entry={action:op,seq:revision+1},travel=op.type==='undo'||op.type==='redo';
       const current={model,flow:index},original=doc;
       const snap=travel?null:doc.saveSnapshot();
-      let f,candidate=doc;
+      let f,candidate=doc,nextFit;
       try{
         if(travel)candidate=open(bytes);
         f=travel?projectJournal(candidate,origin(),[...log.map(e=>e.action),op]):
           advance(doc,current,op,op.base>=joinedAt,false,false,verifyOrigin);
-        guard(candidate,f.flow,f.model);
+        nextFit=guard(candidate,f.flow,f.model).inherited;
+        // Once a resize fixes a previously clipped cell, the next edit may
+        // not reintroduce that defect. Explicit history travel restores
+        // already verified versions. Publish only after the journal commits.
+        if(!travel&&nextFit)for(const k of nextFit)
+          if(model.restyled.has(k)&&!inherited?.has(k))throw Error('CELL_FIT');
         if(op.hostReceipt){
           must(candidate.pageCount()===approvedLayout?.afterPages,'STALE_TARGET');
           verified({doc:candidate,index:f.flow,model:f.model,revision:revision+1});
@@ -572,7 +583,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
         const effect=travel?model.commands.get(op.group):op;
         if(effect?.type==='edit'&&(effect.drawing||effect.record?.checkCopy)){
           const fresh=open(checkedExport(candidate));
-          try{guard(fresh,f.flow,f.model)}catch(e){fresh.free();throw e}
+          try{assert.deepEqual(guard(fresh,f.flow,f.model).inherited,nextFit,'CELL_FIT')}catch(e){fresh.free();throw e}
           validateCopy(candidate,fresh);
         }
         if(failNext){failNext=false;throw Error('DURABILITY_FAILED')}
@@ -588,7 +599,7 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       }finally{if(snap!==null)original.discardSnapshot(snap)}
       if(original!==candidate){doc=candidate;original.free()}
       revision++;serialized=undefined;historyWeight+=editWeight(op);indexCommitted(entry);
-      recent=[];index=f.flow;model=f.model;
+      recent=[];index=f.flow;model=f.model;inherited=nextFit;
       return {entry,duplicate:false};
     }
     const {next:m,adopt}=model.prepareScalar(op,op.base>=joinedAt),t=op.target;

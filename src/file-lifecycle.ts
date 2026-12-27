@@ -55,7 +55,7 @@ type UI = {
   copyDownloaded?: () => void;
   download: (bytes: Uint8Array, name: string, requestId: string) => void;
   prepareDisplay?: (candidate: RhwpAdapter, localOpen: boolean) => void;
-  loadOpenFonts?: (candidate: RhwpAdapter, work:OpenWork) => Promise<void>;
+  loadOpenFonts?: (candidate: RhwpAdapter, work:OpenWork, hostJoin?:boolean) => Promise<void>;
   tableDragLayout: (page:HTMLElement) => string | undefined;
   clickTableScope?: (page:HTMLElement,at:Pick<PointerEvent,"clientX"|"clientY">,run:()=>void)=>void;
   paintedCellFormats?: () => Readonly<Partial<Record<FormatKind, FormatState>>> | undefined;
@@ -430,17 +430,17 @@ export class FileLifecycle {
     } catch { /* The recovery file can still be opened under the default name. */ }
     return this.openLocal(new File([new Uint8Array(bytes)], filename), adopted);
   }
-  openAdmittedRoom(file: SavedFile) {
+  openAdmittedRoom(file: SavedFile, signal?: AbortSignal) {
     if (window === window.parent || location.pathname !== '/ai/live/' || this.dirty || this.editor.liveText)
       throw Error('공동 문서 입장 거절');
-    return this.openLocal(file,undefined,true,false,true);
+    return this.openLocal(file,undefined,true,false,true,signal);
   }
   openShared(file: SavedFile, owner=false) {
     if (!this.ui.standalone || window !== window.parent || this.dirty || this.editor.liveText)
       throw Error("현재 문서는 유지했습니다. 새 창에서 공동편집 링크를 여세요.");
     return this.openLocal(file,undefined,true,owner);
   }
-  private openLocal(file: SavedFile, recovered?: () => void, shared=false, owner=false, hostJoin=false) {
+  private openLocal(file: SavedFile, recovered?: () => void, shared=false, owner=false, hostJoin=false, signal?: AbortSignal) {
     let bytes: Uint8Array;
     let candidate: RhwpAdapter | undefined;
     let caret: Awaited<ReturnType<typeof readTextboxCaret>>;
@@ -450,7 +450,8 @@ export class FileLifecycle {
       next?.doc.free();
     };
     const prepare = async () => {
-      const { current } = captureDocumentVersion(this.adapter);
+      const version = captureDocumentVersion(this.adapter);
+      const current = () => !signal?.aborted && version.current();
       if (!bytes) {
         const checkSize = (size: number) => {
           if (!Number.isSafeInteger(size) || size <= 0) throw Error("파일 크기를 확인할 수 없습니다.");
@@ -504,7 +505,7 @@ export class FileLifecycle {
       const work = new OpenWork(current);
       // Page metadata and DOM surfaces, independent of visible SVG caching.
       work.charge(candidate.pageCount * 8192);
-      await this.ui.loadOpenFonts?.(candidate,work);
+      await this.ui.loadOpenFonts?.(candidate,work,hostJoin);
       if (!current())
         throw Error("글꼴을 준비하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
       this.ui.prepareDisplay?.(candidate, true);
@@ -524,6 +525,7 @@ export class FileLifecycle {
       async () => {
         try {
           if (!candidate) await prepare();
+          if (signal?.aborted) return false;
           const next = candidate!;
           candidate = undefined; // adoptCandidate now owns the handle, including rollback.
           const initial = caret;

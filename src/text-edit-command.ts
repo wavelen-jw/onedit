@@ -113,24 +113,37 @@ export function applyTextEdit(ctx: TextEditor, command: TextCommand, s: Selectio
       if (!command.text)
         throw Error("외부 HTML은 텍스트 대체 데이터가 필요합니다.");
     }
-    for (const [i, line] of inputText(command.text)
-      .split("\n")
-      .entries()) {
-      if (i) p = a.split(p);
-      const from = copy(p);
-      if (i === 0 && line && p.kind === "body" && afterBodyTable !== undefined) {
-        const result = a.call("insertTextAfterBodyTable", p.sec, p.para, p.offset, afterBodyTable, line);
-        if (!result.ok || result.logicalOffset !== p.offset + Array.from(line).length)
-          throw Error("표 뒤에 글자를 넣은 위치를 확인할 수 없습니다.");
-        p = {...p, offset: result.logicalOffset};
-        a.validate(p);
-      } else {
-        p = a.insert(p, line, command.type === "insert" && s.kind === "caret" &&
-          i === 0 && line === command.text && !Object.keys(ctx.typing).length,
-          i === 0 ? afterCellTable : undefined);
+    const lines = inputText(command.text).split("\n");
+    // Plain multi-paragraph paste needs only the final pagination. Keep every
+    // split, insert and protection check inside the original transaction. The
+    // client and shared replay must both finish layout before verification.
+    const batch = command.type === "paste" && lines.length > 1 &&
+      !command.html && !command.structured && !external && !Object.keys(ctx.typing).length &&
+      s.kind === "caret" && s.tableContinuation === undefined &&
+      afterBodyTable === undefined && afterCellTable === undefined &&
+      (p.kind === "body" ? !!a.doc.plainSpliceInfo(p.sec, p.para, undefined, undefined, 0)
+        : !p.textbox && !p.ancestors?.length && !!a.doc.plainSpliceInfo(p.sec, p.para, p.control, p.cell, p.cellPara));
+    if (batch) a.call("beginBatch");
+    try {
+      for (const [i, line] of lines.entries()) {
+        if (i) p = a.split(p);
+        const from = copy(p);
+        if (i === 0 && line && p.kind === "body" && afterBodyTable !== undefined) {
+          const result = a.call("insertTextAfterBodyTable", p.sec, p.para, p.offset, afterBodyTable, line);
+          if (!result.ok || result.logicalOffset !== p.offset + Array.from(line).length)
+            throw Error("표 뒤에 글자를 넣은 위치를 확인할 수 없습니다.");
+          p = {...p, offset: result.logicalOffset};
+          a.validate(p);
+        } else {
+          p = a.insert(p, line, command.type === "insert" && s.kind === "caret" &&
+            i === 0 && line === command.text && !Object.keys(ctx.typing).length,
+            i === 0 ? afterCellTable : undefined);
+        }
+        if (line) applyInputStyle(from, p.offset);
+        if (external && line) a.format(from, p.offset, toCoreCharacter(external.props));
       }
-      if (line) applyInputStyle(from, p.offset);
-      if (external && line) a.format(from, p.offset, toCoreCharacter(external.props));
+    } finally {
+      if (batch) a.call("endBatch");
     }
     return collapse(p);
   }

@@ -1,3 +1,4 @@
+import {cover} from './command-coverage.mjs';
 // Test the protocol with three independent native documents. In an assembled
 // workspace, ONEDIT_FILE points to the synthetic 5x3 shared-edit fixture.
 import test from 'node:test';
@@ -34,6 +35,7 @@ function lab(t,input=bytes){
   const point=(key,n=0)=>frame.flow.point(key,n);
   const caret=(key,n)=>({kind:'caret',focus:point(key,n)});
   const interval=(k,l,h)=>({kind:'text',anchor:point(k,l),focus:point(k,h)});
+  const prepared=new WeakMap();
   const proc=(cmd,s,actor='A')=>{
     i.finishSelection(s);
     const op=wire(editAction(i,s,cmd,frame,actor,actor+'.'+(frame.model.seen.size+1)));
@@ -48,9 +50,15 @@ function lab(t,input=bytes){
     assert(r.changed);
     frame=r.frame;
     assert.equal(sha(checkedExport(d)),sha(checkedExport(ordinary)));
-    return wire(op);
+    const envelope=wire(op);
+    prepared.set(envelope,cmd.type);
+    return envelope;
   };
-  const post=op=>room.run({kind:'submit',joinedAt:0,actor:op.actor,action:wire(op)}).result.entry.action;
+  const post=op=>{
+    const committed=room.run({kind:'submit',joinedAt:0,actor:op.actor,action:wire(op)}).result.entry.action;
+    if(op.type==='edit'&&prepared.has(op))cover(prepared.get(op));
+    return committed;
+  };
   const travel=(op,type='undo')=>post({actor:op.actor,id:op.actor+'.'+(room.log.length+1),
     group:op.group,type,target:op.target,base:room.log.length});
   const verify=(sameAsLocal=false)=>{
@@ -835,3 +843,94 @@ test('five identical exports share exactly the verified object until a new revis
   q.room.restart();
   assert.equal(five(redone).sha,saved.sha);
 });
+const {localBoundaryCommand,localResizeCommand}=await import(src+'cell-local-resize.js');
+for(const [file,depth] of [['nested',1],['deep',2]])test('cell seam regrids only the selected table, depth '+(depth+1),t=>{
+  const q=lab(t,readFileSync(join(process.env.ONEDIT_TABLE_FIXTURES,file+'.hwpx')));
+  const target=Object.keys(q.source.keys).find(k=>q.source.keys[k].ancestors?.length===depth);
+  const p=q.point(target),s={kind:'cells',focus:p,anchor:p,phase:1};
+  const command=localBoundaryCommand(q.i,localResizeCommand('left'),s);
+  assert.equal(command.nativeEdge.intent,'cellRowBoundary');
+  const {keys,gridKey}=q.frame.flow,initial=q.room.verify().sha;
+  const op=q.proc(command,s);
+  assert(op.record.checkCopy);
+  assert.equal(q.frame.flow.keys,keys);
+  assert.notEqual(q.frame.flow.gridKey,gridKey);
+  assert(q.frame.model.rebased.has(target));
+  assert(!q.frame.model.rebased.has(peer));
+  assert.throws(()=>q.post({...op,record:{...op.record,checkCopy:false}}),/TRANSACTION_MISMATCH|EDIT_REFUSED/);
+  assert.equal(q.room.verify().sha,initial);
+  q.post(op);
+  const narrow=q.verify(true);
+  assert.notEqual(narrow,initial);
+  const stale={...op,actor:'B',id:'B.2',group:'B.2',base:1};
+  delete stale.record;delete stale.pin;
+  assert.throws(()=>q.post(stale),/STALE_TARGET|EDIT_REFUSED/);
+  assert.equal(q.room.verify().sha,narrow);
+  const current=q.frame.flow.gridKey;
+  const edit=q.proc(bold,q.interval(peer,0,2),'B');
+  q.post(edit);
+  assert.equal(q.frame.flow.gridKey,current);
+  const edited=q.verify(true),expected=q.room.texts[peer];
+  q.travel(op);
+  assert.equal(q.room.texts[peer],expected);
+  q.verify();
+  q.travel(op,'redo');
+  assert.equal(q.verify(true),edited);
+});
+test('a horizontal seam may reorder cells without replacing their owners',t=>{
+  const q=lab(t,readFileSync(join(process.env.ONEDIT_TABLE_FIXTURES,'nested.hwpx')));
+  const target=Object.keys(q.source.keys).find(k=>q.source.keys[k].ancestors?.length===1);
+  const p=q.point(target),s={kind:'cells',focus:p,anchor:p,phase:1};
+  const command=localBoundaryCommand(q.i,localResizeCommand('down'),s);
+  assert.equal(command.nativeEdge.intent,'localRowBoundary');
+  const op=q.proc(command,s);
+  assert(op.record.moved>0);
+  assert.equal(op.record.added,0);
+  assert.equal(op.record.retired,0);
+  complete(q,op);
+});
+const {previewSharedTrackBoundary}=await import(src+'table-track-resize.js');
+test('shared drag replays the bounded motion and rejects a stale preview',t=>{
+  const q=lab(t,readFileSync(join(process.env.ONEDIT_TABLE_FIXTURES,'nested.hwpx')));
+  const target=Object.keys(q.source.keys).find(k=>q.source.keys[k].ancestors?.length===1);
+  const p=q.point(target),s={kind:'cells',focus:p,anchor:p,phase:1};
+  const edge={...localBoundaryCommand(q.i,localResizeCommand('down'),s).nativeEdge,sharedTrackPreview:true};
+  const height=283*10;
+  const preview=previewSharedTrackBoundary(q.a,edge,height);
+  assert(preview.delta>0&&preview.delta<height);
+  const cmd={type:'resize',nativeEdge:edge,width:0,height,nativeEdgePlan:preview.plan};
+  assert.throws(()=>editAction(q.i,s,{...cmd,nativeEdgePlan:undefined},q.frame,'A','A.1'));
+  const op=q.proc(cmd,s);
+  complete(q,op);
+  // Re-resolve the seam after a logical track was added.
+  const current={...localBoundaryCommand(q.i,localResizeCommand('down'),s).nativeEdge,sharedTrackPreview:true};
+  assert.notEqual(current.boundary,edge.boundary);
+  const end=previewSharedTrackBoundary(q.a,current,height);
+  assert.equal(end.delta,0);
+  assert.throws(()=>editAction(q.i,s,cmd,q.frame,'A','A.2'));
+  assert.throws(()=>editAction(q.i,s,{...cmd,nativeEdge:current},q.frame,'A','A.2'));
+  const stop=editAction(q.i,s,{...cmd,nativeEdge:current,nativeEdgePlan:undefined},q.frame,'A','A.2');
+  const next=executeEdit(q.d,q.frame,stop);
+  assert(!next.changed);
+  assert.equal(next.frame,q.frame);
+  q.verify(true);
+});
+
+const {headerFooterView}=await import(src+'header-footer.js');
+const {columnView}=await import(src+'columns.js');
+const {makeMemo}=await import(src+'review-memo.js');
+for(const type of ['column-definition-break','columns','page-number','header-footer','remaining-edit','memo','bold']){
+  test('paper and review parity / '+type,t=>{
+    const q=lab(t,type==='columns'?readFileSync(join(process.env.ONEDIT_TABLE_FIXTURES,'fit.hwpx')):bytes), target={section:0,isHeader:true,applyTo:0};
+    const s=['bold','memo'].includes(type)?q.interval(body,0,2):q.caret(body,1);
+    q.i.finishSelection(s);
+    const command={type};
+    if(type==='columns') command.change={expected:columnView(q.a,0),count:2,spacing:500};
+    if(type==='page-number') command.change={position:5};
+    if(type==='header-footer')
+      command.change={target,expected:headerFooterView(q.a,target),action:'save',text:'검토'};
+    if(type==='remaining-edit') command.change={kind:'page-hide',flags:[true,false,false,false,false,false]};
+    if(type==='memo') command.change=makeMemo(q.i,'확인','검토자');
+    complete(q,q.proc(command,s));
+  });
+}

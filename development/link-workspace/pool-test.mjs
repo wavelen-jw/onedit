@@ -582,8 +582,8 @@ test('resumption metadata is bounded and expires independently, without input or
   store.forget('two');assert.equal(store.stats().grants,0);
 });
 
-async function persistentLab(t,roomLimit){
-  const {server,c,path}=await lab(t,{workers:1,n:2,roomLimit,idleMs:120});
+async function persistentLab(t,roomLimit,options={}){
+  const {server,c,path}=await lab(t,{workers:1,n:2,roomLimit,idleMs:120,...options});
   const token=new URL(server.launcher).hash.split('=')[1];
   const create=()=>c.post('/workspace/new',token,{
     'X-Onedit-Mode':'host-only-v1','X-Onedit-Lifetime':'explicit-close-v1'
@@ -613,6 +613,105 @@ async function persistentLab(t,roomLimit){
   };
   return {server,c,path,create,openRoom,park,reject,records:()=>server.runtimeStats().parked};
 }
+
+test('listener returns before speculative Core reads and shares one startup with immediate entry',async t=>{
+  t.mock.method(process,'availableMemory',()=>2**32);
+  const {server,c,stats}=await lab(t,{workers:2,maxDocs:2,warmIdleMs:30_000,warmRssMiB:4096});
+  assert.equal(stats().workers,0);
+  assert.equal(server.runtimeStats().hasCore,false);
+  const room=await c.create(input),{s}=await c.join(room);
+  assert.equal(s.actor,'A');
+  assert.equal(stats().starts,1);
+  assert.equal(server.runtimeStats().compileCount,1);
+});
+
+test('scheduled warmup rechecks memory before allocating an isolate',async t=>{
+  let available=2**32;
+  t.mock.method(process,'availableMemory',()=>available);
+  const {server,stats}=await lab(t,{workers:2,maxDocs:2,warmIdleMs:30_000,warmRssMiB:4096});
+  available=0;
+  await until(()=>stats().warmup.skipped===1);
+  assert.equal(stats().workers,0);
+  assert.equal(server.runtimeStats().hasCore,false);
+});
+
+test('warm startup is opt-in and constrained headroom never blocks real opens',async t=>{
+  for(const [key,value] of [['warmIdleMs',-1],['warmReserveMiB',127],['warmRssMiB',Infinity]])
+    await assert.rejects(startWorkspace('',{[key]:value}),/WARM_/);
+  const cold=await lab(t,{workers:1});
+  assert.equal(cold.stats().warmup.prestarts,0);
+  assert.equal(cold.stats().workers,0);
+  assert.equal(cold.server.runtimeStats().hasCore,false);
+  t.mock.method(process,'availableMemory',()=>0);
+  const {server,c,stats}=await lab(t,{workers:1,warmIdleMs:30_000,idleMs:120});
+  assert.equal(stats().warmup.skipped,1);
+  assert.equal(stats().workers,0);
+  const room=await c.create(input),{s}=await c.join(room);
+  assert.equal(s.actor,'A');
+  await until(()=>stats().workers===0);
+  assert(stats().warmup.pressureRetired>0);
+  assert.equal(stats().resident,0);
+  assert.equal(server.runtimeStats().connections,1);
+  await commit(c,s,[s],write('A',1,0,body,'재개'),1);
+  verified(await c.save(room,1),{[body]:'재개'+expected.seed[body]});
+});
+
+test('warm pool retains one empty verified isolate, discards documents and enforces parked grants',async t=>{
+  let available=2**32;
+  t.mock.method(process,'availableMemory',()=>available);
+  const {server,c,openRoom,park,reject}=await persistentLab(t,3,{
+    warmIdleMs:30_000,warmRssMiB:4096,workers:2,maxDocs:2
+  });
+  const stats=()=>server.runtimeStats().pool;
+  const idle=()=>until(()=>!server.active&&stats().warmup.standby===1&&stats().workers===1&&!stats().resident);
+  await idle();
+  assert.equal(stats().warmup.prestarts,1);
+  assert.equal(stats().completed,0);
+  assert.equal(server.runtimeStats().compileCount,1);
+  assert.equal(server.runtimeStats().parked.rooms,0);
+  const first=await openRoom(1);
+  assert.equal(stats().warmup.reuses,1);
+  await park(first);
+  await idle();
+  const second=await openRoom(2);
+  assert.equal(stats().starts,1);
+  const resume=await c.join(first.r,first.ticket);
+  assert.equal(resume.msg.head,1);
+  assert.equal(resume.msg.log[0].action.text,'회의1');
+  assert.equal(stats().workers,2);
+  assert.equal(server.runtimeStats().compileCount,1);
+  await park(resume);await park(second);
+  await idle();
+  assert.equal(JSON.parse(c.check(await first.call('revoke',{userId:'peer'})).data).revoked,1);
+  await reject(first,1008);
+  assert.equal(JSON.parse(c.check(await second.call('status')).data).head,1);
+  const {stages}=stats();
+  for(const stage of ['coreReady','workerReady','newQueue','newLoad','newWork','existingQueue',
+      'existingLoad','existingWork','existingHit','existingCold','sourceInspect','sourceRegister','sourceRestore']){
+    assert(stages[stage]?.count>0&&stages[stage].totalMs>=0,stage);
+  }
+  assert.equal(stages.newWork.count,2);
+  assert.equal(stages.existingWork.count,3);
+  assert.equal(stages.existingHit.count+stages.existingCold.count,3);
+  available=0;
+  await until(()=>!server.runtimeStats().hasCore&&!stats().workers);
+  assert.equal(stats().warmup.pressureRetired,1);
+  const restored=await c.join(second.r,second.ticket);
+  assert.equal(restored.msg.head,1);
+  assert.equal(restored.msg.log[0].action.text,'회의2');
+});
+
+test('warm idle timeout releases speculative resources without a request or a room',async t=>{
+  t.mock.method(process,'availableMemory',()=>2**32);
+  const {server,stats}=await lab(t,{workers:1,warmIdleMs:1500,idleMs:100,warmRssMiB:4096});
+  await until(()=>stats().warmup.standby===1);
+  await until(()=>!server.runtimeStats().hasCore&&!stats().workers);
+  assert.equal(stats().warmup.idleRetired,1);
+  assert.equal(stats().starts,1);
+  assert.equal(stats().exits,1);
+  assert.equal(stats().completed,0);
+  assert.equal(server.active,0);
+});
 
 test('three active rooms protect their slots, three parked grants release them and recover the exact log',async t=>{
   const {c,server,create,openRoom,park,records}=await persistentLab(t,3);

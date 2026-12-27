@@ -31,6 +31,7 @@
       @keyframes startup-sweep { from { transform: translateX(-130%); } to { transform: translateX(420%); } }
       @media (prefers-reduced-motion: reduce) { #workspace-startup .startup-progress span { width: 100%; animation: none; opacity: .45; } }
     </style>
+    <script type="module" async fetchpriority="high" src="src/core-early.js"></script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="workspace-ui.css" />
     <link rel="modulepreload" href="src/ui.js" />
@@ -47,7 +48,7 @@
     <header>
       <div>
         <strong class="product-brand" aria-label="온편집">
-          <img class="product-brand-logo" src="public/brand/onai-work-ae7b5167feac4788.png" width="22" height="22" alt="" />
+          <img class="product-brand-logo" loading="lazy" decoding="async" fetchpriority="low" data-src="public/brand/onai-work-ae7b5167feac4788.png" width="22" height="22" alt="" />
           <span class="product-name-on">온</span><span class="product-name-edit">편집</span>
         </strong>
       </div>

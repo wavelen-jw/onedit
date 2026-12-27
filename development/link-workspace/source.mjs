@@ -192,7 +192,7 @@ function bodyEdges(d,p,rows,edited){
 }
 // Measure every affected line at the time of editing. Thousands of
 // unaffected cells never need individual geometry queries during import.
-function fit(d,p,rows,beforeInput=false,edited){
+function fit(d,p,rows,beforeInput=false,edited,edges){
  try{
   let pageCount;
   let measured;
@@ -214,10 +214,87 @@ function fit(d,p,rows,beforeInput=false,edited){
     const b=r.cellBounds;
     const emptyCaret=beforeInput&&p.kind==='cell'&&rows.length===1&&!n&&b&&b.w>0&&b.h>0&&
       r.x>=b.x&&r.x<=b.x+b.w&&r.y>=b.y&&r.y+r.height<=b.y+b.h;
-    if((p.kind==='cell'&&!b)||(r.cellOverflowed&&!emptyCaret)||!(r.x>=0&&r.y>=0&&r.height>0&&r.pageIndex>=0&&r.pageIndex<(pageCount??=d.pageCount())))
+    if(r.cellOverflowed&&!emptyCaret){
+      if(!edges)throw Error('CELL_FIT');
+      edges.push({i,offset,rect:r});
+    }
+    if((p.kind==='cell'&&!b)||!(r.x>=0&&r.y>=0&&r.height>0&&r.pageIndex>=0&&r.pageIndex<(pageCount??=d.pageCount())))
       throw Error('CELL_FIT');
    }
   }
+ }catch{throw Error('CELL_FIT')}
+}
+// Reconciliation refreshes the styles of *all* surviving cells after a
+// structural command. A previously clipped sibling is not evidence that the
+// resize clipped it. Only prove unchanged, plain, nested cells. Materialize
+// native page trees one at a time, and only on a failed fit check.
+const admittedFit=new Map();
+function fitProofs(d,items){
+ const slots=new Map(tableCells(d).map(({p,list})=>[keyOf(p),list]));
+ const proofs=new Map();
+ let number,page;
+ for(const [k,edges] of items){
+   const p=keys[k],first=edges[0].rect;
+   if(number!==first.pageIndex){
+     number=first.pageIndex;
+     page=j(d.getPageRenderTree(number,true));
+   }
+   // Match every owner down from the body column, not a run of the same
+   // text elsewhere in a repeated table. Ambiguous projections fail closed.
+   let nodes=page.children.filter(n=>n.type==='Body').flatMap(n=>n.children.filter(c=>c.type==='Column'));
+   const path=j(pathFor(p)),parents=[page];
+   let cell;
+   for(const [i,a] of path.entries()){
+     const slot=slots.get(keyOf({...p,ancestors:path.slice(0,i),control:a.controlIndex,cell:a.cellIndex}));
+     const tables=nodes.flatMap(n=>n.children??[]).filter(t=>t.type==='Table'&&t.ci===a.controlIndex&&t.pi===(i?path[i-1].cellParaIndex:p.para));
+     const cells=tables.flatMap(t=>t.children??[]).filter(c=>c.type==='Cell'&&c.row===slot.row&&c.col===slot.col);
+     if(cells.length!==1)throw Error('CELL_FIT');
+     if(cell)parents.push(cell);
+     cell=cells[0];nodes=[cell];
+   }
+   const box=cell.bbox,inside=(b,p)=>b.x>=p.x&&b.y>=p.y&&b.x+b.w<=p.x+p.w&&b.y+b.h<=p.y+p.h;
+   if(!parents.every(n=>inside(box,n.bbox)))throw Error('CELL_FIT');
+   // Use the engine's native HWP units relative to the cell, so moving the
+   // entire sibling without changing a line does not change its proof.
+   const relative=b=>{
+     if(![b.x,b.y,b.w,b.h].every(Number.isFinite)||!(b.w>0&&b.h>0))throw Error('CELL_FIT');
+     return [b.x-box.x,b.y-box.y,b.w,b.h].map(v=>Math.round(v*75));
+   };
+   const rows=seed[k].split('\n').map(()=>''),lines=[];
+   for(const line of cell.children){
+     if(line.type!=='TextLine'||!Number.isInteger(line.pi)||rows[line.pi]===undefined)throw Error('CELL_FIT');
+     const runs=[];
+     for(const run of line.children){
+       if(run.type!=='TextRun'||run.pi!==line.pi||typeof run.text!=='string'||!parents.every(n=>inside(run.bbox,n.bbox)))throw Error('CELL_FIT');
+       rows[line.pi]+=run.text;runs.push([run.text,relative(run.bbox)]);
+     }
+     lines.push([line.pi,relative(line.bbox),runs]);
+   }
+   if(rows.join('\n')!==seed[k])throw Error('CELL_FIT');
+   const ends=edges.map(({i,offset,rect:r})=>{
+     if(r.pageIndex!==number||!['x','y','w','h'].every(a=>Number(box[a].toFixed(1))===r.cellBounds[a]))throw Error('CELL_FIT');
+     return [i,offset,r.height];
+   });
+   const props=j(d.getCellOwnPropertiesByPath(p.sec,p.para,pathFor(p)));
+   proofs.set(k,hash([number,relative(box),props,rich(d,{[k]:p},seed)[k],lines,ends]));
+ }
+ return proofs;
+}
+function checkInherited(d,items){
+ try{
+   const missing=new Map();
+   for(const [k] of items)if(!admittedFit.has(k))missing.set(k,[]);
+   if(missing.size){
+     const base=open(bytes);
+     try{
+       for(const [k,edges] of missing){
+         fit(base,keys[k],seed[k].split('\n'),false,undefined,edges);
+         if(!edges.length)throw Error('CELL_FIT');
+       }
+       for(const [k,proof] of fitProofs(base,missing))admittedFit.set(k,proof);
+     }finally{base.free()}
+   }
+   for(const [k,proof] of fitProofs(d,items))if(proof!==admittedFit.get(k))throw Error('CELL_FIT');
  }catch{throw Error('CELL_FIT')}
 }
 // Each approved table generation has a different physical grid. Pin its
@@ -290,6 +367,7 @@ function* contentChecks(d,checkEdits=false,index=initialMap,model){
    grid.push([p.sec,index.base(p.sec,p.para),pathFor(canonical),r,l,rowSpan,colSpan,field&&!field.fragment?field.initial:paraCount]);
  }
  assert.equal(checkedHosts,hostEdits?.size??0,'ROUNDTRIP_DRIFT');
+ let inherited;
  assert.equal(actual.size,index.byName.size,'ROUNDTRIP_DRIFT');
  for(const [k,f] of index.byName){
    const p=actual.get(k);assert(p,'ROUNDTRIP_DRIFT');
@@ -297,12 +375,22 @@ function* contentChecks(d,checkEdits=false,index=initialMap,model){
    if(rows.includes(undefined))throw Error('UNSAFE_RANGE');
    out[k]=rows.join('\n');
    if(checkEdits&&(k.includes('~')||model?.restyled.has(k)||out[k]!==index.seed[k]||model?.fields.get(k)?.some(a=>a.owner))){
-     fit(d,p,rows,!out[k]&&!index.seed[k]);
+     // New fields, changed text, and direct input always keep strict fit.
+     const edges=p.ancestors?.length&&!f.fragment&&k===keyOf(p)&&out[k]&&out[k]===seed[k]&&
+       model?.restyled.has(k)&&!model.fields.get(k).some(a=>a.owner||a.cuts.length)?[]:undefined;
+     fit(d,p,rows,!out[k]&&!index.seed[k],undefined,edges);
+     if(edges?.length)(inherited??=new Map()).set(k,edges);
      if(model)verifyRich(d,p,model.visible(k));
      yield;
    }
  }
- return {texts:out,grid:hash(grid),remaining:hash(other),pages:d.pageCount(),sec,para};
+ if(inherited){
+   let resize=false;
+   for(const [id,op] of model.commands)if(!model.inactive.has(id)&&op.command?.type==='resize'){resize=true;break}
+   if(!resize)throw Error('CELL_FIT');
+   checkInherited(d,inherited);
+ }
+ return {...(inherited?{inherited:new Set(inherited.keys())}:{}),texts:out,grid:hash(grid),remaining:hash(other),pages:d.pageCount(),sec,para};
 }
 const initial=checkedContent(source);
 const attachment=source.workspaceAttachmentProof();

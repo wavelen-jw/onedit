@@ -61,8 +61,16 @@ export function propsOk(props: Props, para = false) {
     if (['marginLeft', 'marginRight', 'indent', 'spacingBefore', 'spacingAfter'].includes(key))
       return int(v, -200000, 200000);
     if (['headType', 'numberingId', 'paraLevel', 'tabStops'].includes(key)) return false;
-    if (['koreanBreakUnit', 'englishBreakUnit', 'verticalAlign'].includes(key))
-      return typeof v === 'string' && /^[a-zA-Z]{1,24}$/.test(v);
+    if (['koreanBreakUnit', 'englishBreakUnit', 'verticalAlign'].includes(key)) {
+      // The paragraph dialog sends numeric enums. Preserve older named values
+      // and keep cell vertical alignment on its separate, narrower domain.
+      if (!para) return false;
+      if (typeof v === 'string') return /^[a-zA-Z]{1,24}$/.test(v);
+      // This Core silently restores numeric English modes 1 and 2 to 0
+      // on reopen. Never publish a command that breaks subsequent saves.
+      if (key === 'englishBreakUnit') return v === 0;
+      return int(v, 0, key === 'koreanBreakUnit' ? 1 : 3);
+    }
     if (
       [
         'underlineShape',

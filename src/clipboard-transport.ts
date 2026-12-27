@@ -10,6 +10,13 @@ export const MARKDOWN_FLAVORS = ["text/markdown", "web text/markdown"] as const;
 export type ClipboardRead = ClipboardData & { plainAlternative?: string; markdown?: string; mixedPicture?: HancomMixedPicture; responseSpacing?: ResponseTableSpacing[] };
 export type NativePastePayload = {files: File[]; advertisedFiles?: boolean; trusted?: boolean; hancomQaPrepared?: boolean; html: string; text: string; structured?: string; markdown?: string};
 
+// The browser can still deliver a user-initiated paste event when its async
+// clipboard API is blocked. Leave the notice to the existing paste result UI.
+function clipboardReadDenied() {
+  const shortcut = /^(Mac|iPhone|iPad|iPod)/i.test(navigator.platform) ? "⌘V" : "Ctrl+V";
+  return Error(`클립보드를 읽을 권한이 없습니다. 문서에서 ${shortcut}를 눌러 붙여넣으세요.`);
+}
+
 function assertClipboardContext(name: "clipboard-read" | "clipboard-write") {
   if (!document.hasFocus())
     throw Error("편집기에 포커스를 둔 뒤 다시 시도하세요.");
@@ -18,8 +25,10 @@ function assertClipboardContext(name: "clipboard-read" | "clipboard-write") {
       featurePolicy?: { allowsFeature(name: string): boolean };
     }
   ).featurePolicy;
-  if (policy && !policy.allowsFeature(name))
+  if (policy && !policy.allowsFeature(name)) {
+    if (name === "clipboard-read") throw clipboardReadDenied();
     throw Error(`iframe 권한 정책에서 ${name} 접근을 차단했습니다.`);
+  }
 }
 
 async function permission(name: "clipboard-read" | "clipboard-write") {
@@ -33,8 +42,10 @@ async function permission(name: "clipboard-read" | "clipboard-write") {
   } catch {
     /* Browser may not expose this descriptor. The actual API still enforces it. */
   }
-  if (status?.state === "denied")
+  if (status?.state === "denied") {
+    if (name === "clipboard-read") throw clipboardReadDenied();
     throw Error(`클립보드 권한이 거절되었습니다: ${name}`);
+  }
   return status?.state;
 }
 async function bounded<T>(promise: Promise<T>): Promise<T> {
@@ -221,6 +232,16 @@ function plainPaste(text?: string): ClipboardRead {
 }
 
 export async function readClipboard(plainOnly = false): Promise<ClipboardRead> {
+  try {
+    return await readClipboardContents(plainOnly);
+  } catch (error) {
+    if (error instanceof Error && (error.name === "NotAllowedError" || error.name === "SecurityError"))
+      throw clipboardReadDenied();
+    throw error;
+  }
+}
+
+async function readClipboardContents(plainOnly: boolean): Promise<ClipboardRead> {
   if (!navigator.clipboard?.read)
     throw Error("이 브라우저는 클립보드 읽기를 지원하지 않습니다.");
   await permission("clipboard-read");

@@ -2,7 +2,7 @@
 
 온편집은 브라우저에서 **HWP·HWPX 문서를 열고, 혼자 또는 동료와 함께 편집한 뒤 HWPX로 저장**하는 한글 문서 편집기입니다. PC와 모바일에서 바로 사용할 수 있고, Host SDK로 다른 서비스의 화면에 편집기를 넣을 수도 있습니다.
 
-[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.1.1 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.1) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
+[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.1.12 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.12) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
 
 ## 주요 기능
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 문서 열기와 저장 | 새 문서를 만들거나 HWP·HWPX 파일을 엽니다. 편집 결과를 HWPX로 저장하거나 인쇄하고, 브라우저에 남아 있는 미저장 작업을 복구합니다. |
 | 본문과 서식 | 글꼴·크기·자간·강조, 문단 정렬·줄 간격·들여쓰기를 조절합니다. 글머리표와 문단 번호를 지정하고, 찾기·바꾸기와 모양 복사로 여러 곳의 표현을 통일합니다. |
-| 표와 셀 | 표를 만들고 행·열을 추가하거나 삭제합니다. 셀을 합치거나 나누고, 크기·여백·테두리·배경을 조절합니다. 셀 안에 표를 넣거나 여러 셀을 한꺼번에 복사할 수 있습니다. |
+| 표와 셀 | 표를 만들고 행·열을 추가하거나 삭제합니다. 셀을 합치거나 나누고, 크기·여백·테두리·배경을 조절합니다. 셀 안에 표를 넣고 안쪽 경계를 끌어 크기를 바꾸거나 여러 셀을 한꺼번에 복사할 수 있습니다. |
 | 그림과 개체 | 그림·글상자·도형을 넣고 위치와 크기를 조절합니다. 개체를 글자처럼 배치하거나 본문과 어울리게 놓을 수 있습니다. |
 | 쪽 구성 | 편집 용지와 여백, 단과 쪽 나눔을 설정합니다. 머리말·꼬리말, 쪽 번호, 각주와 미주를 넣습니다. |
 | 보고서 작성 | Markdown을 가져오거나 붙여넣어 제목·강조·목록·인용문·표를 편집 가능한 문서로 만듭니다. 공공보고서 서식을 적용하고 한 쪽 맞춤 결과를 미리 볼 수 있습니다. |
@@ -24,6 +24,12 @@
 - **표 만들기** — 빈 줄에서 `/`를 입력하고 **3×3 표 바로 삽입**을 선택합니다. 행과 열 수를 정하려면 **표 → 표 만들기**를 사용합니다. 스프레드시트에서 복사한 탭 구분 데이터는 여러 셀에 나누어 붙여넣을 수 있습니다.
 - **한 쪽 맞춤** — **쪽 → 한 쪽 맞춤(줄 간격만)…**에서 결과를 비교하고 적용합니다. 한 구역·한 단의 일반 본문에 같은 비율의 줄 간격을 썼을 때, 원문과 글자 크기를 유지하면서 130% 이상에서 한 쪽에 들어가는 가장 큰 값을 찾습니다. 표나 강제 쪽 나눔이 있거나 하한에서도 넘치면 원래 조판을 유지합니다.
 - **메모** — 본문이나 한 셀 안에서 글을 선택하고 **입력 → 메모**로 의견을 남깁니다. **보기 → 메모**에서 목록을 열고 해당 구절로 이동할 수 있습니다.
+
+### 설치 글꼴과 붙여넣기
+
+- **도구 → 환경 설정**에서 설치 글꼴을 다시 확인할 수 있습니다. 브라우저에서 접근을 허용하면 기기의 글꼴 목록을 확인하고 필요한 글꼴을 불러옵니다. 감지 중에는 취소할 수 있고 응답이 늦어 종료되면 다시 시도할 수 있습니다.
+- 사용할 수 없는 글꼴은 화면에서 대체 글꼴로 표시하고 문서에는 원래 글꼴 지정을 유지합니다. 설치 글꼴 파일은 서버로 보내지 않습니다.
+- 브라우저가 클립보드 읽기를 차단하면 문서에서 붙여넣을 위치를 선택하고 Windows·Linux에서는 `Ctrl+V`, macOS에서는 `⌘V`를 누르세요.
 
 ### 파일을 열고 저장할 때
 
@@ -45,13 +51,13 @@
 
 ## 용도별 다운로드
 
-[2.1.1 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.1)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
+[2.1.12 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.12)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
 
 | 용도 | 내려받을 파일 |
 |---|---|
 | 내 컴퓨터에서 개인 편집 | `onedit-browser-runtime.tar.gz` |
 | 공동편집 서버 직접 운영 | `onedit-link-workspace.tar.gz` |
-| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.1.1.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
+| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.1.12.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
 | 브라우저 실행 파일 재빌드 | `onedit-app-source.tar.gz`와 `onedit-browser-runtime.tar.gz` |
 | Core 바이너리 또는 문서만 열람 | `onedit-core-binary.tar.gz`, `onedit-release-documentation.tar.gz` |
 
@@ -90,7 +96,7 @@ node start-workspace.mjs --new
 같은 릴리스의 Host SDK와 SDK용 런타임을 준비합니다. 앱 프로젝트 폴더에 SDK 파일을 놓고 설치와 계약 검사를 실행하세요.
 
 ```bash
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.1.1.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.1.12.tgz
 node node_modules/onedit-ai-host-sdk/tests/contract.test.mjs
 ```
 

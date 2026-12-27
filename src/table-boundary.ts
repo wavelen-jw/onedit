@@ -45,6 +45,13 @@ export async function assertBoundaryTable(editor:Interaction,p:Cell,edge?:Native
     a.nativeMutationGeneration()===epoch&&sameFormatTarget(target,editor.capture());
   const requireCurrent=()=>{if(!current())throw new UnsupportedTableOperation(
     'resize-drag-stale','표 제한 조회 중 문서·선택이 변경되어 경계 조절을 취소했습니다.');};
+  // As for pointer drags, a native nested edge is authorized by the full
+  // cell path and lock checks on both plan and apply. Never admit the
+  // legacy writer, which identifies only a single root control.
+  if(p.ancestors?.length && edge && sameTable(p,edge.owner)){
+    requireCurrent();
+    return epoch;
+  }
   // Only a sole root inline table is unambiguous without extending control identity.
   if(p.ancestors?.length||inline.length!==1||inline[0].controlIndex!==p.control)throw new UnsupportedTableOperation('resize-source-limit','중첩·복수 개체 표의 경계 조절은 미지원입니다.');
   const restricted=()=>new UnsupportedTableOperation('resize-source-limit','표의 수동 크기 조절 조건을 확인할 수 없습니다.');

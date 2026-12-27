@@ -1,35 +1,77 @@
 import { normalizeFontName } from './font-name.js';
 // Local Font Access is opt-in. Cached names are suggestions, never proof of a
 // loaded face. Bytes remain in this tab and never enter document/font storage.
+import {yieldToBrowser} from './responsive-work.js';
 import {readLocalFontNames} from './local-font-names.js';
 import {offeredFontFamily} from './font-offerings.js';
 export type LocalFace = {family:string;fullName:string;postscriptName:string;style:string;blob?:()=>Promise<Blob>};
 type FaceIdentity=Omit<LocalFace,'blob'>&{aliases:string[];koreanFamily?:string};
 type Snapshot={version:1;detectedAt:string;names:string[];faces?:FaceIdentity[]};
-const key='rhwp-edit-local-fonts-v1',names=new Set<string>(),faces:LocalFace[]=[];
+const key='rhwp-edit-local-fonts-v1',cacheLimit=10000;
+let controller:AbortController|undefined;
+let installed=new Map<string,LocalFace[]>(),savedIndex:Map<string,FaceIdentity[]>|undefined;
+const collator=new Intl.Collator('ko');
+const sortNames=(items:Iterable<string>)=>[...items].filter(offeredFontFamily).sort(collator.compare);
 let snapshot:Snapshot|undefined,message='',job:Promise<void>|undefined;
-const bytes=new Map<LocalFace,Promise<Uint8Array<ArrayBuffer>>>();
+let bytes=new WeakMap<LocalFace,Promise<Uint8Array<ArrayBuffer>>>();
 let aliases=new WeakMap<LocalFace,readonly string[]>();
+// Trust a name-table result only for suggestions in this tab. Never persist
+// the marker or the bytes. A new FontData must still pass localFaceBytes.
+const inspectedNames=new WeakSet<FaceIdentity>();
 let scanRevision=0;
 export const validFontName=(n:unknown):n is string=>typeof n==='string'&&!!n.trim()&&n.length<=200&&!/[\x00-\x1f\x7f,'"\\;{}]/.test(n);
 const normalize = normalizeFontName;
 const changed=()=>document.dispatchEvent(new CustomEvent('rhwp:local-fonts-updated'));
-function save(){try{if(snapshot)localStorage.setItem(key,JSON.stringify(snapshot));else localStorage.removeItem(key);}catch{message+=' 감지 결과를 저장하지 못했지만 이 탭에서는 사용할 수 있습니다.';}}
+const statusChanged=()=>document.dispatchEvent(new CustomEvent('rhwp:local-font-scan'));
+function save(){
+  try{
+    if(!snapshot){localStorage.removeItem(key);return;}
+    const {names,faces=[]}=snapshot;
+    const limited=names.length>cacheLimit||faces.length>cacheLimit;
+    localStorage.setItem(key,JSON.stringify(limited?
+      {...snapshot,names:names.slice(0,cacheLimit),faces:faces.slice(0,cacheLimit)}:snapshot));
+    if(limited)message+=' 일부 이름은 이 탭에서만 유지됩니다.';
+  }catch{
+    try{localStorage.removeItem(key)}catch{/* optional */}
+    message+=' 감지 결과를 저장하지 못했지만 이 탭에서는 사용할 수 있습니다.';
+  }
+}
 function validFace(face:LocalFace){return face&&[face.family,face.fullName,face.postscriptName].every(validFontName)&&typeof face.style==='string'&&face.style.length<=200;}
 try{
   const value=JSON.parse(localStorage.getItem(key)??'null');
-  if(value?.version===1&&typeof value.detectedAt==='string'&&Array.isArray(value.names)&&value.names.length<=10000&&value.names.every(validFontName)){
-    const known=Array.isArray(value.faces)?value.faces.slice(0,10000).filter((f:FaceIdentity)=>validFace(f)&&
+  if(value?.version===1&&typeof value.detectedAt==='string'&&Array.isArray(value.names)&&value.names.length<=cacheLimit&&value.names.every(validFontName)){
+    const known=Array.isArray(value.faces)?value.faces.slice(0,cacheLimit).filter((f:FaceIdentity)=>validFace(f)&&
       Array.isArray(f.aliases)&&f.aliases.length<=64&&f.aliases.every(validFontName)&&
       (f.koreanFamily===undefined||validFontName(f.koreanFamily)&&f.aliases.includes(f.koreanFamily))):[];
-    snapshot={version:1,detectedAt:value.detectedAt,names:value.names,faces:known};
-    for(const n of value.names)names.add(normalize(n));
+    snapshot={version:1,detectedAt:value.detectedAt,names:sortNames(new Set<string>(value.names.map(normalize))),faces:known};
   }
 }catch{/* Storage is optional. */}
-export function localFontNames(){return [...names].filter(offeredFontFamily).sort((a,b)=>a.localeCompare(b,'ko'));}
-export function localFontState(){return{busy:!!job,supported:typeof query()==='function',count:localFontNames().length,detectedAt:snapshot?.detectedAt,message:message||(snapshot?'이전 감지 목록입니다. 실제 사용 시 설치 글꼴을 다시 확인합니다.':'저장된 감지 결과가 없습니다.')};}
+export function localFontNames(){return snapshot?.names.slice()??[];}
+export function localFontState(){return{busy:!!job,supported:typeof query()==='function',count:snapshot?.names.length??0,detectedAt:snapshot?.detectedAt,message:message||(snapshot?'이전 감지 목록입니다. 실제 사용 시 설치 글꼴을 다시 확인합니다.':'저장된 감지 결과가 없습니다.')};}
 function query(){return(globalThis as typeof globalThis&{queryLocalFonts?:(options?:{postscriptNames:string[]})=>Promise<LocalFace[]>}).queryLocalFonts;}
-const nameKey=(n:string)=>normalize(n).toLocaleLowerCase('en-US');
+const nameKey=(n:string)=>normalize(n).toLowerCase();
+function indexFace<T extends LocalFace>(index:Map<string,T[]>,face:T,extra:readonly string[]){
+  for(const k of new Set([face.family,face.fullName,face.postscriptName,...extra].map(nameKey))){
+    const group=index.get(k);
+    if(group)group.push(face);else index.set(k,[face]);
+  }
+}
+function savedFace(family:string,weight:string){
+  if(!savedIndex){
+    savedIndex=new Map();
+    for(const f of snapshot?.faces??[])indexFace(savedIndex,f,f.aliases);
+  }
+  return namedFace(savedIndex.get(nameKey(family))??[],family,weight,false,f=>f.aliases);
+}
+// Native permission prompts and FontData reads have no cancellation argument.
+// Stop awaiting them and publish only a complete scan from the current job.
+function interruptible<T>(pending:Promise<T>,signal:AbortSignal){
+  return new Promise<T>((resolve,reject)=>{
+    const abort=()=>reject(signal.reason);
+    if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});
+    pending.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+  });
+}
 let indexedSnapshot: Snapshot | undefined;
 let aliasFamilies=new Map<string,string|null>();
 /** Full/PostScript names stay searchable, while cycling advances by family. */
@@ -66,10 +108,10 @@ function namedFace<T extends LocalFace>(candidates:readonly T[],family:string,we
   if(regular.length===1)return regular[0];
 }
 export function localFaceFor(family:string,weight:string,italic=false){
-  return namedFace(faces,family,weight,italic,f=>aliases.get(f)??[]);
+  return namedFace(installed.get(nameKey(family))??[],family,weight,italic,f=>aliases.get(f)??[]);
 }
 export function knownLocalNames(family:string,weight:string){
-  const face=namedFace(snapshot?.faces??[],family,weight,false,f=>f.aliases);
+  const face=savedFace(family,weight);
   return face?[face.fullName,face.postscriptName]:[];
 }
 export async function restoreLocalFaces(families:readonly string[]){
@@ -78,18 +120,19 @@ export async function restoreLocalFaces(families:readonly string[]){
   const current=scanRevision, required=new Map<string,FaceIdentity>();
   for(const family of families)for(const weight of ['400','700']){
     if(localFaceFor(family,weight))continue;
-    const face=namedFace(saved,family,weight,false,f=>f.aliases);
+    const face=savedFace(family,weight);
     if(face)required.set(face.postscriptName,face);
   }
   if(!required.size)return;
   try{
-    if((await navigator.permissions.query({name:'local-fonts' as PermissionName})).state!=='granted'||scanRevision!==current||job)return;
-    const restored=await fn.call(globalThis,{postscriptNames:[...required.keys()]});
+    const signal=AbortSignal.timeout(3000);
+    if((await interruptible(navigator.permissions.query({name:'local-fonts' as PermissionName}),signal)).state!=='granted'||scanRevision!==current||job)return;
+    const restored=await interruptible(fn.call(globalThis,{postscriptNames:[...required.keys()]}),signal);
     if(scanRevision!==current||job)return;
     for(const face of restored){
       const previous=required.get(face.postscriptName);
-      if(!previous||!validFace(face)||nameKey(face.family)!==nameKey(previous.family)||nameKey(face.style)!==nameKey(previous.style)||faces.some(f=>f.postscriptName===face.postscriptName))continue;
-      faces.push(face);aliases.set(face,previous.aliases);
+      if(!previous||!validFace(face)||nameKey(face.family)!==nameKey(previous.family)||nameKey(face.style)!==nameKey(previous.style)||installed.get(nameKey(face.postscriptName))?.some(f=>f.postscriptName===face.postscriptName))continue;
+      indexFace(installed,face,previous.aliases);aliases.set(face,previous.aliases);
     }
   }catch{/* Opening can still resolve installed names and service assets. */}
 }
@@ -97,8 +140,9 @@ export async function restoreLocalFaces(families:readonly string[]){
 export function localFaceBytes(face:LocalFace){
   let pending=bytes.get(face);if(!pending){pending=(async()=>{
     if(!face.blob)throw Error('설치 글꼴 바이트를 읽을 수 없습니다.');
-    const blob=await face.blob();if(blob.size<12||blob.size>32*1024*1024)throw Error('설치 글꼴 파일 크기를 확인할 수 없습니다.');
-    const data=new Uint8Array(await blob.arrayBuffer()),view=new DataView(data.buffer),tag=(at:number)=>String.fromCharCode(...data.subarray(at,at+4));
+    const signal=AbortSignal.timeout(5000);
+    const blob=await interruptible(face.blob(),signal);if(blob.size<12||blob.size>32*1024*1024)throw Error('설치 글꼴 파일 크기를 확인할 수 없습니다.');
+    const data=new Uint8Array(await interruptible(blob.arrayBuffer(),signal)),view=new DataView(data.buffer),tag=(at:number)=>String.fromCharCode(...data.subarray(at,at+4));
     // A collection needs an independently identified face index. Do not guess 0.
     if(tag(0)==='ttcf')throw Error('글꼴 모음의 정확한 face 주소를 확인하지 못했습니다.');
     if(view.getUint32(0)!==0x00010000&&tag(0)!=='OTTO'&&tag(0)!=='true')throw Error('지원되는 SFNT 글꼴이 아닙니다.');
@@ -116,41 +160,132 @@ export function localFaceBytes(face:LocalFace){
     return data;
   })().catch(error=>{bytes.delete(face);throw error;});bytes.set(face,pending);}return pending;
 }
+const scanTimeoutMs=15000;
+export function cancelLocalFontScan(){
+  controller?.abort();
+}
+
+async function facesToInspect(next:readonly LocalFace[],wanted:ReadonlySet<string>,signal:AbortSignal){
+  // For discovery only, match PostScript forms without separators. Never
+  // register a name on this heuristic. The name table must validate the face.
+  const inspectKey=(name:string)=>nameKey(name).replace(/[ _-]/g,'');
+  const inspectNames=new Set([...wanted].map(inspectKey));
+  // Plan by metadata before opening files. A family can include hundreds
+  // of styles. Resolve the same identities we can use for display, including
+  // an explicitly named variant. A compact key only discovers candidate
+  // spellings, never authorizes a face or resolves an ambiguous family.
+  let deadline=performance.now()+10;
+  const matches=new Map<string,LocalFace[]>(),inspect=new Set<LocalFace>();
+  const prior=new Set<string>();
+  for(const family of wanted)for(const weight of ['400','700']){
+    const f=savedFace(family,weight);
+    if(f)prior.add(f.postscriptName);
+  }
+  for(const face of next){
+    if(performance.now()>=deadline){await yieldToBrowser();deadline=performance.now()+10}
+    signal.throwIfAborted();
+    if(!validFace(face))continue;
+    if(prior.has(face.postscriptName))inspect.add(face);
+    for(const name of new Set([face.family,face.fullName,face.postscriptName].map(nameKey))){
+      if(!inspectNames.has(inspectKey(name)))continue;
+      const group=matches.get(name);
+      if(group)group.push(face);else matches.set(name,[face]);
+    }
+  }
+  for(const [name,group] of matches){
+    if(performance.now()>=deadline){await yieldToBrowser();deadline=performance.now()+10}
+    signal.throwIfAborted();
+    for(const weight of ['400','700'])for(const italic of [false,true]){
+      const face=namedFace(group,name,weight,italic,()=>[]);
+      if(face)inspect.add(face);
+    }
+  }
+  return inspect;
+}
+
+async function scan(candidates:readonly string[],requested:readonly string[],signal:AbortSignal){
+  const fn=query();
+  const next=fn?await interruptible(fn.call(globalThis),signal):[];
+  // Chrome can return [] for a denied permission. Keep an existing list, and
+  // do not represent a name-only CSS probe as a granted file permission.
+  if(fn&&!next.length&&snapshot)throw new DOMException('','NotAllowedError');
+  const wanted=new Set(requested.filter(validFontName).map(nameKey));
+  const inspect=await facesToInspect(next,wanted,signal);
+  let deadline=performance.now()+10;
+  const previous=new Map(snapshot?.faces?.map(f=>[f.postscriptName,f]));
+  const detected=new Set<string>(),index=new Map<string,LocalFace[]>();
+  const localized=new WeakMap<LocalFace,readonly string[]>(),identities:FaceIdentity[]=[];
+  for(const face of next){
+    if(performance.now()>=deadline){await yieldToBrowser();deadline=performance.now()+10}
+    signal.throwIfAborted();
+    if(!validFace(face))continue;
+    const {family,fullName,postscriptName,style}=face;
+    const metadata=[family,fullName,postscriptName];
+    // A slice of a FontData blob can still materialize the entire font in
+    // Chrome. Only open a name table for a face relevant to this document.
+    const relevant=inspect.has(face);
+    const saved=previous.get(postscriptName);
+    const same=saved&&saved.family===family&&saved.style===style&&saved.fullName===fullName;
+    const reuse=same&&inspectedNames.has(saved);
+    const extra=relevant&&!reuse
+      ?await interruptible(readLocalFontNames(face,validFontName,signal),signal)
+      :same?saved:undefined;
+    const koreanFamily=extra?.koreanFamily;
+    const names=[...new Set([...(koreanFamily?[koreanFamily]:[]),...(extra?.aliases??[])])].slice(0,64);
+    for(const n of [...metadata,...names])detected.add(normalize(n));
+    localized.set(face,names);
+    indexFace(index,face,names);
+    const identity={family,fullName,postscriptName,style,aliases:names,koreanFamily};
+    if(reuse||(relevant&&extra?.aliases.length))inspectedNames.add(identity);
+    identities.push(identity);
+  }
+  let probed=0;
+  const listed=new Set([...detected].map(nameKey));
+  for(const name of new Set(candidates.filter(validFontName).map(normalize))){
+    signal.throwIfAborted();
+    if(listed.has(nameKey(name)))continue;
+    try{
+      const probe=new FontFace('rhwp-local-name-probe',`local(${JSON.stringify(name)})`);
+      await interruptible(probe.load(),signal);
+      detected.add(name);listed.add(nameKey(name));probed++;
+    }catch{signal.throwIfAborted();}
+  }
+  return {index,localized,identities,probed,detected:sortNames(detected),nameOnly:!next.length};
+}
+
 /** Must be called directly from the explicit button, before any await. */
-export function redetectLocalFonts(candidates:readonly string[]=[]){
+export function redetectLocalFonts(candidates:readonly string[]=[],requested:readonly string[]=candidates){
   if(job)return job;
   scanRevision++;
-  const fn=query();let request:Promise<LocalFace[]>;
-  try{request=fn?fn.call(globalThis):Promise.resolve([]);}catch(error){request=Promise.reject(error);}
-  job=(async()=>{try{
-    const next=await request;const accepted=next.filter(validFace);
-    const detected=new Set<string>();
-    const nextAliases=new WeakMap<LocalFace,readonly string[]>(),koreanFamilies=new WeakMap<LocalFace,string>();
-    if(fn){
-      let index=0;
-      const read=async()=>{while(index<accepted.length){
-        const face=accepted[index++],localized=await readLocalFontNames(face,validFontName);
-        nextAliases.set(face,localized.aliases);
-        if(localized.koreanFamily)koreanFamilies.set(face,localized.koreanFamily);
-      }};
-      await Promise.all(Array.from({length:Math.min(4,accepted.length)},read));
-      for(const face of accepted){detected.add(normalize(face.family));detected.add(normalize(face.fullName));for(const name of nextAliases.get(face)??[])detected.add(name);}
-    }
-    // Enumeration can omit a requested localized name. Reuse the existing
-    // exact local() probe for missing document/request candidates in either
-    // browser path. This adds a name only, never fabricated FontData/bytes.
-    const listed=new Set([...detected].map(n=>n.toLocaleLowerCase('en-US')));let probed=0;
-    for(const name of new Set(candidates.filter(validFontName).map(normalize))){
-      if(listed.has(name.toLocaleLowerCase('en-US')))continue;
-      try{await new FontFace('rhwp-local-name-probe',`local(${JSON.stringify(name)})`).load();detected.add(name);listed.add(name.toLocaleLowerCase('en-US'));probed++;}
-      catch{/* No claim that the OS lacks it. */}
-    }
-    faces.splice(0,faces.length,...accepted);aliases=nextAliases;bytes.clear();names.clear();for(const n of detected)names.add(n);
-    const identities=accepted.map(face=>({family:face.family,fullName:face.fullName,postscriptName:face.postscriptName,
-      style:face.style,aliases:[...(nextAliases.get(face)??[])].slice(0,64),koreanFamily:koreanFamilies.get(face)}));
-    snapshot={version:1,detectedAt:new Date().toISOString(),names:localFontNames(),faces:identities};
-    message=fn?`${localFontNames().length}개 설치 글꼴을 감지했습니다. 문서에 필요한 글꼴만 불러옵니다.${probed?` 이름으로만 확인한 글꼴 ${probed}개가 포함돼 있습니다.`:''}`:`요청한 이름 ${localFontNames().length}개를 확인했습니다.`;save();
-  }catch(error){message=(error instanceof Error&&['NotAllowedError','SecurityError'].includes(error.name)?'글꼴 접근이 허용되지 않았습니다. 브라우저 권한을 확인한 뒤 다시 감지하세요.':'로컬 글꼴을 감지하지 못했습니다. 다시 시도할 수 있습니다.')+' 기존 목록과 문서는 유지했습니다.';}
-  finally{job=undefined;changed();}})();changed();return job;
+  const active=controller=new AbortController();
+  const timer=setTimeout(()=>active.abort(new DOMException('','TimeoutError')),scanTimeoutMs);
+  job=scan(candidates,requested,active.signal).then(result=>{
+    active.signal.throwIfAborted();
+    installed=result.index;aliases=result.localized;
+    bytes=new WeakMap();savedIndex=undefined;
+    snapshot={version:1,detectedAt:new Date().toISOString(),names:result.detected,faces:result.identities};
+    message=result.nameOnly
+      ? '설치 목록에 접근하지 못했습니다. 이름으로만 확인한 글꼴 '+result.probed+'개입니다. 브라우저 권한을 확인한 뒤 다시 시도하세요.'
+      : result.detected.length+'개 설치 글꼴 이름을 감지했습니다. 문서에 필요한 글꼴만 불러옵니다.'+
+        (result.probed?' 이름으로만 확인한 글꼴 '+result.probed+'개가 포함돼 있습니다.':'');
+    save();changed();
+  }).catch(error=>{
+    const reason=active.signal.aborted?active.signal.reason:error;
+    message=(reason?.name==='TimeoutError'?'글꼴 확인 시간이 초과되었습니다. 권한을 확인한 뒤 다시 시도하세요.':
+      reason?.name==='AbortError'?'글꼴 확인을 취소했습니다. 다시 시도할 수 있습니다.':
+      ['NotAllowedError','SecurityError'].includes(reason?.name)?'글꼴 접근이 허용되지 않았습니다. 브라우저 권한을 확인한 뒤 다시 감지하세요.':
+      '로컬 글꼴을 감지하지 못했습니다. 다시 시도할 수 있습니다.')+' 기존 목록과 문서는 유지했습니다.';
+  }).finally(()=>{
+    clearTimeout(timer);controller=undefined;job=undefined;statusChanged();
+  });
+  statusChanged();
+  return job;
 }
-export function clearLocalFontNames(){if(job)return;scanRevision++;names.clear();faces.length=0;aliases=new WeakMap();bytes.clear();snapshot=undefined;message='감지 목록을 초기화했습니다. 현재 문서와 이미 사용 중인 글꼴은 유지합니다.';save();changed();}
+
+export function clearLocalFontNames(){
+  if(job)return;
+  scanRevision++;installed.clear();savedIndex=undefined;aliases=new WeakMap();
+  bytes=new WeakMap();snapshot=undefined;
+  message='감지 목록을 초기화했습니다. 현재 문서와 이미 사용 중인 글꼴은 유지합니다.';
+  save();changed();statusChanged();
+}

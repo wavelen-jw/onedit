@@ -8,7 +8,7 @@ import {checkedOpenFeature} from './open.js';
 type Options={binding?:Binding;operationId?:string};
 type Connected={permissions:Scope[];state?:State};
 export type HostEvent={type:'event';event:string;sequence:number;state?:State};
-type Waiting={method:'connect'|Method;operationId?:string;resolve:(x:unknown)=>void;reject:(e:unknown)=>void;timer:ReturnType<typeof setTimeout>};
+type Waiting={beginLoad?:()=>void;method:'connect'|Method;operationId?:string;resolve:(x:unknown)=>void;reject:(e:unknown)=>void;timer:ReturnType<typeof setTimeout>};
 
 export class OutcomeUnknown extends Error {
  readonly code='OUTCOME_UNKNOWN';
@@ -64,26 +64,64 @@ export class OneditHostClient {
   const hello={...version,...(options.memos?{memos:true,...(options.memoAuthor?{memoAuthor:options.memoAuthor}:{})}:{}),...(print?{print:true}:{}),type:'connect',sessionId,requestId,permissions:options.permissions,sessionProof:options.sessionProof,...(options.liveSync?{liveSync:true}:{}),...(options.liveIdle?{liveIdle:true}:{}),...(options.checkedOpen?{feature:checkedOpenFeature}:{})};
   check(connectSchema,hello);
   const ports=new MessageChannel(),client=new OneditHostClient(ports.port1,sessionId);
+  const live=new URL(frame.src,location.href).pathname==='/ai/live/';
+  const cancelled=()=>client.close(false);
+  let detach:MutationObserver|undefined;
+  if(live){
+   ports.port1.addEventListener('close',cancelled,{once:true});
+   // Some browsers never deliver MessagePort.close when a frame goes away.
+   // Observe just the frame's ancestor chain, only while connect is pending.
+   if(frame.isConnected){
+    const target=frame.contentWindow;
+    detach=new MutationObserver(()=>{
+     if(!frame.isConnected||frame.contentWindow!==target)client.close();
+    });
+    for(let parent=frame.parentNode;parent;parent=parent.parentNode)
+     detach.observe(parent,{childList:true});
+   }
+  }
   try{
-   const connected=await client.send<Connected>('connect',requestId,()=>frame.contentWindow!.postMessage(hello,origin,[ports.port2]));
+   const connected=await client.send<Connected>('connect',requestId,()=>frame.contentWindow!.postMessage(hello,origin,[ports.port2]),
+    undefined,live);
    if(!connected.permissions.every(p=>options.permissions.includes(p)))throw new AIError('INVALID_REQUEST','허용되지 않은 권한 응답입니다.');
    return {client,connected};
-  }catch(e){client.close(false);ports.port2.close();throw e;}
+  }catch(e){client.close(live&&e instanceof AIError&&e.code==='TIMEOUT');ports.port2.close();throw e;}
+  finally{detach?.disconnect();if(live)ports.port1.removeEventListener('close',cancelled);}
  }
- private send<T>(method:Waiting['method'],requestId:string,post:()=>void,operationId?:string):Promise<T>{
+ private send<T>(method:Waiting['method'],requestId:string,post:()=>void,operationId?:string,liveConnect=false):Promise<T>{
   if(this.closed)return Promise.reject(new AIError('SESSION_CLOSED','연결이 종료되었습니다.'));
   if(this.pending.size>=16)return Promise.reject(new AIError('BUSY','연결 대기 요청 한도입니다.'));
   return new Promise<T>((resolve,reject)=>{
-   const timer=setTimeout(()=>{
+   const timeout=()=>{
     this.pending.delete(requestId);
     reject(operationId?new OutcomeUnknown(operationId):new AIError('TIMEOUT','응답을 받지 못했습니다.'));
-   },method==='prepareDocument'?reportBudget.longMarkdownLayoutMs+15000:10000);
-   this.pending.set(requestId,{method,operationId,resolve:resolve as Waiting['resolve'],reject,timer});
+   };
+   const timer=setTimeout(timeout,method==='prepareDocument'?reportBudget.longMarkdownLayoutMs+15000:10000);
+   const waiting:Waiting={method,operationId,resolve:resolve as Waiting['resolve'],reject,timer};
+   if(liveConnect&&method==='connect'){
+    const until=performance.now()+10000;
+    waiting.beginLoad=()=>{
+     // A single progress notice for this handshake, never a rolling timeout.
+     waiting.beginLoad=undefined;
+     if(performance.now()>=until)return;
+     try{this.port.postMessage({...version,type:'live-load-ack-v1',sessionId:this.sessionId,connectId:requestId})}
+     catch{this.close(false);return}
+     clearTimeout(waiting.timer);
+     waiting.timer=setTimeout(timeout,32000);
+    };
+   }
+   this.pending.set(requestId,waiting);
    try{post();}catch(e){clearTimeout(timer);this.pending.delete(requestId);reject(e);}
   });
  }
  private async receive(raw:unknown){
   if(!isObject(raw)||raw.sessionId!==this.sessionId||!versionMatches(raw))return;
+  if(raw.type==='live-load-v1'){
+   // No requestId: older clients ignore this optional port control message.
+   if(isId(raw.connectId)&&Object.keys(raw).length===Object.keys(version).length+3)
+    this.pending.get(raw.connectId)?.beginLoad?.();
+   return;
+  }
   if(raw.type==='suspend-live-v1'){
    const r=raw.result;
    if(this.stopping&&this.stopping.id===raw.requestId&&isObject(r)&&Object.keys(r).length===7&&

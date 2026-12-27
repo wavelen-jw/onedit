@@ -5,9 +5,10 @@ import {finishResponsiveWork,yieldToBrowser} from './responsive-work.js';
 // changes document font references; availability and substitution never do.
 import type { RhwpAdapter } from './adapter.js';
 import { verifiedAssetBytes } from './verified-asset-cache.js';
-import {localFontNames,localFaceFor,localFaceBytes,knownLocalNames,restoreLocalFaces,type LocalFace} from './local-font-access.js';
+import {localFaceFor,localFaceBytes,knownLocalNames,restoreLocalFaces,type LocalFace} from './local-font-access.js';
 import {readLocalGlyphWidths} from './local-font-widths.js';
 import {bundledWebFonts} from './bundled-web-fonts.js';
+import {restrictedFontsEnabled} from './restricted-font-access.js';
 import {TEST_FONT_ACCESS_PATH,testServiceFonts} from './test-service-fonts.js';
 // Byte-backed FontFace construction can decode synchronously. Separate
 // adjacent faces so queued font completions do not monopolize one task.
@@ -129,6 +130,17 @@ const scopedFamilies=[
   ['바탕','Batang'],
   ['HY헤드라인M','HYHeadLine-Medium','HYHeadLine M','HYHeadLine Medium'],
 ];
+// A browser can return English FontData metadata for a Korean CSS family.
+// Include the aliases of active and startup faces when reading name tables.
+// This only selects files to inspect. Face assignment still requires identity.
+export function localFontLookupNames(requested:readonly string[]){
+  const wanted=new Set([...requested,...startupFamilies].map(fontFamilyKey));
+  for(const [family,r] of records)if(r.source==='local'&&r.status==='loaded')wanted.add(fontFamilyKey(family));
+  for(const group of [...aliases,...scopedFamilies,...testServiceFonts.map(f=>[f.family,...f.aliases])]){
+    if(group.some(name=>wanted.has(fontFamilyKey(name))))for(const name of group)wanted.add(fontFamilyKey(name));
+  }
+  return [...wanted];
+}
 const exactNominal=new Map<string,Map<string,ReturnType<typeof readLocalGlyphWidths>>>();
 // W1c's existing internal environment shape requires a 64-hex field.
 // The zero value means unverified local metrics, not a font fingerprint.
@@ -208,19 +220,23 @@ function* legacySymbolSlots(a:RhwpAdapter, page:number, symbols:FontRecord[]):Ge
 }
 
 // The detached document has no edits or font-environment changes between
-// this scan and byte registration. Revisit one page at a time after loading.
-function* scanOpeningFonts(a:RhwpAdapter, authored:readonly string[], work?:import("./open-work.js").OpenWork) {
+// this scan and byte registration. For a live join, keep one byte per page
+// only until registration finishes, never a second copy of the symbol runs.
+function* scanOpeningFonts(a:RhwpAdapter, authored:readonly string[], work?:import("./open-work.js").OpenWork, live=false) {
+  const symbols=live?new Uint8Array(a.doc.pageCount()):undefined;
   const eligible=new Set<string>();
   for(let page=0;page<a.doc.pageCount();page++){
     const result:OpenPageFonts=JSON.parse(a.doc.getPageOpenFontSources(page));
     for(const name of result.hftFamilies)if(hftFamilies.has(name)&&authored.includes(name))eligible.add(name);
     work?.charge(result.symbols.length*48+result.hftFamilies.length*64);
+    if(symbols&&result.symbols.length)symbols[page]=1;
     yield;
   }
   hftByDocument.set(a.doc,eligible);
+  return symbols;
 }
 
-function* collectSymbolTrialMisses(a:RhwpAdapter,unknown:Set<string>,work?:import("./open-work.js").OpenWork):Generator<void,SymbolMisses | undefined> {
+function* collectSymbolTrialMisses(a:RhwpAdapter,unknown:Set<string>,work?:import("./open-work.js").OpenWork,symbols?:Uint8Array):Generator<void,SymbolMisses | undefined> {
   const doc=a.doc;
   const missed:SymbolMisses=new Map();
   const metrics=new Map<Uint8Array<ArrayBuffer>,ReturnType<typeof readLocalGlyphWidths>>();
@@ -229,6 +245,7 @@ function* collectSymbolTrialMisses(a:RhwpAdapter,unknown:Set<string>,work?:impor
     let slots: Iterable<SymbolSlot>;
     work?.charge(0);
     if(typeof doc.getPageOpenFontSources==='function'){
+      if(symbols&&symbols.length===doc.pageCount()&&!symbols[page])continue;
       const result:OpenPageFonts=JSON.parse(doc.getPageOpenFontSources(page));
       slots=result.symbols;
     }else{
@@ -288,7 +305,7 @@ function loadHft(name:string):Promise<void> {
   if(pending)return pending;
   const alias=hftFamilies.get(name);
   const config=testServiceFonts.find(f=>f.family===name);
-  if(!alias||!config)return Promise.resolve();
+  if(!alias||!config||(config.restricted&&!restrictedFontsEnabled()))return Promise.resolve();
   const missing=hftProblems.get(name);
   fontSupplyInFlight++;
   const job=Promise.all(config.files.map(async ({file,SHA256,weight})=>{
@@ -364,13 +381,14 @@ function optionalBundledFace(name:string){
   return !pending.has(name)&&!localFaceFor(name,'400')&&
     aliases.slice(0,bundledHCR.length).some(group=>group.includes(name));
 }
-export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js").OpenWork){
+export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js").OpenWork,live=false){
+  let symbols:Uint8Array|undefined;
   awaitingSharedDocument=false;
   const authored=[...authoredFonts(a)];
 
   try{
     if(typeof a.doc.getPageOpenFontSources==='function'){
-      await finishResponsiveWork(scanOpeningFonts(a,authored,work));
+      symbols=await finishResponsiveWork(scanOpeningFonts(a,authored,work,live));
     }else await finishResponsiveWork(inspectHftParts(a,authored));
   }catch{hftByDocument.delete(a.doc);work?.charge(0)}
   await restoreLocalFaces(authored.filter(name=>name!==substitutedHanyang));
@@ -434,7 +452,7 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
     do {
       generation=localSourceGeneration;
       unknown=new Set();
-      misses=await finishResponsiveWork(collectSymbolTrialMisses(a,unknown,work));
+      misses=await finishResponsiveWork(collectSymbolTrialMisses(a,unknown,work,symbols));
     } while(generation!==localSourceGeneration);
     publishUnknownCoverage(a,unknown);
     openingSymbolProbe.set(a.doc,{generation,misses});
@@ -674,7 +692,7 @@ function ensureFontFaces(family:string,regularOnly:boolean,retry=false,fallback=
             const face=await decodeFont(family,src,{weight});
             registerManagedFace(family,weight,face,src);weights.push(weight);continue;
           }catch{/* Keep looking for a service font at the requested weight. */}
-          const file=service?.files.find(file=>file.weight===weight);
+          const file=service?.restricted&&!restrictedFontsEnabled()?undefined:service?.files.find(file=>file.weight===weight);
           if(file){
             try{
               const bytes=await verifiedFont(file.file,file.SHA256,service?.restricted);
@@ -728,13 +746,13 @@ export function startFontSupply(blankEditable=true){
   if(started)return;started=true;
   // An inert shared frame never edits its placeholder. The admitted
   // document requests its own fonts during the normal checked open.
-  for(const family of blankEditable?startupFamilies:startupFamilies.slice(1))void ensureFont(family);
+  if(blankEditable)for(const family of startupFamilies)void ensureFont(family);
   awaitingSharedDocument=!blankEditable;
   document.addEventListener('rhwp:local-fonts-updated',()=>{
     // A failed lookup must not permanently mask a subsequently permitted face.
     // Successful supplied faces and document-owned sources stay untouched.
-    for(const family of localFontNames()){
-      const r=records.get(family),upgrade=r?.source==='local'&&needsInstalledFace(family);
+    for(const [family,r] of records){
+      const upgrade=r?.source==='local'&&needsInstalledFace(family);
       if(r?.status==='unavailable'||upgrade)pending.delete(family);
       if(upgrade)void ensureFont(family);
     }

@@ -116,7 +116,9 @@ function acquire(id,session){
       if(prior.input?.fileSha===sha&&Buffer.compare(bytes,prior.input.bytes)===0)
         return item.input=prior.input;
     }
+    const begin=performance.now();
     const {control,roundtrip,meta,skipped,...input}=inspectFile(bytes);
+    item.inspectMs=performance.now()-begin;
     return item.input=input;
   }
   item.engine=createDocument(folder,{...info,session,storagePin,connection,checked,reserveMiB:workerData.reserveMiB,stage:record=>{
@@ -135,6 +137,8 @@ function respond(id,value){
   parentPort.postMessage({id,...value,evicted:evicted.splice(0),resident:documents.has(id),weight,
     wasmBytes:nativeCapacity(),heapBytes:getHeapStatistics().used_heap_size});
 }
+// Imports have completed the pinned Core handshake and opened this lane's ledger.
+respond(null,{ready:true});
 parentPort.on('message',msg=>{
   if(msg.compacted){
     const item=documents.get(msg.compacted);
@@ -169,6 +173,16 @@ parentPort.on('message',msg=>{
     const value=item.engine.run(job);
     if(hit&&job.kind==='submit')cache.reused(id);
     output={value,hit,records:item.records,loadMs:loaded-start,workMs:performance.now()-loaded};
+    // A cold room can first be touched by status, document or enter. Record
+    // the actual cold acquisition once. Inspections are a subset of load or
+    // registration work and are not performed on an identical live cache hit.
+    if(job.kind==='start'||(!hit&&value.stamp)){
+      const times=output.entryTimings={};
+      if(item.inspectMs!==undefined)times.sourceInspect=item.inspectMs;
+      if(job.kind==='start')times.sourceRegister=output.workMs-(item.inspectMs??0);
+      else times.sourceRestore=output.loadMs;
+      item.inspectMs=undefined;
+    }
     if(job.transient&&!job.expect&&item.engine.epoch){
       output.epoch=item.engine.epoch;
       output.continued=item.engine.continued;

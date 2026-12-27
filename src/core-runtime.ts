@@ -1,3 +1,4 @@
+import {configuredHostOrigins} from './host-origins.js';
 import { formatSnapshotCoreSha256, isRev14WebTestHost } from "./format-snapshot-binding.js";
 import { cursorModelMemoEnabled, cursorModelFenceEnrolled, cursorModelDispatchEpoch, objectClipboardDispatchEpoch, tableTrackDragDispatchEpoch, screenInputDispatchEpoch as observedScreenEpoch, installCursorMemoFence } from "./cursor-model-memo.js";
 import type {Port as FocusedCellPort} from './focused-cell-wire.js';
@@ -217,7 +218,8 @@ export async function loadCoreRuntime() {
   const stage=startupNow();
   await api.default({ module_or_path: module });
   startupStage('core-private-init',stage);
-  const binding = bindRuntime(api,window.parent === window,true);
+  const binding = bindRuntime(api,window.parent === window ? 'root' :
+    configuredHostOrigins(window.document)?.length ? 'embed' : 'unconfigured');
   return Object.freeze({
     createDocument: binding.create,
     ownerBatchPortFor: undefined as ((doc: HwpDocument) => PassiveOwnerBatchPort | undefined) | undefined,
@@ -229,7 +231,13 @@ export async function loadCoreRuntime() {
 // as the root editor, without UI fences or external Host privileges. This
 // factory accepts neither document instances nor caller-provided identities.
 const workspaceOwners=new WeakSet<HwpDocument>();
-export const isWorkspaceOwner=(doc:HwpDocument)=>workspaceOwners.has(doc);
+// The browser needs a mutation witness for drags. The server owns a
+// separate verified document and recomputes every submitted plan. Viewers
+// also replay accepted edits, so this identifies the engine, not write access.
+export function coreRuntimeSupportsTrackResize(doc:HwpDocument) {
+  return (workspaceOwners.has(doc) || tableTrackDragOwnedDocuments.has(doc)) &&
+    !!rootEditorCoreSha256 && coreRuntimeIdentity(doc)?.sha256 === rootEditorCoreSha256;
+}
 export async function loadWorkspaceCore() {
   if (typeof window !== 'undefined' || !import.meta.url.startsWith('file:'))
     throw Error('WORKSPACE_RUNTIME_ONLY');
@@ -254,7 +262,7 @@ export async function loadWorkspaceCore() {
     module=await WebAssembly.compile(data);
   }
   const instance=api.initSync({module});
-  const binding=bindRuntime(api,false,false);
+  const binding=bindRuntime(api,'worker');
   return Object.freeze({
     open(bytes:Uint8Array,owner:boolean){
       const doc=binding.openDesktopHwpx!(bytes,owner);
@@ -266,16 +274,17 @@ export async function loadWorkspaceCore() {
   });
 }
 
-function bindRuntime(api:typeof import('../development/core/rhwp.js'),inEditor:boolean,host:boolean) {
+function bindRuntime(api:typeof import('../development/core/rhwp.js'),surface:'root'|'embed'|'unconfigured'|'worker') {
+  const inEditor=surface==='root'||surface==='embed';
   const sha256=coreRuntimeSha256;
   // Observe caret-only layout reads for drags of the verified Core in the
-  // root editor. Ownership and resize scope are still checked per command.
+  // editor. Ownership and resize scope are still checked per command.
   const observeTableTrackCaret = inEditor && sha256 === formatSnapshotCoreSha256 &&
     typeof api.HwpDocument.prototype.oneditResizeTableTracksV1 === "function";
   const enrollFence = inEditor
     ? installCursorMemoFence(api.HwpDocument.prototype, 'observe', observeTableTrackCaret) : undefined;
   const ctor = api.HwpDocument;
-  const openExternal = host && hasReviewedCheckedOpenCore(sha256) && typeof ctor.openExternalDocument === 'function'
+  const openExternal = surface!=='worker' && hasReviewedCheckedOpenCore(sha256) && typeof ctor.openExternalDocument === 'function'
     ? ctor.openExternalDocument.bind(ctor) : undefined;
   const bind = (doc: HwpDocument) => {
     try {
@@ -283,7 +292,9 @@ function bindRuntime(api:typeof import('../development/core/rhwp.js'),inEditor:b
       if (enrollFence) {
         enrollFence(doc);
         if (cursorModelFenceEnrolled(doc)) {
-          dispatchOwnedDocuments.add(doc);
+          // Embeds get only the table-drag witness. Keep unrelated owner
+          // capabilities (clipboard, screen receipts, memoization) unchanged.
+          if(surface==='root')dispatchOwnedDocuments.add(doc);
           if (observeTableTrackCaret) tableTrackDragOwnedDocuments.add(doc);
         }
         if (cursorModelMemoEnabled(doc)) memoOwnedDocuments.add(doc);

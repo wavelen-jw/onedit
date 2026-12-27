@@ -12,7 +12,7 @@ const proofs=new WeakMap<Interaction,{capture:ReturnType<Interaction['capture']>
 // rectangle. Capture the same perpendicular extent as a pointer on that edge.
 export function localBoundaryCommand(editor:Interaction,command:Resize,s:Selection):Resize|undefined {
  if(!command.cellOnly||!command.redistribute||s.kind!=='cells'||s.phase===3||
-    s.focus.ancestors?.length||!hasNativeTrackResize(editor.adapter))return;
+    !hasNativeTrackResize(editor.adapter))return;
  const boxes=editor.adapter.cells(s.focus);
  const axis=command.redistribute==='x'?'column':'row';
  const scope=selectedEdgeScope(boxes,s,axis);

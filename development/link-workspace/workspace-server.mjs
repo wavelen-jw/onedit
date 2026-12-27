@@ -8,6 +8,7 @@ import https from 'node:https';
 import {workspaceLedger,format} from './workspace-ledger.mjs';
 import {sha} from './workspace-integrity.mjs';
 import {createPool} from './workspace-pool.mjs';
+import {durations} from './workspace-commits.mjs';
 import {createSession,acceptSocket,liveSockets,ping} from './room.mjs';
 import {once} from 'node:events';
 import {resumeStore} from './room-resume.mjs';
@@ -33,7 +34,8 @@ function reply(res,status,body){
 }
 export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibraries=false,release,tls,listenHost='127.0.0.1',n=10,ttlMs=24*3600_000,
     slots,maxDocs=slots??512,residentTarget=maxDocs,workers=Math.min(4,availableParallelism(),maxDocs),roomLimit,connectionLimit,cacheMiB=Math.ceil(1024/workers),
-    idleMs=90_000,reserveMiB=64,pruneArchived=false,resume=false}={}){
+    idleMs=90_000,reserveMiB=64,pruneArchived=false,resume=false,
+    warmIdleMs=0,warmReserveMiB=256,warmRssMiB=768}={}){
   // 'slots' remains an optional bound on resident documents. A socket
   // no longer holds a worker or consumes a resident document slot.
   assert(Number.isInteger(workers)&&workers>=1&&workers<=8);
@@ -44,6 +46,9 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   if(roomLimit!==undefined)assert(Number.isInteger(roomLimit)&&roomLimit>=1&&roomLimit<=4096);
   if(connectionLimit!==undefined)assert(Number.isSafeInteger(connectionLimit)&&connectionLimit>=1);
   assert(Number.isSafeInteger(idleMs)&&idleMs>0);
+  assert(Number.isInteger(warmIdleMs)&&warmIdleMs>=0&&warmIdleMs<=1800000,'WARM_IDLE_MS');
+  assert(Number.isInteger(warmReserveMiB)&&warmReserveMiB>=128&&warmReserveMiB<=16384,'WARM_RESERVE_MIB');
+  assert(Number.isInteger(warmRssMiB)&&warmRssMiB>=128&&warmRssMiB<=65536,'WARM_RSS_MIB');
   assert(Number.isSafeInteger(ttlMs)&&ttlMs>0);
   assert(Number.isInteger(n)&&n>=2&&n<=10);
   if(publicOrigin){
@@ -87,6 +92,16 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   if(browserLibraries)state.browserLibraries=true;
   const identity=sha(JSON.stringify([format,state.token,storagePin]));
   const files=createRuntimeFiles();
+  // Successful admissions only. Never use a request URL, grant, room or user
+  // as a label. finish is local HTTP handoff, not client receipt.
+  const entryStages=durations();
+  function observeEntry(res,stage){
+    const begin=performance.now();
+    res.once('finish',()=>{
+      if(res.statusCode>=200&&res.statusCode<300)
+        entryStages.add(stage,performance.now()-begin);
+    });
+  }
   const live=new Map(),known=new Map(),handshakes=new Map(),ws=liveSockets();
   const parked=resumeStore(),summaries=statusIndex(home,identity);
   // One bounded control slot lets the owner revoke dormant access even
@@ -98,7 +113,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   // Each room has a serial mailbox. Allow one pending job per connected
   // writer even when all connections belong to different rooms.
   const pool=createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,residentTarget,
-    maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit??maxConnections});
+    warmIdleMs,warmReserveMiB,warmRssMiB,maxBytes:cacheMiB*1024*1024,idleMs,limit:roomLimit??maxConnections});
   // Global bounds complement the per-room mailbox and per-socket limits.
   // Count buffers through transfer completion, including slow HTTP readers.
   const limits={upload:128<<20,download:128<<20,edits:64<<20,frames:64<<20};
@@ -171,8 +186,10 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     // authenticated participant leaves, avoiding a compile on each wakeup.
     if(pool.idle&&!live.size&&(files.stats().hasCore||lastStatic&&lastStatic+idleMs<=now)){
       files.clear();lastStatic=0;
+    }else if(!live.size&&pool.standby&&lastStatic&&lastStatic+idleMs<=now){
+      files.clear({keepCore:true});lastStatic=0;
     }
-  },Math.max(25,Math.min(idleMs,15000)));
+  },Math.max(25,Math.min(idleMs,15000,warmIdleMs||Infinity)));
   sweep.unref();
   // Bound anonymous creation and handshake bursts independently from active edits.
   const buckets=new Map();
@@ -213,7 +230,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       return reply(res,200,{rooms:inventory(home,known),reclaimed,storageRefusals,parked:parked.stats(),
         participants:entries.reduce((n,e)=>n+e.online,0),inflight:entries.reduce((n,e)=>n+e.queued,0),
         exportFailures:failures+entries.reduce((n,e)=>n+e.exportFailures,0),
-        rss:process.memoryUsage.rss(),buffers:{...buffers},pool:pool.stats()});
+        rss:process.memoryUsage.rss(),buffers:{...buffers},entryStages:entryStages.read(),pool:pool.stats()});
     }
     if(req.url==='/workspace/new'||req.url==='/workspace/rooms'){
       const scope=libraryScope(req.headers,browserLibraries,state.token);
@@ -249,6 +266,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
         }
         return reply(res,200,rows.sort((a,b)=>b.created-a.created));
       }
+      observeEntry(res,'create');
       if(space(home)<reserveMiB*1048576){storageRefusals++;return reply(res,507,'LOW_STORAGE')}
       if(!makeSpace())return reply(res,503,'CAPACITY');
       const credentials=freshCredentials(state.n),id=credentials.room,dir=join(home,id);
@@ -273,6 +291,12 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       storageRefusals++;return reply(res,507,'LOW_STORAGE');
     }
     if(!res.destroyed){
+      switch(path){
+        case 'shared/start': observeEntry(res,'register');break;
+        case 'shared/status': observeEntry(res,'status');break;
+        case 'shared/admit': observeEntry(res,'admit');break;
+        case 'shared/redeem': observeEntry(res,'redeem');break;
+      }
       const control=path==='shared/revoke'||path==='shared/finish'||path==='shared/status';
       const summaryOnly=path==='shared/status'&&!live.has(id)&&summaries.has(id);
       const dormant=control&&(parked.has(id)||summaryOnly);
@@ -344,8 +368,11 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   origin=publicOrigin||(tls?'https://':'http://')+'127.0.0.1:'+state.port;
   host=new URL(origin).host;
   if(!resume)save(config,state);
+  // Start only after successful binding and ledger checks. No document,
+  // credential, or room registration participates in speculative warmup.
+  pool.prime();
   return {origin,get launcher(){return origin+'/#workspace='+state.token},get active(){return live.size-Number(!!controlId)},
-    runtimeStats:()=>({...files.stats(),pool:pool.stats(),parked:parked.stats(),connections:ws.clients.size,uploading:buffers.upload,buffers:{...buffers}}),
+    runtimeStats:()=>({...files.stats(),entryStages:entryStages.read(),pool:pool.stats(),parked:parked.stats(),connections:ws.clients.size,uploading:buffers.upload,buffers:{...buffers}}),
     // Local supervisor only. Kill the actual lane, not a per-room mock.
     async stopWorker(id){
       await pool.stopWorker(id);

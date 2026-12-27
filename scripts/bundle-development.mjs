@@ -10,7 +10,7 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  await fs.copyFile(path.join(root,'development/core/rhwp.js'),path.join(assets,coreFile));
  const wasmFile=runtime.files['rhwp_bg.wasm']+'-rhwp_bg.wasm';
  await fs.copyFile(path.join(root,'development/core/rhwp_bg.wasm'),path.join(assets,wasmFile));
- const entries=['workspace-startup','ui','interaction','core-runtime','font-provider','verified-asset-cache','cursor-model-memo'];
+ const entries=['core-early','workspace-startup','ui','interaction','core-runtime','font-provider','verified-asset-cache','cursor-model-memo'];
  // esbuild records outdir in output names and inter-chunk edges. Plan for
  // the final directory, but write exclusively to this build's staging tree.
  const publishedAssets=path.join(published,'assets');
@@ -64,7 +64,26 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  const logoAsset='assets/'+logoHash+'-onai-work.png';
  await fs.writeFile(path.join(out,logoAsset),logoBytes);
  html=html.replace(logo[0],'src="'+logoAsset+'"');
- for(const name of ['workspace-startup','ui']){const old='src/'+name+'.js';if(!html.includes(old))throw Error('HTML entry missing: '+old);html=html.replaceAll(old,emitted[name]);}
+ // Preload only static dependencies of the small public loader. In
+ // particular do not preload WASM itself, fonts or dynamic UI imports.
+ const early=new Set();
+ function trace(file){
+  for(const dep of result.metafile.outputs[file].imports){
+   if(dep.external || dep.kind!=='import-statement' || early.has(dep.path))continue;
+   early.add(dep.path);
+   trace(dep.path);
+  }
+ }
+ for(const [file,info] of Object.entries(result.metafile.outputs)){
+  if(info.entryPoint?.endsWith('/core-early.js'))trace(file);
+ }
+ const links=[...early].map(file=>{
+  const url=path.relative(published,path.resolve(root,file)).replaceAll(path.sep,'/');
+  if(!/^assets\/[a-zA-Z0-9_-]+\.js$/.test(url))throw Error('Unexpected startup dependency');
+  return '<link rel="modulepreload" href="'+url+'" />';
+ });
+ html=html.replace('    <script type="module" async',links.map(x=>'    '+x+'\n').join('')+'    <script type="module" async');
+ for(const name of ['core-early','workspace-startup','ui']){const old='src/'+name+'.js';if(!html.includes(old))throw Error('HTML entry missing: '+old);html=html.replaceAll(old,emitted[name]);}
  for(const file of ['style.css','workspace-ui.css']){const bytes=await fs.readFile(path.join(out,file)),rel='assets/'+sha(bytes)+'-'+file;await fs.writeFile(path.join(out,rel),bytes);html=html.replace('href="'+file+'"','href="'+rel+'"');}
  const files={};for(const name of(await fs.readdir(assets)).sort())files['assets/'+name]=sha(await fs.readFile(path.join(assets,name)));
  if(!html.includes('</head>')) throw Error('Report build identity has no HTML head');

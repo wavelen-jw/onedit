@@ -178,7 +178,8 @@ export class Flow {
   private changes=new Map<number,Array<{origin:number,here:number,diff:number}>>();
   // Targets come from the applied transaction or a verified model delta,
   // never from a peer-provided list of supposedly unaffected fields.
-  updated(model:Model,targets:Iterable<string>):Flow{
+  updated(model:Model,targets:Iterable<string>,regrid=false):Flow{
+    if(regrid)return new Flow(this.keys,this.seed,model,undefined,{});
     const changed=new Map<string,Field>();
     for(const k of targets){
       const field=this.byName.get(k);
@@ -188,13 +189,14 @@ export class Flow {
       // A body break may renumber later text, every table host and nested
       // descendant. Use the reference builder whenever those anchors move.
       if(position.kind==='body'&&lengths.length!==next.lengths.length)
-        return new Flow(this.keys,this.seed,model);
+        return new Flow(this.keys,this.seed,model,undefined,this.gridKey);
       if(lengths.length!==next.lengths.length||lengths.some((n,i)=>n!==next.lengths[i]))
         changed.set(k,next);
     }
-    return changed.size?new Flow(this.keys,this.seed,undefined,{base:this,changed}):this;
+    return changed.size?new Flow(this.keys,this.seed,undefined,{base:this,changed},this.gridKey):this;
   }
-  constructor(readonly keys:Keys,readonly seed:Seed, model?:Model, patch?:{base:Flow,changed:Map<string,Field>}) {
+  constructor(readonly keys:Keys,readonly seed:Seed, model?:Model, patch?:{base:Flow,changed:Map<string,Field>},
+              readonly gridKey:object=keys) {
     if(patch){
       const {base,changed}=patch;
       this.byName=new Map(base.byName);

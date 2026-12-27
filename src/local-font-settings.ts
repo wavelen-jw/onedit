@@ -1,7 +1,7 @@
 import { closeEditorDialog, showUtilityDialog, wrapDialogTab } from "./editor-popup-focus.js";
-import {localFontNames,localFontState,redetectLocalFonts,clearLocalFontNames} from './local-font-access.js';
+import {cancelLocalFontScan,localFontNames,localFontState,redetectLocalFonts,clearLocalFontNames} from './local-font-access.js';
 import { fontRecoveryAction } from './font-recovery-action.js';
-import {configuredFontFamilies,requestedFontFamilies,requestedFontDescriptions,allFontSupply,localFontCoreStatus,fontRecoveryDetails} from './font-provider.js';
+import {localFontLookupNames,configuredFontFamilies,requestedFontFamilies,requestedFontDescriptions,allFontSupply,localFontCoreStatus,fontRecoveryDetails} from './font-provider.js';
 import type {Interaction} from './interaction.js';
 import {externalCopySetting} from './external-copy-images.js';
 
@@ -12,12 +12,44 @@ export function mountLocalFontSettings(doc:Document,editor:Interaction,actions:{
   const body=doc.createElement('div'),title=doc.createElement('h2'),heading=doc.createElement('h3'),note=doc.createElement('p'),status=doc.createElement('p'),list=doc.createElement('ul'),footer=doc.createElement('div');
   title.textContent='환경 설정';heading.textContent='로컬 글꼴';note.textContent='이 기기에 설치된 글꼴을 확인합니다. 글꼴 파일은 서버로 보내지 않습니다.';note.className='manager-note';status.setAttribute('role','status');list.setAttribute('aria-label','감지한 설치 글꼴');list.style.cssText='max-height:240px;overflow:auto';footer.className='manager-footer';
   const button=(id:string,label:string)=>{const b=doc.createElement('button');b.id=id;b.type='button';b.textContent=label;footer.append(b);return b;};
-  const detect=button('local-font-redetect','다시 확인'),clear=button('local-font-clear','목록 초기화'),close=button('local-font-close','닫기');
+  const detect=button('local-font-redetect','다시 확인'),cancel=button('local-font-cancel','확인 취소'),clear=button('local-font-clear','목록 초기화'),close=button('local-font-close','닫기');
   dialog.addEventListener('keydown',event=>wrapDialogTab(event,dialog));
-  const sync=()=>{const state=localFontState();detect.disabled=clear.disabled=state.busy;status.textContent=state.busy?'글꼴 감지 중…':state.message;list.replaceChildren(...localFontNames().map(name=>{const item=doc.createElement('li');item.textContent=name;return item;}));};
-  detect.onclick=()=>{const candidates=[...configuredFontFamilies,'HY헤드라인M',...requestedFontFamilies(editor.adapter)];void redetectLocalFonts(candidates);};
-  clear.onclick=()=>{clearLocalFontNames();sync();};close.onclick=()=>closeEditorDialog(dialog);
-  doc.addEventListener('rhwp:local-fonts-updated',sync);
+  const pageSize=100,nav=doc.createElement('div'),count=doc.createElement('span');
+  const previous=button('local-font-previous','이전 목록'),next=button('local-font-next','다음 목록');
+  nav.append(previous,count,next);
+  let offset=0;
+  const sync=()=>{
+    if(!dialog.open)return;
+    const state=localFontState(),names=localFontNames();
+    detect.disabled=clear.disabled=state.busy;
+    cancel.hidden=!state.busy;
+    status.textContent=state.busy?'글꼴 감지 중…':state.message;
+    if(offset>=names.length)offset=0;
+    nav.hidden=names.length<=pageSize;
+    previous.disabled=!offset;
+    next.disabled=names.length<=offset+pageSize;
+    count.textContent=` ${offset+1}–${Math.min(names.length,offset+pageSize)} / ${names.length} `;
+    list.replaceChildren(...names.slice(offset,offset+pageSize).map(name=>{
+      const item=doc.createElement('li');item.textContent=name;return item;
+    }));
+    list.scrollTop=0;
+    refreshDiagnostics();
+  };
+  previous.onclick=()=>{offset-=pageSize;sync();};
+  next.onclick=()=>{offset+=pageSize;sync();};
+  detect.onclick=()=>{
+    const requested=requestedFontFamilies(editor.adapter);
+    const candidates=[...configuredFontFamilies,'HY헤드라인M',...requested];
+    offset=0;
+    void redetectLocalFonts(candidates,localFontLookupNames(requested));
+  };
+  cancel.onclick=()=>cancelLocalFontScan();
+  clear.onclick=clearLocalFontNames;
+  close.onclick=()=>{cancelLocalFontScan();closeEditorDialog(dialog);};
+  dialog.addEventListener('cancel',cancelLocalFontScan);
+  dialog.addEventListener('close',()=>{if(!dialog.open)cancelLocalFontScan();});
+  doc.defaultView?.addEventListener('pagehide',cancelLocalFontScan);
+  doc.addEventListener('rhwp:local-font-scan',sync);
   const diagnostics=doc.createElement('details'),summary=doc.createElement('summary'),data=doc.createElement('pre');summary.textContent='글꼴 진단';data.style.cssText='white-space:pre-wrap;max-height:240px;overflow:auto';diagnostics.append(summary,data);
   diagnostics.dataset.fontDiagnostics='';
   const problems=doc.createElement('p');
@@ -39,14 +71,14 @@ export function mountLocalFontSettings(doc:Document,editor:Interaction,actions:{
     problems.textContent=failed.length
       ? '불러오지 못한 글꼴  '+failed.slice(0,2).join(' / ')+(failed.length>2?' 외 '+(failed.length-2)+'건':'')
       : '';
-    if(diagnostics.open)data.textContent=JSON.stringify({failed,requested:requestedFontDescriptions(editor.adapter),supply:allFontSupply(),registeredCSS:[...doc.fonts].map(f=>({family:f.family,weight:f.weight,style:f.style,status:f.status})),localCore:localFontNames().map(family=>({family,status:localFontCoreStatus(family,editor.adapter.doc)})),actualFaceAndGlyphCoverage:'별도 관측 필요'},null,2);};
+    if(diagnostics.open)data.textContent=JSON.stringify({failed,requested:requestedFontDescriptions(editor.adapter),supply:allFontSupply(),registeredCSS:[...doc.fonts].map(f=>({family:f.family,weight:f.weight,style:f.style,status:f.status})),localCoreOffset:offset,localCore:localFontNames().slice(offset,offset+pageSize).map(family=>({family,status:localFontCoreStatus(family,editor.adapter.doc)})),actualFaceAndGlyphCoverage:'별도 관측 필요'},null,2);};
   diagnostics.ontoggle=refreshDiagnostics;
   doc.addEventListener('rhwp:fonts-updated',refreshDiagnostics);
   doc.addEventListener('rhwp:local-fonts-updated',refreshDiagnostics);
   const guides=fontGuides(doc);
   const copy = externalCopySetting(doc);
-  body.append(title,copy.section,heading,note,status,list,problems,recovery.button,recoveryStatus,diagnostics,guides,footer);dialog.append(body);doc.body.append(dialog);
-  for(const launch of launchers)launch.onclick=()=>{if(actions.busy()||doc.querySelector('dialog[open]'))return;doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));sync();copy.refresh();recoveryStatus.textContent='';showUtilityDialog(dialog, launch);refreshDiagnostics();detect.focus();};
+  body.append(title,copy.section,heading,note,status,list,nav,problems,recovery.button,recoveryStatus,diagnostics,guides,footer);dialog.append(body);doc.body.append(dialog);
+  for(const launch of launchers)launch.onclick=()=>{if(actions.busy()||doc.querySelector('dialog[open]'))return;doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));copy.refresh();recoveryStatus.textContent='';showUtilityDialog(dialog, launch);sync();detect.focus();};
 }
 
 // Local and hosted builds have the same editor. Never advertise a test server

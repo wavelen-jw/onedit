@@ -144,8 +144,24 @@ function linkMove(before:EditGraph,after:EditGraph,start:Selection,end:Selection
 // Sections have no native handle. At a split the first part keeps its
 // identity, the new trailing section is born, and the old following sections
 // must follow their own paragraphs instead of the old ordinal.
-function sectionOrigins(before:EditGraph,after:EditGraph){
+type SectionJoin=ReturnType<typeof import('./model.js').crossSectionBounds>;
+function sectionOrigins(before:EditGraph,after:EditGraph,join:SectionJoin){
   const prior=before.nodes[0].children,current=after.nodes[0].children;
+  // Only the ordinary, checked cross-section delete/replace can merge
+  // sections. Derive the interval from resolved endpoints, never wire IDs.
+  // Every surviving native paragraph must belong to its predicted section.
+  if(join){
+    const [first,last]=join, removed=last.sec-first.sec;
+    must(removed>0&&current.length===prior.length-removed&&last.sec<prior.length,'SECTION_IDENTITY');
+    for(const [i,sec] of prior.entries()){
+      const expected=current[i<first.sec?i:i<=last.sec?first.sec:i-removed];
+      for(const p of sec.children){
+        const survivor=after.handles.get(p.handle);
+        if(survivor)must(survivor.parent===expected,'SECTION_IDENTITY');
+      }
+    }
+    return prior.filter((_,i)=>i<=first.sec||i>last.sec);
+  }
   if(prior.length===current.length)return prior;
   const owners=new Map<Entity,Entity>();
   for(const sec of prior){
@@ -159,9 +175,9 @@ function sectionOrigins(before:EditGraph,after:EditGraph){
   return mapped;
 }
 
-export function trackEntities(before:EditGraph,after:EditGraph,operation:string,move?:[Selection,Selection]){
+export function trackEntities(before:EditGraph,after:EditGraph,operation:string,move?:[Selection,Selection],join?:SectionJoin){
   if(move)linkMove(before,after,...move);
-  const sections=sectionOrigins(before,after);
+  const sections=sectionOrigins(before,after,join);
   let serial=0;
   for(const e of after.nodes){
     const old=e.handle?before.handles.get(e.handle):e.kind==='doc'?before.nodes[0]:sections[e.slot];

@@ -2,15 +2,22 @@ import {installReportUI} from './diagnostics/report-ui.js';
 import {freezeDiagnostic} from './diagnostics/runtime.js';
 import {startupMark} from './startup-timing.js';
 import {startRootCoreLoad} from './core-module-loading.js';
+import {reportFrameEntry} from './entry-metrics.js';
+import {hostRoom} from './live-host.js';
 startupMark('entry');
 startRootCoreLoad();
 try { installReportUI(document); } catch { /* Optional reporting must never prevent editor startup or report itself. */ }
 // Initial HTML retains source controls for existing owners. Publish them only
 // after the same UI bootstrap has finished; no editable legacy fallback.
+if (!hostRoom) {
+  const logo = document.querySelector<HTMLImageElement>('.product-brand-logo[data-src]');
+  if (logo?.dataset.src) logo.src = logo.dataset.src;
+}
 const root = document.documentElement;
 const startup = document.getElementById("workspace-startup")!;
 const status = document.getElementById("workspace-startup-status")!;
 const failed = () => {
+  reportFrameEntry('failed');
   root.dataset.workspaceStartup = "failed";
   status.textContent = "편집기를 시작하지 못했습니다. 다시 불러오세요.";
   status.setAttribute("role", "alert");
@@ -30,6 +37,7 @@ try {
     startup.hidden = true;
     delete root.dataset.workspaceStartup;
     startupMark('ready');
+    reportFrameEntry('ready');
     if (returnFocus && window.parent === window)
       document.getElementById("input")?.focus({preventScroll: true});
   }
