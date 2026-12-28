@@ -266,7 +266,10 @@ export function mountFeatureUsage(
         priority: "low",
         signal: controller.signal,
       });
-      if (response.status === 204) {
+      // Validation failures are permanent for this exact payload. Do not
+      // block later counts behind it. Network errors, rate limiting and
+      // transient writer failures still retry the original receipt ID.
+      if ([204, 400, 413, 415, 422].includes(response.status)) {
         if (sending === controller) batch = undefined;
         retry = false;
       }

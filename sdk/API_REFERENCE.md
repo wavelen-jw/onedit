@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.1.14`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.1.19`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -102,7 +102,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.1.14`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.1.19`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -202,13 +202,17 @@ Host SDK의 `checked-open-v1`은 HWPX에 내장된 PNG와 JPEG를 실제 형식�
 | HWP 그림 한 장 또는 미리보기 한 장 | 400만 |
 | 미리보기를 포함한 전체 그림 | 800만 |
 
-한 변은 최대 4,096픽셀이고 디코더 할당 한도는 32 MiB입니다. 400만 화소가 넘는 그림은 디코딩 결과와 RGBA8 표시 크기 중 큰 값이 2,000만 바이트를 넘거나, 그 값과 압축 원본의 합이 32 MiB를 넘으면 거부합니다. 열기 실패 시 `UNSUPPORTED_UNSAFE_FILE`과 함께 제공되는 `message`에서 손상과 자원 한도 초과를 구분할 수 있습니다. 독립 편집기에서 사용자가 직접 선택한 HWPX는 별도 검사 기준을 적용합니다.
+HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변은 최대 12,288픽셀, 그 외에는 최대 4,096픽셀이고 디코더 할당 한도는 32 MiB입니다. 400만 화소가 넘는 그림은 디코딩 결과와 RGBA8 표시 크기 중 큰 값이 2,000만 바이트를 넘거나, 그 값과 압축 원본의 합이 32 MiB를 넘으면 원래 해상도로 표시하지 않습니다.
+
+2.1.19부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
+
+ 열기 실패 시 `UNSUPPORTED_UNSAFE_FILE`과 함께 제공되는 `message`에서 손상과 자원 한도 초과를 구분할 수 있습니다. 독립 편집기에서 사용자가 직접 선택한 HWPX는 별도 검사 기준을 적용합니다.
 
 ## 링크 공동편집
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.14/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.19/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -278,7 +282,7 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 
 개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.
-# 온편집 2.1.14 진단 계약 · diagnostics-v1
+# 온편집 2.1.19 진단 계약 · diagnostics-v1
 
 Host 1.0 / wire 2. 기존 connect 인자 변경 없음. 인증된 read 권한의 기존 MessagePort에서만 사용. 아래 subscribe 직후 openDocument를 순서대로 보낸다. 한 클라이언트 한 구독. 구버전은 생략한다.
 
@@ -345,3 +349,12 @@ and immediate revoke. Revalidate ACL on every proxy upgrade. The server checks
 the current finite grant and the room before resuming. Expired or invalidated
 credentials require a fresh authorized admit and frame. Never replay the
 first wake gesture or a previous approval as a new edit.
+
+
+### 문서 열기와 드롭의 환경별 차이
+
+- 일반 HWPX의 본문 PNG·JPEG는 독립 편집, Host, 공동편집 모두 같은 Core의 크기 판정과 디코더 상한을 사용합니다. 한 변이 12,288픽셀 이하여도 전체 자원 검사를 통과해야 합니다.
+- Host openDocument는 위의 개별·합산 화소, 압축 해제 및 디코딩 한도를 적용합니다. 일반 열기로 Host 권한을 얻을 수 없습니다. 독립판 대용량 열기와 공동편집 작업본은 기존의 별도 누적 디코딩 바이트 예산을 유지하며, 공동편집은 참여 권한과 독립 재열기 등 입장 검증도 필요합니다. 미리보기, HWP 스트림, BMP, GIF에는 본문 PNG·JPEG의 확대된 범위를 적용하지 않습니다.
+- 독립 창에서 HWP/HWPX 한 개를 본문이나 상단 도구 영역에 놓으면 파일 선택과 같은 열기 절차를 거칩니다. 그림 삽입은 유효한 본문 글줄에서만 가능합니다.
+- 임베드의 파일 선택·드롭은 호스트 소관입니다. 개인 편집 프레임을 확인하고 송신 창과 출처를 모두 검증한 다음 파일 선택과 같은 승인 및 미저장 보호 절차를 사용합니다. 공동 방의 원본은 드롭으로 교체할 수 없습니다. SDK 메서드와 메시지 계약은 그대로입니다.
+- 출하 전 check:candidate의 sdk-host 검사에 포함된 embedded-raster.test.mjs에서 실제 선택된 WASM 한 개로 Host·소유자·공동 참여자·기본 작업본의 경계와 저장 후 재열기를 대조합니다.

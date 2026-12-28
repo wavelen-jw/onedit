@@ -304,18 +304,40 @@ function overflowingBlock(body:LayoutNode):number|undefined{
   return first(body);
 }
 
-function* paginateDraft(a:RhwpAdapter,locations:{paragraph:number}[]){
+// A heading and the first line of the next body block (or the start of
+// its table) belong together. Use the generated paragraph IDs, since quotes
+// may combine multiple input blocks. Inspect the painted owners, never an
+// empty tail caret or the contents of a nested table cell.
+function reportBoundary(a:RhwpAdapter,page:number,overflow:number|undefined,headings:Set<number>){
+  const owners=(n:number)=>a.runs(n).filter(r=>r.secIdx===0&&r.text).map(r=>r.parentParaIdx??r.paraIdx);
+  const current=new Set(owners(page));
+  const last=Array.from(current).at(-1);
+  const trailing=last!==undefined&&headings.has(last)&&page+1<a.pageCount;
+  if(overflow===undefined&&!trailing)return;
+  const next=trailing?owners(page+1):[];
+  const split=last!==undefined&&next.includes(last);
+  // Pick the boundary before setting any break. A second pass that moves
+  // the heading alone would leave the old forced break on its follower.
+  let start=overflow??last!;
+  while(headings.has(start-1)&&current.has(start-1))start--;
+  if(start>0&&Array.from(current).some(p=>p<start))return start;
+  // A group already at the top cannot be moved as a whole. A real
+  // overflow still needs the usual fit check. Never create a blank page.
+  if(split&&overflow===undefined)throw Error('보고서 제목이 한 쪽을 넘습니다.');
+  return overflow;
+}
+
+function* paginateDraft(a:RhwpAdapter,locations:{paragraph:number}[],headings:Set<number>){
   refreshDraftFlow(a);
   const available=new Set(locations.map(l=>l.paragraph));
   for(let page=0;page<a.pageCount;){
     const tree:LayoutNode=a.call('getPageRenderTree',page,true);
     const body=tree.children?.find(n=>n.type==='Body');
     if(!body)throw Error('조판할 본문 영역을 확인하지 못했습니다.');
-    const para=overflowingBlock(body);
+    const overflow=overflowingBlock(body);
+    const para=headings.size?reportBoundary(a,page,overflow,headings):overflow;
     if(para===undefined){page++;continue;}
     const p={kind:'body' as const,sec:0,para,offset:0};
-    // Only a generated owner, at most once. Never move the first block onto
-    // a blank page or accept an oversized block after the retry.
     if(para===0||!available.delete(para)||a.paraProps(p).pageBreakBefore)
       throw Error('한 쪽 안에 안전하게 배치할 수 없는 블록입니다. 내용을 나누어 주세요. 원본 문서는 유지했습니다.');
     a.paragraph(p,{pageBreakBefore:true});
@@ -323,56 +345,6 @@ function* paginateDraft(a:RhwpAdapter,locations:{paragraph:number}[]){
     page=Math.max(0,page-1);
     yield;
   }
-}
-
-// Only new public reports. A split heading can paint its last line twice
-// after HWPX reopen, even when the caret then reports a single page.
-// Use native painted runs and re-read them after each pagination change.
-function protectReportHeadings(a:RhwpAdapter,locations:{kind:'paragraph'|'table';paragraph:number;text?:string}[]){
-  if(a.pageCount<2)return;
-  for(const [i,{kind,paragraph:para,text}] of locations.entries()){
-    if(kind!=='paragraph'||!text?.trimStart().startsWith('□')||!para)continue;
-    const start={kind:'body' as const,sec:0,para,offset:0};
-    const page=a.rect(start).pageIndex;
-
-    const heading=(r:Run)=>r.secIdx===0&&plainPageRun(r)&&r.paraIdx===para&&!!r.text;
-    const next=locations[i+1];
-    const table=(r:Run)=>r.secIdx===0&&r.parentParaIdx===next?.paragraph&&!!r.text;
-    // A preceding heading break can push a later table past the body
-    // without creating a new page. Use the safety check's native frame.
-    const current=a.runs(page),following=page+1<a.pageCount?a.runs(page+1):[];
-    let spills=false;
-    if(next?.kind==='table'){
-      const tree:LayoutNode=a.call('getPageRenderTree',page,true);
-      const body=tree.children?.find(n=>n.type==='Body');
-      if(body){
-        const bottom=body.bbox.y+body.bbox.h;
-        const overflows=(n:LayoutNode):boolean=>n.type==='Table'
-          ? n.pi===next.paragraph&&n.bbox.y+n.bbox.h>bottom
-          : !!n.children?.some(overflows);
-        spills=overflows(body);
-      }
-    }
-    const split=following.some(heading);
-    // An actual overflow may require another page; an orphan alone may not.
-    if(!split&&!spills&&!(next?.kind==='table'&&!current.some(table)&&following.some(table)))continue;
-    if(!current.some(r=>r.secIdx===0&&(r.parentParaIdx??r.paraIdx)<para&&r.text)){
-      if(split)throw Error('보고서 제목이 한 쪽을 넘습니다.');
-      continue;
-    }
-    const pageCount=a.pageCount;
-    a.paragraph(start,{pageBreakBefore:true});
-    refreshDraftFlow(a);
-    const moved=a.rect(start).pageIndex;
-    if(moved!==page+1||moved+1<a.pageCount&&a.runs(moved+1).some(heading))
-      throw Error('보고서 제목을 한 쪽에 배치할 수 없습니다.');
-    // Do not force an extra page when a table cannot accompany the heading.
-    if(!split&&((!spills&&a.pageCount>pageCount)||!a.runs(moved).some(table))){
-      a.paragraph(start,{pageBreakBefore:false});
-      refreshDraftFlow(a);
-    }
-  }
-  assertMarkdownSafety(a);
 }
 
 function exportMarkdownDraft(a: RhwpAdapter, plan: NativeDocumentPlan) {
@@ -392,8 +364,8 @@ export function captureMarkdownBody(target:Interaction,section:number,plan:Nativ
   }finally{dispose();}
 }
 
-export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines=true){
-  const work=documentPlan(editor,plan,fitShortLines);
+export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines=true,publicReport=false){
+  const work=documentPlan(editor,plan,fitShortLines,false,publicReport);
   let result!:ReturnType<typeof work.next>;
   withSelectionRollback(editor, ({selection:before}) => {
     editor.retarget(editor.history.atomic('markdown-command-import',before,()=>{
@@ -405,7 +377,8 @@ export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fit
   return result.value;
 }
 
-function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?:boolean,detached=false){
+function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?:boolean,detached=false,publicReport=false){
+  const headings=new Set<number>();
   assertValidatedMergedGrids(plan);
   const a=editor.adapter;
   if(!plan.ready)throw Object.assign(Error('미지원 요소의 처리를 확인하거나 차단 항목을 수정하세요.'),{code:'MARKDOWN_DIAGNOSTICS',details:plan.diagnostics});
@@ -570,6 +543,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
           if(a.text(p)!==prefix+text)throw Error('기본블록 입력 내용이 일치하지 않습니다.');
           editor.point(end);
           if(prefix)alignReportPrefix(editor,prefix);
+          if(publicReport&&(block.role==='heading'||prefix.trim()==='□'||role==='section'||role==='subsection'))headings.add(p.para);
           locations.push({kind:'paragraph',paragraph:p.para,text:prefix+text});
         }else{
           const level = block.level ?? 1;
@@ -638,7 +612,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       if(index<plan.blocks.length-1)execute({type:'break'});
       if(detached)yield;
     }
-    if(!plan.legacyClipboardPagination)yield* paginateDraft(a,locations);
+    if(!plan.legacyClipboardPagination)yield* paginateDraft(a,locations,headings);
     assertMarkdownSafety(a);
     return {plan,locations,lineFit,tableFit};
 }
@@ -649,7 +623,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
 export async function composeSdkDocument(source:Interaction,plan:NativeDocumentPlan,fitShortLines:boolean|undefined,checkpoint:()=>void,measure=false){
   const {adapter:a,editor,dispose}=markdownDraft(source,plan);
   try{
-    const work=documentPlan(editor,plan,fitShortLines,true);
+    const work=documentPlan(editor,plan,fitShortLines,true,measure);
     let result!:ReturnType<typeof work.next>;
     do{
       checkpoint();
@@ -662,7 +636,6 @@ export async function composeSdkDocument(source:Interaction,plan:NativeDocumentP
       if(!result.done)await new Promise<void>(resolve=>setTimeout(resolve,0));
     }while(!result.done);
     checkpoint();
-    if(measure)protectReportHeadings(a,result.value.locations);
     const exported=exportMarkdownDraft(a,plan);
     checkpoint();
     const blockLines=measure?measureBlocks(a,result.value.locations):undefined;
@@ -679,8 +652,7 @@ export function composeMarkdownHwpx(source:Interaction,request:MarkdownRequest){
 export function composeDocumentPlan(source:Interaction,plan:NativeDocumentPlan,fitShortLastLine?:boolean,measure=false){
   const {adapter:a,editor,dispose}=markdownDraft(source,plan);
   try{
-    const result=applyDocumentPlan(editor,plan,fitShortLastLine);
-    if(measure)protectReportHeadings(a,result.locations);
+    const result=applyDocumentPlan(editor,plan,fitShortLastLine,measure);
     return{...exportMarkdownDraft(a,plan),...result,blockLines:measure?measureBlocks(a,result.locations):undefined};
   }
   finally{dispose();}

@@ -32,9 +32,17 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
     return p;
   };
   const cancel=()=>{if(!image)return;image=undefined;actions.imageBusy(false);};
+  // The host owns document switching in frames. The same file lifecycle
+  // handles local picker and ribbon drops, including dirty-state prompts.
+  const localDocument=()=>win===win.parent && files.ui.standalone && !editor.liveText;
+  const ribbon=(e:DragEvent)=>e.target instanceof Element &&
+    !!e.target.closest('body > header,#main-menu,#toolbar,#format-bar,#workspace-quickbar');
   const over=(e:DragEvent)=>{
     if(!isFile(e))return;e.preventDefault();
-    if(e.dataTransfer)e.dataTransfer.dropEffect=!image&&!actions.blocked()&&!!pageAt(e)?'copy':'none';
+    const dt=e.dataTransfer!;
+    const picture=Array.from(dt.items).some(item=>item.type.startsWith('image/'));
+    const allowed=!!pageAt(e)||(localDocument()&&ribbon(e)&&!picture);
+    dt.dropEffect=!image&&!actions.blocked()&&allowed?'copy':'none';
   };
   const drop=(e:DragEvent)=>{
     if(!isFile(e))return;e.preventDefault();e.stopImmediatePropagation();
@@ -43,16 +51,18 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
     const incoming=pasteFiles(e.dataTransfer);
     if(image||actions.blocked()||files.state().transition)return;
     try{
-      if(!pageAt(e))throw Error('파일은 문서 페이지 위에 놓으세요.');
+      if(!pageAt(e)&&!ribbon(e))throw Error('파일은 문서 페이지 또는 도구 모음에 놓으세요.');
       if(incoming.length!==1)throw Error('파일은 한 번에 한 개만 놓으세요. 혼합·복수 파일은 열거나 삽입하지 않습니다.');
       const file=incoming[0];
       if(/\.(hwp|hwpx)$/i.test(file.name)){
+        if(!localDocument())throw Error('현재 문서를 유지했습니다. 문서 전환은 불러오기 메뉴를 이용하세요.');
         doc.getElementById('error')?.setAttribute('hidden','');
         // Existing lifecycle owns input preflight, Save/Discard/Cancel,
         // checked save acknowledgment, stale-request rejection and replacement.
         void files.open(file).then(()=>actions.focus());return;
       }
       if(!/\.(png|jpe?g)$/i.test(file.name))throw Error('HWP/HWPX 문서 또는 PNG/JPEG 그림 한 개만 지원합니다.');
+      if(!pageAt(e))throw Error('그림은 문서 페이지 위에 놓으세요.');
       const position=bodyAt(e),captured=editor.capture(),ticket={};image=ticket;actions.imageBusy(true);
       void(async()=>{
         try{
