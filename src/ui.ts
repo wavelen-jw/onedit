@@ -46,6 +46,7 @@ import {UnsupportedTableOperation,recordTableRefusal,tableOperationNotice} from 
 import {authorizeLocalResize,localResizeCommand} from './cell-local-resize.js';
 import { mountTextboxEditor } from "./textbox-edit-ui.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
+import { latexSymbols } from "./latex-symbols.js";
 import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
@@ -1820,7 +1821,8 @@ async function clipboardAction(
       } else if (!plain && data && !data.structured && !data.html && !data.markdown &&
           dest.focus.kind === "cell" && !dest.focus.textbox && data.text.includes("\t")) {
         try {
-          const plan = tabularPaste(editor, dest, data.text);
+          const text = latexSymbols(data.text);
+          const plan = tabularPaste(editor, dest, text);
           if (!plan.changed) {
             $("clipboard-status").textContent = "붙여넣기 · 같은 값이므로 문서 변경 없음";
             pasteResult.applied({detail:"같은 값이므로 문서 변경 없음", changed:false, formatted:false, extensionMetadata:false});
@@ -1834,7 +1836,7 @@ async function clipboardAction(
             }
           }
           target.assertCurrent();
-          target.insertText(data.text, undefined, "content");
+          target.insertText(text, undefined, "content");
           distributed = `${plan.height}행 ${plan.width}열에 나누어 붙이기 완료`;
         } catch (error) {
           if (!(error instanceof PasteFormatUnavailable) || dest.kind !== "caret" && dest.kind !== "text") throw error;

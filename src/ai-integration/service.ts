@@ -523,7 +523,7 @@ export class AIService {
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
     notes:[...(this.hostV1?['document-name-v1','selection-status-v1']:[]),
      ...(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('save')?['saved-match-v1']:[]),...(this.canDiscoverTargets()?['exact-text-target-v1']:[]),
-     ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+     ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','inline-latex-symbols-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -690,6 +690,7 @@ export class AIService {
      need(plan.ready&&plan.blocks.every(b=>b.kind==='table'||b.role!=='code'),
       'INVALID_SPEC','제목·문단·인용·목록·일반 표를 사용하세요.');
     }else plan=compileDocumentSpec(p.spec,this.hostV1);
+    if(plan.latex==='converted')markdownWarnings.push('LATEX_SYMBOLS');
     const work=documentWork(plan);
     const large=this.hostV1&&(plan.blocks.length>limits.blocks||work>1600);
     const layoutMs=markdown&&plan.blocks.length>reportBudget.blocks

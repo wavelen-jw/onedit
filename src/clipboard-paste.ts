@@ -1,3 +1,4 @@
+import { symbolPaste } from "./clipboard-symbols.js";
 import type { Interaction } from "./interaction.js";
 import { sameContainer } from "./model.js";
 import { clipboardMarkdown, hasMarkdownSyntax } from "./clipboard-markdown.js";
@@ -27,7 +28,7 @@ export function clipboardMarkdownPlan(data: ClipboardRead, plain: boolean) {
   const probe = data.text.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
   if (probe && !hasMarkdownSyntax(probe)) return;
   const source = literalMarkdownHtml(data.html, data.text);
-  if (source !== undefined) return clipboardMarkdown(source);
+  if (source !== undefined) return clipboardMarkdown(source, undefined, !/<(?:pre|code)\b/i.test(data.html));
   // A response copy can offer literal Markdown as plain text and its
   // formatted equivalent as HTML. Compare structure before choosing Markdown.
   if (probe) {
@@ -49,7 +50,7 @@ export function clipboardMarkdownFallback(data: ClipboardRead) {
       /[\r\n]/u.test(data.text.trimEnd()) || !hasMarkdownSyntax(data.text.replace(/^\uFEFF/u, "")) ||
       hasHancomClipboardMetadata(data.html) || !literalMarkdownHtml(data.html, data.text, true)) return;
   try {
-    const plan = clipboardMarkdown(data.text);
+    const plan = clipboardMarkdown(data.text, undefined, !/<(?:pre|code)\b/i.test(data.html));
     const first = plan?.blocks[0];
     if (plan?.blocks.length === 1 && first?.kind === "paragraph" && (
         first.role === "heading" || first.role === "body" &&
@@ -278,6 +279,7 @@ async function planClipboardPaste(
   const adapter = editor.adapter, document = adapter.doc;
 
   const external = !pictureDocument && !qaBytes && !plain && !data.structured && !hasClipboardMarker(data.html);
+  if (external && !markdown) data = symbolPaste(data);
   let whole: Awaited<ReturnType<typeof prepareHancomLinkedHwpx>>;
   if (external && !data.mixedPicture && !markdown && blankTarget) {
     try {

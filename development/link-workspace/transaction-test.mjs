@@ -260,7 +260,7 @@ for(const [label,text,where] of [
   const cmd={type:'paste',text,markdown:clipboardMarkdown(text)};
   assert(cmd.markdown);
   const op=q.proc(cmd,q.caret(where,where==='b0_6'?0:1));
-  assert.deepEqual(op.command,{type:'paste',text,markdown:true});
+  assert.deepEqual(op.command,{type:'paste',text,markdown:true,...(where==='b0_6'?{stablePages:true}:{})});
   complete(q,op);
 });
 test('HTML paste sends only the selected fragment and runs the same converter',t=>{
@@ -932,5 +932,16 @@ for(const type of ['column-definition-break','columns','page-number','header-foo
     if(type==='remaining-edit') command.change={kind:'page-hide',flags:[true,false,false,false,false,false]};
     if(type==='memo') command.change=makeMemo(q.i,'확인','검토자');
     complete(q,q.proc(command,s));
+  });
+}
+
+for (const [version, expected] of [[true,"×"],[false,"$\\times$"]]) {
+  test("ordinary and shared markdown: inline symbols, replay " + (version ? "new" : "legacy"), t=>{
+    const q=lab(t), text="배율 **$\\times$** 120";
+    const markdown=clipboardMarkdown(text,undefined,version);
+    assert.equal(markdown.preview,"배율 "+expected+" 120");
+    const op=q.proc({type:"paste",text,markdown},q.caret(body,1));
+    assert.deepEqual(op.command,{type:"paste",text,markdown:true,...(version?{latex:true}:{})});
+    complete(q,op);
   });
 }

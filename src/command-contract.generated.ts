@@ -391,7 +391,7 @@ export const grammar:readonly (readonly unknown[])[]=[
   ["|",128,129,130,131,327,328,329],
   ["{}",{"tableIndex":1,"beforePt":1,"following":242},["tableIndex","beforePt","following"],-1],
   ["*",331],
-  ["{}",{"type":326,"text":2,"structured":2,"cellPasteMode":330,"html":2,"responseSpacing":332,"markdown":47},["type","text"],-1],
+  ["{}",{"type":326,"text":2,"structured":2,"cellPasteMode":330,"html":2,"responseSpacing":332,"markdown":47,"latex":47,"stablePages":47},["type","text"],-1],
   ["=","move-grip"],
   ["{}",{"target":2,"offset":1},["target","offset"],-1],
   ["{}",{"type":334,"sourcePage":1,"inline":47,"to":335},["type","sourcePage","inline","to"],-1],

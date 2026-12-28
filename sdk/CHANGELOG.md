@@ -1,5 +1,9 @@
 # Onedit Host SDK changelog
 
+## 2.1.14
+
+- 새 문서 조판과 HWPX 재열기의 쪽 나눔을 일치시켰습니다. 간단한 LaTeX 기호 변환과 inline-latex-symbols-v1을 지원합니다.
+
 ## 2.1.12
 
 - 공동편집 연결 시 입장 확인 단계와 문서 준비 단계에 서로 다른 제한 시간을 적용합니다. 기존 `OneditHostClient.connect`와 Host 1.0, wire 2를 유지합니다.

@@ -1,5 +1,4 @@
 import {hasTextBox} from './core-model-reads.js';
-import {missingBodyGeometry} from './core-command-errors.js';
 import { pixelsToHu } from "./layout-units.js";
 import {reportBlockFormat} from './report-block-presets.js';
 import {initializeBlankDocument} from './blank-document-defaults.js';
@@ -247,13 +246,28 @@ function markdownDraft(source: Interaction, plan?: NativeDocumentPlan) {
 
 // Query the final detached Core document, never the visible editor or a text-width estimate.
 export function measureBlocks(a:RhwpAdapter, locations:{kind:'paragraph'|'table';paragraph:number;text?:string}[]):import('./ai-host-v1/wire.js').BlockLines[]{
+  // After synthetic line segments are discarded, getLineInfo can count only
+  // the first hard-break segment. Count the actual body lines for those
+  // paragraphs, without attributing any table cell lines to their owner.
+  const multiline=new Set(locations.filter(l=>l.text?.includes('\n')).map(l=>l.paragraph));
+  const painted=new Map<number,number>();
+  if(multiline.size){
+    const count=(node:LayoutNode)=>{
+      if(node.type==='TextLine'&&node.pi!==undefined&&multiline.has(node.pi))
+        painted.set(node.pi,(painted.get(node.pi)??0)+1);
+      if(['Page','Body','Column'].includes(node.type))node.children?.forEach(count);
+    };
+    for(let page=0;page<a.pageCount;page++)count(a.call('getPageRenderTree',page,true));
+  }
   return locations.map(({kind,paragraph:para,text},index)=>{
     const unknown={index,lineCount:null,firstPage:null,lastPage:null};
     if(kind==='table')return {...unknown,reason:'TABLE' as const};
     const first={kind:'body' as const,sec:0,para,offset:0};
     try{
       if(a.text(first)!==text)return {...unknown,reason:'UNAVAILABLE' as const};
-      const {lineCount}=a.bodyLine(first);
+      const native=a.bodyLine(first);
+      const lineCount=multiline.has(para)?painted.get(para):native.lineCount;
+      if(!lineCount)return {...unknown,reason:'UNAVAILABLE' as const};
       try{
         const last={...first,offset:a.length(first)};
         const firstPage=a.rect(first).pageIndex+1,lastPage=a.rect(last).pageIndex+1;
@@ -264,6 +278,53 @@ export function measureBlocks(a:RhwpAdapter, locations:{kind:'paragraph'|'table'
     }catch{return {...unknown,reason:'UNAVAILABLE' as const}}
   });
 }
+// Only the composer of a new blank draft owns this operation. Synthetic
+// line arrays on body and table-host paragraphs are omitted by the HWPX
+// writer. Measuring them while appending would permanently encode temporary
+// overflows as explicit page breaks. Let Core derive the same flow as the
+// reader before making any break decision, without serializing a trial file.
+function refreshDraftFlow(a:RhwpAdapter){
+  a.completeLocalBodyFlow();
+  a.invalidateUpdateReads();
+  a.doc.finalizeFreshTableLayout();
+}
+
+function overflowingBlock(body:LayoutNode):number|undefined{
+  const bottom=body.bbox.y+body.bbox.h;
+  function first(node:LayoutNode,host?:number):number|undefined{
+    const object=node.type==='Table'||node.type==='Shape';
+    const owner=host??node.pi;
+    if((object||node.type==='TextRun'&&node.text)&&node.bbox.y+node.bbox.h>bottom)
+      return owner;
+    for(const child of node.children??[]){
+      const result=first(child,object?owner:host);
+      if(result!==undefined)return result;
+    }
+  }
+  return first(body);
+}
+
+function* paginateDraft(a:RhwpAdapter,locations:{paragraph:number}[]){
+  refreshDraftFlow(a);
+  const available=new Set(locations.map(l=>l.paragraph));
+  for(let page=0;page<a.pageCount;){
+    const tree:LayoutNode=a.call('getPageRenderTree',page,true);
+    const body=tree.children?.find(n=>n.type==='Body');
+    if(!body)throw Error('조판할 본문 영역을 확인하지 못했습니다.');
+    const para=overflowingBlock(body);
+    if(para===undefined){page++;continue;}
+    const p={kind:'body' as const,sec:0,para,offset:0};
+    // Only a generated owner, at most once. Never move the first block onto
+    // a blank page or accept an oversized block after the retry.
+    if(para===0||!available.delete(para)||a.paraProps(p).pageBreakBefore)
+      throw Error('한 쪽 안에 안전하게 배치할 수 없는 블록입니다. 내용을 나누어 주세요. 원본 문서는 유지했습니다.');
+    a.paragraph(p,{pageBreakBefore:true});
+    refreshDraftFlow(a);
+    page=Math.max(0,page-1);
+    yield;
+  }
+}
+
 // Only new public reports. A split heading can paint its last line twice
 // after HWPX reopen, even when the caret then reports a single page.
 // Use native painted runs and re-read them after each pagination change.
@@ -301,22 +362,20 @@ function protectReportHeadings(a:RhwpAdapter,locations:{kind:'paragraph'|'table'
     }
     const pageCount=a.pageCount;
     a.paragraph(start,{pageBreakBefore:true});
+    refreshDraftFlow(a);
     const moved=a.rect(start).pageIndex;
     if(moved!==page+1||moved+1<a.pageCount&&a.runs(moved+1).some(heading))
       throw Error('보고서 제목을 한 쪽에 배치할 수 없습니다.');
     // Do not force an extra page when a table cannot accompany the heading.
-    if(!split&&((!spills&&a.pageCount>pageCount)||!a.runs(moved).some(table)))
+    if(!split&&((!spills&&a.pageCount>pageCount)||!a.runs(moved).some(table))){
       a.paragraph(start,{pageBreakBefore:false});
+      refreshDraftFlow(a);
+    }
   }
   assertMarkdownSafety(a);
 }
 
 function exportMarkdownDraft(a: RhwpAdapter, plan: NativeDocumentPlan) {
-  if (plan.hwpxTableDraft) {
-    a.completeLocalBodyFlow();
-    a.doc.finalizeFreshTableLayout();
-    assertMarkdownSafety(a);
-  }
   const {bytes} = a.exportChecked();
   verifyMergedRoundtrip(a.doc, a, plan, bytes);
   return {bytes, pageCount: a.pageCount};
@@ -434,14 +493,11 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
     editor.retarget(before);editor.point({kind:'body',sec:0,para:host,offset:a.length({kind:'body',sec:0,para:host,offset:0})});
     return paragraphs.map(r=>r.map(x=>x.text).join('')).join('\n');
   };
-  // Generated content may span pages. Use the existing paragraph's explicit
-  // page-break-before command at a generated block boundary when the native
-  // layout puts that block below the body. This changes only this new document;
-  // it is not a repair of an opened file or a guess about source appearance.
-  // One bounded attempt per block; a block too large for a page still refuses.
-  const blockBelowBody=(paragraph:number,from=0)=>{
+  // Only for replay of pre-2.1.14 clipboard fragments. Their saved room
+  // commands were composed synchronously with per-block pagination.
+  const legacyOverflow=(paragraph:number)=>{
     let below=false;
-    for(let page=from;page<a.pageCount;page++){
+    for(let page=0;page<a.pageCount;page++){
       const info=a.readLayout('getPageInfo',page);
       if(a.runs(page).some(r=>r.secIdx===0&&(r.parentParaIdx??r.paraIdx)===paragraph&&r.text&&r.y+r.h>info.footerArea.y))below=true;
       const visit=(node:any)=>{if(node.pi===paragraph&&['Table','Shape'].includes(node.type)&&node.bbox&&node.bbox.y+node.bbox.h>info.footerArea.y)below=true;for(const child of node.children??[])visit(child);};
@@ -454,26 +510,9 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
       return detached&&b?.kind==='paragraph'&&b.role==='body'&&b.reportRole==='text'&&b.prefix===undefined&&noBreaks(b.runs)?b:null;
     };
     editor.point(first);
-    let precedingScanStart=0;
     for(let index=0;index<plan.blocks.length;index++){
       const block=plan.blocks[index],p=copy(editor.selection.focus);
       if(p.kind!=='body'||p.offset!==0||a.text(p)!=='')throw Error('마크다운 다음 블록의 빈 본문 위치가 아닙니다.');
-      // Appending to a detached blank draft can affect the current page and
-      // following pages. The final proof still visits every page.
-      let from=0,startsNewPage=false;
-      if(detached){
-        try{from=Math.max(0,a.rect(p).pageIndex-1);}
-        catch(error){
-          // At a full page the appended empty tail may lack a native caret.
-          // Its preceding block may also be a table host without a body caret.
-          // Reuse the last verified scan start and resolve the tail after input.
-          if(!locations.length||a.doc.getParagraphCount(p.sec)!==p.para+1||
-            a.hasBodyLayoutObject(p)||missingBodyGeometry(error,p)!=='page')throw error;
-          from=precedingScanStart;
-          startsNewPage=true;
-        }
-      }
-      if(detached)precedingScanStart=from;
       let body=flatBody(index);
       if(body){
         const preset=reportBlockFormat('text',undefined,'justify');
@@ -484,7 +523,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         try{
           for(let n=0;;n++){
             if(a.text(at)!==''||a.hasBodyLayoutObject(at))throw Error('보고서 새 본문 위치가 올바르지 않습니다.');
-            a.paragraph(at,{...preset.paragraph,pageBreakBefore:n===0&&startsNewPage});
+            a.paragraph(at,{...preset.paragraph,pageBreakBefore:false});
             const {text,end}=populateFlat(at,body.runs,character);
             positions.push(at);
             locations.push({kind:'paragraph',paragraph:at.para,text});
@@ -498,18 +537,13 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         editor.setTypingFormat({...character});
         for(const pos of positions){
           if(fitShortLines)lineFit.push(fitShortLastLine(editor,pos,true));
-          const page=Math.max(0,a.rect(pos).pageIndex-1);
-          if(blockBelowBody(pos.para,page)){
-            a.paragraph(pos,{pageBreakBefore:true});
-            if(blockBelowBody(pos.para,page))throw Error('한 쪽 안에 배치할 수 없는 보고서 문단입니다.');
-          }
         }
         yield;
         continue;
       }
       // Enter inherits paragraph properties: do not propagate a generated page
       // break to every following block. Other formatting uses the shared preset.
-      execute({type:'paragraph',props:{pageBreakBefore:startsNewPage}});
+      execute({type:'paragraph',props:{pageBreakBefore:false}});
       // A fitted preceding paragraph must not pass its tracking through Enter
       // into another generated paragraph, quote or table. OFF keeps the old path.
       if(fitShortLines)formatEmptyCommandParagraph(editor,{spacings:Array(7).fill(0)});
@@ -595,16 +629,16 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
         locations.push({kind:'table',paragraph:table.para,rows});
         const host:Position={kind:'body',sec:table.sec,para:table.para,offset:0};const inline=a.inline(host).find(x=>x.controlIndex===table.control);if(!inline)throw Error('새 표를 담은 본문 소유자가 없습니다.');editor.point({...host,offset:inline.offset+1});
       }
-      if(startsNewPage)a.rect(p);
       if(fitShortLines&&block.kind==='paragraph'&&block.role!=='quote'&&block.role!=='code')lineFit.push(fitShortLastLine(editor,p,detached));
-      if(blockBelowBody(p.para,from)){
+      if(plan.legacyClipboardPagination&&legacyOverflow(p.para)){
         const end=copy(editor.selection);editor.point(p);
         execute({type:'paragraph',props:{pageBreakBefore:true}});editor.retarget(end);
-        if(blockBelowBody(p.para,from))throw Error('한 쪽 안에 안전하게 배치할 수 없는 블록입니다. 내용을 나누어 주세요. 원본 문서는 유지했습니다.');
+        if(legacyOverflow(p.para))throw Error('한 쪽 안에 안전하게 배치할 수 없는 블록입니다. 내용을 나누어 주세요. 원본 문서는 유지했습니다.');
       }
       if(index<plan.blocks.length-1)execute({type:'break'});
       if(detached)yield;
     }
+    if(!plan.legacyClipboardPagination)yield* paginateDraft(a,locations);
     assertMarkdownSafety(a);
     return {plan,locations,lineFit,tableFit};
 }

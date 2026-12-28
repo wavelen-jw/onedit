@@ -15,7 +15,7 @@ type Wire<C extends Command> =
     mode:C['sample']['mode']; origin:string; offset:number; signature:string;
     cell?:NonNullable<C['sample']['source']>['cell']; snapshot?:true;
   }} :
-  C extends {type:'paste'} ? Pick<C,'type'|'structured'|'text'|'cellPasteMode'|'html'|'responseSpacing'> & {markdown?:true} :
+  C extends {type:'paste'} ? Pick<C,'type'|'structured'|'text'|'cellPasteMode'|'html'|'responseSpacing'> & {markdown?:true;latex?:true;stablePages?:true} :
   C;
 export type TransferIntent=Wire<Command>|GripMove;
 

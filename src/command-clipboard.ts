@@ -31,7 +31,12 @@ export function portablePaste(c:Paste):PortablePaste{
   if(c.markdown){
     const source=c.markdown.clipboardSource;
     if(!source)throw new PasteFormatUnavailable(unavailable);
-    return {type:'paste',text:source,markdown:true};
+    // Inline paste never invokes the detached block composer. Older journal
+    // entries must still produce their original fragment on server restart.
+    const [first]=c.markdown.blocks;
+    const fragment=c.markdown.blocks.length!==1||first.kind!=='paragraph'||first.role!=='body'||first.runs.some(run=>run.text.includes('\n'));
+    return {type:'paste',text:source,markdown:true,...(c.markdown.latex?{latex:true}:{}),
+      ...(fragment&&!c.markdown.legacyClipboardPagination?{stablePages:true}:{})};
   }
   if(c.mixedPicture||c.nativeHancomRange||c.hancomMixedBody)throw new PasteFormatUnavailable(unavailable);
   if(!c.html)return {type:'paste',text:c.text,...(c.cellPasteMode ? {cellPasteMode:c.cellPasteMode} : {})};
@@ -50,6 +55,7 @@ export function portablePaste(c:Paste):PortablePaste{
   return {type:'paste',text:c.text,html:fragment,responseSpacing:c.responseSpacing};
 }
 export function validPaste(c:PortablePaste){
+  if((c.latex||c.stablePages) && !c.markdown)return false;
   if(c.structured!==undefined){
     if(!c.structured||c.html!==undefined||c.markdown||c.responseSpacing)return false;
     decodeEnvelope(c.structured);
@@ -65,8 +71,10 @@ export function validPaste(c:PortablePaste){
 }
 export function bindPaste(c:PortablePaste):Paste{
   if(!c.markdown)return {...c,markdown:undefined};
-  const markdown=clipboardMarkdown('',c.text);
+  // Prior room journals must reproduce the text that was accepted at the time.
+  const markdown=clipboardMarkdown('',c.text,c.latex===true);
   if(!markdown)throw new PasteFormatUnavailable(unavailable);
+  if(!c.stablePages)markdown.legacyClipboardPagination=true;
   return {type:'paste',text:c.text,markdown};
 }
 function signature(a:RhwpAdapter,sample:FormatCopySample,stamp:string){

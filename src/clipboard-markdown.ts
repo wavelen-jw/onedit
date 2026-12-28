@@ -36,7 +36,7 @@ function hasReportHierarchy(blocks: MarkdownPlan["blocks"]): boolean {
   return false;
 }
 
-export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan | undefined {
+export function clipboardMarkdown(text: string, explicit?: string, readSymbols = true): MarkdownPlan | undefined {
   const source = (explicit || text).replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
   // Some chat copy buttons include a single outer Markdown code fence.
   const probe = source.slice(0, markdownLimits.characters);
@@ -55,9 +55,9 @@ export function clipboardMarkdown(text: string, explicit?: string): MarkdownPlan
   if (!explicit && !unwrapped && !hasMarkdownSyntax(probe)) return;
   let plan: MarkdownPlan;
   try {
-    plan = analyzeMarkdown({ source: content });
+    plan = analyzeMarkdown({ source: content }, false, false, readSymbols && !unwrapped);
     if (hasReportHierarchy(plan.blocks))
-      plan = analyzeMarkdown({ source: content, mode: "report" });
+      plan = analyzeMarkdown({ source: content, mode: "report" }, false, false, readSymbols && !unwrapped);
   }
   catch (error) {
     throw new PasteFormatUnavailable(error instanceof Error ? error.message : "마크다운 원문을 해석할 수 없습니다.", explicit || text);

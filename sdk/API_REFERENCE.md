@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.1.12`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.1.14`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -65,6 +65,16 @@ Binding은 `documentId, documentInstanceId, workingCopyId, mutationRevision, hos
 - v1 `getCapabilities().limits`는 기존 클라이언트의 wire 검증을 위해 기존 값을 담습니다. JSON 2 MiB, 파일 30 MiB, 선택 4,000 code point, 문맥 각 500자와 기존 스냅샷·제안·승인 만료 규칙은 유지합니다. 보고서 준비 중 조판은 최대 150초이며 1,000블록을 넘는 GFM에만 최대 720초가 적용됩니다. SDK 응답 대기는 위 최대치에 15초를 더한 값입니다.
 - 오류는 `code/message/retryable/recovery`. 오류 분기는 한국어 메시지가 아니라 [정본 코드](schema/surface.json) 기준으로 하세요. 충돌(`STALE_DOCUMENT`, `SOURCE_MISMATCH`)은 재선택·검토, 권한·승인(`PERMISSION_DENIED`, `APPROVAL_REQUIRED`, `INVALID_APPROVAL`)은 신뢰된 승인 경로 재확인, `RECOVERY_REQUIRED`는 복구용 사본 안내. 미지원 인자는 wire에서 `INVALID_REQUEST`로 먼저 거부될 수 있습니다(예: `format:'hwp'` 내보내기). 어떠한 거부도 빈 문서로 폴백하지 않습니다.
 
+### 간단한 LaTeX 기호 (2.1.13)
+
+개인 임베드의 `getCapabilities().notes`에 `inline-latex-symbols-v1`이 있으면 `prepareDocument`가 아래 규칙을 자동 적용합니다. Host 1.0 / wire 2 요청 스키마와 승인 방식은 같습니다.
+
+- Markdown 기본 모드와 `public-report-v1`, DocumentSpec의 제목·문단·목록 및 표(`rows`, 병합 `grid.cells`)에서 달러 한 쌍 안의 단일 명령을 문자로 바꿉니다. 예를 들어 `$\downarrow$ 120명`은 `↓ 120명`입니다. 숫자·단위·바깥 공백은 유지합니다.
+- 지원 명령은 대소문자를 구분합니다. `rightarrow leftarrow leftrightarrow uparrow downarrow Rightarrow Leftarrow Leftrightarrow`는 각각 → ← ↔ ↑ ↓ ⇒ ⇐ ⇔ 로 변환됩니다. `times div cdot pm mp le leq ge geq ne neq approx infty`는 × ÷ ⋅ ± ∓ ≤ ≤ ≥ ≥ ≠ ≠ ≈ ∞ 로 변환됩니다. 명령에는 역슬래시 하나를 붙입니다.
+- 이스케이프한 달러, 인라인 코드, 주소, 이중 달러, 복합·미완성·미지원 수식은 변환하지 않습니다. 기존 Markdown 구조 제한은 유지합니다. 코드 블록, 외부 링크 등 기존 미지원 입력은 계속 거부될 수 있습니다. 문자 표시가 필요한 경우 지원되는 DocumentSpec의 일반 텍스트를 사용하세요.
+- 실제 변환 시 `Prepared.warnings`에 `LATEX_SYMBOLS`가 한 번 들어갑니다. 예상 원문과 후보를 비교할 때 지원되는 위치의 위 치환만 허용하고, 그 밖의 차이가 있으면 승인하지 마세요. 경고 자체는 원문 일치의 증거가 아닙니다. 실제 후보의 `blocks`와 `layout`을 검토한 뒤 같은 `candidateId`와 `previewDigest`로 승인합니다. 재생성하면 새 승인이 필요합니다.
+- 기존 문서 열기, 선택 수정과 저장에는 이 규칙을 적용하지 않습니다. 공동편집 서버는 같은 버전을 사용하세요. 새 Markdown 붙여넣기는 필요한 경우에만 내부 명령에 `latex:true`를 기록하며 과거 명령은 당시 방식으로 재생합니다.
+
 ### GFM 인용문과 짧은 마지막 줄
 `getCapabilities().notes`에 `gfm-blockquote-v1`이 있는 런타임에서 일반 Markdown과 `public-report-v1` 모두 기존 호출을 사용합니다.
 
@@ -92,7 +102,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.1.12`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 Host SDK `2.1.14`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -198,7 +208,7 @@ Host SDK의 `checked-open-v1`은 HWPX에 내장된 PNG와 JPEG를 실제 형식�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.12/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.14/development/link-workspace/EMBED.md)
 
 
 ### Optional shared editor sync details (2.0.6)
@@ -268,7 +278,7 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 
 개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.
-# 온편집 2.1.12 진단 계약 · diagnostics-v1
+# 온편집 2.1.14 진단 계약 · diagnostics-v1
 
 Host 1.0 / wire 2. 기존 connect 인자 변경 없음. 인증된 read 권한의 기존 MessagePort에서만 사용. 아래 subscribe 직후 openDocument를 순서대로 보낸다. 한 클라이언트 한 구독. 구버전은 생략한다.
 

@@ -1,13 +1,14 @@
 import {AIError,fitsReportBytes,reportBudget} from './ai-integration/contract.js';
 import type {ReportBlockRole} from './report-block-presets.js';
 import { readSectionNumber, romanHeading, readRomanSection } from './report-section-number.js';
-import { Lexer } from './vendor/marked.js';
+import { hasMathNotation, mathSpan } from './latex-symbols.js';
+import { Lexer, type MarkedOptions } from './vendor/marked.js';
 
 export type MarkdownMode = 'source' | 'report';
 export type MarkdownDiagnostic = { id: string; code: string; line: number; column: number; source: string; message: string; severity: 'error' | 'confirm'; treatment: string };
 export type MarkdownRun = { text: string; bold?: boolean; italic?: boolean; strikethrough?: boolean; code?: boolean };
 export type MarkdownBlock = { kind: 'paragraph'; runs: MarkdownRun[]; role: 'body' | 'heading' | 'code' | 'quote' | 'list'; level?: number; prefix?: string; reportRole?: ReportBlockRole; quoteGroup?: number } | { kind: 'table'; rows: MarkdownRun[][][]; align: ('left' | 'center' | 'right' | null)[] };
-export type MarkdownPlan = { version: 1; mode: MarkdownMode; blocks: MarkdownBlock[]; diagnostics: MarkdownDiagnostic[]; ready: boolean; preview: string; clipboardSource?: string; renderedHtml?: boolean; trailingParagraphBreaks?: number };
+export type MarkdownPlan = { version: 1; mode: MarkdownMode; blocks: MarkdownBlock[]; diagnostics: MarkdownDiagnostic[]; ready: boolean; preview: string; clipboardSource?: string; legacyClipboardPagination?: true; latex?: 'literal'|'converted'; renderedHtml?: boolean; trailingParagraphBreaks?: number };
 export type MarkdownRequest = { source: string; mode?: MarkdownMode; acceptedDiagnostics?: string[]; fitShortLastLine?:boolean };
 export const markdownLimits = Object.freeze({ characters: 100000, blocks: 500, cells: 1000, columns: 12, depth: 8 });
 export function decodeMarkdownFile(bytes: Uint8Array): string {
@@ -22,7 +23,7 @@ const decodeEntities = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|qu
 });
 // No rendering of HTML and no URL fetching. Unsupported semantics stay visible
 // as exact Markdown literals, only after an explicit per-diagnostic acceptance.
-export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicReport=false): MarkdownPlan {
+export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicReport=false,readSymbols=true): MarkdownPlan {
   const { source, mode = 'source' } = request;
   if(request.fitShortLastLine!==undefined&&typeof request.fitShortLastLine!=='boolean')throw Error('마지막 줄 정리 옵션이 올바르지 않습니다.');
   if (typeof source !== 'string' || !source.trim()) throw Error('비어 있지 않은 Markdown이 필요합니다.');
@@ -38,6 +39,33 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
   if (request.acceptedDiagnostics !== undefined && (!Array.isArray(request.acceptedDiagnostics) || request.acceptedDiagnostics.some(x=>typeof x!=='string'))) throw Error('진단 승인 목록이 올바르지 않습니다.');
   if (/\p{Surrogate}/u.test(source)) throw Error('잘못된 Unicode surrogate 입력입니다.');
   const normalized = source.replace(/^\uFEFF/u,'').replace(/\r\n?/g,'\n');
+  // Per-parse lexer options. Keep the original source and diagnostic offsets,
+  // including the delimiters of unsupported math. Never reinterpret code or links.
+  let latex: MarkdownPlan['latex'];
+  const mathEnabled=readSymbols && hasMathNotation(normalized);
+  const gfm = (): MarkedOptions => ({
+    gfm:true, breaks:false,
+    ...(mathEnabled ? {extensions:{
+      renderers:{}, childTokens:{},
+      startInline:[(text:string)=>text.search(/\$|\\(?=\$|\(|\[)|\/\/|mailto:/i)],
+      inline:[function(text:string){
+        if(this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
+        // Marked owns ordinary web links. Also protect file and relative URLs
+        // that it would otherwise split into plain text and a math token.
+        const url=/^(?:\/\/|mailto:)[^\s<>"']+/i.exec(text)?.[0];
+        if(url?.includes('$'))return {type:'math-literal',raw:url,text:url};
+        // Let Marked unescape a run of literal backslashes in a single step.
+        const slashes=/^\\{2,}/.exec(text)?.[0];
+        if(slashes && text[slashes.length]!=='$'){
+          const pairs=Math.floor(slashes.length/2);
+          return {type:'escape',raw:slashes.slice(0,2*pairs),text:'\\'.repeat(pairs)};
+        }
+        const span=mathSpan(text,0);
+        if(!span || /\t|<(?:[a-z!/]|[?])|\]\(|:\/\//i.test(span.raw))return;
+        return {type:'math-literal', ...span};
+      }],
+    }} : {}),
+  });
   const diagnostics: MarkdownDiagnostic[] = [], blocks: MarkdownBlock[] = [];
   const diagnostic = (code:string, offset:number, raw:string, message:string, severity:'error'|'confirm'='confirm', treatment='원문 Markdown 기호·주소를 문자 그대로 보존') => {
     const before = normalized.slice(0,Math.max(0,offset)), line=before.split('\n').length, column=before.length-(before.lastIndexOf('\n')+1)+1;
@@ -75,6 +103,10 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
       if(++count>tokenLimit)tooLarge('Markdown 토큰');
       const where=normalized.indexOf(t.raw??'',at);const offset=where<0?at:where;at=offset+(t.raw?.length??0);
       if(t.type==='strong'||t.type==='em'||t.type==='del') runs.push(...inline(t.tokens,offset,depth+1,{...style,[t.type==='strong'?'bold':t.type==='em'?'italic':'strikethrough']:true},keepBreaks));
+      else if(t.type==='math-literal') {
+        latex=t.text===t.raw ? latex??'literal' : 'converted';
+        runs.push({...style,text:t.text});
+      }
       else if(t.type==='codespan') runs.push({...style,text:t.text,code:true});
       else if(t.type==='br') runs.push({...style,text:'\n'});
       else if(t.type==='escape') runs.push({...style,text:t.text});
@@ -113,7 +145,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
               !t.tokens?.some((token: any) => token.type !== 'text' && token.raw?.includes('\n'))) {
             let lineOffset = offset;
             for (const line of manual) {
-              blocks.push({kind:'paragraph',role:'body',runs:inline(Lexer.lexInline(line),lineOffset)});
+              blocks.push({kind:'paragraph',role:'body',runs:inline(Lexer.lexInline(line,gfm()),lineOffset)});
               lineOffset += line.length + 1;
             }
             if (blocks.length > blockLimit) tooLarge('문단/블록');
@@ -136,7 +168,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
             part.push(line.replace(/^ {0,3}> ?/,''));
           }
           if(part.length)chunks.push(part);
-          for(const chunk of chunks)visit(Lexer.lex(chunk.join('\n'),{gfm:true}),offset,depth+1,quote+1,quoteGroup??++quoteSequence);
+          for(const chunk of chunks)visit(Lexer.lex(chunk.join('\n'),gfm()),offset,depth+1,quote+1,quoteGroup??++quoteSequence);
         }else visit(t.tokens,offset,depth+1,quote+1);
       }
       else if(t.type==='code'){
@@ -146,7 +178,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
           // without a GFM parent. Fenced and ordinary code remain code.
           for(const line of rawLines){
             const m=/^( +)([-*※]) +(.*)$/.exec(line)!;
-            blocks.push({kind:'paragraph',role:'list',runs:inline(Lexer.lexInline(m[3]),offset),level:1+Math.ceil(m[1].length/2),prefix:m[2]+' '});
+            blocks.push({kind:'paragraph',role:'list',runs:inline(Lexer.lexInline(m[3],gfm()),offset),level:1+Math.ceil(m[1].length/2),prefix:m[2]+' '});
           }
           if(blocks.length>blockLimit)tooLarge('문단/블록');
           continue;
@@ -165,7 +197,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
           if(mode==='report'&&!quote){
             const rawLines=String(item.raw).split('\n'),indent=/^ */.exec(rawLines[0])![0].length;
             const cut=rawLines.findIndex((line:string,i:number)=>i>0&&line.trim()&&/^ */.exec(line)![0].length<=indent&&!/^ *(?:[-+*]|\d+[.)]) +/.test(line));
-            if(cut>0){const head=rawLines.slice(0,cut).join('\n');tail=rawLines.slice(cut).join('\n');tailOffset=Math.max(offset,itemOffset)+head.length+1;itemTokens=Lexer.lex(head.replace(/^ *([-+*]|\d+[.)]) +/,''),{gfm:true});}
+            if(cut>0){const head=rawLines.slice(0,cut).join('\n');tail=rawLines.slice(cut).join('\n');tailOffset=Math.max(offset,itemOffset)+head.length+1;itemTokens=Lexer.lex(head.replace(/^ *([-+*]|\d+[.)]) +/,''),gfm());}
           }
           const before=blocks.length;visit(itemTokens.filter((token:any)=>token.type!=='checkbox'),Math.max(offset,itemOffset),depth+1,quote,quoteGroup);
           for(const [index, continuation] of blocks.slice(before).entries()){
@@ -188,7 +220,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
             // Native numbering is intentionally not synthesized. Literal marker
             // preserves authored numbers; diagnostic discloses no auto-renumber.
           }
-          if(tail)visit(Lexer.lex(tail,{gfm:true}),tailOffset,depth,quote,quoteGroup);
+          if(tail)visit(Lexer.lex(tail,gfm()),tailOffset,depth,quote,quoteGroup);
         }
       } else if(t.type==='table'){
         const rows=[t.header,...t.rows];cellCount+=rows.length*t.header.length;
@@ -212,7 +244,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
       if(blocks.length>blockLimit)tooLarge('문단/블록');
     }
   };
-  const tokens=Lexer.lex(normalized,{gfm:true,breaks:false});
+  const tokens=Lexer.lex(normalized,gfm());
   if(Object.keys(tokens.links).length){
     const definition=/^ {0,3}\[[^\]]+\]:/m.exec(normalized);
     diagnostic('REFERENCE_DEFINITIONS',definition?.index??0,definition?.[0]??'', '참조형 링크 정의의 원문 위치·주소 보존은 아직 지원하지 않습니다. 인라인 링크로 직접 변경한 뒤 다시 확인하세요.','error','차단');
@@ -346,5 +378,5 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
   const accepted=new Set(request.acceptedDiagnostics??[]);
   const ready=diagnostics.every(d=>d.severity!=='error'&&accepted.has(d.id));
   const preview=blocks.map(b=>b.kind==='paragraph'?(b.prefix??'')+b.runs.map(r=>r.text).join(''):b.rows.map(row=>row.map(c=>c.map(r=>r.text).join('')).join(' | ')).join('\n')).join('\n');
-  return {version:1,mode,blocks,diagnostics,ready,preview};
+  return {version:1,mode,blocks,diagnostics,ready,preview,...(latex?{latex}:{})};
 }
