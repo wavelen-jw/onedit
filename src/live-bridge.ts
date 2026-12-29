@@ -1,3 +1,4 @@
+import {LiveCadence,peerInserts,regularWrite} from './live-cadence.js';
 import {confirmedText,prepareNativeReplay,receiptPath,replayPendingText} from './live-reconcile.js';
 import {LiveIdle} from './live-idle.js';
 import {diagnostics} from './editor-diagnostics.js';
@@ -309,7 +310,7 @@ export class LiveBridge implements SharedSession{
   private readonly transport=new LiveTransport({
     starting:()=>{this.offline=false;this.status()},
     authenticate:retry=>this.authenticate(retry),
-    message:(msg,current)=>this.receive(msg,current),
+    message:(msg,current,moreText)=>this.receive(msg,current,moreText),
     disconnected:code=>this.disconnected(code),
     failure:e=>this.stop(e)
   });
@@ -325,7 +326,7 @@ export class LiveBridge implements SharedSession{
   get admissionTimedOut(){return !this.hostAdmitted&&this.issue==='ENTER_TIMEOUT'}
   private disconnected(code:number){
     if(this.hostRole&&[4003,1008].includes(code)){void this.suspendHost('revoked');return}
-    this.unsentInsert=undefined;
+    this.cadence.reset();this.unsentInsert=undefined;
     this.inflight='';this.offline=true;this.active=false;this.trace('offline');diagnostics?.offline();
     this.peers.clear();this.laterPeers.clear();this.others=[];this.previousCursor=undefined;
     // A failed first connection consumes the admission. Reconnection is for
@@ -352,6 +353,7 @@ export class LiveBridge implements SharedSession{
     this.transport.cancelRetry();
   }
   suspend(){
+    this.cadence.flush();
     this.suspended=true;
     this.overlay.clear();
     if(this.active&&this.previousCursor)this.send({type:'blur',room:this.room});
@@ -391,7 +393,7 @@ export class LiveBridge implements SharedSession{
     this.allowExport();
     prepare();
     this.editor.history.detachSession(this);
-    this.active=this.ever=false;
+    this.active=this.ever=false;this.cadence.reset();
     this.overlay.clear();
     this.transport.close();
     this.inputEvents.abort();
@@ -572,18 +574,26 @@ export class LiveBridge implements SharedSession{
     });
   }
   private parkDrafts(){
+    this.cadence.reset();this.unsentInsert=undefined;
     // Never replay an outstanding edit onto a different historical branch.
     if(diagnostics&&(this.pending.length||this.review))diagnostics.metrics.holds++;
     this.unsent.push(...draftText(this.pending,this.drafts,this.review));
     this.review=this.reject=undefined;this.inflight='';this.pending=[];this.drafts={};
     this.endTypingRun();this.show();
   }
+  private readonly cadence = new LiveCadence(()=>{
+    try{this.pump()}catch(e){this.stop(e)}
+  });
+  private sentTick=0;
   private pump(){
     const op=this.pending[0];
-    if(!op||this.replacing||this.issue||this.inflight||!this.active||this.reject||!this.transport.writable)return;
+    if(!op||this.replacing||this.issue||this.inflight||!this.active||this.reject||!this.transport.writable||
+        this.terminal||this.idleBlocked||this.hostRole==='viewer'||this.documentId!==this.a.documentId)return;
     if(this.review&&this.review.submitting!==op.id)return;
     if(!clientSubmission(op,this.actor)){this.stop(Error('MISSING_TRANSACTION'));return}
+    this.cadence.sent(this.unsentInsert?.op===op?this.unsentInsert.op:undefined);
     this.unsentInsert=undefined;
+    this.sentTick=performance.now();
     this.inflight=op.id;this.sentAt=Date.now();
     const message={type:'submit' as const,room:this.room,action:op,edition:this.edition};
     this.transport.send(packBinary(message)??JSON.stringify(message));diagnostics?.send(op);
@@ -723,6 +733,7 @@ export class LiveBridge implements SharedSession{
     for(const k of names)this.verifiedText(flow,k,m.visible(k));
   }
   private stop(e:unknown){
+    this.cadence.reset();this.unsentInsert=undefined;this.receipts.cancel();
     this.idle?.dispose();this.idle=undefined;
     this.releaseDraftDb();
     this.inputEvents.abort();
@@ -980,7 +991,7 @@ export class LiveBridge implements SharedSession{
     else if(this.expires)byId('co-expiry').textContent='링크 만료 '+new Date(this.expires).toLocaleString('ko-KR');
     if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
   }
-  private async receive(msg:RoomMessage,current:()=>boolean){
+  private async receive(msg:RoomMessage,current:()=>boolean,moreText:boolean){
     if(this.issue)return;
     if(msg.type==='idleWarning'){this.idle?.warning();return}
     if(msg.type==='historyPart'){
@@ -1025,14 +1036,20 @@ export class LiveBridge implements SharedSession{
       // Keep batching during a burst (including a slow paint). Self receipts
       // can still unblock the outbox without waiting for a display timer.
       const ack=entry.action.id===this.inflight&&entry.action.actor===this.actor;
+      const regular=regularWrite(entry.action);
+      if(regular)this.cadence.observe(entry.action.actor,msg.pressure,ack?performance.now()-this.sentTick:undefined);
       // A peer receipt may already have armed the timer. An ACK must
       // validate all earlier receipts in order and release the next send
       // immediately, even then. During local typing collect concurrent
       // peer arrivals into one frame until that ACK or the timer.
       if(ack)diagnostics?.ack();
       else if(entry.action.actor!==this.actor)diagnostics?.received();
+      // Consecutive peer receipts in the same HTTP packet can share a
+      // single validated replay. Never defer the author's own ACK.
+      if(!regular){this.drain();return}
+      if(moreText&&entry.action.actor!==this.actor&&!this.replacing)return;
       const wait=receiptDelay(ack,!!this.inflight,this.receipts.scheduled,
-        performance.now()-this.lastRemotePaint,this.remotePaintMs);
+        performance.now()-this.lastRemotePaint,this.remotePaintMs,this.cadence.paintMs());
       const peer=entry.action.actor!==this.actor;
       if(wait||peer&&this.receipts.awaitingPaint)this.later(wait,peer);
       else this.drain();
@@ -1299,15 +1316,15 @@ export class LiveBridge implements SharedSession{
     }
     return this.prepareWrite(p,command.type==='insert'?command.text:command.type==='break'?'\n':'');
   }
-  // Only the final local insertion behind an outstanding server receipt is
-  // mutable. No timer, no second unacknowledged submission, no protocol change.
+  // Only the unsent tail may grow. It is backed up on every local edit,
+  // whether waiting for an ACK or for the fixed send deadline.
   private unsentInsert?:{op:Write;before:Model;start:Prior;at:number};
-  private prepareWrite(p:Prior,text:string,source:'insert'|'paste'='insert'):PendingChange{
+  private prepareWrite(p:Prior,text:string,source:'insert'|'paste'='insert',ime=false):PendingChange{
     must(fitsTextStream(text),
       '한 번에 일반 텍스트 1,024자와 64개 이하의 문단 나눔을 입력하세요.');
     const fresh=this.buildWrite(p,text,this.serial+1,source);
-    const plain=source==='insert'&&p.from===p.to&&textLength(text)===1&&text!=='\n'&&
-      !!this.inflight&&this.active&&!this.received.length&&!this.review&&!this.reject&&!this.replacing&&
+    const plain=!ime&&source==='insert'&&p.from===p.to&&textLength(text)===1&&text!=='\n'&&
+      this.active&&!this.needsSync&&peerInserts(this.received,this.actor)&&!this.review&&!this.reject&&!this.replacing&&
       !fresh.inputAt&&!this.model.replacements.has(fresh.group);
     const tail=this.unsentInsert;
     const join=plain&&tail&&this.pending.at(-1)===tail.op&&tail.op.id!==this.inflight&&
@@ -1359,7 +1376,7 @@ export class LiveBridge implements SharedSession{
       {target:op.target,group:op.group,endID:op.id+':'+(textLength(text)-1),at:performance.now()};
   }
   allowExport(){
-    this.writer();
+    this.writer();this.cadence.flush();
     must(this.active&&!this.replacing,'서버 연결과 동기화가 끝난 뒤 다시 시도하세요.');
     must(!this.ownerAttachment||this.actor==='A','내장 PDF 원본을 보존하기 위해 문서 소유자만 파일을 저장할 수 있습니다. 입력한 내용은 공동 문서에 반영됩니다.');
     must(this.pending.length===0&&this.received.length===0,'모든 참여자의 변경이 반영된 뒤에 다시 저장하세요.');
@@ -1380,12 +1397,13 @@ export class LiveBridge implements SharedSession{
     return out;
   }
   imeStart(selection:Selection){
+    this.cadence.flush();this.unsentInsert=undefined;
     const start=this.capture(selection);this.checkRange(start);
     const selected=[...start.baseline].slice(start.from,start.to).join('');
     this.trace('ime-start',{target:start.target});
     return (text:string)=>{
       if(text===selected){this.verify(this.model,this.flow,[start.target]);return}
-      return this.prepareWrite(start,text);
+      return this.prepareWrite(start,text,'insert',true);
     };
   }
   imeEnd(text:string){
@@ -1404,12 +1422,17 @@ export class LiveBridge implements SharedSession{
     this.drafts[op.id]=draft??{before:value(this.model.visible(op.target)),after:value(next.visible(op.target)),textHistory:true};
     this.model=next;this.pending.push(op);diagnostics?.enqueue(op);
     this.trace('local',{id:op.id,kind:op.type,target:op.target,group:op.group,ime:this.composing});
-    this.remember();this.pump();
+    this.remember();
+    const deferred=!this.inflight&&this.pending.length===1&&this.unsentInsert?.op===op&&
+      this.cadence.defer(this.unsentInsert.op);
+    if(!deferred)this.pump();
     if(this.active&&this.others.length>1&&!document.hidden&&op.type==='write'&&
         op.text&&!op.paste&&!op.cut.length&&!op.text.includes('\n'))this.receipts.inserted();
     this.status();
   }
-  endTypingRun(){this.typing=undefined}
+  endTypingRun(){
+    this.typing=undefined;this.cadence.flush();this.unsentInsert=undefined;
+  }
   depth(redo:boolean){
     const stack=this.model.stack(this.actor,redo);
     if(this.recoveryWindow)return this.recoveryWindow.depth(stack,this.journal);
@@ -1599,6 +1622,15 @@ export class LiveBridge implements SharedSession{
     this.receipts.cancel();
     if(this.issue||(!this.received.length&&!this.reject&&!this.needsSync))return;
     if(this.clearing)return;
+    // A replay changes seq and closes the unsent insert. Give it the
+    // remainder of its fixed send window. Do not postpone ACKs, commands,
+    // recovery or role changes, and do not rewrite an operation's base.
+    const remaining=this.cadence.pendingMs();
+    if(remaining&&!this.inflight&&!this.reject&&!this.needsSync&&!this.replacing&&!this.review&&
+        !this.recoveryDialog&&this.pending.length===1&&this.unsentInsert?.op===this.pending[0]&&
+        peerInserts(this.received,this.actor)){
+      this.later(remaining);return;
+    }
     if(this.recoveryDialog){
       // A peer edit or reconnect while the decision dialog is open invalidates
       // its preview. Re-evaluate against the latest journal and ask again.
@@ -1702,12 +1734,13 @@ export class LiveBridge implements SharedSession{
       const moved=!prev||prev.target!==t||prev.offset!==offset||prev.anchor!==anchor;
       // Sample only the final position of a short burst. Edits and acknowledgements
       // use pump() independently and never wait for this display-only throttle.
-      if(!prev||(moved?now-this.cursorSentAt>=350:this.cursorCorrection&&now>=this.cursorCorrection)){
+      const interval=this.cadence.cursorMs();
+      if(!prev||(moved?now-this.cursorSentAt>=interval:this.cursorCorrection&&now>=this.cursorCorrection)){
         this.previousCursor={actor:this.actor,target:t,offset,anchor,base:this.seq};
         this.cursorSentAt=moved?now:-Infinity;
         this.cursorCorrection=0;
         this.send({type:'cursor',room:this.room,target:t,offset,anchor,base:this.seq});
-      }else if(moved)this.presenceDue=this.cursorSentAt+350;
+      }else if(moved)this.presenceDue=this.cursorSentAt+interval;
     }
     // Do not publish speculative coordinates. Only project them for local display.
     this.overlay.update(this.editor,this.flow,this.edition,this.seq,this.displayPeers(),this.others,this.aliases,t);

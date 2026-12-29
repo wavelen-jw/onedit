@@ -154,6 +154,29 @@ export function groupableWrite(action,weight){
     Array.isArray(action.cut)&&action.cut.length<=64;
 }
 
+// One sample per durable plain-text turn. Elapsed time starts at this
+// room's mailbox and includes lane wait, engine work and the SQLite receipt.
+// Ignore the current group when counting requests still waiting behind it.
+// Keep only a coarse, short-lived level here, never in a journal entry.
+export function writePressure(){
+  let level=0,quiet=0,last=-Infinity;
+  function current(now){
+    if(now-last>=2000)level=quiet=0;
+    return level;
+  }
+  function sample(receivedAt,now,waiting){
+    current(now);
+    last=now;
+    const ms=now-receivedAt;
+    const next=ms>=140||waiting>=8?2:ms>=40||waiting>=3?1:0;
+    if(next>level){level=next;quiet=0}
+    else if(level===2?ms>=90||waiting>=5:!level||ms>=25||waiting>=2)quiet=0;
+    else if(++quiet===2){level--;quiet=0}
+    return level;
+  }
+  return {current,sample};
+}
+
 // A refusal consumes no revision. A repeated receipt can only acknowledge
 // an existing revision. Verify the entire response before sending any row.
 export function validBatchReceipts(items,batch,start,edition,view){

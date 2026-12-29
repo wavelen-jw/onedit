@@ -15,7 +15,7 @@ assert.deepEqual(selected,provenance.files);
 assert(readFileSync(join(here,'workspace-integrity.mjs'),'utf8').includes(`const wasmSha='${selected['rhwp_bg.wasm']}'`));
 assert(Object.values(manifest.files).includes(selected['rhwp_bg.wasm']));
 for(const [name,sum] of Object.entries(selected))assert.equal(hash(readFileSync(join(root,'development/core',name))),sum);
-for(const f of ['live-flow','live-history','live-model','live-bridge']){
+for(const f of ['live-flow','live-history','live-model','live-bridge','live-frames']){
  assert.equal(readFileSync(join(input,'src',f+'.js')).length>0,true);
 }
 const inventory=JSON.parse(readFileSync(join(input,'runtime-files.json')));
@@ -25,7 +25,7 @@ for(const [path,digest] of Object.entries(inventory)){
 }
 process.umask(0o077);
 mkdirSync(dest,{mode:0o700});
-for(const name of ['room.mjs','room-host.mjs','room-approval.mjs','room-resume.mjs','room-engine.mjs','room-edit-source.mjs','room-delivery.mjs','workspace-pool.mjs','workspace-commits.mjs','workspace-writer.mjs','workspace-ledger.mjs','workspace-status.mjs','room-access.mjs','room-history.mjs','room-recovery.mjs','source.mjs','workspace-room.mjs','workspace-residency.mjs','workspace-server.mjs','workspace-routes.mjs','workspace-routes-test.mjs','drafts-test.mjs','replay-test.mjs','workspace-retention.mjs','transfer.mjs','workspace-assets.mjs','workspace-releases.mjs','workspace-integrity.mjs','start-workspace.mjs','start-workspace-linux.sh','editor-test.mjs','travel-test.mjs','transaction-test.mjs','command-coverage.mjs','command-parity-test.mjs','parity-test.mjs','model-test.mjs','history-test.mjs','recovery-test.mjs','gateway-test.mjs','runtime-test.mjs','resource-test.mjs','pool-test.mjs','pool-fixture.mjs','README.md'])copyFileSync(join(here,name),join(dest,name));
+for(const name of ['room.mjs','room-poll.mjs','room-poll-test.mjs','room-host.mjs','room-approval.mjs','room-resume.mjs','room-engine.mjs','room-edit-source.mjs','room-delivery.mjs','workspace-pool.mjs','workspace-commits.mjs','workspace-writer.mjs','workspace-ledger.mjs','workspace-status.mjs','room-access.mjs','room-history.mjs','room-recovery.mjs','source.mjs','workspace-room.mjs','workspace-residency.mjs','workspace-server.mjs','workspace-routes.mjs','workspace-routes-test.mjs','drafts-test.mjs','replay-test.mjs','workspace-retention.mjs','transfer.mjs','workspace-assets.mjs','workspace-releases.mjs','workspace-integrity.mjs','start-workspace.mjs','start-workspace-linux.sh','editor-test.mjs','travel-test.mjs','transaction-test.mjs','command-coverage.mjs','command-parity-test.mjs','parity-test.mjs','model-test.mjs','history-test.mjs','recovery-test.mjs','gateway-test.mjs','runtime-test.mjs','resource-test.mjs','pool-test.mjs','pool-fixture.mjs','README.md'])copyFileSync(join(here,name),join(dest,name));
 mkdirSync(join(dest,'qa'));
 copyFileSync(join(here,'qa','table-fixtures.py'),join(dest,'qa','table-fixtures.py'));
 for(const name of ['fixture','session-browser','boundary-browser','fit-fixture','style-fixture','ui-lab','commands-browser','compare-browser','identity-browser','paragraph-browser','selection-browser','concurrent-browser','clipboard-browser','soft-browser','asset-browser','grip-browser','pastepeer-browser'])copyFileSync(join(here,'qa',name+'.mjs'),join(dest,name+'.mjs'));

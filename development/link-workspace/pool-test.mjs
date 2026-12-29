@@ -151,7 +151,10 @@ test('a busy lane expires only idle siblings and reloads them in FIFO order',asy
   const identity='busy-sweep',files=createRuntimeFiles(),idleMs=60000;
   workspaceLedger(home,identity,true).close();
   const pool=createPool({home,identity,storagePin:pin,files,idleMs,workers:1,maxDocs:3,maxBytes:64<<20,limit:3});
-  t.after(async()=>{await pool.close();files.clear();rmSync(path,{recursive:true,force:true})});
+  t.after(async()=>{
+    await pool.close();files.clear();rmSync(path,{recursive:true,force:true});
+    assert.equal(pool.stats().lanes[0].rooms,0);
+  });
   async function create(){
     const credentials=freshCredentials(2),id=credentials.room,dir=join(home,id);
     mkdirSync(dir);
@@ -164,6 +167,7 @@ test('a busy lane expires only idle siblings and reloads them in FIFO order',asy
     action:write('A',1,0,body,'검')});
   const before=pool.stats();
   assert.equal(before.resident,3);
+  assert.equal(before.lanes[0].rooms,3);
   // Run both sweeps in this turn, before worker messages can be processed.
   const first=pool.run(busy.id,{kind:'status',expect:busy.stamp});
   const second=pool.run(queued.id,{kind:'status',expect:queued.stamp});

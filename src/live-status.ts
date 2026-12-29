@@ -62,6 +62,8 @@ export function statusView(s: Display) {
     connected = s.active && !s.issue;
   return {
     stage: label(s),
+    warnUnconfirmed: !!s.issue && (s.issue !== '공유 종료' ||
+      !!(s.queued || s.count || s.composing || s.staging || s.review || s.resume)),
     owner,
     connected,
     share: owner && connected && !s.sealed,
@@ -134,9 +136,9 @@ export function paintStatus(s: Display, view: ReturnType<typeof statusView>, res
   }
   hidden(byId('co-peers'), !view.showPeers);
   const help = byId('co-help');
-  hidden(help, !s.ever || (!s.issue && !s.warning));
+  hidden(help, !s.ever || (!view.warnUnconfirmed && !s.warning));
   if (!help.hidden)
-    text(help, s.issue
+    text(help, view.warnUnconfirmed
       ? '이 창의 미확정 입력은 공유되지 않았습니다. 다른 참여자와 내용을 확인하세요.'
       : s.warning);
   // The collaborative head counts operations, independently of Host saves.

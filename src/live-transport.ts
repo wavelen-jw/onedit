@@ -1,3 +1,4 @@
+import { LiveSocket } from './live-socket.js';
 import { channel, memberPath } from './live-connection.js';
 import { pendingUpgrade } from './live-host.js';
 import { HistoryInbox, type Rejection } from './live-replay.js';
@@ -38,19 +39,37 @@ export type RoomReady = History & {
 export type RoomMessage =
   | RoomReady
   | (History & { type: 'restored'; from: number; restoredAt?: number })
-  | { type: 'idleWarning' | 'historyPart' | 'sealed' }
+  | { type: 'idleWarning' | 'sealed' }
+  | { type: 'historyPart'; edition: number; from: number; entries: Entry[] }
   | { type: 'closed'; reason: string }
   | { type: 'online'; actors: string[]; names?: Record<string, string>; away?: string[] }
   | ({ type: 'renewed' } & Invitation)
-  | { type: 'commit'; entry: Entry; edition: number }
+  | { type: 'commit'; entry: Entry; edition: number; pressure?: 1 | 2 }
   | { type: 'blur'; actor: string }
   | ({ type: 'cursor' } & Peer)
   | ({ type: 'reject' } & Rejection);
 
+type Incoming = RoomMessage | { type: 'awake'; nonce: number };
+
+// Look ahead only within an already validated HTTP packet. Never look
+// across a cursor, document change, command or a discontinuity in the log.
+function adjacentText(message: Incoming, next?: Incoming) {
+  return (
+    message.type === 'commit' &&
+    next?.type === 'commit' &&
+    message.edition === next.edition &&
+    message.entry.seq + 1 === next.entry.seq &&
+    message.entry.action.type === 'write' &&
+    next.entry.action.type === 'write' &&
+    !message.entry.action.members &&
+    !next.entry.action.members
+  );
+}
+
 type ConnectionEvents = {
   starting(): void;
   authenticate(retry: boolean): { last: number; edition: number } | undefined;
-  message(message: RoomMessage, current: () => boolean): Promise<void>;
+  message(message: RoomMessage, current: () => boolean, moreText: boolean): Promise<void>;
   disconnected(code: number): void;
   failure(error: unknown): void;
 };
@@ -58,8 +77,8 @@ type ConnectionEvents = {
 // A history buffer, authentication frontier and delivery queue live for exactly
 // one socket. The bridge alone owns the document, admission policy and outbox.
 export class LiveTransport {
-  private socket?: WebSocket;
-  private warming?: WebSocket;
+  private socket?: LiveSocket;
+  private warming?: LiveSocket;
   private upgrade?: ReturnType<typeof pendingUpgrade>;
   private retryTimer?: number;
   private attempts = 0;
@@ -83,9 +102,7 @@ export class LiveTransport {
     return !!this.probeSince && now - this.probeSince >= 1500;
   }
   private create() {
-    return new WebSocket(
-      (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + channel('/live'),
-    );
+    return new LiveSocket(channel('/live'));
   }
   // Transport-only overlap. No ticket is read or sent before authenticate.
   preconnect(cancel: () => void) {
@@ -99,7 +116,12 @@ export class LiveTransport {
   warm() {
     if (this.attached || this.upgrade || this.warming) return;
     try {
-      this.warming = this.create();
+      const warm = (this.warming = this.create());
+      warm.onclose = ({ code }) => {
+        if (warm !== this.warming) return;
+        this.warming = undefined;
+        if (code === 4003 || code === 1008) this.events.disconnected(code);
+      };
     } catch {
       /* connect retries normally */
     }
@@ -121,7 +143,7 @@ export class LiveTransport {
     const socket = this.socket;
     this.socket = undefined;
     this.probeSince = this.joiningSince = 0;
-    if (socket) socket.onmessage = socket.onopen = socket.onclose = null;
+    if (socket) socket.onpacket = socket.onmessage = socket.onopen = socket.onclose = null;
     return socket;
   }
   close() {
@@ -183,10 +205,10 @@ export class LiveTransport {
         fail(e);
       }
     };
-    const receive = (data: string | ArrayBuffer) => {
+    const decode = (data: string | ArrayBuffer): Incoming =>
+      data instanceof ArrayBuffer ? unpackBinary(new Uint8Array(data), 'commit') : JSON.parse(data);
+    const receive = (msg: Incoming, moreText = false) => {
       if (!current()) return;
-      const msg =
-        data instanceof ArrayBuffer ? unpackBinary(new Uint8Array(data), 'commit') : JSON.parse(data);
       if (msg.type === 'awake') {
         if (this.probeSince && this.probeNonce === msg.nonce) {
           this.probeSince = 0;
@@ -208,13 +230,23 @@ export class LiveTransport {
           this.nextProbe = Date.now() + 15000;
         }
       }
-      return this.events.message(msg, current);
+      return this.events.message(msg, current, moreText);
     };
     // Preserve message order across asynchronous first-draft restoration.
     let order = Promise.resolve();
-    socket.binaryType = 'arraybuffer';
     socket.onmessage = (e) => {
-      order = order.then(() => receive(e.data)).catch(fail);
+      order = order.then(() => (current() ? receive(decode(e.data)) : undefined)).catch(fail);
+    };
+    socket.onpacket = (packet) => {
+      order = order
+        .then(async () => {
+          if (!current()) return;
+          const messages = packet.map(decode);
+          for (let i = 0; i < messages.length && current(); i++) {
+            await receive(messages[i], adjacentText(messages[i], messages[i + 1]));
+          }
+        })
+        .catch(fail);
     };
     socket.onclose = (e) => {
       if (!current()) return;

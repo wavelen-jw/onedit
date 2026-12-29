@@ -2,7 +2,7 @@
 
 온편집은 브라우저에서 **HWP·HWPX 문서를 열고, 혼자 또는 동료와 함께 편집한 뒤 HWPX로 저장**하는 한글 문서 편집기입니다. PC와 모바일에서 바로 사용할 수 있고, Host SDK로 다른 서비스의 화면에 편집기를 넣을 수도 있습니다.
 
-[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.1.20 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.20) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
+[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.1.23 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.23) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
 
 ## 주요 기능
 
@@ -51,13 +51,13 @@
 
 ## 용도별 다운로드
 
-[2.1.20 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.20)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
+[2.1.23 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.1.23)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
 
 | 용도 | 내려받을 파일 |
 |---|---|
 | 내 컴퓨터에서 개인 편집 | `onedit-browser-runtime.tar.gz` |
 | 공동편집 서버 직접 운영 | `onedit-link-workspace.tar.gz` |
-| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.1.20.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
+| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.1.23.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
 | 브라우저 실행 파일 재빌드 | `onedit-app-source.tar.gz`와 `onedit-browser-runtime.tar.gz` |
 | Core 바이너리 또는 문서만 열람 | `onedit-core-binary.tar.gz`, `onedit-release-documentation.tar.gz` |
 
@@ -87,7 +87,7 @@ cd onedit-workspace
 node start-workspace.mjs --new
 ```
 
-**소유자 전용 주소는 비공개로 보관**하고, 참여자에게는 문서별 공유 링크만 전달하세요. 다른 컴퓨터에서 접속하려면 전용 HTTPS 주소를 설정하고 WebSocket 연결을 허용해야 합니다.
+**소유자 전용 주소는 비공개로 보관**하고, 참여자에게는 문서별 공유 링크만 전달하세요. 다른 컴퓨터에서 접속하려면 전용 HTTPS 주소를 설정하세요. 공동편집은 WebSocket 연결을 먼저 시도하고 처음 연결할 수 없는 환경에서는 같은 주소의 HTTPS 요청으로 전환합니다. [프록시 설정](development/link-workspace/EMBED.md)을 확인하세요.
 
 기본 설정에서는 방 생성 개수를 제한하지 않습니다. 운영자는 `ONEDIT_ROOM_LIMIT`으로 상한을 지정할 수 있습니다. 동시 연결, 메모리에 유지하는 문서 수, 디스크 여유 공간에 대한 보호 기준은 별도로 적용됩니다. 재시작할 때는 같은 버전에서 터미널에 안내된 `--resume` 명령을 사용합니다. [공동편집 운영 안내](development/link-workspace/README.md)
 
@@ -96,7 +96,7 @@ node start-workspace.mjs --new
 같은 릴리스의 Host SDK와 SDK용 런타임을 준비합니다. 앱 프로젝트 폴더에 SDK 파일을 놓고 설치와 계약 검사를 실행하세요.
 
 ```bash
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.1.20.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.1.23.tgz
 node node_modules/onedit-ai-host-sdk/tests/contract.test.mjs
 ```
 

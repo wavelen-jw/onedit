@@ -6,7 +6,7 @@ import { sha } from './workspace-integrity.mjs';
 export const recoveryHistory = 'recovery-base-v1';
 
 // Every HTTP operation has exactly one admission rule. Only Host operations
-// accept JSON, only start accepts an HWPX, and live is upgrade-only.
+// accept JSON, only start accepts an HWPX. Both live transports share socket admission.
 const routes = new Map([
   ['shared/document', 'invite'],
   ['shared/save', 'member'],

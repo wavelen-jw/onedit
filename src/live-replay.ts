@@ -94,8 +94,11 @@ export function validRestoreHead(m:{logFrom?:number,restoredAt?:number,head:numb
 // burst, capped at two more frames. Never debounce a receipt that frees an
 // outgoing operation. A pending timer keeps its original deadline.
 const frameMs = 18;
-export function receiptDelay(ack:boolean, pending:boolean, scheduled:boolean, sincePaint:number, paintMs:number) {
+export function receiptDelay(ack:boolean, pending:boolean, scheduled:boolean, sincePaint:number, paintMs:number, cadence=0) {
   if (ack) return 0;
+  // Bind the cycle to the preceding paint. Later arrivals never extend it.
+  // Keep the old render-cost guard for a slow frame or pending ACK.
+  if (sincePaint < cadence) return Math.ceil(cadence - sincePaint);
   const window = Math.min(3 * frameMs, Math.max(frameMs, Math.ceil(paintMs)));
   if (!pending && !scheduled && sincePaint >= window) return 0;
   return sincePaint < window ? window : frameMs;

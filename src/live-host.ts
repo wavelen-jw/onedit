@@ -1,3 +1,4 @@
+import type {LiveSocket} from './live-socket.js';
 import type {LiveBridge} from './live-bridge.js';
 export const hostRoom=typeof window!=='undefined'&&window!==window.parent&&location.pathname==='/ai/live/';
 type LoadOffer=(accept:()=>void)=>void;
@@ -12,9 +13,9 @@ export function mountAdmission(start:NonNullable<typeof admitHost>){admitHost=st
 // Only the transport upgrade may overlap redeem. A pending socket has no
 // ticket, message handlers, document or retry loop. The gateway drops idle
 // unauthenticated sockets after 5 s. Leave time to deliver the first frame.
-export function pendingUpgrade(room:string,open:()=>WebSocket,cancel:()=>void){
+export function pendingUpgrade(room:string,open:()=>LiveSocket,cancel:()=>void){
   const deadline=Date.now()+3500;
-  let socket:WebSocket;
+  let socket:LiveSocket;
   try{socket=open()}catch{return}
   let pending=true;
   const timer=setTimeout(close,3500);

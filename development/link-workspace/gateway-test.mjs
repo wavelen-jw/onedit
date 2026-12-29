@@ -5,12 +5,60 @@ import {mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {roomMailbox,validBatchReceipts,deliverBatch} from './room-delivery.mjs';
+import {roomMailbox,validBatchReceipts,deliverBatch,writePressure} from './room-delivery.mjs';
 import {verifyPreview} from './room-host.mjs';
 import {validSaveReceipt} from './room-recovery.mjs';
 import {History,configureLedger,ledgerWriter} from './room-history.mjs';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {createCommitter} from './workspace-commits.mjs';
+import {nextLaneJob} from './workspace-pool.mjs';
+
+test('write pressure follows durable turns, recovers through hysteresis and expires per room',()=>{
+  const a=writePressure(),b=writePressure();
+  let now=0;
+  const sample=(ms,waiting=0)=>{now+=ms;return a.sample(now-ms,now,waiting)};
+  assert.equal(sample(39),0);
+  assert.equal(sample(40),1);
+  assert.equal(sample(140),2);
+  assert.equal(b.sample(now-1,now,0),0);
+  assert.equal(sample(5),2);
+  assert.equal(sample(90),2);
+  assert.equal(sample(5),2);
+  assert.equal(sample(5),1);
+  assert.equal(sample(25),1);
+  assert.equal(sample(5),1);
+  assert.equal(sample(5),0);
+  assert.equal(sample(1,3),1);
+  assert.equal(sample(1,8),2);
+  assert.equal(a.current(now+1999),2);
+  now+=2000;
+  assert.equal(sample(1),0);
+});
+
+test('hot and cold rooms both progress under load without bypassing open or export limits',()=>{
+  const w={jobs:[],cache:new Set(),ahead:0},totals={aged:0,priority:0};
+  const add=(id,at,kind='submit')=>w.jobs.push({id,at,job:{kind}});
+  const take=now=>{
+    const index=nextLaneJob(w,t=>t.job.kind==='submit',now,totals);
+    if(index>=0)return w.jobs.splice(index,1)[0].id;
+  };
+  add('save',0,'save');add('start',0,'start');
+  for(let i=0;i<6;i++)add('cold'+i,1);
+  for(let i=0;i<29;i++){
+    const id='hot'+i;
+    w.cache.add(id);add(id,2);
+  }
+  for(let i=0;i<8;i++)assert.equal(take(99),'hot'+i);
+  assert.equal(take(99),'cold0');
+  for(let i=0;i<5;i++){
+    for(let j=0;j<4;j++)assert.equal(take(101),'hot'+(i*4+j+8));
+    assert.equal(take(101),'cold'+(i+1));
+  }
+  assert.equal(take(101),'hot28');
+  assert.equal(take(101),undefined);
+  assert.deepEqual(totals,{aged:5,priority:28});
+  assert.deepEqual(w.jobs.map(j=>j.id),['save','start']);
+});
 
 function fixture(){
   let generation=0;

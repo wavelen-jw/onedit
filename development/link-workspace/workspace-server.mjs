@@ -9,7 +9,7 @@ import {workspaceLedger,format} from './workspace-ledger.mjs';
 import {sha} from './workspace-integrity.mjs';
 import {createPool} from './workspace-pool.mjs';
 import {durations} from './workspace-commits.mjs';
-import {createSession,acceptSocket,liveSockets,ping} from './room.mjs';
+import {createSession,acceptSocket,liveSockets,livePosts,ping} from './room.mjs';
 import {once} from 'node:events';
 import {resumeStore} from './room-resume.mjs';
 import {statusIndex} from './workspace-status.mjs';
@@ -217,6 +217,18 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     if(req.method==='GET'){lastStatic=Date.now();return files.serveStatic(req,res,origin)}
     if(req.method!=='POST'||!same(req))return reply(res,403,'DENIED');
     if(req.url==='/api/feature-usage')return reply(res,204,'');
+    const match=parseRoomRoute(req.url);
+    if(match?.path==='live'){
+      if(!known.has(match.id))return reply(res,403,'DENIED');
+      if(req.headers['x-galpi-live']==='enter'){
+        if(browserLibraries&&!admit(req,'ws',300,60000))return reply(res,429,'CAPACITY');
+        if(connections()-pending.size>=maxConnections){
+          res.setHeader('X-Galpi-Close','4009');
+          return reply(res,409,'CAPACITY');
+        }
+      }
+      return posts.handle(req,res,match.id);
+    }
     if(req.headers['x-onedit-room']!=='1')return reply(res,403,'DENIED');
     const len=Number(req.headers['content-length']||0);
     if(req.headers['transfer-encoding']||!Number.isSafeInteger(len)||len<0||len>64*1024*1024)
@@ -276,8 +288,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
       return reply(res,201,{id,owner:credentials.tickets[0],...(info.hostOnly?{hostOnly:true}:{}),...(lifetime?{lifetime}:{}),
         ...(history?{history}:{})});
     }
-    const match=parseRoomRoute(req.url);
-    if(!match||match.path==='live')return reply(res,404,'DENIED');
+    if(!match)return reply(res,404,'DENIED');
     const {id,path}=match,info=known.get(id);
     if(browserLibraries&&path==='shared/start'&&!admit(req,'upload',40,60000))return reply(res,429,'CAPACITY');
     const status=admissionStatus(path,{
@@ -321,40 +332,47 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
        req.headers.upgrade?.toLowerCase()!=='websocket'||!req.headers['sec-websocket-key']||
        req.headers['sec-websocket-version']!=='13')return bad();
     if(browserLibraries&&!admit(req,'ws',300,60000))return bad();
-    if(stopping||ws.clients.size-pending.size>=maxConnections)return bad();
-    const id=match.id,info=known.get(id);
+    if(stopping||connections()-pending.size>=maxConnections)return bad();
     ws.handleUpgrade(req,sock,head,s=>{
       s.transport=sock;
-      const line=handshakes.get(id)??new Set();
-      const oldest=set=>set.values().next().value;
-      if(line.size>=state.n+1)oldest(line).evict();
-      if(pending.size>=maxPending)oldest(pending).evict();
-      const entry={evict(){release();s.terminate()}};
-      function release(){
-        if(!pending.delete(entry))return;
-        s.off('close',release);
-        line.delete(entry);
-        if(!line.size)handshakes.delete(id);
-      }
-      line.add(entry);pending.add(entry);handshakes.set(id,line);
-      s.once('close',release);
-      acceptSocket(s,(socket,msg)=>{
-        // Other sockets can finish their handshake after this upgrade.
-        if(ws.clients.size-pending.size>=maxConnections){socket.close(4009,'Full');return}
-        // Reject guesses before creating a room, compiling Core or opening a file.
-        if(!matches(msg.ticket,info.credentials.tickets[0])){
-          const link=readLink(join(home,id),info.credentials);
-          if(!live.get(id)?.hasGrant(msg.ticket)&&!parked.permits(id,msg.ticket)&&!memberIndex(info.credentials,link,msg.ticket))throw Error('DENIED');
-        }
-        try{session(id).connect(socket,msg)}
-        catch(e){
-          if(e.message!=='CAPACITY'||!(parked.permits(id,msg.ticket)||live.get(id)?.hasGrant(msg.ticket)))throw e;
-          socket.close(4009,'Full');return;
-        }
-        if(socket.readyState===1)release();
-      },acceptsApp);
+      handshake(s,match.id);
     });
   });
+  // Both transports compete for the same bounded pending and authenticated
+  // slots. Neither transport can create a room before ticket validation.
+  const posts=livePosts(handshake,reserve);
+  const connections=()=>ws.clients.size+posts.size;
+  function handshake(s,id){
+    const info=known.get(id);
+    const line=handshakes.get(id)??new Set();
+    const oldest=set=>set.values().next().value;
+    if(line.size>=state.n+1)oldest(line).evict();
+    if(pending.size>=maxPending)oldest(pending).evict();
+    const entry={evict(){release();s.terminate()}};
+    function release(){
+      if(!pending.delete(entry))return;
+      s.off('close',release);
+      line.delete(entry);
+      if(!line.size)handshakes.delete(id);
+    }
+    line.add(entry);pending.add(entry);handshakes.set(id,line);
+    s.once('close',release);
+    acceptSocket(s,(socket,msg)=>{
+      // Other sockets can finish their handshake after this upgrade.
+      if(connections()-pending.size>=maxConnections){socket.close(4009,'Full');return}
+      // Reject guesses before creating a room, compiling Core or opening a file.
+      if(!matches(msg.ticket,info.credentials.tickets[0])){
+        const link=readLink(join(home,id),info.credentials);
+        if(!live.get(id)?.hasGrant(msg.ticket)&&!parked.permits(id,msg.ticket)&&!memberIndex(info.credentials,link,msg.ticket))throw Error('DENIED');
+      }
+      try{session(id).connect(socket,msg)}
+      catch(e){
+        if(e.message!=='CAPACITY'||!(parked.permits(id,msg.ticket)||live.get(id)?.hasGrant(msg.ticket)))throw e;
+        socket.close(4009,'Full');return;
+      }
+      if(socket.readyState===1)release();
+    },acceptsApp);
+  }
   try{httpd.listen(port,listenHost);await once(httpd,'listening')}
   catch(error){clearInterval(heartbeat);clearInterval(sweep);ws.close();throw error}
   // Binding the original port fences a second instance before maintenance.
@@ -372,7 +390,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   // credential, or room registration participates in speculative warmup.
   pool.prime();
   return {origin,get launcher(){return origin+'/#workspace='+state.token},get active(){return live.size-Number(!!controlId)},
-    runtimeStats:()=>({...files.stats(),entryStages:entryStages.read(),pool:pool.stats(),parked:parked.stats(),connections:ws.clients.size,uploading:buffers.upload,buffers:{...buffers}}),
+    runtimeStats:()=>({...files.stats(),entryStages:entryStages.read(),pool:pool.stats(),parked:parked.stats(),connections:connections(),uploading:buffers.upload,buffers:{...buffers}}),
     // Local supervisor only. Kill the actual lane, not a per-room mock.
     async stopWorker(id){
       await pool.stopWorker(id);
@@ -380,7 +398,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     },
     async close(){
       stopping=true;clearInterval(sweep);clearInterval(heartbeat);
-      for(const s of ws.clients)s.terminate();
+      posts.close();for(const s of ws.clients)s.terminate();
       ws.close();
       const complete=once(httpd,'close');
       httpd.close();httpd.closeAllConnections();

@@ -121,6 +121,26 @@ function checkedWrites({id,job},m){
   return accepted;
 }
 
+// Jobs are already serialized per room. FIFO within each class, at most
+// eight hot submissions while background work is eligible. After a 100 ms
+// wait, schedule an older cold job after 4 hot jobs, even if the cold queue
+// stays full. A blocked export or open cannot take the reserved slot.
+export function nextLaneJob(w,ready,now,totals){
+  const high=w.jobs.findIndex(t=>t.job.kind==='submit'&&w.cache.has(t.id));
+  const low=w.jobs.findIndex(t=>ready(t)&&(t.job.kind!=='submit'||!w.cache.has(t.id)));
+  if(high<0&&low<0)return -1;
+  if(high<0||low<0){w.ahead=0;return high<0?low:high}
+  const aged=w.ahead>=4&&w.jobs[low].at<=w.jobs[high].at&&now-w.jobs[low].at>=100;
+  if(w.ahead>=8||aged){
+    if(aged&&w.ahead<8)totals.aged++;
+    w.ahead=0;
+    return low;
+  }
+  w.ahead++;
+  if(high)totals.priority++;
+  return high;
+}
+
 export function createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,residentTarget=maxDocs,maxBytes,idleMs,limit,
     warmIdleMs=0,warmReserveMiB=256,warmRssMiB=768}){
   const warmup={idleMs:warmIdleMs,reserveMiB:warmReserveMiB,rssMiB:warmRssMiB,
@@ -168,7 +188,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
   let stopping=false,turn=0,scheduled;
   const bases={completed:0,failed:0,inline:0};
   const totals={rerouted:0,starts:0,exits:0,failures:0,evictions:0,warm:0,cold:0,completed:0,
-    peakExports:0,peakOpening:0,peakResident:0,peakQueued:0,priority:0,maxWaitMs:0,elapsedMs:0,submitMs:0,openMs:0,kinds:{}};
+    peakExports:0,peakOpening:0,peakResident:0,peakQueued:0,priority:0,aged:0,maxWaitMs:0,elapsedMs:0,submitMs:0,openMs:0,kinds:{}};
   function laneFor(id){
     let w=affinity.get(id);
     if(w)return w;
@@ -377,18 +397,10 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     const opening=lanes.filter(l=>l.active?.job.kind==='start').length;
     const openLimit=Math.max(1,workers-1);
     const ready=t=>!(expensive(t)&&exporting)&&!(t.job.kind==='start'&&opening>=openLimit);
-    // Across rooms only. Bound the number of hot edits that can overtake
-    // the oldest eligible background job. Within a priority use FIFO.
-    const high=w.jobs.findIndex(t=>t.job.kind==='submit'&&w.cache.has(t.id));
-    const low=w.jobs.findIndex(t=>ready(t)&&(t.job.kind!=='submit'||!w.cache.has(t.id)));
-    if(high<0&&low<0)return;
-    let next=high>=0?high:low;
-    if(high>=0&&low>=0){
-      if(w.ahead<8){next=high;w.ahead++;if(next)totals.priority++}
-      else {next=low;w.ahead=0}
-    }else w.ahead=0;
+    const now=performance.now(),next=nextLaneJob(w,ready,now,totals);
+    if(next<0)return;
     const [task]=w.jobs.splice(next,1);
-    totals.maxWaitMs=Math.max(totals.maxWaitMs,performance.now()-task.at);
+    totals.maxWaitMs=Math.max(totals.maxWaitMs,now-task.at);
     w.active=task;
     if(expensive(task))totals.peakExports=Math.max(totals.peakExports,lanes.filter(l=>expensive(l.active)).length);
     if(task.job.kind==='start')totals.peakOpening=Math.max(totals.peakOpening,opening+1);
@@ -525,6 +537,7 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
       await Promise.all(compacting.values());
       await Promise.all(lanes.map(w=>retire(w)));
       await commits.stop();affinity.clear();owners.clear();
+      for(const w of lanes)w.rooms.clear();
     }
   };
 }
