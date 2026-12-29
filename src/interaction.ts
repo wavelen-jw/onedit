@@ -1,3 +1,4 @@
+import { adjacentGridSlot, occupiesSlot, navigationOrigin, linesAtCaret, visualTextLineEdge, runInParagraph, visualMoveTarget } from "./interaction-navigation.js";
 import {checkPasteWork} from "./paste-work.js";
 import {assertSharedCommand,bodyRangeInput,plainPaste,usesAtomStream} from "./command-transaction.js";
 import {applyMergedAlignmentCommand} from "./merged-valign-command.js";
@@ -10,14 +11,16 @@ import {applyTableStructure,trackDefaults} from "./table-structure-command.js";
 import {applyCellResize, redistribution, resizeCells, tryNativeTrackResize} from "./table-resize-command.js";
 import {routeCommand, type RoutedCommand} from "./command-route.js";
 import {executePreparedPasteCommand} from "./paste-command.js";
-import { HU_PER_CSS_PX } from "./layout-units.js";
+import { assertCharacterFormat, assertParagraphFormat } from "./interaction-format-policy.js";
+import { assertCellFormat, assertTableEdit } from "./interaction-table-policy.js";
+import { validateResize, type ResizePreview, type WidthPreviewAdmission } from "./interaction-resize-policy.js";
 import { sameSelection } from "./selection-identity.js";
 import { missingBodyGeometry, nativeStop } from "./core-command-errors.js";
 import { prepareClickedTable, type ClickedTableTarget } from "./clicked-table-target.js";
 import { cursorModelMemoEnabled, withFreshCursorModel } from "./cursor-model-memo.js";
 import {PassiveOwnerBatchRetired} from "./passive-owner-batch.js";
 import {ordinaryPreviewGrid} from "./selection-context-lite.js";
-import type { WidthEvent, WidthLookup, WidthMethod, WidthArgs, WidthSite } from "./width-preview-reads.js";
+import type { WidthEvent, WidthMethod, WidthArgs, WidthSite } from "./width-preview-reads.js";
 import { ordinaryF5Grid, type F5Epoch } from "./f5-render-transaction.js";
 import type { EditingState } from "./selection-rollback.js";
 import { cellPresentationScope } from "./cell-presentation-scope.js";
@@ -26,7 +29,7 @@ import {OwnerProjection,ownerLists} from './owner-projection.js';
 import {planBodySelectionToTable, planTableInsertionBeforeObject} from './table-insert-target.js';
 import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
 import type {Command as DiagnosticCommand} from './diagnostics/recorder.js';
-import {prepareMergedGridResize,type MergedGridResizePlan} from './merged-grid-resize.js';
+import type {MergedGridResizePlan} from './merged-grid-resize.js';
 import { coreRuntimeHasCapability } from './core-runtime.js';
 import {prepareResizeVerification} from "./resize-verification.js";
 import {prepareInsertedTrackBorders} from "./inserted-track-borders.js";
@@ -47,7 +50,7 @@ import { exactParagraphPosition, prepareCurrentPosition } from './paragraph-curr
 import type { SelectionBox } from "./selection-display.js";
 import { bodyPageBounds } from "./body-corner-guides.js";
 import { stylesUnavailable } from "./style-availability.js";
-import { cellLayoutHold, hasCellLayout } from "./cell-layout.js";
+import { hasCellLayout } from "./cell-layout.js";
 import {pictureSelectionRect} from "./pictures.js";
 import {bodyClipboardObjects} from './object-clipboard.js';
 import { assertMixedCellPictureRange, mixedCellPictureBoxes, ownsMixedCellPictureHit } from './mixed-cell-picture.js';
@@ -64,8 +67,7 @@ import { cellColumnBlock } from "./cell-row-block.js";
 import { defaultBulletCharacter, listPlan } from "./paragraph-lists.js";
 import { outlineSection } from "./section-outline.js";
 import { relativeCharacterPatch, relativeTyping } from "./character-increments.js";
-import {assertNestedRowDeletion} from "./nested-table-structure.js";
-import {type FormatKind, type FormatState, displayed, mixed, matches, keepWithNextHold, bodyBorderHold, lineProtectionBodyUnsupported, validateParagraphDelta} from "./formatting.js";
+import {type FormatKind, type FormatState, displayed, mixed, matches, validateParagraphDelta} from "./formatting.js";
 import { StructuredClipboard } from "./clipboard.js";
 import { RhwpAdapter, type BodyLine, type NavigationRect } from "./adapter.js";
 import { History, HistoryRestoreError, type EditOutcome } from "./history.js";
@@ -76,7 +78,7 @@ import {type Selection, type Position, type Command, type Props, type Run, type 
 import type {ExecutionCapture, PreparedEdit} from "./prepared-edit.js";
 import {preparePageObjectEdit} from "./page-object-edit.js";
 import {prepareTargetEdit} from "./target-edit.js";
-export type WidthPreviewAdmission = (position: Position, resolved: ParagraphTarget|undefined, grid:readonly import("./model.js").CellBox[])=>WidthLookup|undefined;
+export type { WidthPreviewAdmission } from "./interaction-resize-policy.js";
 // Exact Core reviewed for survivor identity in flat floating 2×1 row delete.
 
 export class ClippedTextEdit extends Error {
@@ -1169,8 +1171,8 @@ export class Interaction {
     if(p.kind!=='cell')throw Error('셀 안의 글자 커서에서 사용하세요.');
     const all=[...new Map(this.adapter.cells(p).map(c=>[c.cellIdx,c])).values()];
     const c=all.find(c=>c.cellIdx===p.cell);if(!c)throw Error('현재 셀의 소유 배치를 확인할 수 없습니다.');
-    const row=c.row+(key==='ArrowDown'?c.rowSpan:key==='ArrowUp'?-1:0),col=c.col+(key==='ArrowRight'?c.colSpan:key==='ArrowLeft'?-1:0);
-    const targets=all.filter(c=>row>=c.row&&row<c.row+c.rowSpan&&col>=c.col&&col<c.col+c.colSpan);
+    const {row, col} = adjacentGridSlot(c, key);
+    const targets = all.filter(candidate => occupiesSlot(candidate, row, col));
     if(!targets.length)return;
     if(targets.length!==1)throw Error('인접 셀 경계가 모호합니다. 기존 선택을 유지합니다.');
     const target={...p,cell:targets[0].cellIdx,cellPara:0,offset:0};
@@ -1515,8 +1517,7 @@ export class Interaction {
     const s = this.selection;
     if (s.kind !== 'caret' && s.kind !== 'text')
       throw Error('문단 이동은 본문·셀 텍스트 커서에서 사용하세요. 셀·개체 블록은 유지됩니다.');
-    const collapse = !this.block && s.kind === 'text' && !samePosition(s.anchor,s.focus);
-    const origin = collapse ? ordered(s.anchor,s.focus)[direction > 0 ? 1 : 0] : s.focus;
+    const origin = navigationOrigin(s, direction, this.block);
     // Resolve/validate before changing a block, including stale owner refusal.
     const step = direction < 0 && origin.offset > 0 ? 0 : direction;
     const a = this.adapter;
@@ -1534,8 +1535,7 @@ export class Interaction {
       throw Error('본문·셀 텍스트 커서에서 단어를 이동하세요. 셀·개체 블록은 유지됩니다.');
     // A plain selection moves one word from the edge in the requested direction.
     // Resolve the Core path FIRST: a rejected word query must not lose a block.
-    const collapse = !extend && !this.block && s.kind === 'text' && !samePosition(s.anchor,s.focus);
-    const origin = collapse ? ordered(s.anchor,s.focus)[direction > 0 ? 1 : 0] : s.focus;
+    const origin = navigationOrigin(s, direction, extend || this.block);
     // Both shortcuts stay in the current body or cell list. Ctrl includes its
     // paragraph end as a stop, while Alt+Shift moves straight to the next word.
     const target = wordAcrossPosition(this.adapter, origin, direction,
@@ -1557,24 +1557,13 @@ export class Interaction {
       const all = a.cells(s.focus),
         c = all.find((c) => c.cellIdx === s.focus.cell)!;
       const lastRow = Math.max(...all.map((c) => c.row + c.rowSpan - 1));
-      let row = c.row,
-        col = c.col;
-      if (key === "ArrowRight") col += c.colSpan;
-      if (key === "ArrowLeft") col--;
-      if (key === "ArrowDown") row += c.rowSpan;
-      if (key === "ArrowUp") row--;
+      let {row, col} = adjacentGridSlot(c, key);
       if (key === "PageDown") row = lastRow;
       if (key === "PageUp") row = 0;
       if (key === "Home") col = 0;
       if (key === "End")
         col = Math.max(...all.map((c) => c.col + c.colSpan - 1));
-      const next = all.find(
-        (c) =>
-          row >= c.row &&
-          row < c.row + c.rowSpan &&
-          col >= c.col &&
-          col < c.col + c.colSpan,
-      );
+      const next = all.find(candidate => occupiesSlot(candidate, row, col));
       if (next) {
         const focus = { ...s.focus, cell: next.cellIdx, cellPara: 0, offset: 0 };
         // First F5 selects ONE cell. Plain navigation keeps that mode; a
@@ -1686,225 +1675,10 @@ export class Interaction {
       const x = horizontalEdge ? rect.x : this.preferredX ?? rect.x;
       // Home and End establish a new column for the next vertical move.
       this.preferredX = horizontalEdge ? undefined : x;
-      let boxes: ReturnType<RhwpAdapter["cells"]> | undefined;
-      const ownerBoxes = () => p.kind === "cell" && !p.textbox
-        ? boxes ??= a.cells(p, "owner-page") : [];
-      // Text motion exhausts the current cell's own lines before considering
-      // another cell. A vertically centered neighbour can lie between these
-      // lines but is not an intermediate caret stop inside this cell.
-      const cellArrow = p.kind === 'cell' && (key === 'ArrowUp' || key === 'ArrowDown');
-      const step = key === 'ArrowDown' ? 1 : -1;
-      const base = rect.pageIndex * 100000 + rect.y;
-      const inDirection = (line: {page: number; y: number}) =>
-        step * (line.page * 100000 + line.y - base) > 2;
-      const textbox = p.kind === "cell" && p.textbox;
-      const hostPages = textbox ? [rect.pageIndex] : cellArrow && !nested(p) && typeof a.doc.tableNavigationPages === 'function'
-        ? a.doc.tableNavigationPages(p.sec, p.para, p.control) : undefined;
-      const bounded = hostPages?.includes(rect.pageIndex);
-      let ownLines = cellArrow && (!selecting || bounded) ? this.lines(p, bounded ? rect.pageIndex : undefined) : [];
-      if (bounded && !ownLines.some(inDirection)) {
-        for (const page of (step > 0 ? hostPages! : hostPages!.slice().reverse())) {
-          if ((page - rect.pageIndex) * step <= 0) continue;
-          const candidates = this.lines(p, page);
-          if (candidates.length) { ownLines = ownLines.concat(candidates); break; }
-        }
-        ownLines.sort((left,right)=>left.page-right.page || left.y-right.y);
-      }
-      const canReturnToHostTable = !selecting && p.kind === "body" &&
-        key === "ArrowUp" && a.text(p) === "";
-      const hostTablesAbove = new Map<string, boolean>();
-      const filterLines = (input: typeof ownLines) => input.map((line) => ({
-        ...line,
-        // An inline table's body text shares its enclosing line box, not a
-        // preceding/following cell line. Leaving the table vertically must
-        // not land on that same line's ABC/DEF text because of its top y.
-        runs: !selecting && p.kind === "cell" && !nested(p) &&
-          (key === "ArrowUp" || key === "ArrowDown")
-          ? line.runs.filter((r) => !(r.cellIdx === undefined &&
-              r.secIdx === p.sec && r.paraIdx === p.para && ownerBoxes().some((b) =>
-                b.pageIndex === line.page && r.y < b.y + b.h && r.y + r.h > b.y)))
-          : !selecting && p.kind === "body" &&
-            (key === "ArrowUp" || key === "ArrowDown")
-            ? line.runs.filter((r) => {
-                if (r.cellIdx === undefined || r.secIdx !== p.sec || r.parentParaIdx !== p.para)
-                  return true;
-                if (!canReturnToHostTable || line.page > rect.pageIndex || r.controlIdx === undefined)
-                  return false;
-                const tableFrame = `${line.page}:${r.controlIdx}`;
-                if (!hostTablesAbove.has(tableFrame)) {
-                  // Enter a table from its separate trailing host line, not from a
-                  // provisional marker sharing the table's leading edge.
-                  const boxes = a.readModel(
-                    "getTableCellBboxes", p.sec, p.para, r.controlIdx, line.page,
-                  ).filter((box) => box.pageIndex === line.page);
-                  hostTablesAbove.set(tableFrame, boxes.length > 0 &&
-                    (line.page < rect.pageIndex || boxes.every((box) => box.y + box.h <= rect.y)));
-                }
-                return hostTablesAbove.get(tableFrame);
-              })
-            : line.runs,
-      })).filter((line) => line.runs.length > 0);
-      let lines: typeof ownLines;
-      // Selection extension stays in the same cell even at its last line.
-      // If the root table range is verified, there is no body fallback.
-      if (horizontalEdge) {
-        lines = this.lines(p, rect.pageIndex);
-      } else if (textbox && cellArrow || ownLines.some(inDirection) || selecting && bounded) {
-        lines = filterLines(ownLines);
-      } else if (p.kind === "cell" && p.ancestors?.length && cellArrow && !selecting) {
-        // After the current cell's last visual line, try siblings in the same
-        // child table. Its numeric control index is local to its host path.
-        const siblings = this.lines(undefined).map(line => ({ ...line,
-          runs: line.runs.filter(r => r.cellIdx !== undefined && sameTable(p, a.position(r, 0))),
-        })).filter(line => line.runs.length > 0);
-        if (siblings.some(inDirection)) {
-          lines = siblings;
-        } else {
-          const parent = a.fromPath(p.sec, p.para, p.ancestors, 0);
-          // Exit to adjacent text in the immediate parent, not to the marker
-          // of the child table just left or an unrelated overlapping cell.
-          lines = this.lines(parent).map(line => ({ ...line,
-            runs: line.runs.filter(r => paraIndex(a.position(r, 0)) !== paraIndex(parent)),
-          })).filter(line => line.runs.length > 0);
-        }
-      } else if (bounded) {
-        // Only the nearest eligible line can win. Do not read layout in later sections
-        // once it is known. Keep the host-line exclusion used by the full traversal.
-        lines = filterLines(this.lines(undefined, rect.pageIndex));
-        for (let page = rect.pageIndex + step; page >= 0 && page < a.pageCount; page += step) {
-          if (lines.some(l => inDirection(l) && (l.page !== rect.pageIndex ||
-              !(l.y <= rect.y + 2 && l.runs.some(r => r.y + r.h >= rect.y))))) break;
-          lines.push(...filterLines(this.lines(undefined, page)));
-        }
-        lines.sort((left,right)=>left.page-right.page || left.y-right.y);
-      } else {
-        lines = filterLines(this.lines(selecting || nested(p) ? p : undefined));
-      }
-      const current = this.linesAtCaret(lines, p, rect);
-      const targetRun = (run: Run, page: number, index: number) => {
-        const target = a.visualRunCaret(run, page, index);
-        if (target) { next = target.position; lineEdgeRect = target.rect; }
-      };
-      if (key === "Home" || key === "End") {
-        const ownLine = textbox && !current.length ? lines.filter(line =>
-          line.page === rect.pageIndex &&
-          line.runs.some(run => this.runInParagraph(run, p) &&
-            run.charStart <= p.offset && p.offset <= run.charStart + Array.from(run.text).length))
-          .sort((a, b) => Math.abs(a.y - rect.y) - Math.abs(b.y - rect.y)).slice(0, 1) : current;
-        const atEnd = key === "End";
-        const edgeRun = this.visualTextLineEdgeRun(ownLine, p, atEnd);
-        if (edgeRun) targetRun(edgeRun.run, rect.pageIndex, atEnd ? edgeRun.length : 0);
-        if (p.kind === "body") {
-          const inline = a.inline(p);
-          // The host's text runs omit the table's real logical control slot.
-          // Include that slot only for the sole inline table on this visual
-          // line; cell End stays inside its exact cell owner above.
-          const table = inline.length === 1 ? inline[0] : undefined;
-          if (table?.boxes.some(b => b.pageIndex === rect.pageIndex &&
-              rect.y + rect.height > b.y && rect.y < b.y + b.h)) {
-            const offset = atEnd ? Math.max(next.offset, table.offset + 1) : Math.min(next.offset, table.offset);
-            if (next.offset !== offset) lineEdgeRect = undefined;
-            next = { ...p, offset };
-          }
-        }
-      } else {
-        const down = key === "ArrowDown" || key === "PageDown";
-        const base = rect.pageIndex * 100000 + rect.y;
-        const verticalArrow = key === "ArrowUp" || key === "ArrowDown";
-        let eligible = lines.filter((l) => !current.includes(l) &&
-          // Empty object-host runs can have different text and caret metrics.
-          // Their one logical stop cannot be the next stop on the current page.
-          !(verticalArrow && l.page === rect.pageIndex && l.runs.every(r =>
-            r.text === "" && samePosition(a.position(r, r.charStart), p))) && (
-          down
-            ? l.page * 100000 + l.y > base + 2
-            : l.page * 100000 + l.y < base - 2
-        ));
-        if (cellArrow && !textbox && !selecting && !ownLines.some(inDirection)) {
-          // A tall or merged neighbour can have a closer baseline in another
-          // column. Stay in the column under the preserved x when it has a row.
-          const column = eligible.map(line => ({ ...line, runs: line.runs.filter(run => {
-            if (run.cellIdx === undefined) return false;
-            const owner = a.position(run, 0);
-            return owner.kind === "cell" && sameTable(p, owner) && ownerBoxes().some(box =>
-              box.cellIdx === owner.cell && box.pageIndex === line.page &&
-              x >= box.x && x < box.x + box.w);
-          }) })).filter(line => line.runs.length > 0);
-          if (column.length) eligible = column;
-        }
-        if (eligible.length) {
-          let targetY: number;
-          let page: number;
-          if (key.startsWith("Page")) {
-            const offsets: number[] = [];
-            let height = 0;
-            for (let n = 0; n < a.pageCount; n++) {
-              offsets.push(height);
-              height += a.readLayout("getPageInfo", n).height;
-            }
-            const global = (l: { page: number; y: number }) =>
-              offsets[l.page] + l.y;
-            const target =
-              offsets[rect.pageIndex] + rect.y + (down ? viewport : -viewport);
-            const chosen = eligible.reduce((best, l) =>
-              Math.abs(global(l) - target) < Math.abs(global(best) - target)
-                ? l
-                : best,
-            );
-            targetY = chosen.y;
-            page = chosen.page;
-          } else {
-            const chosen = down ? eligible[0] : eligible.at(-1)!;
-            targetY = chosen.y;
-            page = chosen.page;
-          }
-          let candidates = eligible
-            .filter((l) => l.page === page && Math.abs(l.y - targetY) < 2)
-            .flatMap((l) => l.runs);
-          // Enter the inline cell occupying the preferred x rather than its
-          // enclosing ABC/DEF line. Boxes and run ownership come from Core;
-          // no fabricated offsets or nested-cell traversal policy.
-          if (!selecting && p.kind === "body" && (key === "ArrowUp" || key === "ArrowDown")) {
-            for (const host of candidates.filter((r) => r.cellIdx === undefined)) {
-              const hostPosition = a.position(host, host.charStart);
-              const tables = a.inline(hostPosition);
-              const available = tables.flatMap((t) => t.boxes.filter((b) =>
-                b.pageIndex === page && host.y < b.y + b.h && host.y + host.h > b.y)
-                .map((b) => ({ table: t.controlIndex, cell: b.cellIdx, box: b })));
-              const inside = available.filter(({ box: b }) => x >= b.x && x < b.x + b.w);
-              const distance = ({ box: b }: typeof available[number]) => Math.max(b.x - x, x - b.x - b.w, 0);
-              const nearest = Math.min(...available.map(distance));
-              const entries = inside.length ? inside : available.filter((e) => distance(e) === nearest);
-              const cellLines = eligible.map((l) => ({ ...l, runs: l.runs.filter((r) =>
-                l.page === page && r.secIdx === host.secIdx && r.parentParaIdx === host.paraIdx &&
-                (r.cellPath?.length ?? 0) <= 1 && entries.some((e) => r.controlIdx === e.table && r.cellIdx === e.cell))
-              })).filter((l) => l.runs.length);
-              const edge = down ? cellLines[0] : cellLines.at(-1);
-              if (edge) { candidates = edge.runs; break; }
-            }
-          }
-          const nearestStop = (r: typeof candidates[number]) => {
-            let index = 0, distance = Math.abs(r.x + (r.charX[0] ?? 0) - x);
-            for (let i = 1; i < r.charX.length; i++) {
-              const delta = Math.abs(r.x + r.charX[i] - x);
-              if (delta < distance) { index = i; distance = delta; }
-            }
-            return {r, index, distance};
-          };
-          if (key === "ArrowUp" || key === "ArrowDown") {
-            // Compare actual caret stops on the chosen line. An edge of a
-            // neighbouring run can be nearer than either edge of a wide run
-            // even when a caret inside that wide run is at the requested X.
-            const stop = candidates.map(nearestStop).reduce((best, current) =>
-              current.distance < best.distance ? current : best);
-            targetRun(stop.r, page, stop.index);
-          } else {
-            const r = candidates.reduce((b, r) =>
-              Math.min(Math.abs(x - r.x), Math.abs(x - r.x - r.w)) <
-              Math.min(Math.abs(x - b.x), Math.abs(x - b.x - b.w)) ? r : b);
-            targetRun(r, page, nearestStop(r).index);
-          }
-        }
+      const target = visualMoveTarget(this, { key, focus: p, rect, selecting, x, viewport });
+      if (target) {
+        next = target.position;
+        lineEdgeRect = target.rect;
       }
     }
     // Horizontal scalar movement can land on a shared soft-wrap offset. The
@@ -2050,34 +1824,6 @@ export class Interaction {
     this.point(position, extend);
     if (rect) this.rememberVisualCaret(rect);
   }
-  private runInParagraph(run: Run, p: Position) {
-    const owner = this.adapter.position(run, 0);
-    return sameContainer(owner, p) && paraIndex(owner) === paraIndex(p);
-  }
-  private linesAtCaret(
-    lines: ReturnType<Interaction["lines"]>, p: Position, rect: NavigationRect,
-  ) {
-    const a = this.adapter;
-    const offset = a.textOffset(p);
-    return lines.filter(line => line.page === rect.pageIndex && line.y <= rect.y + 2 &&
-      line.runs.some(run => this.runInParagraph(run, p) && run.y + run.h >= rect.y &&
-        (run.text === ""
-          ? samePosition(a.position(run, run.charStart), p)
-          : offset >= run.charStart && offset <= run.charStart + Array.from(run.text).length)));
-  }
-  private visualTextLineEdgeRun(
-    lines: ReturnType<Interaction["lines"]>, p: Position, atEnd: boolean,
-  ) {
-    const runs = lines.flatMap(line => line.runs).filter(run => this.runInParagraph(run, p));
-    const run = atEnd ? runs.at(-1) : runs[0];
-    if (run) return { run, length: Array.from(run.text).length };
-  }
-  private visualTextLineEdge(
-    lines: ReturnType<Interaction["lines"]>, p: Position, atEnd: boolean,
-  ) {
-    const edge = this.visualTextLineEdgeRun(lines, p, atEnd);
-    if (edge) return this.adapter.position(edge.run, edge.run.charStart + (atEnd ? edge.length : 0));
-  }
   private bodyObjectLineEnd(s: Selection) {
     const a = this.adapter, p = s.focus;
     if (s.kind !== 'caret' || p.kind !== 'body' || !a.hasBodyLayoutObject(p)) return;
@@ -2087,11 +1833,11 @@ export class Interaction {
     const column = columns.find(c => rect.x >= c.x && rect.x <= c.x + c.width);
     const candidates = this.lines(p, rect.pageIndex).map(line => ({
       ...line,
-      runs: line.runs.filter(run => this.runInParagraph(run, p) &&
+      runs: line.runs.filter(run => runInParagraph(a, run, p) &&
         (column ? run.x >= column.x && run.x < column.x + column.width : columns.length < 2)),
     }));
-    const lines = this.linesAtCaret(candidates, p, rect);
-    const edge = lines.length === 1 ? this.visualTextLineEdge(lines, p, true) : undefined;
+    const lines = linesAtCaret(a, candidates, p, rect);
+    const edge = lines.length === 1 ? visualTextLineEdge(a, lines, p, true) : undefined;
     if (!edge || edge.kind !== 'body' || edge.offset < p.offset)
       throw Error('개체가 붙은 본문의 줄 끝을 확인할 수 없습니다.');
     return {plan: prepareBodyObjectLineEnd(a, p, edge, rect)};
@@ -2354,264 +2100,26 @@ export class Interaction {
     return { focus: p, selected, merged };
   }
 
-  private validateCommand(command: Command, s: Selection, observeResizeGrid?: (p:Position, grid:ReturnType<RhwpAdapter["cells"]>)=>void, displayCells?:RhwpAdapter["cells"],
-      widthInputs?:WidthPreviewAdmission, resolved?:ParagraphTarget) {
-    if (command.type === "table-edit" && command.operation === "row-delete" && nested(s.focus))
-      assertNestedRowDeletion(this.adapter, s,
-        s.kind === "cells" ? this.cells(s).map(c => c.cellIdx) : [s.focus.kind === "cell" ? s.focus.cell : -1],
-        command.count);
-    if (command.type === "cell" && hasCellLayout(command.props)) {
-      const p = s.focus;
-      if (p.kind !== "cell" || nested(p)) throw Error("일반 셀의 안 여백·세로 정렬만 지원합니다.");
-      const selected = s.kind === "cells" || s.kind === "table" ? this.cells(s) : this.adapter.cells(p).filter(c => c.cellIdx === p.cell);
-      if (selected.some(c => c.rowSpan !== 1 || c.colSpan !== 1)) throw Error(cellLayoutHold);
-      for (const c of selected) this.adapter.validateCellBox({ ...p, cell: c.cellIdx }, command.props);
-    }
-    if (command.type === "char") normalizeUnderlineChange(command.props);
-    if (
-      command.type === "paragraph" &&
-      ["fontLineHeight", "autoSpaceKrEn", "autoSpaceKrNum"].some(
-        (key) =>
-          command.props[key] === true &&
-          this.formatTargets("paragraph", s).some(
-            (t) =>
-              t.p.kind === "body" && this.adapter.paraProps(t.p)[key] !== true,
-          ),
-      )
-    )
-      throw Error(
-        "NOT_SUPPORTED: 본문 자동 간격은 저장만 지원하고 화면에는 반영되지 않습니다. 기존 값 유지·명시적 해제는 가능합니다.",
-      );
-    if (
-      command.type === "char" &&
-      "outlineType" in command.props &&
-      this.formatTargets("char", s).some(
-        (t) =>
-          t.p.kind === "body" &&
-          this.formatSamples("char", t).some(
-            (current) => current.outlineType !== command.props.outlineType,
-          ),
-      )
-    )
-      throw Error(
-        "NOT_SUPPORTED: 본문 외곽선은 저장만 지원하고 설치 Core SVG 화면에는 반영되지 않습니다. 기존 값은 보존됩니다.",
-      );
-    if (
-      command.type === "char" &&
-      (Array.isArray(command.props.charOffsets) ||
-        [2, 3, 5, 6].some((n) => `charOffsetsLanguage${n}` in command.props)) &&
-      this.formatTargets("char", s).some(
-        (t) =>
-          t.p.kind === "body" &&
-          this.formatSamples("char", t).some((current) =>
-            [2, 3, 5, 6].some(
-              (n) =>
-                (`charOffsetsLanguage${n}` in command.props &&
-                  command.props[`charOffsetsLanguage${n}`] !==
-                    current.charOffsets?.[n]) ||
-                (Array.isArray(command.props.charOffsets) &&
-                  command.props.charOffsets[n] !== current.charOffsets?.[n]),
-            ),
-          ),
-      )
-    )
-      throw Error(
-        "NOT_SUPPORTED: 본문 한자·일어·기호·사용자 글자 위치는 저장만 지원하고 화면에는 반영되지 않습니다. 기존 값은 보존됩니다.",
-      );
-    if (
-      command.type === "paragraph" &&
-      this.formatTargets("paragraph", s).some((t) => {
-        if (t.p.kind !== "body") return false;
-        const current = this.adapter.paraProps(t.p),
-          props = command.props,
-          spacing = Array.isArray(current.borderSpacing)
-            ? current.borderSpacing
-            : [];
-        // Commands are already in Core units (borderGap UI pt → HWPUNIT).
-        return [0, 1].some(
-            (n) =>
-              (`borderGap${n}` in props &&
-                props[`borderGap${n}`] !== spacing[n]) ||
-              (Array.isArray(props.borderSpacing) &&
-                props.borderSpacing[n] !== spacing[n]),
-        );
-      })
-    )
-      throw Error(bodyBorderHold);
-    if (command.type === "paragraph")
-      for (const name of ["keepLines", "widowOrphan"] as const)
-        if (
-          command.props[name] === true &&
-          this.formatTargets("paragraph", s).some(
-            (t) =>
-              t.p.kind === "body" && this.adapter.paraProps(t.p)[name] !== true,
-          )
-        )
-          throw Error(lineProtectionBodyUnsupported(name));
-    if (
-      command.type === "paragraph" &&
-      command.props.keepWithNext === true &&
-      this.formatTargets("paragraph", s).some(
-        (t) => this.adapter.paraProps(t.p).keepWithNext !== true,
-      )
-    )
-      throw Error(keepWithNextHold);
-    if (command.type === "resize" && command.cellOnly) assertLocalResizeProof(this,command);
-    if (command.type === "resize" && command.cellOnly && !command.redistribute)
-      throw Error("현재 셀 조절 축이 없습니다.");
-    if (command.type === "resize" && command.redistribute) {
-      redistribution(this, command, s);
-      return;
-    }
-    if (command.type === "resize") {
-      const p = s.focus;
-      if (p.kind !== "cell" || nested(p))
-        throw new UnsupportedTableOperation("resize-scope", "중첩 또는 본문 크기 변경 미지원");
-      if (![command.width, command.height].every(Number.isFinite))
-        throw Error("유효한 크기 변경량이 필요합니다.");
-      const all = displayCells?displayCells(p):this.adapter.cells(p);
-      observeResizeGrid?.(p,all);
-      const merged=all.some(c=>c.rowSpan>1||c.colSpan>1)?prepareMergedGridResize(this.adapter,s,command,this.cells(s)):undefined;
-      if(merged)return merged;
-      const selected = resizeCells(this, command,s,displayCells);
-      if (command.width !== 0 && selected.some((c) => c.colSpan > 1) &&
-          !(command.trackBoundary && this.adapter.widthContentFrameIdentified))
-        throw new UnsupportedTableOperation("resize-scope",
-          "열 병합 셀 너비 변경 보류: 설치 Core 표 폭 정합성 검토 중",
-        );
-      if (
-        command.height !== 0 &&
-        selected.some((c) => c.rowSpan > 1)
-      )
-        throw new UnsupportedTableOperation("resize-height-scope",
-          this.adapter.heightCandidateIdentified
-            ? "고정 후보도 세로 복수·행 병합 셀 높이 범위는 미입증: 변경 보류 · 검토 중"
-            : "세로 복수·행 병합 셀 높이 변경 보류: 설치 Core 크기 정확성 검토 중",
-        );
-      // Fixed shrink never raises an undersized stored height to the content floor.
-      // Admit only this pure negative-height path; other mismatched-frame edits
-      // retain their guard and the existing exact size/no-op History check.
-      if(command.height!==0&&!(command.width===0&&command.height<0&&this.adapter.heightCandidateIdentified)&&selected.some(c=>c.colSpan>1&&Math.abs(c.h*HU_PER_CSS_PX-this.adapter.cellProps({...p,cell:c.cellIdx}).height)>=4))
-        throw new UnsupportedTableOperation('resize-merged-height-frame','선언 높이와 표시 높이가 다른 병합 셀의 높이 조절은 보류합니다.');
-      if (command.width > 0) {
-        // Only the documented single-column, horizontal inline body frame is
-        // provable here. Unknown layouts remain blocked; never clamp geometry.
-        const a = this.adapter, readWidth:WidthLookup=widthInputs?.(p,resolved,all)??((method,...args)=>a.call(method,...args)),
-          page = readWidth("getPageDef", p.sec),
-          cols = a.call("getColumnDef", p.sec);
-        const table = readWidth("getTableProperties", p.sec, p.para, p.control);
-        const para = a.call("getParaPropertiesAt", p.sec, p.para);
-        const rawPara = paragraphAdjustmentRaw(a,{kind:'body',sec:p.sec,para:p.para,offset:0});
-        // ParaShape IR margins are exact 2x HU (the same contract used by
-        // paragraph adjustments). The display query is rounded CSS px, not HU.
-        // Account for existing nonzero margins instead of refusing them all.
-        const margins=[rawPara.LeftMargin,rawPara.RightMargin].map(v=>typeof v==='number'?v:NaN);
-        if (
-          cols.columnCount !== 1 ||
-          page.landscape ||
-          page.marginGutter !== 0 ||
-          !table.treatAsChar ||
-          table.cellSpacing !== 0 ||
-          table.hasCaption ||
-          table.horzOffset !== 0 ||
-          table.textWrap !== "TopAndBottom" ||
-          margins.some(v=>!Number.isSafeInteger(v)||v<0) ||
-          !Number.isFinite(para.indent) || para.indent > 0
-        )
-          throw new UnsupportedTableOperation("resize-scope", "현재 배치의 표 폭 상한 확인 불가: 크기 증가 보류");
-        const bound = page.width - page.marginLeft - page.marginRight -
-          margins.reduce((sum,v)=>sum+Math.trunc(v/2),0);
-        // A negative first-line indent does not shrink the single-column page
-        // frame. Do not grant its extra overhang as resize space: the same full
-        // projected grid + outer-margin bound below remains mandatory.
-        const chosen = new Set(selected.map((c) => c.cellIdx));
-        const cells = all.map((c) => ({
-          ...c,
-          width: readWidth(
-            "getCellProperties",
-            p.sec,
-            p.para,
-            p.control,
-            c.cellIdx,
-          ).width,
-        }));
-        if (
-          ![
-            page.width,
-            page.marginLeft,
-            page.marginRight,
-            table.outerLeft,
-            table.outerRight,
-          ].every((v) => Number.isFinite(v) && v >= 0) ||
-          !Number.isFinite(bound) ||
-          bound <= 0 ||
-          cells.some((c) => !Number.isFinite(c.width) || c.width <= 0)
-        )
-          throw Error("표 폭 상한 확인 불가");
-        const rows = new Set(cells.map((c) => c.row));
-        const projected = Math.max(
-          ...[...rows].map((row) =>
-            cells
-              .filter((c) => c.row <= row && row < c.row + c.rowSpan)
-              .reduce(
-                (sum, c) =>
-                  sum + c.width + (chosen.has(c.cellIdx) ? command.width : 0),
-                0,
-              ),
-          ),
-        );
-        if (projected + table.outerLeft + table.outerRight > bound)
-          throw new UnsupportedTableOperation('resize-parent-bound',"표 너비가 본문 여백을 제외한 부모 폭을 초과합니다.");
-      }
-    }
-    if (
-      command.type === "clear-cells" &&
-      s.kind !== "cells" &&
-      s.kind !== "table"
-    )
-      throw Error("셀 블록을 먼저 선택하세요.");
-    if(command.type==='table-edit'&&(command.count!==undefined||command.after!==undefined||command.fromCellBlock)) {
-      const p=s.focus,count=command.count??1;
-      if(p.kind!=='cell'||!Number.isSafeInteger(count)||count<1||count>16||command.after!==undefined&&typeof command.after!=='boolean'||['merge','split'].includes(command.operation))throw Error('표의 줄/칸 수·위치를 확인하세요.');
-      const all=this.adapter.cells(p),selected=s.kind==='cells'?this.cells(s):all.filter(c=>c.cellIdx===p.cell),first=selected[0];
-      if(!first)throw Error('줄이나 칸의 기준 셀을 선택하세요.');
-      if (nested(p)) {
-        if (command.fromCellBlock ||
-            !(s.kind === 'caret' || s.kind === 'cells') || selected.length !== 1)
-          throw Error('중첩 표에서 편집 기준 셀 하나를 선택하세요.');
-        if (command.operation.endsWith('-delete') &&
-            count !== (command.operation === 'row-delete' ? first.rowSpan : first.colSpan))
-          throw Error('기준 셀이 차지하는 줄이나 칸을 확인하세요.');
-      } else if(command.fromCellBlock) {
-        const axis=command.operation==='row-delete'?'row':command.operation==='col-delete'?'col':undefined;
-        if(!axis||s.kind!=='cells'||command.count===undefined||command.after!==undefined||this.selectedDeleteTracks()[axis]!==count)
-          throw Error('선택한 줄/칸을 확인할 수 없습니다. 취소 후 다시 선택하세요.');
-      } else {
-        const adding = command.operation.endsWith("-add");
-        const merged = this.tableTrackDraftProfile(adding, s, all) === "merged";
-        if (merged && !adding) {
-          const axis = command.operation.startsWith("row") ? "row" : "col";
-          const expected = this.tableTrackDeleteCounts(s,all)[axis];
-          if (count !== expected) throw Error("기준 셀이 차지하는 줄이나 칸을 확인하세요.");
-        }
-      }
-      const size=Math.max(...all.map(c=>command.operation.startsWith('row')?c.row+c.rowSpan:c.col+c.colSpan)),at=command.operation.startsWith('row')?first.row:first.col;
-      if(command.operation.endsWith('delete')&&at+count>size)throw Error('지울 줄/칸 수가 현재 표 경계를 넘습니다.');
-    }
-    if (command.type === "table-edit" && command.operation === "merge") {
-      if (s.kind !== "cells") throw Error("병합할 셀 블록을 먼저 선택하세요.");
-      const cells = this.cells(s);
-      if (cells.length < 2)
-        throw Error("병합하려면 두 개 이상의 셀을 선택하세요.");
-      const r0 = Math.min(...cells.map((c) => c.row)),
-        c0 = Math.min(...cells.map((c) => c.col)),
-        r1 = Math.max(...cells.map((c) => c.row + c.rowSpan)),
-        c1 = Math.max(...cells.map((c) => c.col + c.colSpan));
-      if (
-        cells.reduce((area, c) => area + c.rowSpan * c.colSpan, 0) !==
-        (r1 - r0) * (c1 - c0)
-      )
-        throw Error("병합할 셀을 빈틈 없는 사각형으로 선택하세요.");
+  private validateCommand(command: Command, s: Selection, preview?: ResizePreview): MergedGridResizePlan | undefined {
+    switch (command.type) {
+      case "char":
+        assertCharacterFormat(command.props, () => this.formatTargets("char", s), t => this.formatSamples("char", t));
+        break;
+      case "paragraph":
+        assertParagraphFormat(this.adapter, command.props, () => this.formatTargets("paragraph", s));
+        break;
+      case "cell":
+        assertCellFormat(this, s, command.props);
+        break;
+      case "clear-cells":
+        if (s.kind !== "cells" && s.kind !== "table") throw Error("셀 블록을 먼저 선택하세요.");
+        break;
+      case "table-edit":
+        assertTableEdit(this, s, command);
+        break;
+      case "resize":
+        if (command.cellOnly) assertLocalResizeProof(this, command);
+        return validateResize(this, s, command, preview);
     }
   }
   needsLevelRaiseConfirmation(direction: -1 | 1) {
@@ -2760,7 +2268,10 @@ export class Interaction {
         if(display) display.check(t.p);
         else this.adapter.assertEditable(t.p);
       }
-      this.validateCommand(command, s,observeResizeGrid,command.type==="resize"&&s.kind==="caret"?display?.cells:undefined,widthInputs,resolved);
+      this.validateCommand(command, s, {
+        observeResizeGrid, widthInputs, resolved,
+        displayCells: command.type === "resize" && s.kind === "caret" ? display?.cells : undefined,
+      });
       if(command.type==='control-key')prepareControlKey(this.adapter,s,command.action);
       if (nested(p) && command.type !== "table-edit")
         throw Error("중첩 셀 속성·크기 변경 미지원");
@@ -3295,8 +2806,8 @@ export class Interaction {
         if(command.type==='delete-word')end=wordAcrossPosition(a,p,command.backward?-1:1);
         else if (command.type === 'delete-line-end' && p.kind === 'cell') {
           const rect = this.cursorRect();
-          const lines = this.linesAtCaret(this.lines(p, rect.pageIndex), p, rect);
-          const edge = lines.length === 1 ? this.visualTextLineEdge(lines, p, true) : undefined;
+          const lines = linesAtCaret(a, this.lines(p, rect.pageIndex), p, rect);
+          const edge = lines.length === 1 ? visualTextLineEdge(a, lines, p, true) : undefined;
           if (!edge || edge.offset < p.offset)
             throw Error('현재 셀의 줄 끝을 확인할 수 없습니다. 기존 선택을 유지합니다.');
           end = edge;

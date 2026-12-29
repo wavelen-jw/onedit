@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {DatabaseSync} from 'node:sqlite';
 import {workspaceLedger} from './workspace-ledger.mjs';
+import {batchDeadline} from './room-delivery.mjs';
 import {createPool} from './workspace-pool.mjs';
 import {createRuntimeFiles,pin} from './workspace-assets.mjs';
 import {createCommitter} from './workspace-commits.mjs';
@@ -346,6 +347,27 @@ test('uncompleted downloads cannot reserve seats, ten active users still fill a 
   await commit(c,a,peers,write('A',1,0,body,'열'),1);
 });
 
+
+test('stop drains both the active SQLite transaction and queued rooms, including a refusal',async t=>{
+  const p=mkdtempSync(join(tmpdir(),'onedit-drain-')),home=join(p,'rooms');
+  mkdirSync(home);
+  const db=workspaceLedger(home,'unit',true),commits=createCommitter(home,'unit');
+  t.after(async()=>{await commits.stop();db.close();rmSync(p,{recursive:true,force:true})});
+  const queued=[];
+  const history=(room,create=false)=>new History(db,'binding-'+room,/^A$/,undefined,r=>queued.push(r),{room,create});
+  for(const room of ['first','expired','last'])history(room,true).append({type:'write',actor:'A',id:'A.1',text:room});
+  const settled=Promise.allSettled(queued.map((row,i)=>commits.append(row,i===1?Date.now()-1:0,i===0)));
+  const stopped=commits.stop();
+  assert.equal(commits.stats().pending,3);
+  const [a,b,c]=await settled;
+  assert.equal(a.status,'fulfilled');assert.equal(b.reason.message,'EXPIRED');assert.equal(c.status,'fulfilled');
+  assert.deepEqual(queued.map(r=>history(r.room).head),[1,0,1]);
+  await until(()=>commits.idle());
+  await stopped;
+  assert.equal(commits.stats().pending,0);
+  assert.equal(commits.stats().workers,0);
+  assert.equal(commits.stats().starts,commits.stats().exits);
+});
 
 test('an expired guest in a batch rolls back alone, no cross-room receipt or stale publication',async t=>{
   const p=mkdtempSync(join(tmpdir(),'onedit-batch-')),home=join(p,'rooms');
@@ -918,4 +940,44 @@ test('extra residents shrink independently, preserve edits and reload from durab
   assert.equal(pool.stats().peakResident,4);
   assert.equal(pool.stats().cold,6);
   assert.equal(pool.stats().failures,0);
+});
+
+test('competing link rooms share durable turns without sharing revisions, guest expiry or personal undo',async t=>{
+  const path=mkdtempSync(join(tmpdir(),'onedit-link-turn-')),home=join(path,'rooms');
+  mkdirSync(home);
+  const identity='link-turns',files=createRuntimeFiles(),credentials=freshCredentials(3);
+  const id=credentials.room,dir=join(home,id);
+  mkdirSync(dir);
+  createRecord(join(dir,'private.json'),{credentials,expires:Date.now()+3600000,pin});
+  workspaceLedger(home,identity,true).close();
+  const pool=createPool({home,identity,storagePin:pin,files,idleMs:60000,workers:1,maxDocs:2,maxBytes:64<<20,limit:4});
+  t.after(async()=>{await pool.close();files.clear();rmSync(path,{recursive:true,force:true})});
+  const start=pool.run(id,{kind:'start',bytes:new Uint8Array(input),sha:source,name:'test.hwpx'});
+  assert.equal(pool.competing(id),false);
+  assert.equal(pool.competing('another'),true);
+  let {stamp}=await start;
+  assert.equal(pool.competing('another'),false);
+  const row=(action,until)=>({actor:action.actor,joinedAt:0,embedded:false,until,action});
+  const owner=row(write('A',1,0,body,'전'),0),guest=row(write('B',1,0,cell,'나'),Date.now()+60000);
+  const batch=items=>pool.run(id,{kind:'submit',expect:stamp,batch:items,until:batchDeadline(items)});
+  for(const rows of [[owner,guest],[guest,owner]]){
+    assert.equal(batchDeadline(rows),guest.until);
+    const expired=rows.map(r=>r===guest?{...r,until:Date.now()-1}:r);
+    await assert.rejects(batch(expired),/EXPIRED/);
+    assert.deepEqual((await pool.run(id,{kind:'status',expect:stamp})).stamp,stamp);
+  }
+  const rejected=row(write('C',1,0,body,'거절'),guest.until);
+  rejected.actor='A';
+  const accepted=await batch([owner,rejected,guest]);
+  assert.deepEqual(accepted.result.items.map(r=>r.error??r.entry.seq),[1,'ACCESS',2]);
+  stamp=accepted.stamp;
+  assert.equal(stamp.revision,2);
+  const again=await batch([guest,owner]);
+  assert.deepEqual(again.stamp,stamp);
+  assert(again.result.items.every(r=>r.duplicate));
+  pool.sweep(Date.now()+120000);
+  const undone=await pool.run(id,{kind:'submit',expect:stamp,actor:'A',joinedAt:0,
+    action:{type:'undo',actor:'A',target:body,base:2,group:'A.1',id:'A.2'}});
+  const {result}=await pool.run(id,{kind:'save',actor:'A',expect:undone.stamp});
+  verified({status:200,data:result.bytes,h:{'x-sha':result.sha}},{[cell]:'나'+expected.seed[cell]});
 });

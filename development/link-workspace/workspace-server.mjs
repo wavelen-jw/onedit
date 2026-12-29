@@ -158,7 +158,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
     if(spare&&(!control||controlId||(!parked.has(id)&&!summaryOnly)))throw Error('CAPACITY');
     const info=known.get(id);
     entry=createSession(join(home,id),{...info,acceptsApp,ttlMs:state.ttlMs,resumption:parked.peek(id),summaries,
-      reserve,download:(bytes,actor)=>reserveDownload(id,actor,bytes),onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job)});
+      reserve,download:(bytes,actor)=>reserveDownload(id,actor,bytes),onLink:x=>{info.link=x},dispatch:job=>pool.run(id,job),competing:()=>pool.competing(id)});
     parked.forget(id);
     if(spare)controlId=id;
     live.set(id,entry);

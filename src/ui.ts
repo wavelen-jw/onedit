@@ -1,3 +1,6 @@
+import { createClipboardAction } from "./clipboard-action.js";
+import { mountFileControls } from "./file-controls.js";
+import { mountEditorFormat } from "./editor-format-dialog.js";
 import {diagnostics} from './editor-diagnostics.js';
 import {mountReviewMemos} from "./review-memo-ui.js";
 import { sameSelection } from "./selection-identity.js";
@@ -10,9 +13,9 @@ import { characterStyleCommand } from "./character-style-commands.js";
 import { mountedPaperBoxes } from "./paper-boxes.js";
 import { hasOpenDialog } from "./dialog-support.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
-import { bindEditorDialogFormSubmit, bindEditorPopupFocus, closeEditorDialog, showDocumentEditingDialog } from "./editor-popup-focus.js";
+import { bindEditorDialogFormSubmit, bindEditorPopupFocus } from "./editor-popup-focus.js";
 import {coreRuntimeScreenInputEpoch as screenInputDispatchEpoch} from "./core-runtime.js";
-import {activeWorkset, activePageRange} from "./active-workset.js";
+import {activeWorkset, activePageRange, pagesForPaint, orderedPageTargets} from "./active-workset.js";
 import { withQaReadPhase, qaReadPhaseSnapshot } from "./cursor-model-memo.js";
 import { studioTableClickScopedEnabled } from "./b338-focused-owner-trial.js";
 import { configureEditorDisplay, publishEditorDisplay, readEditorDisplay } from "./editor-state-coordinator.js";
@@ -23,7 +26,7 @@ import {screenSelection,visibleSelectionPages as readVisibleSelectionPages} from
 import type {OwnerProjection} from './owner-projection.js';
 import {configureReporting,declareReportingRuntime} from './diagnostics/report-ui.js';
 import {freezeDiagnostic,freezeDiagnosticFor,knownDiagnosticError} from './diagnostics/runtime.js';
-import {documentFontNames,hasIncompleteFontStyles} from './font-provider.js';
+import {hasIncompleteFontStyles} from './font-provider.js';
 import {mountTypingFormatPresentation,keepTypingFormatPresentation,checkpointFormatPresentation,withFormatPresentationRead,readFormatPresentation} from './typing-format-presentation.js';
 import { connectConfiguredAIHost } from "./ai-integration/channel.js";
 import { installMarkdownImport } from './markdown-import-ui.js';
@@ -41,19 +44,10 @@ import { applyUserMenuDecisions } from './user-menu-decisions.js';
 import {pointerTextRange} from "./pointer-text-selection.js";
 import {appendSelectionMark, clearSelectionMarks} from "./page-layers.js";
 import {paintBodyCorners, type BodyPageInfo} from './body-corner-guides.js';
-import { clipboardPasteTarget, prepareClipboardWrite } from "./clipboard-edit.js";
 import {UnsupportedTableOperation,recordTableRefusal,tableOperationNotice} from './table-capability.js';
 import {authorizeLocalResize,localResizeCommand} from './cell-local-resize.js';
 import { mountTextboxEditor } from "./textbox-edit-ui.js";
-import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
-import { latexSymbols } from "./latex-symbols.js";
-import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
-import { hasClipboardMarker } from "./clipboard-envelope.js";
 import { mountPasteResult } from "./paste-result-ui.js";
-import {tabularPaste} from "./tabular-paste.js";
-import { confirmTabularPaste, confirmPreviousClipboard, offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
-import { chooseCellPaste, type CellPasteMode } from "./cell-paste-dialog.js";
-import { nestedTablePastePosition } from "./clipboard.js";
 import { invalidatePaintedGlyphs, selectionPaintBoxes } from "./selection-display.js";
 import { viewportPoint,pagePoint } from "./integration/a-view-menu.js";
 import { paintTableGuides } from "./table-guides.js";
@@ -62,15 +56,8 @@ import { mountFormatAdditions } from "./format-additions-menu.js";
 import { formatUIBlockReason } from "./format-ui-state.js";
 import { formatToggleState, markFormatToggle } from "./format-value-state.js";
 import { cellToolbarContext, rememberCellToolbar, projectToolbarAdmission, syncCommandToolbar, runHistory, revealCommandSelection } from "./command-state-integration.js";
-import {
-  clipboardSupport,
-  mayRestoreClipboardFocus,
-} from "./clipboard-ui-state.js";
 import { FileLifecycle, downloadHwpx } from "./file-lifecycle.js";
 import { type FormatKind, type FormatState } from "./formatting.js";
-import { formatInputGuard } from "./integration/a-format-input-guard.js";
-import { submitFormatDraft } from "./format-draft-submit.js";
-import { mountFields } from "./format-dialog.js";
 import { NextHostAdapter } from "./host.js";
 import { mountCompositionInput } from "./composition-input.js";
 import { mountQaInputBoundary } from "./qa-input-boundary.js";
@@ -79,7 +66,6 @@ import { InlineTableRecoveryRequired } from "./inline-table-recovery.js";
 import { mountInlineTableRecoveryDialog } from "./inline-table-recovery-dialog.js";
 import { mountObjectDeleteConfirmation } from "./inline-picture-delete.js";
 import { mountNativeClipboardInput } from "./native-clipboard-input.js";
-import { writeClipboard, type NativePastePayload } from "./clipboard-transport.js";
 import { loadCoreRuntime,coreRuntimeSha256,coreRuntimeIdentity } from "./core-runtime.js";
 import type { LiveComposition } from "./live-composition.js";
 import { RhwpAdapter } from "./adapter.js";
@@ -179,7 +165,7 @@ const files = new FileLifecycle(adapter, editor, {
     clearStaleTableNotice();
     if (!replaced) return paint();
     if (!committedCellApply && publishCellInsert()) return;
-    return render(false, bodyPastePresentation, resizePresentation, changedCellClose, undefined, committedCellApply);
+    return render({visibleBodyEdit: bodyPastePresentation, visibleResize: resizePresentation, changedCellClose, committedCellApply});
   },
   error: (error) => {
     if(showTableNotice(error))return;
@@ -193,7 +179,6 @@ let headerFooter: ReturnType<typeof mountHeaderFooter> | undefined;
 let pageNumber: ReturnType<typeof mountPageNumber> | undefined;
 let columns: ReturnType<typeof mountColumns> | undefined;
 let clipboardBusy = false;
-let clipboardWriteFailed = false;
 let syncFormatAdditions = () => {};
 let renderedDocument: string | undefined;
 let renderedCore: RhwpAdapter['doc'] | undefined;
@@ -420,7 +405,7 @@ function scheduleFontRefresh(source: FontRefreshSource) {
       if (changed) {
         editor.refreshFontGeometry(); formatViewKey = "";
         fontViewportDocument = {doc: adapter.doc, id: adapter.documentId};
-        render(false, false, false, undefined, source);
+        render({fontSource: source});
         document.dispatchEvent(new CustomEvent("rhwp:font-layout"));
       }
       appliedFontLayout = {doc, revision};
@@ -512,8 +497,62 @@ function readPaperSizes(count: number, allowMounted: boolean) {
   }
   return start === count ? {sizes, runs, mounted: false} : undefined;
 }
-function render(visibleComposition = false, visibleBodyEdit = false, visibleResize = false,
-    changedCellClose?: () => void, fontSource?: FontRefreshSource, committedCellApply=false, repairCellFrame=false):void {
+type RenderRequest = Readonly<{
+  visibleComposition?: boolean;
+  visibleBodyEdit?: boolean;
+  visibleResize?: boolean;
+  changedCellClose?: () => void;
+  fontSource?: FontRefreshSource;
+  committedCellApply?: boolean;
+  repairCellFrame?: boolean;
+}>;
+
+// Decide which presentation can be used before touching the page elements.
+// Selection capture must run inside the current page-owned read transaction.
+function pagePolicy({visibleComposition = false, visibleBodyEdit = false, visibleResize = false}: RenderRequest,
+    reusePages: boolean, replaced: boolean) {
+  // Ordinary input must not immediately drain the offscreen work left by a
+  // font update. Keep the current document in this demand presentation mode.
+  // Non-caret/unknown cases retain the authoritative full renderer.
+  const fontPresentation = fontViewportActive() && editor.selection.kind === 'caret' && reusePages;
+  // Core supplies every current page's dimensions even when only visible ink
+  // is consumed first. Body paste reuses the existing guarded IME page drain,
+  // but remain SVG; Canvas/composition policy is unchanged.
+  const resize = visibleResize && !composing && document.fonts.status !== "loading" &&
+    (editor.selection.kind === "cells" || editor.selection.kind === "table") && reusePages;
+  const selection=editor.selection;
+  const sameBodyParagraph = selection.kind === "text" && selection.anchor.kind === "body" &&
+    selection.focus.kind === "body" && selection.anchor.sec === selection.focus.sec &&
+    selection.anchor.para === selection.focus.para;
+  // An empty preedit restores the original paragraph selection. It needs
+  // current SVG for the highlight, but no offscreen ink.
+  const compositionSurface = visibleComposition && composing &&
+    (selection.kind === "caret" || composition?.text === "" && sameBodyParagraph);
+  // Exact local BODY range display is viewport-driven too. Whole Core flow
+  // already completed above; cells, mixed/cross-paragraph, unknown/transient,
+  // loading fonts and first-document presentation retain the full path.
+  let localTextScreen=reusePages&&!composing&&!adapter.transientEdit&&!files.busy&&document.fonts.status!=="loading"&&
+    !hasOpenDialog(document)&&adapter.localBodyTextIdentified&&renderedDocument===adapter.documentId&&
+    sameBodyParagraph;
+  if(localTextScreen)try{editor.capture();}catch{localTextScreen=false;}
+  const openingWorkset=replaced&&files.publishingLocalOpen&&activeWorkset(document)&&reusePages;
+  // Core has completed layout above. A caret or live composition requires
+  // fresh ink for the viewport and focused page, including while fonts load.
+  // Font and scroll listeners republish current ink when their inputs change.
+  const textRange = selection.kind === "text" && sameContainer(selection.anchor, selection.focus);
+  const standaloneText = activeWorkset(document) && reusePages && !visibleResize && !files.busy &&
+    ((!composing && !adapter.transientEdit && (selection.kind === "caret" || textRange)) ||
+      (selection.kind === "caret" && composing && !!composition));
+  const worksetPresentation=openingWorkset || standaloneText;
+  const prioritize = worksetPresentation || fontPresentation || resize || localTextScreen ||
+    reusePages && (compositionSurface || visibleBodyEdit && !composing && selection.kind === "caret");
+  return {fontPresentation, resize, sameBodyParagraph, compositionSurface, localTextScreen, openingWorkset,
+    standaloneText, textRange, worksetPresentation, prioritize};
+}
+
+function render(request: RenderRequest = {}): void {
+  const {visibleComposition = false, visibleBodyEdit = false, visibleResize = false,
+    changedCellClose, fontSource, committedCellApply = false, repairCellFrame = false} = request;
   const meter=diagnostics,started=meter?performance.now():0;
   try{
   qaRenderCause?.(fontSource ? "font-render-entry" : "render-entry", fontSource);
@@ -562,41 +601,8 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
         [bounds.top, bounds.bottom, bounds.left, bounds.right].every(Number.isFinite))
       fontViewportDocument = {doc: adapter.doc, id: adapter.documentId};
   }
-  // Ordinary input must not immediately drain the offscreen work left by a
-  // font update. Keep the current document in this demand presentation mode.
-  // Non-caret/unknown cases retain the authoritative full renderer.
-  const fontPresentation = fontViewportActive() && editor.selection.kind === 'caret' && reusePages;
-  // Core supplies every current page's dimensions even when only visible ink
-  // is consumed first. Body paste reuses the existing guarded IME page drain,
-  // but remain SVG; Canvas/composition policy is unchanged.
-  const resize = visibleResize && !composing && document.fonts.status !== "loading" &&
-    (editor.selection.kind === "cells" || editor.selection.kind === "table") && reusePages;
-  const selection=editor.selection;
-  const sameBodyParagraph = selection.kind === "text" && selection.anchor.kind === "body" &&
-    selection.focus.kind === "body" && selection.anchor.sec === selection.focus.sec &&
-    selection.anchor.para === selection.focus.para;
-  // An empty preedit restores the original paragraph selection. It needs
-  // current SVG for the highlight, but no offscreen ink.
-  const compositionSurface = visibleComposition && composing &&
-    (selection.kind === "caret" || composition?.text === "" && sameBodyParagraph);
-  // Exact local BODY range display is viewport-driven too. Whole Core flow
-  // already completed above; cells, mixed/cross-paragraph, unknown/transient,
-  // loading fonts and first-document presentation retain the full path.
-  let localTextScreen=reusePages&&!composing&&!adapter.transientEdit&&!files.busy&&document.fonts.status!=="loading"&&
-    !hasOpenDialog(document)&&adapter.localBodyTextIdentified&&renderedDocument===adapter.documentId&&
-    sameBodyParagraph;
-  if(localTextScreen)try{editor.capture();}catch{localTextScreen=false;}
-  const openingWorkset=replaced&&files.publishingLocalOpen&&activeWorkset(document)&&reusePages;
-  // Core has completed layout above. A caret or live composition requires
-  // fresh ink for the viewport and focused page, including while fonts load.
-  // Font and scroll listeners republish current ink when their inputs change.
-  const textRange = selection.kind === "text" && sameContainer(selection.anchor, selection.focus);
-  const standaloneText = activeWorkset(document) && reusePages && !visibleResize && !files.busy &&
-    ((!composing && !adapter.transientEdit && (selection.kind === "caret" || textRange)) ||
-      (selection.kind === "caret" && composing && !!composition));
-  const worksetPresentation=openingWorkset || standaloneText;
-  const prioritize = worksetPresentation || fontPresentation || resize || localTextScreen ||
-    reusePages && (compositionSurface || visibleBodyEdit && !composing && selection.kind === "caret");
+  const {fontPresentation, resize, sameBodyParagraph, compositionSurface, localTextScreen, openingWorkset,
+    standaloneText, textRange, worksetPresentation, prioritize} = pagePolicy(request, reusePages, replaced);
   const paperSizes = worksetPresentation || resize ? readPaperSizes(pageCount, !!worksetPresentation && reusePageSurfaces) : undefined;
   const mounted = paperSizes?.mounted;
   // A room can attach after the first sheet was drawn. Remember this new
@@ -628,25 +634,17 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     const bounds = viewport.getBoundingClientRect();
     if (fontPresentation && (![bounds.top,bounds.bottom,bounds.left,bounds.right].every(Number.isFinite) ||
         bounds.width <= 0 || bounds.height <= 0)) {
-      fontViewportDocument = undefined; render(visibleComposition,visibleBodyEdit,visibleResize); return;
+      fontViewportDocument = undefined; render({visibleComposition, visibleBodyEdit, visibleResize}); return;
     }
     const focusPage = editor.cursorRect().pageIndex;
     if (visibleBodyEdit) editedFocusPage = focusPage;
-    if (worksetPresentation) {
-      // An edit only needs the visible viewport and caret. Scroll retains
-      // the adjacent-page buffer and fills pending pages on demand.
-      needed = activePageRange(pages, viewport, focusPage, bounds, openingWorkset || textEditPresentation || compositionSurface ? 0 : 1) ?? new Set(infos.map((_, i) => i));
-    } else if (resize) {
-      needed = activePageRange(pages, viewport, focusPage, bounds, 0) ?? new Set(infos.map((_, i) => i));
-      for (const r of editor.rectangles()) needed.add(r.pageIndex);
-    } else {
-      needed = new Set([focusPage]);
-      for (let page = 0; page < infos.length; page++) {
-        const rect = previousPages[page].getBoundingClientRect();
-        if (rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right)
-          needed.add(page);
-      }
-    }
+    // Read the viewport only after paper boxes have their final dimensions.
+    needed = pagesForPaint({
+      pages, viewport, bounds, focusPage, count: infos.length,
+      mode: worksetPresentation ? "workset" : resize ? "resize" : "viewport",
+      buffer: openingWorkset || textEditPresentation || compositionSurface ? 0 : 1,
+      previousPages, selectionRects: () => editor.rectangles(),
+    });
     // Canvas is already supported for current-document screen composition.
     // Restrict resize use to table/text pages, with exact Core cell boxes on
     // every selected page. Objects keep the ordinary validated SVG route.
@@ -683,7 +681,7 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     document.fonts.status===fontStatus && fontRevision===fontSupplyRevision() && dpr===devicePixelRatio &&
     zoom===pages.style.zoom && renderedDocument===renderId;
   const workset = worksetPresentation && needed;
-  const targets = workset ? [...workset].filter(page => page >= 0 && page < pageCount).sort((a, b) => a - b) : undefined;
+  const targets = workset ? orderedPageTargets(workset, pageCount) : undefined;
   if (workset && targets) {
     // Already-empty workset placeholders need neither hiding nor release.
     for (const div of pages.querySelectorAll<HTMLElement>(':scope > .page:not([data-render-pending="workset"])')) {
@@ -763,7 +761,7 @@ function render(visibleComposition = false, visibleBodyEdit = false, visibleResi
     // The displayed page cannot lend geometry to a different native document
     // generation. Re-render once without page receipt reuse; never redo Apply.
     if(!repairCellFrame)
-      return withQaReadPhase(adapter.doc,"cell-frame-repair",()=>render(false,false,false,undefined,undefined,false,true));
+      return withQaReadPhase(adapter.doc,"cell-frame-repair",()=>render({repairCellFrame: true}));
     pages.replaceChildren();
     renderedDocument=undefined;
     throw Error("Current cell display could not be verified after rerender");
@@ -1411,65 +1409,12 @@ function updateView(action: () => void, afterF5?: () => void, trustedF5=false) {
   }
   if (!revealed) afterF5?.();
 }
-let embeddedFormatGuard: ReturnType<typeof formatInputGuard> | undefined;
-function format(kind: FormatKind) {
-  try {
-    const captured = editor.capture();
-    adapter.assertEditable(captured.selection.focus);
-    for (const target of editor.targets(captured.selection)) adapter.assertEditable(target.p);
-    if (kind === "cell" && nested(captured.selection.focus))
-      throw Error("Core API 미지원: 중첩 셀 속성 변경");
-    const state = editor.formatState(kind, captured.selection);
-    if(kind==='char')state.__documentFonts=documentFontNames(editor.adapter);
-    $("format-title").textContent = {
-      char: "글자 모양",
-      paragraph: "문단 모양",
-      cell: "셀 속성",
-    }[kind];
-    $("format-note").textContent =
-      kind === "cell"
-        ? "선택한 셀에 적용합니다. 공유선은 선택된 이웃 셀도 함께 변경하며, 비선택 셀에 영향이 생기면 거절합니다. 그림·그라데이션 채우기는 조회·편집을 지원하지 않습니다."
-        : "변경한 속성만 적용합니다. 혼합 값과 빈 항목은 유지하며, 음영 없음과 흰색은 구분됩니다.";
-    if (kind === "paragraph" && nested(captured.selection.focus))
-      $("format-note").textContent =
-        "선택한 자식 셀 문단에 변경한 속성만 적용합니다. 혼합 값과 빈 항목은 유지합니다.";
-    const changes = mountFields($("fields"), kind, state);
-    const form = $<HTMLFormElement>("format-form");
-    const guard = embeddedFormatGuard ??= formatInputGuard(form, {deferPointerSubmit: true});
-    guard.open();
-    showDocumentEditingDialog(dialog);
-    if(f5SliceEnabled)f5Render.open(dialog);
-    ($("fields").querySelector("input,select") as HTMLElement)?.focus();
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      if (!dialog.open || files.busy || clipboardBusy || composing || adapter.transientEdit) return;
-      const before = presentationTarget();
-      try {
-        if (!submitFormatDraft(editor, kind, captured, guard, changes)) return;
-      } catch (error) {
-        knownDiagnosticError(error);
-        $("format-note").textContent = editorFeedbackText(error);
-        return;
-      }
-      closeEditorDialog(dialog);
-      if (adapter.revision === before.revision) return;
-      $("error").hidden = true;
-      presentSafeCommand(before);
-    };
-  } catch (e) {
-    knownDiagnosticError(e);
-    $("error").textContent = editorFeedbackText(e);
-    $("error").hidden = false;
-    focus();
-  }
-}
-$("cancel").onclick = () => {
-  if(f5SliceEnabled&&dialog.open)f5Render.armClose(dialog);
-  closeEditorDialog(dialog);
-};
-dialog.addEventListener("close", () => {
-  if (dialog.open) {if(f5SliceEnabled)f5Render.closed(dialog,true);return;} // Never touch a reopened form.
-  embeddedFormatGuard?.close();
+const format = mountEditorFormat({
+  document, dialog, editor, focus, presentationTarget, presentSafeCommand,
+  busy: () => files.busy || clipboardBusy || composing || adapter.transientEdit,
+  closed: refreshClosedFormat,
+});
+function refreshClosedFormat() {
   // Closing transfers focus synchronously. The queued close notification
   // owns presentation only; it cannot take focus from a later user action.
   // Only a proven unchanged close of this exact modal lifetime can use the
@@ -1491,7 +1436,7 @@ dialog.addEventListener("close", () => {
         paintedCellSelection.stamp === selectionPaintStamp()) return;
   }
   paint();
-});
+}
 syncFormatAdditions = mountFormatAdditions($("toolbar"), editor, {
   busy: () => composing || dialog.open || clipboardBusy || files.busy,
   command: (command, captured) => { safe(() => editor.execute(command, captured)); focus(); },
@@ -1529,14 +1474,11 @@ for (const name of ["italic", "underline"])
     );
     focus();
   };
-$("undo").onclick = () => {
-  safe(() => runHistory(editor, false, clipboardBusy || files.busy), true);
-  focus();
-};
-$("redo").onclick = () => {
-  safe(() => runHistory(editor, true, clipboardBusy || files.busy), true);
-  focus();
-};
+for (const id of ["undo", "redo"])
+  $(id).onclick = () => {
+    safe(() => runHistory(editor, id === "redo", clipboardBusy || files.busy), true);
+    focus();
+  };
 const tableToolBusy = () => files.busy || clipboardBusy || composing || adapter.transientEdit || hasOpenDialog(document);
 for (const [id, mode] of Object.entries(quickTableEntries)) {
   $(id).onclick = () => {
@@ -1558,70 +1500,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-table]"
     focus();
   };
 }
-async function save(as = false) {
-  $("error").hidden = true;
-  await files.save(as);
-  focus();
-}
-$("save").onclick = (e) => {
-  if (e.detail < 2) void save();
-};
-$("save-as").onclick = (e) => {
-  if (e.detail < 2) void save(true);
-};
-$("download-confirm").onclick = () => {
-  const pending = files.pending;
-  if (files.busy || !pending) return;
-  // A fresh element owns this chooser's callbacks, even if an old chooser event
-  // arrives after a later activation. Never attach "latest" to a shared input.
-  const control = document.createElement("input");
-  control.type = "file";
-  control.accept = ".hwpx";
-  $("error").hidden = true;
-  control.onchange = async () => {
-    const file = control.files?.[0];
-    control.value = "";
-    $("error").hidden = true;
-    if (file) await files.confirmDownloaded(pending.requestId, file);
-    focus();
-  };
-  control.oncancel = () => {
-    files.cancelDownload(pending.requestId);
-    focus();
-  };
-  control.click();
-};
-$("new").onclick = async (e) => {
-  if (e.detail > 1) return;
-  $("error").hidden = true;
-  await files.newDocument();
-  focus();
-};
-$("close-document").onclick = async (e) => {
-  if (e.detail > 1) return;
-  $("error").hidden = true;
-  await files.closeDocument();
-  focus();
-};
-const openControl = $<HTMLInputElement>("open");
-const restoreOpenFocus = () => {
-  // A chooser cancel has no change event. Restore only its abandoned focus;
-  // an opening document/dialog or a newer control must keep its own focus.
-  if (!files.busy && !hasOpenDialog(document) &&
-      (document.activeElement === openControl || document.activeElement === document.body)) focus();
-};
-openControl.oncancel = restoreOpenFocus;
-openControl.onchange = async (e) => {
-  const control = e.target as HTMLInputElement,
-    file = control.files?.[0];
-  // Clear before every return/await, including dirty-warning cancellation. This
-  // makes selecting the same file again a fresh browser change event.
-  control.value = "";
-  if (!file) { restoreOpenFocus(); return; }
-  $("error").hidden = true;
-  await files.open(file);
-  focus();
-};
+const { save, openControl } = mountFileControls(document, files, focus);
 if(new URL(location.href).searchParams.get('perf40ActiveWorksetTrace')==='1'&&window.parent===window&&location.hostname==='127.0.0.1')
   Object.defineProperty(window,'__oneditQaActiveWorkset',{value:()=>({
     enabled:activeWorkset(document),docId:adapter.documentId,revision:adapter.revision,
@@ -1735,229 +1614,19 @@ const {adjacentObject: confirmAdjacentObjectDelete, lineEnd: confirmLineEndDelet
 mountCompositionInput({
   confirmAdjacentObjectDelete,
   noteCommit: qaInputBoundary && (() => qaInputBoundary?.("native-composition-committed")),
-  input, document, editor, files, compositionKeys, $, cancelComposition, paint, render, finishCompositionPages, safe,
+  input, document, editor, files, compositionKeys, $, cancelComposition, paint, render: visibleComposition => render({visibleComposition}), finishCompositionPages, safe,
   get composing() { return composing; }, set composing(value) { composing = value; },
   get composition() { return composition; }, set composition(value) { composition = value; },
   get clipboardBusy() { return clipboardBusy; },
 });
-async function clipboardAction(
-  kind: "copy" | "cut" | "paste" | "paste-text", native?: NativePastePayload, nativeCopy?: DataTransfer,
-) {
-  const selection = editor.selection;
-  if (kind === "copy" && (selection.kind === "caret" ||
-      selection.kind === "text" && samePosition(selection.anchor, selection.focus) &&
-        !editor.hasSelectedBodyObjects(selection))) return;
-  if (composing || files.busy || hasOpenDialog(document)) {
-    $("clipboard-status").textContent = "한글 조합·대화상자·문서 작업을 마친 뒤 사용하세요.";
-    return;
-  }
-  if (clipboardBusy) {
-    $("error").textContent = "클립보드 작업이 진행 중입니다.";
-    $("error").hidden = false;
-    return;
-  }
-  const initiator = document.activeElement;
-  let fallbackDialog = false;
-  let osWriteCompleted = false;
-  let pasteApplied = false;
-  let restoreTarget: ReturnType<Interaction["capture"]> | undefined;
-  // A read-only copy transitions the command controls to busy and back.
-  // Its source text and overlay are already displayed. Edits, scrolls and
-  // font changes publish through their own normal render paths while waiting.
-  const copyDoc = adapter.doc, copyRevision = adapter.revision, copySelection = editor.currentSelectionGeneration;
-  const showClipboardState = () => {
-    if (kind === "copy" && activeWorkset(document) && adapter.doc === copyDoc &&
-        adapter.revision === copyRevision && editor.currentSelectionGeneration === copySelection &&
-        !files.busy && !composing && !adapter.transientEdit) {
-      adapter.withUpdateReads(() => editor.withCellBlockPresentation(owners =>
-        paintSelection(owners, undefined, false)));
-    } else {
-      paint();
-    }
-  };
-  clipboardBusy = true;
-  try {
-    showClipboardState();
-    if (kind === "paste" || kind === "paste-text") pasteResult.start(kind === "paste-text");
-    const captured = editor.capture();
-    restoreTarget = captured;
-    if (kind !== "copy") editor.assertVisibleTextEdit(captured.selection);
-    const support = clipboardSupport(editor, kind === "paste-text" ? "paste" : kind);
-    if (!support.supported) {
-      // Known selection limits are admission decisions, not failed OS work.
-      // Keep them explicit and do not enter a clipboard transport or Command.
-      if(support.expectedUnsupported){recordTableRefusal(document,new UnsupportedTableOperation("clipboard-scope",support.reason!),editor.selection);$("error").hidden=true;}else{$("error").textContent=support.reason!;$("error").hidden=false;}
-      $("clipboard-status").textContent = "현재 선택에서는 클립보드 명령을 사용할 수 없습니다.";
-      if (kind === "paste" || kind === "paste-text") pasteResult.failed(support.reason!, false);
-      return;
-    }
-    const isPaste = kind === "paste" || kind === "paste-text";
-    $("error").hidden = true;
-    $("clipboard-status").textContent = "클립보드 처리 중";
-    if (isPaste) {
-      const target = clipboardPasteTarget(editor, captured, {
-        focused: () => document.hasFocus(),
-        available: () => !composing && !files.busy && !hasOpenDialog(document),
-      });
-      let plain = kind === "paste-text";
-      const dest = captured.selection;
-      const source = await prepareClipboardPaste(editor, captured, plain, native, target.assertCurrent);
-      target.assertCurrent();
-      if (clipboardWriteFailed) {
-        fallbackDialog = true;
-        if (!await confirmPreviousClipboard(document)) {
-          $("clipboard-status").textContent = "붙여넣기 취소";
-          return;
-        }
-        target.assertCurrent();
-        clipboardWriteFailed = false;
-      }
-      let { data, refused } = source;
-      let markdown: ReturnType<typeof clipboardMarkdownPlan>;
-      let nativeTableApplied = false;
-      let distributed = "";
-      if (data?.image) {
-        target.insertPicture(data.image);
-      } else if (!plain && data && !data.structured && !data.html && !data.markdown &&
-          dest.focus.kind === "cell" && !dest.focus.textbox && data.text.includes("\t")) {
-        try {
-          const text = latexSymbols(data.text);
-          const plan = tabularPaste(editor, dest, text);
-          if (!plan.changed) {
-            $("clipboard-status").textContent = "붙여넣기 · 같은 값이므로 문서 변경 없음";
-            pasteResult.applied({detail:"같은 값이므로 문서 변경 없음", changed:false, formatted:false, extensionMetadata:false});
-            return;
-          }
-          if (plan.overwrites) {
-            fallbackDialog = true;
-            if (!await confirmTabularPaste(document, plan)) {
-              $("clipboard-status").textContent = "붙여넣기 취소";
-              return;
-            }
-          }
-          target.assertCurrent();
-          target.insertText(text, undefined, "content");
-          distributed = `${plan.height}행 ${plan.width}열에 나누어 붙이기 완료`;
-        } catch (error) {
-          if (!(error instanceof PasteFormatUnavailable) || dest.kind !== "caret" && dest.kind !== "text") throw error;
-          refused = error;
-        }
-      } else if (data) {
-        try {
-          markdown = clipboardMarkdownPlan(data, plain);
-          const plan = await source.plan(markdown);
-          let cellPasteMode: CellPasteMode | undefined;
-          if (plan.sourceGrid) {
-            target.assertCurrent();
-            fallbackDialog = true;
-            cellPasteMode = await chooseCellPaste(document, !!nestedTablePastePosition(dest));
-            if (!cellPasteMode) {
-              $("clipboard-status").textContent = "붙여넣기 취소";
-              return;
-            }
-          }
-          target.insert(plan, cellPasteMode, next => files.ui.prepareDisplay?.(next, true));
-          nativeTableApplied = cellPasteMode === "nested";
-        } catch (e) {
-          const refusedRichScope = e instanceof UnsupportedTableOperation &&
-            ["clipboard-target-scope", "clipboard-owner-width", "clipboard-body-oversized-table"].includes(e.code);
-          if (plain || !(data.html || data.structured || markdown || e instanceof PasteFormatUnavailable && e.alternativeText) ||
-              !(e instanceof PasteFormatUnavailable || refusedRichScope)) throw e;
-          refused = e instanceof PasteFormatUnavailable ? e : new PasteFormatUnavailable(e.message);
-          const fallback = !markdown && e instanceof PasteFormatUnavailable
-            ? clipboardMarkdownFallback(data) : undefined;
-          if (fallback) {
-            try {
-              target.insertText(data.text, fallback);
-              markdown = fallback;
-              refused = undefined;
-            } catch (retryError) {
-              if (!(retryError instanceof PasteFormatUnavailable)) throw retryError;
-              refused = retryError;
-            }
-          }
-        }
-      }
-      if (refused) {
-        const text = refused.alternativeText ?? data?.plainAlternative ?? data?.text;
-        const hancomFile = !plain && files.ui.standalone && hasHancomClipboardMetadata(native?.html ?? data?.html ?? "");
-        if (plain || (!text && !hancomFile)) {
-          const message = "이 형식은 붙일 수 없고, 클립보드에 대신 붙일 텍스트도 없습니다.";
-          pasteResult.failed(message, false);
-          $("clipboard-status").textContent = "붙여넣지 않음";
-          return;
-        }
-        if (!hancomFile) target.validateAlternative();
-        $("clipboard-status").textContent = "";
-        fallbackDialog = true;
-        restoreTarget = captured;
-        const fileOption = hancomFile ? { canPasteText: !!text, open: () => {
-          // The browser requires the original click for the standard chooser.
-          // Selection and unsaved work are handled by the existing file open.
-          openControl.click();
-        } } : undefined;
-        if (!await offerPlainPaste(document, markdown || data?.mixedPicture || refused.alternativeText && !data?.html ? editorFeedbackText(refused) : undefined, fileOption)) {
-          $("clipboard-status").textContent = "붙여넣기 취소";
-          return;
-        }
-        if (!text) return;
-        target.validateAlternative();
-        plain = true;
-        data = {text, html: ""};
-        pasteResult.start(true);
-        target.insertText(text);
-      }
-      if (!data) return;
-      pasteApplied = adapter.revision !== captured.revision;
-      if (adapter.doc !== target.nativeDoc) files.ui.change(true);
-      else publishBodyPaste(captured, !data.image);
-      // Render preserves the previous scroll position. Follow the committed
-      // caret after a multi-page paste, just as keyboard input does.
-      if (pasteApplied && editor.selection.kind === "caret")
-        document.dispatchEvent(new CustomEvent("rhwp:reveal-selection"));
-      const markdownApplied = !!markdown && !plain;
-      const detail = distributed || (nativeTableApplied ? "셀 안에 표 넣기 완료" : markdownApplied ? "마크다운 붙여넣기 완료" : data.image ? "클립보드 그림 삽입 완료"
-        : data.mixedPicture ? "한/글 본문과 그림 붙여넣기 완료" : pasteCompletion(data));
-      $("clipboard-status").textContent = pasteApplied ? distributed || `${plain ? "텍스트만" : "서식 포함"} 붙이기 · ${detail}` : "붙여넣기 · 문서 변경 없음";
-      pasteResult.applied({ detail, changed: pasteApplied, formatted: !!(markdownApplied || data.image || data.structured || data.html),
-        extensionMetadata: !nativeTableApplied && !markdownApplied && !data.structured && !hasClipboardMarker(data.html) && /hwpEditorBoardContent|data-hjsonver|hwpjson/i.test(data.html) });
-    } else {
-      const source = prepareClipboardWrite(editor, captured, kind, () => document.hasFocus());
-      if (nativeCopy) source.assertCurrent();
-      const path = await writeClipboard(source.data, kind, nativeCopy);
-      osWriteCompleted = true;
-      clipboardWriteFailed = false;
-      source.afterWrite();
-      if (kind === "cut") files.ui.change(true);
-      $("clipboard-status").textContent =
-        `${path} ${kind === "cut" ? "잘라내기" : "복사"} 완료`;
-    }
-    restoreTarget = editor.capture();
-  } catch (e) {
-    if(e instanceof UnsupportedTableOperation&&!pasteApplied&&!osWriteCompleted){recordTableRefusal(document,e,editor.selection);$("error").hidden=true;$("clipboard-status").textContent=editorFeedbackText(e);return;}
-    if (kind === "paste" || kind === "paste-text") {
-      pasteResult.failed(e, pasteApplied);
-      $("error").hidden = !(e instanceof ClippedTextEdit);
-      if (e instanceof ClippedTextEdit) $("error").textContent = e.message;
-    } else {
-      if (!osWriteCompleted) clipboardWriteFailed = true;
-      $("error").textContent = `클립보드 작업 실패: ${editorFeedbackText(e)}`;
-      $("error").hidden = false;
-    }
-    $("clipboard-status").textContent = kind === 'cut' && osWriteCompleted
-      ? '클립보드 기록 완료 · 잘라내기 취소 (클립보드 내용은 유지됩니다.)'
-      : pasteApplied ? "붙여넣기 명령 이후 오류 · 결과 확인 필요" : "클립보드 작업 취소";
-  } finally {
-    clipboardBusy = false;
-    showClipboardState();
-    if (
-      mayRestoreClipboardFocus(document, fallbackDialog && document.activeElement === viewport ? viewport : initiator, restoreTarget, () =>
-        editor.capture(),
-      )
-    )
-      focus();
-  }
-}
+const clipboardAction = createClipboardAction({
+  document, editor, files, viewport, openControl, pasteResult, focus, paint, publishBodyPaste,
+  refreshCopy: () => adapter.withUpdateReads(() =>
+    editor.withCellBlockPresentation(owners => paintSelection(owners, undefined, false))),
+  get composing() { return composing; },
+  get busy() { return clipboardBusy; },
+  set busy(value) { clipboardBusy = value; },
+});
 mountNativeClipboardInput(input, clipboardAction);
 mountKeyboardInput({
   confirmAdjacentObjectDelete,

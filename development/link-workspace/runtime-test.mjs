@@ -33,6 +33,18 @@ async function ask(files,key,method='GET'){
  await files.serveStatic({method,url:'/'+key},socket,'https://localhost');
  return socket;
 }
+test('HTML disallows edge injection without changing the asset or CSP policy',async()=>{
+ const files=createRuntimeFiles();
+ for(const key of ['', 'index.html']){
+  const page=await ask(files,key);
+  assert.equal(page.code,200);
+  assert.equal(page.headers['Cache-Control'],'no-store, no-transform');
+  assert.doesNotMatch(page.headers['Content-Security-Policy'],/cloudflareinsights/);
+ }
+ const manifest=await ask(files,'asset-manifest.json');
+ assert.equal(manifest.headers['Cache-Control'],'no-store');
+ files.clear();
+});
 test('one verified read and one compilation for concurrent requests, clear on retirement',async()=>{
  const files=createRuntimeFiles();
  assert.equal(files.stats().hasCore,false);

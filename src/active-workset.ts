@@ -96,3 +96,31 @@ export function displayedControl(node:HTMLElement):boolean {
   }
   return true;
 }
+
+/** Read live geometry once the page boxes are mounted. No DOM writes or cached
+ * decisions across documents, scroll, font changes, or IME generations. */
+export function pagesForPaint(plan: {
+  pages: HTMLElement; viewport: HTMLElement; bounds: DOMRect;
+  focusPage: number; count: number; mode: "workset" | "resize" | "viewport";
+  buffer: 0 | 1; previousPages: readonly HTMLElement[];
+  selectionRects: () => Iterable<{pageIndex: number}>;
+}): Set<number> {
+  const {pages, viewport, bounds, focusPage, count, mode} = plan;
+  if (mode !== "viewport") {
+    const needed = activePageRange(pages, viewport, focusPage, bounds, mode === "workset" ? plan.buffer : 0)
+      ?? new Set(Array.from({length: count}, (_, i) => i));
+    if (mode === "resize") for (const r of plan.selectionRects()) needed.add(r.pageIndex);
+    return needed;
+  }
+  const needed = new Set([focusPage]);
+  for (let page = 0; page < count; page++) {
+    const rect = plan.previousPages[page].getBoundingClientRect();
+    if (rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right)
+      needed.add(page);
+  }
+  return needed;
+}
+
+export function orderedPageTargets(needed: ReadonlySet<number>, count: number) {
+  return [...needed].filter(page => page >= 0 && page < count).sort((a, b) => a - b);
+}

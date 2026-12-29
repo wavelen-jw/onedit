@@ -90,6 +90,13 @@ export function streamHistory(s,from,edition,{admit,read,current,finish}){
 // Limit a turn to 24 KiB of ordinary input (six <=4 KiB messages).
 // A receipt and authorization decision remain separate for each edit.
 export const maxPeerWrites=6;
+// A link owner has no deadline (zero). Its presence in a group must never
+// mask a guest expiry between staging and durable publication.
+export function batchDeadline(rows){
+  let earliest=0;
+  for(const {until} of rows)if(until&&(!earliest||until<earliest))earliest=until;
+  return earliest;
+}
 
 // Room-local HTTP and socket operations share this queue. A failed command
 // must release its own reservation and leave later requests runnable.
@@ -136,4 +143,48 @@ export function roomMailbox({reserve,maxCommandBytes,closed,generation,settled})
     return job;
   };
   return {admit,downloads:(work,item,limit)=>admit(work,0,{item,limit}),get inflight(){return inflight},get tail(){return tail}};
+}
+
+// Only compact unformatted text submissions are eligible for a shared turn.
+// Permission and edition are checked again at the front of the mailbox.
+export function groupableWrite(action,weight){
+  return weight<=4096&&action.type==='write'&&action.reviewAt===undefined&&
+    !Object.hasOwn(action,'format')&&!Object.hasOwn(action,'paste')&&
+    typeof action.text==='string'&&action.text.length<=128&&!/[\r\n\u2028\u2029]/u.test(action.text)&&
+    Array.isArray(action.cut)&&action.cut.length<=64;
+}
+
+// A refusal consumes no revision. A repeated receipt can only acknowledge
+// an existing revision. Verify the entire response before sending any row.
+export function validBatchReceipts(items,batch,start,edition,view){
+  if(!Array.isArray(items)||items.length!==batch.length||!view||view.edition!==edition)return false;
+  let head=start;
+  for(const [i,row] of items.entries()){
+    if(typeof row?.error==='string'&&!row.entry)continue;
+    const entry=row?.entry;
+    if(!entry||entry.action?.id!==batch[i].action.id||row.error!==undefined||!Number.isSafeInteger(entry.seq))return false;
+    if(row.duplicate){
+      if(entry.seq<1||entry.seq>head)return false;
+    }else if(entry.seq!==++head)return false;
+  }
+  return view.revision===head;
+}
+
+// One socket flush per peer. Keep reservations, callbacks and wire order per
+// frame, including the exact head each refusal saw before the next row.
+export function deliverBatch(sockets,active,items,start,publish,reject){
+  let head=start;
+  const corked=[];
+  try{
+    for(const s of sockets.values())if(s.transport?.writable){
+      s.transport.cork();corked.push(s.transport);
+    }
+    for(const [i,row] of items.entries()){
+      if(row.error!==undefined)reject(active[i],row.error,head);
+      else{
+        publish(active[i],row);
+        if(!row.duplicate)head=row.entry.seq;
+      }
+    }
+  }finally{for(const stream of corked)stream.uncork()}
 }

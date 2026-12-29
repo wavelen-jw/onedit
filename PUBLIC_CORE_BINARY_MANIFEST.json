@@ -3,7 +3,7 @@
   "referenceVersion": "0.8.7",
   "toolchain": "Rust 1.93.1 / wasm32-unknown-unknown",
   "downstreamRevision": "036a97cc386074063be9de1e9be7e110b1943858",
-  "publicApp": "bd169a6d0531d58b2f8566f92cf22e9ac92a17af3debb391cc23397b351e946b",
+  "publicApp": "040bf50b57c41527dddf7eb15c2bf83c64eaf5c4b6fb00d2f431169ff48ec422",
   "files": {
     "rhwp.js": "f70d39ee4c42532a863a314b1319252c1aee2a1bfbae2bd0db54a0078c765109",
     "rhwp.d.ts": "1fb71d022402c8d1b54c4ab3b9822e35b20b9a99bbff76b3b9b97c369ba317f1",

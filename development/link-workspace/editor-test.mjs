@@ -196,3 +196,31 @@ test('single-page cell edits reuse only equivalent native bounds, restore view s
   assert(marks.every(v=>v===false));
   verify();
 });
+
+test('source interval replay uses only the original writer branch across the recent window',async()=>{
+  const {RecentIntervals,validateSource}=await import('./room-edit-source.mjs');
+  const {Model}=await import('./'+readFileSync('runtime.path','utf8').trim()+'/src/live-model.js');
+  const seed={t:'가나'},model=new Model(seed),recent=new RecentIntervals(),log=[];
+  let opener=0;
+  const original=()=>{opener++;return {origin:{seed}}};
+  const snapshot=()=>({model,log,recent,revision:log.length});
+  const submitted={actor:'B',type:'write',target:'t',base:0,left:null,cut:['t@0'],right:'t@1'};
+  for(let i=0;i<129;i++){
+    const before=model.visible('t'),seq=i+1,id='A.'+seq;
+    const action={actor:'A',type:'write',target:'t',base:i,id,group:id,text:'가',
+      left:null,cut:[],right:before[0].id};
+    model.apply(action);
+    log.push({action,seq});
+    recent.remember('t',before,seq,action.actor);
+    if(seq===128){
+      assert.equal(recent.weight,before.length*8);
+      validateSource(submitted,snapshot(),original);
+      assert.throws(()=>validateSource({...submitted,cut:['A.1:0']},snapshot(),original),/SOURCE_MISMATCH/);
+      assert.equal(opener,0);
+    }
+  }
+  validateSource(submitted,snapshot(),original);
+  assert.equal(opener,1);
+  assert.throws(()=>validateSource({...submitted,cut:['A.1:0']},snapshot(),original),/SOURCE_MISMATCH/);
+  assert.equal(opener,2);
+});

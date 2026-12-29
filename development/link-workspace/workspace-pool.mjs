@@ -93,6 +93,34 @@ function epochCache(){
   };
 }
 
+// Match the complete response to its source job before touching the writer.
+// Duplicates and per-row refusals do not advance the durable chain.
+function checkedWrites({id,job},m){
+  const accepted=[];
+  if(job.kind==='submit'&&!m.error){
+    const responses=job.batch?m.value.result.items:[m.value.result];
+    assert(responses.length===(job.batch?.length??1));
+    for(const [i,result] of responses.entries()){
+      if(result.error||result.duplicate)continue;
+      const action=job.hostEdit?result.entry.action:(job.batch?.[i]??job).action;
+      if(job.hostEdit)assert(action.actor===job.actor&&action.hostReceipt===job.hostEdit.receipt);
+      const record=m.records?.[accepted.length],seq=job.expect.head+accepted.length+1;
+      assert(record?.room===id&&record.row.seq===seq&&record.row.parent===seq-1);
+      assert(record.previous===(accepted.at(-1)?.record.next??job.expect.digest));
+      assert(record.row.op===action.id&&action.id===result.entry.action.id);
+      assert(result.entry.seq===job.expect.revision+accepted.length+1);
+      accepted.push({record,entry:result.entry});
+    }
+  }
+  assert(accepted.length===(m.records?.length??0));
+  if(accepted.length){
+    const stamp=m.value.stamp,record=accepted.at(-1).record;
+    assert(stamp.head===record.row.seq&&record.next===stamp.digest);
+    assert(stamp.edition===job.expect.edition&&stamp.revision===accepted.at(-1).entry.seq);
+  }
+  return accepted;
+}
+
 export function createPool({home,identity,storagePin,reserveMiB,files,workers,maxDocs,residentTarget=maxDocs,maxBytes,idleMs,limit,
     warmIdleMs=0,warmReserveMiB=256,warmRssMiB=768}){
   const warmup={idleMs:warmIdleMs,reserveMiB:warmReserveMiB,rssMiB:warmRssMiB,
@@ -177,68 +205,59 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     if(err)task.reject(Error(err));
     else task.resolve(result);
   }
-  // After validation the same room still owns its mailbox and pending slot.
-  // Only unrelated rooms can use this lane until SQLite confirms the write.
-  async function publish(w,task,m){
-    const {job,id}=task;
-    try{
-      const accepted=[];
-      if(job.kind==='submit'&&!m.error){
-        const responses=job.batch?m.value.result.items:[m.value.result];
-        assert(responses.length===(job.batch?.length??1));
-        for(const [i,result] of responses.entries()){
-          if(result.error||result.duplicate)continue;
-          const action=job.hostEdit?result.entry.action:(job.batch?.[i]??job).action;
-          if(job.hostEdit)assert(action.actor===job.actor&&action.hostReceipt===job.hostEdit.receipt);
-          const record=m.records?.[accepted.length],seq=job.expect.head+accepted.length+1;
-          assert(record?.room===id&&record.row.seq===seq&&record.row.parent===seq-1);
-          assert(record.previous===(accepted.at(-1)?.record.next??job.expect.digest));
-          assert(record.row.op===action.id&&action.id===result.entry.action.id);
-          assert(result.entry.seq===job.expect.revision+accepted.length+1);
-          accepted.push({record,entry:result.entry});
-        }
-      }
-      assert(accepted.length===(m.records?.length??0));
-      if(accepted.length){
-        const stamp=m.value.stamp,record=accepted.at(-1).record;
-        assert(stamp.head===record.row.seq&&record.next===stamp.digest);
-        if(accepted.length>1)record.prefix=m.records.slice(0,-1);
-        const drained=lanes.every(l=>l.active?.job.kind!=='submit'&&!l.jobs.some(t=>t.job.kind==='submit'));
-        await commits.append(record,job.until,drained);
-        for(const {record} of accepted)if(record.base){
-          if(record.base.seq<record.row.seq)bases.completed++;
-          else bases.inline++;
-        }
-        if(accepted.some(x=>x.record.prepareBase)&&w.worker&&!w.retiring&&w.cache.has(id)){
-          // Preparation is optional. A lost wakeup leaves every row
-          // durable and the next accepted patch requests it again.
-          try{w.worker.postMessage({prepare:id,head:stamp.head})}catch{}
-        }
-      }
-      // Only after the durable acknowledgement. This optional mirror must
-      // not turn an accepted write into a rejection if compression fails.
-      if(job.transient&&!stopping){
-        try{
-          if(!job.batch)epochs.committed(id,job.expect,m,accepted.length===1);
-          else if(!accepted.length)epochs.committed(id,job.expect,m,false);
-          else{
-            let expect=job.expect;
-            for(const {record,entry} of accepted){
-              const stamp={...m.value.stamp,head:record.row.seq,digest:record.next,revision:entry.seq};
-              epochs.committed(id,expect,{value:{stamp,result:{entry}}},true);
-              expect=stamp;
-            }
+  function rememberCommitted({job,id},m,accepted){
+    // Only after the durable acknowledgement. This optional mirror must
+    // not turn an accepted write into a rejection if compression fails.
+    if(job.transient&&!stopping){
+      try{
+        if(!job.batch)epochs.committed(id,job.expect,m,accepted.length===1);
+        else if(!accepted.length)epochs.committed(id,job.expect,m,false);
+        else{
+          let expect=job.expect;
+          for(const {record,entry} of accepted){
+            const stamp={...m.value.stamp,head:record.row.seq,digest:record.next,revision:entry.seq};
+            epochs.committed(id,expect,{value:{stamp,result:{entry}}},true);
+            expect=stamp;
           }
-        }catch{epochs.drop(id)}
-      }
-      finish(task,m.error,m.value);
-    }catch(e){
-      // Do not expose tentative document state after a refused or ambiguous
-      // commit. This invalidation is ordered before the next acquire.
-      if(job.transient&&e.message!=='EXPIRED')epochs.drop(id);
-      if(w.worker&&!w.retiring&&w.cache.delete(id))w.worker.postMessage({expire:[id],aborted:true});
-      finish(task,e.message==='EXPIRED'?'EXPIRED':'OFFLINE');
+        }
+      }catch{epochs.drop(id)}
     }
+  }
+  function scheduleBase(w,id,accepted,head){
+    for(const {record} of accepted)if(record.base){
+      if(record.base.seq<record.row.seq)bases.completed++;
+      else bases.inline++;
+    }
+    if(!accepted.some(x=>x.record.prepareBase)||!w.worker||w.retiring||!w.cache.has(id))return;
+    // Optional checkpoint. The committed rows are authoritative even on exit.
+    try{w.worker.postMessage({prepare:id,head})}catch{}
+  }
+  // The room keeps its pending slot while unrelated rooms use the worker.
+  // Only a matched SQLite receipt lets us publish, cache or start a checkpoint.
+  async function publish(w,task,m){
+    const {id,job}=task;
+    let accepted;
+    try{
+      accepted=checkedWrites(task,m);
+      if(accepted.length){
+        const record=accepted.at(-1).record;
+        const drained=lanes.every(l=>l.active?.job.kind!=='submit'&&!l.jobs.some(t=>t.job.kind==='submit'));
+        await commits.append(accepted.length>1?{...record,prefix:m.records.slice(0,-1)}:record,job.until,drained);
+      }
+    }catch(e){
+      // Invalidate the speculative copy before another request for this room.
+      // If the channel itself fails, retire the lane rather than reuse the copy.
+      if(job.transient&&e.message!=='EXPIRED')epochs.drop(id);
+      if(w.worker&&!w.retiring&&w.cache.delete(id)){
+        try{w.worker.postMessage({expire:[id],aborted:true})}
+        catch{void retire(w,true)}
+      }
+      finish(task,e.message==='EXPIRED'?'EXPIRED':'OFFLINE');
+      return;
+    }
+    if(accepted.length)scheduleBase(w,id,accepted,m.value.stamp.head);
+    rememberCommitted(task,m,accepted);
+    finish(task,m.error,m.value);
   }
   function retire(w,force=false){
     const worker=w.worker;
@@ -469,7 +488,12 @@ export function createPool({home,identity,storagePin,reserveMiB,files,workers,ma
     }
     if(!pending.size&&!compacting.size&&lanes.every(w=>!w.worker||w.retiring||w.standby)&&!commits.idle())void commits.stop();
   }
-  return {run,stats,sweep,
+  // A pool slot remains pending until durable publication. Do not add a
+  // scheduling delay to a room with no competing work.
+  function competing(id){
+    return pending.size>(pending.has(id)?1:0);
+  }
+  return {run,stats,sweep,competing,
     prime(){
       if(!warmIdleMs||scheduled||stopping||lanes.some(w=>w.worker||w.starting))return;
       if(!hasHeadroom(true)){warmup.skipped++;return}

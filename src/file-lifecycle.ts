@@ -1,7 +1,8 @@
 import {withoutInvalidThumbnail, normalizeLocalWmf, partialLocalView} from "./clipboard-section-zip.js";
 import {openLimits} from "./hwpx-open-boundary.js";
 import {OpenWork} from "./open-work.js";
-import {documentFilename} from "./document-filename.js";
+import { documentFilename, hwpxName } from "./document-filename.js";
+export { hwpxName } from "./document-filename.js";
 import type { FormatKind, FormatState } from "./formatting.js";
 import {freezeDiagnosticFor,recordDiagnosticCommand} from './diagnostics/runtime.js';
 import { composeDocumentPlan, applyDocumentPlan } from "./markdown-compose.js";
@@ -9,12 +10,12 @@ import type { MarkdownPlan } from "./markdown-import.js";
 import { initializeBlankDocument } from './blank-document-defaults.js';
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
 import { isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
-import { verifySavedHwpxMetadata, verifySavedHwpxBytes } from "./saved-hwpx-verification.js";
+import { DownloadReceipt, type Download } from "./download-receipt.js";
 import { RhwpAdapter, UnsupportedTableOwner } from "./adapter.js";
 import { controlRequiresReadOnly } from "./core-model-reads.js";
 import { finishResponsiveWork } from "./responsive-work.js";
 import { exportDocumentHwpx, verifyReopenedDocument } from "./adapter-save.js";
-import { captureDocumentVersion, type DocumentVersion } from "./document-version.js";
+import { captureDocumentVersion } from "./document-version.js";
 import { projectSemanticParts } from "./adapter-semantic.js";
 import { Interaction } from "./interaction.js";
 import { readTextboxCaret } from "./textbox-caret.js";
@@ -22,24 +23,46 @@ import { start } from "./model.js";
 import { replaceEditorDocument } from "./editor-document-replacement.js";
 import { connectFileMenu } from "./file-menu-adapter.js";
 
-type Download = {
-  requestId: string;
-  sequence: number;
-  filename: string;
-  confirmedFilename?: string;
-  failure?: "export" | "download";
-  allowRename: boolean;
-  documentId: string;
-  revision: number;
-  status:
-    | "preparing"
-    | "awaiting-file"
-    | "canceled"
-    | "failed"
-    | "completed"
-    | "superseded";
-};
 type SavedFile = Pick<File, "name" | "size" | "arrayBuffer">;
+
+// The personal Host transfers an independently authorized handle through
+// adoptHostOpen. A host room can never request desktop owner privileges.
+type OpenSource =
+  | {kind: "local"}
+  | {kind: "recovery"; adopted: () => void}
+  | {kind: "link-room"; owner: boolean}
+  | {kind: "host-room"; signal?: AbortSignal};
+
+type TransitionOptions = {
+  beforeDecision?: () => Promise<void>;
+  beforeDeferredSave?: () => void;
+  onError?: (error: unknown) => void;
+  source?: OpenSource;
+};
+
+// Local files are validated asynchronously before adoption. Only a detached
+// Host handle carries an admission callback; a blank may run Markdown commands.
+type Replacement =
+  | {kind: "blank"; prepareCommands?: () => void}
+  | {kind: "generated"; bytes: Uint8Array}
+  | {kind: "host"; prepared: RhwpAdapter["doc"]; admit: (next: RhwpAdapter) => void};
+
+type Adoption = {
+  name: string;
+  unsaved: boolean;
+  prepareCommands?: () => void;
+  originalBytes?: Uint8Array;
+};
+
+function checkOpenSize(file: SavedFile, source: OpenSource, standalone: boolean, size: number) {
+  if (!Number.isSafeInteger(size) || size <= 0) throw Error("파일 크기를 확인할 수 없습니다.");
+  if (size <= openLimits.standardBytes) return;
+  if (source.kind === 'recovery' || !standalone || typeof window === "undefined" || window.parent !== window || !/\.hwpx$/i.test(file.name))
+    throw Error("30 MB를 넘는 파일입니다. 현재 문서는 그대로 유지했습니다.");
+  if (size > openLimits.desktopBytes)
+    throw Error("64 MiB를 넘는 HWPX입니다. 현재 문서는 그대로 유지했습니다.");
+}
+
 export type UnsavedChoice = "save" | "keep" | "continue" | "cancel";
 const trackedChangesRestriction = "변경 추적 이력이 있는 문서입니다. HWPX 사본 다운로드로 원본을 받을 수 있습니다";
 const trackedSaveRestriction = "변경 추적 이력이 있는 문서는 편집·저장할 수 없습니다. HWPX 사본 다운로드로 원본을 받아 주세요.";
@@ -62,22 +85,6 @@ type UI = {
   change: (replaced: boolean, changedCellClose?: () => void, committedCellApply?:boolean, dormantTableTools?:()=>boolean) => void;
   error: (error: unknown) => void;
 };
-export function hwpxName(name: string) {
-  const value = documentFilename(name).trim();
-  if (!value || /^\.(hwpx|hwp)$/i.test(value))
-    throw Error("파일 이름을 입력하세요.");
-  if (/[<>:"\\/|?*\x00-\x1f\x7f]/.test(value))
-    throw Error('파일 이름에는 < > : " / \\ | ? * 및 제어 문자를 사용할 수 없습니다.');
-  if (/^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(value) || value.endsWith('.'))
-    throw Error("예약된 이름이나 마침표로 끝나는 이름은 사용할 수 없습니다.");
-  const result = /\.hwpx$/i.test(value)
-    ? value
-    : value.replace(/\.hwp$/i, "") + ".hwpx";
-  if (new TextEncoder().encode(result).length > 255)
-    throw Error("파일 이름이 너무 깁니다. 이름을 줄여 주세요.");
-  return result;
-}
-
 /** Standalone file metadata only. Core and the existing History own all content. */
 export class FileLifecycle {
   onRoomOpen?: (id:string,bytes?:Uint8Array) => void;
@@ -87,8 +94,7 @@ export class FileLifecycle {
   busy = false;
   saving = false;
   private sequence = 0;
-  private request: Download | null = null;
-  private exported: { bytes: Uint8Array; version: DocumentVersion; contentRevision: number } | null = null;
+  private receipt?: DownloadReceipt;
   private verifiedFile?: { documentId: string; revision: number; contentRevision: number };
   private restrictedOriginal: { documentId: string; bytes: Uint8Array } | null = null;
   private continuation: {
@@ -136,15 +142,12 @@ export class FileLifecycle {
     return this.editor.history.contentRevision !== savedContent;
   }
   get pending(): Download | null {
-    return this.request?.status === "awaiting-file"
-      ? { ...this.request }
-      : null;
+    return this.receipt?.pending ?? null;
   }
   /** The pending file may represent the content just restored with Undo. */
   get pendingMatchesContent() {
-    const pending = this.pending;
-    return !!pending && pending.documentId === this.adapter.documentId &&
-      !this.locationChangedAfterDownload && this.exported?.contentRevision === this.editor.history.contentRevision;
+    return !this.locationChangedAfterDownload &&
+      !!this.receipt?.matchesContent(this.adapter.documentId, this.editor.history.contentRevision);
   }
   state() {
     return {
@@ -153,8 +156,8 @@ export class FileLifecycle {
       saving: this.saving,
       dirty: this.dirty,
       ...(this.matchesSaved?{matchesSaved:true}:{}),
-      pending: this.pending ? { ...this.pending } : null,
-      request: this.request ? { ...this.request } : null,
+      pending: this.pending,
+      request: this.receipt?.snapshot() ?? null,
       notice: this.notice,
       transition: this.continuation
         ? {
@@ -200,14 +203,12 @@ export class FileLifecycle {
   private transition(
     message: string,
     action: () => boolean | Promise<boolean>,
-    beforeDecision?: () => Promise<void>,
-    beforeDeferredSave?: () => void,
-    onError?: (error: unknown) => void,
-    hostJoin=false,
+    options: TransitionOptions = {},
   ) {
+    const {beforeDecision, beforeDeferredSave, onError, source} = options;
     return this.run(async () => {
       if (this.editor.liveText) throw Error("공동편집은 한 문서에 고정됩니다.");
-      if ((!this.ui.standalone && !hostJoin) || this.continuation) return false;
+      if ((!this.ui.standalone && source?.kind !== "host-room") || this.continuation) return false;
       await beforeDecision?.();
       if (this.dirty) {
         const { documentId, revision, current } = captureDocumentVersion(this.adapter);
@@ -291,34 +292,35 @@ export class FileLifecycle {
     }
     if (!next.viewerOnlyReason) next.rect(start());
   }
-  private replacementCandidate(bytes: Uint8Array | undefined, admit?: (next: RhwpAdapter)=>void, prepared?: RhwpAdapter["doc"], localOpen = false, blankKind: "document" | "markdown" = "document") {
-    const doc = prepared ?? siblingDocument(this.adapter.doc, bytes);
+  private replace(name: string, source: Replacement) {
+    const doc = source.kind === "host"
+      ? source.prepared
+      : siblingDocument(this.adapter.doc, source.kind === "generated" ? source.bytes : undefined);
+    const prepareCommands = source.kind === "blank" ? source.prepareCommands : undefined;
+    const next = RhwpAdapter.takeDetachedDocument(doc);
     try {
-      const next = new RhwpAdapter(doc);
-      if (bytes === undefined && !prepared) initializeBlankDocument(next, blankKind);
-      this.ui.prepareDisplay?.(next, localOpen);
-      this.validateReplacement(next, admit);
-      // Ordinary local opens check page dimensions and render the visible pages
-      // at adoption, while the original document can still be restored.
-      if (!localOpen) for (let page = 0; page < next.pageCount; page++) {
+      if (source.kind === "blank")
+        initializeBlankDocument(next, prepareCommands ? "markdown" : "document");
+      this.ui.prepareDisplay?.(next, false);
+      this.validateReplacement(next, source.kind === "host" ? source.admit : undefined);
+      for (let page = 0; page < next.pageCount; page++) {
         next.readLayout("getPageInfo", page);
         doc.renderPageSvg(page);
       }
-      return next;
     } catch (error) {
       doc.free();
       throw error;
     }
+    // The replacement transaction owns the handle from this point on, even
+    // when installing the new editor or publishing its first frame fails.
+    this.adoptCandidate(next, {name, unsaved: source.kind === "generated" || !!prepareCommands, prepareCommands});
   }
-  private replace(bytes: Uint8Array | undefined, name: string, unsaved = false, prepareCommands?:()=>void, admit?: (next: RhwpAdapter)=>void, prepared?: RhwpAdapter["doc"]) {
-    this.adoptCandidate(this.replacementCandidate(bytes, admit, prepared, false, prepareCommands ? "markdown" : "document"), name, unsaved, prepareCommands);
-  }
-  private adoptCandidate(next: RhwpAdapter, name: string, unsaved = false, prepareCommands?:()=>void, localOpen = false, originalBytes?: Uint8Array) {
+  private adoptCandidate(next: RhwpAdapter, {name, unsaved, prepareCommands, originalBytes}: Adoption) {
+    const localOpen = originalBytes !== undefined;
     const files = {
       locationChange: this.locationChange,
       filename: this.filename,
-      request: this.request,
-      exported: this.exported,
+      receipt: this.receipt,
       restrictedOriginal: this.restrictedOriginal,
       notice: this.notice,
       continuation: this.continuation,
@@ -330,8 +332,7 @@ export class FileLifecycle {
         initialize: () => {
           this.locationChange = undefined;
           this.filename = name;
-          this.request = null;
-          this.exported = null;
+          this.receipt = undefined;
           this.restrictedOriginal = originalBytes?.[0] === 0x50 && originalBytes[1] === 0x4b &&
             this.ui.standalone && next.viewerOnlyReason
             ? { documentId: next.documentId, bytes: originalBytes }
@@ -351,10 +352,7 @@ export class FileLifecycle {
           try { this.ui.change(true); }
           catch (error) { this.reportError(error); }
         },
-        committed: () => {
-          if (files.request?.status === "awaiting-file")
-            files.request.status = "superseded";
-        },
+        committed: () => files.receipt?.supersede(),
         cleanupError: error => this.reportError(error),
       });
       this.onRoomOpen?.(this.adapter.documentId,originalBytes);
@@ -368,7 +366,7 @@ export class FileLifecycle {
     if ((this.ui.standalone && !this.ui.localWorkspace) || this.busy || this.continuation || this.adapter.transientEdit ||
         this.adapter.scope !== "edit" || this.adapter.documentLocked)
       throw Error("연결된 편집기에서 준비된 문서를 적용할 수 없습니다.");
-    this.replace(bytes, fileName, true);
+    this.replace(fileName, {kind: "generated", bytes});
   }
   /** Checked host open transfers only the detached, admitted model. */
   adoptHostOpen(prepared: RhwpAdapter["doc"], format: 'hwp'|'hwpx', scope: 'edit'|'readonly', fileName?: string) {
@@ -381,7 +379,7 @@ export class FileLifecycle {
       prepared.free();
       throw Error("현재 작업본은 교체할 수 없습니다.");
     }
-    this.replace(undefined, fileName ?? "연결 문서." + format, false, undefined, next => {
+    this.replace(fileName ?? "연결 문서." + format, {kind: "host", prepared, admit: next => {
       // A checked 1,091-block report can reopen at 170 pages. Bound root
       // rendering independently of the native HWPX archive and XML budgets.
       const maxPages = format === "hwpx" ? 192 : 100;
@@ -394,7 +392,7 @@ export class FileLifecycle {
           throw Error("이 문서는 읽기 전용으로만 열 수 있습니다.");
         next.exportChecked();
       }
-    }, prepared);
+    }});
   }
 
   private get originalSaveRestriction() {
@@ -405,7 +403,7 @@ export class FileLifecycle {
 
   private emptyDocument(message: string) {
     return this.transition(message, () => {
-      this.replace(undefined, "새 문서.hwpx");
+      this.replace("새 문서.hwpx", {kind: "blank"});
       return true;
     });
   }
@@ -420,7 +418,7 @@ export class FileLifecycle {
     );
   }
   open(file: SavedFile) {
-    return this.openLocal(file);
+    return this.openLocal(file, {kind: "local"});
   }
   openRecovery(name: string, bytes: Uint8Array, adopted: () => void) {
     let filename = "복구한 문서.hwpx";
@@ -428,49 +426,49 @@ export class FileLifecycle {
       const base = hwpxName(name).slice(0, -5);
       filename = hwpxName(base.endsWith(" (복구)") ? base : base + " (복구)");
     } catch { /* The recovery file can still be opened under the default name. */ }
-    return this.openLocal(new File([new Uint8Array(bytes)], filename), adopted);
+    return this.openLocal(new File([new Uint8Array(bytes)], filename), {kind: "recovery", adopted});
   }
   openAdmittedRoom(file: SavedFile, signal?: AbortSignal) {
     if (window === window.parent || location.pathname !== '/ai/live/' || this.dirty || this.editor.liveText)
       throw Error('공동 문서 입장 거절');
-    return this.openLocal(file,undefined,true,false,true,signal);
+    return this.openLocal(file, {kind: "host-room", signal});
   }
   openShared(file: SavedFile, owner=false) {
     if (!this.ui.standalone || window !== window.parent || this.dirty || this.editor.liveText)
       throw Error("현재 문서는 유지했습니다. 새 창에서 공동편집 링크를 여세요.");
-    return this.openLocal(file,undefined,true,owner);
+    return this.openLocal(file, {kind: "link-room", owner});
   }
-  private openLocal(file: SavedFile, recovered?: () => void, shared=false, owner=false, hostJoin=false, signal?: AbortSignal) {
+  private openLocal(file: SavedFile, source: OpenSource) {
+    const hostJoin = source.kind === "host-room";
+    const signal = hostJoin ? source.signal : undefined;
+    const recovered = source.kind === "recovery" ? source.adopted : undefined;
+    const shared = hostJoin || source.kind === "link-room";
+    const desktopOwner = !shared || (source.kind === "link-room" && source.owner);
     let bytes: Uint8Array;
     let candidate: RhwpAdapter | undefined;
     let caret: Awaited<ReturnType<typeof readTextboxCaret>>;
-    const release = () => {
+    // A detached handle can be consumed once, either by cancellation or by
+    // replaceEditorDocument, which owns it even if initialization rolls back.
+    const take = () => {
       const next = candidate;
       candidate = undefined;
-      next?.doc.free();
+      return next;
     };
+    const release = () => { take()?.doc.free(); };
     const prepare = async () => {
       const version = captureDocumentVersion(this.adapter);
       const current = () => !signal?.aborted && version.current();
       if (!bytes) {
-        const checkSize = (size: number) => {
-          if (!Number.isSafeInteger(size) || size <= 0) throw Error("파일 크기를 확인할 수 없습니다.");
-          if (size <= openLimits.standardBytes) return;
-          if (recovered || !this.ui.standalone || typeof window === "undefined" || window.parent !== window || !/\.hwpx$/i.test(file.name))
-            throw Error("30 MB를 넘는 파일입니다. 현재 문서는 그대로 유지했습니다.");
-          if (size > openLimits.desktopBytes)
-            throw Error("64 MiB를 넘는 HWPX입니다. 현재 문서는 그대로 유지했습니다.");
-        };
-        checkSize(file.size);
+        checkOpenSize(file, source, this.ui.standalone, file.size);
         bytes = new Uint8Array(await file.arrayBuffer());
-        checkSize(bytes.length);
+        checkOpenSize(file, source, this.ui.standalone, bytes.length);
         if (!current())
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         assertSafeHwpxEntryNames(bytes);
       }
       // A repair is confined to a detached local display copy. All attempts
       // pass the same native gate. Keep the original for read-only downloads.
-      const localCopy = this.ui.standalone && !shared && !recovered;
+      const localCopy = this.ui.standalone && source.kind === "local";
       let partial: number | undefined;
       let doc;
       if (shared || bytes.length > openLimits.standardBytes || (bytes[0]===0x50&&bytes[1]===0x4b)) {
@@ -478,7 +476,7 @@ export class FileLifecycle {
         let masks = false, thumbnail = false;
         for (;;) {
           try {
-            doc = largeDesktopHwpx(this.adapter.doc, copy, !shared || owner);
+            doc = largeDesktopHwpx(this.adapter.doc, copy, desktopOwner);
             break;
           } catch (error) {
             if (!localCopy || !(error instanceof Error)) throw error;
@@ -500,8 +498,7 @@ export class FileLifecycle {
           }
         }
       } else doc = localHwp(this.adapter.doc, bytes);
-      try { candidate = new RhwpAdapter(doc); }
-      catch (error) { doc.free(); throw error; }
+      candidate = RhwpAdapter.takeDetachedDocument(doc);
       const work = new OpenWork(current);
       // Page metadata and DOM surfaces, independent of visible SVG caching.
       work.charge(candidate.pageCount * 8192);
@@ -526,10 +523,12 @@ export class FileLifecycle {
         try {
           if (!candidate) await prepare();
           if (signal?.aborted) return false;
-          const next = candidate!;
-          candidate = undefined; // adoptCandidate now owns the handle, including rollback.
+          const next = take()!;
           const initial = caret;
-          this.adoptCandidate(next, file.name, !!recovered, initial ? () => this.editor.point(initial) : undefined, true, bytes);
+          this.adoptCandidate(next, {
+            name: file.name, unsaved: !!recovered, originalBytes: bytes,
+            prepareCommands: initial ? () => this.editor.point(initial) : undefined,
+          });
           recordDiagnosticCommand("open", "ok");
           recovered?.();
           return true;
@@ -537,15 +536,16 @@ export class FileLifecycle {
           release();
         }
       },
-      prepare,
-      // A deferred download confirmation may stay pending indefinitely.
-      // Keep only the imported bytes after handing off to that continuation.
-      release,
-      error => {
-        freezeDiagnosticFor(error, "LOAD_FAILED", "file-open", "open");
-        this.reportError(error);
+      {
+        source, beforeDecision: prepare,
+        // A deferred download confirmation may stay pending indefinitely.
+        // Keep only the imported bytes after handing off to that continuation.
+        beforeDeferredSave: release,
+        onError: error => {
+          freezeDiagnosticFor(error, "LOAD_FAILED", "file-open", "open");
+          this.reportError(error);
+        },
       },
-      hostJoin,
     ).finally(release);
   }
   /** Local generated-file adoption. Reuses the atomic open/History rollback path;
@@ -560,9 +560,9 @@ export class FileLifecycle {
     };
     return this.transition("현재 문서의 변경을 저장하고 Markdown 문서를 여시겠습니까?", () => {
       validate();
-      this.replace(bytes, "새 문서.hwpx", true);
+      this.replace("새 문서.hwpx", {kind: "generated", bytes});
       return true;
-    },async()=>validate());
+    }, {beforeDecision: async () => validate()});
   }
   /** @internal Markdown command import retains one real Undo entry on the
    * newly opened blank. Existing unsaved-file choice/replacement rollback owns
@@ -582,18 +582,21 @@ export class FileLifecycle {
     };
     return this.transition("현재 문서의 변경을 저장하고 Markdown 문서를 여시겠습니까?", () => {
       validate();
-      this.replace(undefined, "새 문서.hwpx", true, () => {
-        applyDocumentPlan(this.editor, draft);
+      this.replace("새 문서.hwpx", {
+        kind: "blank", prepareCommands: () => applyDocumentPlan(this.editor, draft),
       });
       adopted();
       return true;
-    }, async () => {
-      validate();
-      // Both preflight and the live Undo entry use the same approved plan.
-      const checked = composeDocumentPlan(this.editor, draft);
-      assertSafeHwpxEntryNames(checked.bytes);
-      validate();
-    }, undefined, onError);
+    }, {
+      onError,
+      beforeDecision: async () => {
+        validate();
+        // Both preflight and the live Undo entry use the same approved plan.
+        const checked = composeDocumentPlan(this.editor, draft);
+        assertSafeHwpxEntryNames(checked.bytes);
+        validate();
+      },
+    });
   }
   get transitionBlockReason() {
     if (this.busy) return "BUSY";
@@ -622,9 +625,7 @@ export class FileLifecycle {
   }
   get canDownloadCopy() {
     if (this.canDownloadOriginal) return true;
-    const r = this.request;
-    return this.ui.standalone && r?.documentId === this.adapter.documentId && r.status === "failed" &&
-      r.failure !== undefined && r.failure !== "export";
+    return this.ui.standalone && !!this.receipt?.canRetryDownload(this.adapter.documentId);
   }
   private suggestedHwpxName() {
     try { return hwpxName(this.filename); }
@@ -656,33 +657,18 @@ export class FileLifecycle {
       return this.prepareSave(false);
     });
   }
-  private beginDownload(allowRename: boolean) {
-    // Every accepted attempt supersedes the old token, including prompt cancel
-    // and export/dispatch failure. Never fall back to a previous download.
-    const sequence = ++this.sequence;
-    if (this.request?.status === "awaiting-file")
-      this.request.status = "superseded";
-    const request: Download = {
-      requestId: `${this.adapter.documentId}:${sequence}`,
-      sequence,
-      filename: this.filename,
-      documentId: this.adapter.documentId,
-      revision: this.adapter.revision,
-      status: "preparing",
-      allowRename,
-    };
-    this.request = this.ui.standalone ? request : null;
-    this.exported = null;
-    this.saving = true;
-    return request;
-  }
   private async prepareSave(as: boolean) {
     const live=this.editor.liveText;
     const at=live?.allowExport();
     if (this.canDownloadOriginal)
       throw Error(this.originalSaveRestriction);
     if (as && !this.ui.standalone) return false;
-    const request = this.beginDownload(as);
+    // Host downloads are transient. Only a standalone chooser can provide
+    // a receipt, and a new attempt invalidates the previous chooser.
+    this.receipt?.supersede();
+    const receipt = new DownloadReceipt(this.adapter, ++this.sequence, this.filename, as);
+    this.receipt = this.ui.standalone ? receipt : undefined;
+    this.saving = true;
     // Don't merge subsequent typing into the snapshot being exported. A
     // delayed confirmation must still identify this exact Undo destination.
     this.editor.history.endTypingRun();
@@ -691,8 +677,8 @@ export class FileLifecycle {
     let phase: "export" | "download" = "export";
     try {
       const name = this.suggestedHwpxName();
-      const current = () => this.request === (this.ui.standalone ? request : null) &&
-        request.status === "preparing" && version.current() && !this.adapter.transientEdit;
+      const current = () => this.receipt === (this.ui.standalone ? receipt : undefined) &&
+        receipt.preparing && version.current() && !this.adapter.transientEdit;
       if (!current())
         throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
       this.downloadLocation = this.locationChange;
@@ -705,32 +691,25 @@ export class FileLifecycle {
       if(shared){
         if(!current()||this.editor.liveText!==live)throw Error("공동 문서가 변경되었습니다.");
         const doc=largeDesktopHwpx(this.adapter.doc,shared,!!this.adapter.doc.workspaceAttachmentProof());
-        let detached:RhwpAdapter;
-        try{detached=new RhwpAdapter(doc)}catch(e){doc.free();throw e}
+        const detached = RhwpAdapter.takeDetachedDocument(doc);
         const check=verifyReopenedDocument(this.adapter,detached);
         try{while(!check.next().done){ /* same synchronous check as exportChecked */ }}
         finally{check.return(undefined)}
       }
-      if (!current() || request.documentId !== documentId || request.revision !== revision)
+      if (!current() || !receipt.matchesVersion(documentId, revision))
         throw Error("문서 또는 저장 요청이 변경되었습니다. 다시 저장하세요.");
-      request.filename = name;
-      // Keep a private copy of the checked export, independent of the transport.
-      this.exported = this.ui.standalone ? {bytes: new Uint8Array(bytes), version, contentRevision} : null;
-      request.status = "awaiting-file";
+      receipt.dispatched(name, this.ui.standalone ? {bytes, version, contentRevision} : undefined);
       phase = "download";
-      this.ui.download(bytes, name, request.requestId);
-      if (request.status === "awaiting-file")
+      this.ui.download(bytes, name, receipt.requestId);
+      if (receipt.awaitingFile)
         this.notice = this.ui.standalone
           ? "다운로드를 요청했습니다. 내려받은 파일을 확인하면 저장으로 표시됩니다."
           : `${name} 다운로드 요청됨 · 호스트 저장 상태는 호스트에서 확인하세요.`;
       this.ui.change(false);
       return true;
     } catch (error) {
-      if (request.status === "canceled" || (this.ui.standalone && this.request !== request)) return false;
-      request.status = "failed";
+      if ((this.ui.standalone && this.receipt !== receipt) || !receipt.fail(phase)) return false;
       freezeDiagnosticFor(error, "SAVE_FAILED", "file-lifecycle", "save");
-      this.exported = null;
-      request.failure = phase;
       this.notice = phase === "export"
         ? "문서를 HWPX로 안전하게 만들지 못했습니다. 현재 문서는 유지됩니다."
         : "다운로드를 시작하지 못했습니다. 다시 저장하세요.";
@@ -741,16 +720,7 @@ export class FileLifecycle {
     }
   }
   cancelDownload(requestId: string) {
-    const request = this.request;
-    if (
-      !this.ui.standalone ||
-      !request ||
-      request.requestId !== requestId ||
-      !["preparing", "awaiting-file"].includes(request.status)
-    )
-      return false;
-    request.status = "canceled";
-    this.exported = null;
+    if (!this.ui.standalone || !this.receipt?.cancel(requestId)) return false;
     if (this.continuation?.requestId === requestId) this.continuation = null;
     this.notice = "다운로드 확인 취소됨 · 다시 저장하세요.";
     try {
@@ -760,42 +730,23 @@ export class FileLifecycle {
     }
     return true;
   }
-  /** Keep the original request and its checked bytes together across file I/O.
-   * A later edit is valid here, but can never be acknowledged by this token. */
-  private pendingConfirmation(requestId?: string) {
-    const pending = this.request, exported = this.exported;
-    if (!pending || !exported || pending.requestId !== requestId) return;
-    const current = () =>
-      this.ui.standalone &&
-      !this.busy &&
-      this.request === pending && this.exported === exported &&
-      pending.requestId === requestId && pending.status === "awaiting-file" &&
-      pending.documentId === exported.version.documentId && pending.revision === exported.version.revision &&
-      exported.version.coversExport(this.adapter) &&
-      pending.revision >= this.adapter.savedRevision;
-    return current() ? { pending, exported: exported.bytes, contentRevision: exported.contentRevision, current } : undefined;
-  }
   async confirmDownloaded(requestId?: string, file?: SavedFile) {
-    const confirmation = this.pendingConfirmation(requestId);
-    if (!confirmation || !file) return false;
-    const {pending, exported, current} = confirmation;
+    const receipt = this.receipt;
+    if (!file || !receipt) return false;
+    const proof = receipt.confirmation(requestId, this.adapter,
+      () => this.ui.standalone && !this.busy && this.receipt === receipt);
+    if (!proof) return false;
     const selectedName = file.name;
+    let verified;
     try {
-      // Chrome's Save As can change the filename. The request and exact export
-      // bytes still have to match, and only a valid .hwpx name can be confirmed.
-      const expectedName = pending.allowRename ? hwpxName(selectedName) : pending.filename;
-      verifySavedHwpxMetadata(expectedName, selectedName, exported.length, file.size);
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      // Save/cancel/replace or another completion may have invalidated the token
-      // while this file was being read. No old callback may promote a new request.
-      if (!current()) return false;
-      verifySavedHwpxBytes(exported, bytes);
+      const verify = proof.prepare(selectedName, file.size);
+      verified = verify(new Uint8Array(await file.arrayBuffer()));
+      if (!verified) return false;
     } catch (error) {
-      if (current()) this.reportError(error);
+      if (proof.current()) this.reportError(error);
       return false;
     }
-    // An edit after the export remains dirty; acknowledgment covers that export only.
-    const continuation = this.commitFileConfirmation(pending, selectedName, confirmation.contentRevision);
+    const continuation = this.commitFileConfirmation(verified, selectedName);
     if (continuation && continuation.requestId === requestId) {
       if (
         continuation.documentId === this.adapter.documentId &&
@@ -815,15 +766,12 @@ export class FileLifecycle {
     }
     return true;
   }
-  private commitFileConfirmation(pending: Download, selectedName: string, contentRevision: number) {
+  private commitFileConfirmation(verified: {documentId: string; revision: number; contentRevision: number}, selectedName: string) {
     // An edit after the export remains dirty; acknowledgment covers that export only.
-    this.adapter.savedRevision = pending.revision;
-    this.verifiedFile = { documentId: pending.documentId, revision: pending.revision, contentRevision };
+    this.adapter.savedRevision = verified.revision;
+    this.verifiedFile = verified;
     if (this.locationChange === this.downloadLocation) this.locationChange = undefined;
     this.filename = selectedName;
-    pending.confirmedFilename = selectedName;
-    pending.status = "completed";
-    this.exported = null;
     this.notice = `${selectedName} 다운로드 파일 저장 확인됨`;
     const continuation = this.continuation;
     this.continuation = null;

@@ -49,6 +49,7 @@ for(const stage of ['before-commit','after-commit']){
       }finally{db.close()}
     }
     const stats=srv.runtimeStats().pool;
+    assert.equal(stats.pending,0);assert.equal(stats.commits.pending,0);
     assert.equal(stats.commits.failures,1);assert.equal(stats.commits.starts,2);assert.equal(stats.starts,1);
   });
 }
@@ -71,6 +72,7 @@ for(const stage of ['before-commit','after-commit']){
     writeFileSync(join(dir,'fault-only'),JSON.stringify({id:'A.1',text:'라',stage}));
     const result=await Promise.allSettled(tasks.map(r=>w.append(r,0)));
     assert(result.every(r=>r.status==='rejected'&&r.reason.message==='OFFLINE'));
+    assert.equal(w.stats().pending,0);
     assert.equal(w.stats().maxBatch,2);
     const durable=stage==='after-commit'?1:0;
     tasks.length=0;

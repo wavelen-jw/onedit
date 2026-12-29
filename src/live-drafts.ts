@@ -1,4 +1,4 @@
-import { clientSubmission, must, type Action } from './live-model.js';
+import { clientSubmission, must, type Action, type Model } from './live-model.js';
 export type Review = {
   target: string;
   original: string;
@@ -93,6 +93,7 @@ export function unpackDrafts(r: PendingBackup) {
     }
   }
 }
+export type BackupText = { time: number; kind: string; after: string };
 export type PendingBackup = {
   v: number;
   room: string;
@@ -104,7 +105,7 @@ export type PendingBackup = {
   pending: Action[];
   drafts: Record<string, Draft>;
   review?: Review;
-  unsent?: { time: number; kind: string; after: string }[];
+  unsent?: BackupText[];
 };
 
 function latestTextDrafts(pending: Action[], drafts: Record<string, Draft>) {
@@ -199,4 +200,28 @@ export function readBackup(serialized: string, scope: RecoveryScope): PendingBac
     return {...r, pending: [], drafts: {}, review: undefined, unsent};
   }
   return r;
+}
+
+// Permission loss only allows the current author's still-visible input.
+export function ownPendingText(model:Model, pending:readonly Action[], actor:string, fragment:string){
+    // draft.after contains the entire document paragraph. Only take visible
+    // atoms created by this author's pending writes, never a whole undo group.
+    const targets=new Map<string,Set<string>>();
+    for(const op of pending){
+      if(op.type!=='write'||op.actor!==actor||op.hostReceipt)continue;
+      const ids=targets.get(op.target)??new Set<string>();
+      ids.add(op.id);targets.set(op.target,ids);
+    }
+    const copies:BackupText[]=[];
+    for(const [target,ids] of targets){
+      if(!model.fields.has(target))continue;
+      let after='';
+      for(const atom of model.visible(target)){
+        if(ids.has(atom.id.split(':',1)[0]))after+=atom.value;
+        else if(after){copies.push({time:Date.now(),kind:'내 미확정 입력',after});after=''}
+      }
+      if(after)copies.push({time:Date.now(),kind:'내 미확정 입력',after});
+    }
+    if(fragment)copies.push({time:Date.now(),kind:'조합 중',after:fragment});
+    return copies;
 }

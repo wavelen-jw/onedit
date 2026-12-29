@@ -116,7 +116,7 @@ export function createRuntimeFiles(){
       const key=path==='/'?'index.html':path.substring(1);
       const data=await asset(key);
       if(response.destroyed)return;
-      response.writeHead(200,{'Content-Length':data.length,'Cache-Control':'no-store',
+      response.writeHead(200,{'Content-Length':data.length,'Cache-Control':key.endsWith('.html')?'no-store, no-transform':'no-store',
         'Content-Type':mime[extname(key)]||'application/octet-stream','Referrer-Policy':'no-referrer',
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff',
         'Content-Security-Policy':"connect-src 'self' "+origin.replace(/^http/,'ws')+"; object-src 'none'; frame-ancestors 'none'"});

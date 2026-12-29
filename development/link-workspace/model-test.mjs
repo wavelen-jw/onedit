@@ -103,3 +103,82 @@ test('embedded redo needs the same connection and intact original scalar IDs',as
   assert.equal(redoGuard(log.map(action=>({action})),first.group,0,m),first);
  }
 });
+
+test('forks keep independent replacement winners, actor stacks and scalar IDs in both directions',()=>{
+ const base=new Model(initial);
+ const a=act(base,'A','첫'),b=act(base,'B','둘'),c=act(base,'C','셋');
+ base.apply(a);
+ const left=base.copy(),right=base.copy();
+ left.apply(b);
+ const child=left.copy();
+ base.apply(c);
+ assert.equal(base.previousOwner(c.id),a.id);
+ assert.equal(child.previousOwner(b.id),a.id);
+ undo(left,'B');show(left,'가첫라');
+ show(base,'가셋라');show(right,'가첫라');show(child,'가둘라');
+ assert.deepEqual([...child.inactive],[]);
+ assert.deepEqual([...right.replacements],[a.id]);
+ assert.deepEqual([...right.seen],[a.id]);
+ right.apply(b);show(right,'가둘라');
+ assert.throws(()=>right.apply(b),/OP_ID/);
+ undo(base,'C');undo(base,'A');show(base,initial.body);
+ undo(left,'B',3,true);show(left,'가둘라');
+ undo(child,'A');show(child,'가둘라');undo(child,'B');show(child,initial.body);
+ show(right,'가둘라');
+ assert.deepEqual([...right.inactive],[]);
+ assert.deepEqual([...left.seen],[a.id,b.id,'B.2','B.3']);
+});
+
+test('continued typing advances the offline conflict clock only on its own fork',()=>{
+ const original=new Model(initial);
+ const first={...act(original,'A','첫'),inputAt:10};
+ const offline={...act(original,'B','둘'),inputAt:15};
+ original.apply(first);
+ const branch=original.copy();
+ const more=operation(branch,'A','A.2',1,'body',2,2,'째',first.id);
+ branch.apply({...more,inputAt:20});
+ show(branch,'가첫째라');
+ assert.throws(()=>branch.apply(offline,false),/OVERLAPPING/);
+ original.apply(offline,false);show(original,'가둘라');show(branch,'가첫째라');
+ undo(branch,'A',3);show(branch,initial.body);
+});
+
+test('invalid or discarded server drafts do not leak edits and Undo into a retried journal',()=>{
+ let m=new Model(initial);
+ const original={...act(m,'A','첫'),inputAt:10};
+ const retry={...act(m,'B','둘'),inputAt:20};
+ const journal=[];
+ const commit=op=>{
+  const staged=m.prepareScalar(op,true);
+  m=staged.adopt();
+  journal.push(op);
+ };
+ commit(original);
+ const snapshot=m.copy();
+ assert.throws(()=>m.prepareScalar({...retry,inputAt:0},true),/INVALID_TEXT/);
+ const rejected=m.prepareScalar(retry,true);
+ show(rejected.next,'가둘라');
+ show(m,'가첫라');
+ assert.deepEqual([...m.replacements],[original.id]);
+ assert.deepEqual([...m.seen],[original.id]);
+ assert.deepEqual(m.stack('B'),[]);
+ commit(retry);show(m,'가둘라');
+ const back=m.travel('B','B.2',2,false);
+ show(m.prepareScalar(back,true).next,'가첫라');
+ show(m,'가둘라');assert.equal(m.inactive.size,0);
+ commit(back);show(m,'가첫라');
+ const restart=new Model(initial);
+ for(const op of JSON.parse(JSON.stringify(journal)))restart.apply(op);
+ assert.deepEqual(restart.texts(),m.texts());
+ assert.deepEqual(restart.undo,m.undo);
+ assert.deepEqual(restart.redo,m.redo);
+ assert.deepEqual(restart.seen,m.seen);
+ for(const state of [restart,m]){
+  undo(state,'B',3,true);show(state,'가둘라');
+  assert.equal(state.previousOwner(retry.id),original.id);
+  undo(state,'A');show(state,'가둘라');
+  undo(state,'B',4);show(state,initial.body);
+ }
+ show(snapshot,'가첫라');
+ assert.deepEqual([...snapshot.seen],[original.id]);
+});

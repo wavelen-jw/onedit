@@ -1,3 +1,5 @@
+import { admissionLease, checkedGrant, checkRedemption } from './live-admission.js';
+import { installLiveInput } from './live-input.js';
 import {mountHostView} from './live-host-view.js';
 import {mountWorkspacePanel} from './live-panel.js';
 // One installation per editor. The same event listeners follow the current
@@ -267,6 +269,10 @@ export function installWorkspace(
     } else original = undefined;
     live.enter(key);
   };
+  const editorReady = () =>
+    !!document.querySelector('#pages .page') &&
+    !document.documentElement.dataset.workspaceStartup &&
+    !held();
   async function joinExisting() {
     if (connecting || live.joining || editor.liveText || held()) return;
     autoJoin = false;
@@ -312,93 +318,50 @@ export function installWorkspace(
       const [roomId, grant] = proof.split('.');
       setRoom(roomId);
       credential = grant;
-      // Only an authenticated, integrity-checked response may start the
-      // separate open/replay budget. Never renew a grant or an enter ticket.
-      let end = performance.now() + 9000;
-      let timedOut=false, denied=false;
-      const {signal}=admission;
-      const disconnect=()=>live.disconnectHost();
-      signal.addEventListener('abort',disconnect,{once:true});
-      const checkAdmission=()=>{
-        if (signal.aborted || memberPath !== roomId || live.terminal) throw Error('DENIED');
-        if (performance.now() >= end) throw new AIError('TIMEOUT','');
-      };
-      const wait = async () => {
-        checkAdmission();
-        await new Promise<void>((resolve) => {
-          const finish=()=>{
-            clearTimeout(timer);
-            document.removeEventListener('rhwp:editor-state',finish);
-            resolve();
-          };
-          const timer=setTimeout(finish,30);
-          document.addEventListener('rhwp:editor-state',finish,{once:true});
-        });
-      };
-      const cancel=()=>{denied=true;admission.abort()};
-      const timeout=()=>{timedOut=true;admission.abort()};
-      let timer=setTimeout(timeout,8000);
+      const { signal } = admission;
+      const lease = admissionLease(
+        admission,
+        () => memberPath === roomId && !live.terminal,
+        () => live.disconnectHost(),
+      );
       connecting = true;
       try {
-        checkAdmission();
+        lease.check();
         const redeem = roomPost('redeem', credential, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ origin, sessionId }),
           signal,
         });
         if (document.head.querySelector('meta[name="onedit-live-transport"][content="parallel-redeem-v1"]'))
-          live.preconnectHostTransport(cancel);
+          live.preconnectHostTransport(lease.deny);
         const res = await redeem;
-        if (res.status===408||res.status===504) throw new AIError('TIMEOUT','');
-        if (res.status===429||res.status>=500) throw new AIError('BUSY','');
-        if (!res.ok) throw Error('DENIED');
-        const b = new Uint8Array(await res.arrayBuffer()),
-          role = res.headers.get('X-Role');
-        clearTimeout(timer);
-        const ticket=res.headers.get('X-Ticket')??'';
-        if (
-          !/^[a-f0-9]{36}$/.test(ticket) ||
-          !res.headers.get('X-Document') ||
-          (role !== 'editor' && role !== 'viewer') ||
-          edit !== (role === 'editor')
-        )
-          throw Error('DENIED');
+        checkRedemption(res);
+        const b = new Uint8Array(await res.arrayBuffer());
+        lease.received();
+        const { ticket, role, documentId } = checkedGrant(res.headers, edit);
         const digest = await hash(b);
-        checkAdmission();
+        lease.check();
         if (digest !== res.headers.get('X-Sha')) throw new AIError('SOURCE_MISMATCH','');
-        // Old clients never confirm the longer wait. Keep their original
-        // deadline and start opening immediately (no extra blocking trip).
-        const loadEnd=performance.now()+30000;
-        timer=setTimeout(timeout,Math.ceil(end-performance.now()));
-        verified(()=>{
-          if(signal.aborted||performance.now()>=end)return;
-          end=loadEnd;
-          clearTimeout(timer);
-          timer=setTimeout(timeout,Math.ceil(end-performance.now()));
-        });
-        while (
-          !document.querySelector('#pages .page') ||
-          document.documentElement.dataset.workspaceStartup ||
-          held()
-        )
-          await wait();
-        checkAdmission();
-        live.hostDocument = res.headers.get('X-Document')!;
+        // Only verified bytes can start the extended load budget.
+        lease.verified(verified);
+        while (!editorReady()) await lease.wait();
+        lease.check();
+        live.hostDocument = documentId;
         live.hostRole = role;
         live.warmHostTransport();
         const file=new File([b],decodeURIComponent(res.headers.get('X-Name')!));
         const opened=await files.openAdmittedRoom(file,signal);
-        checkAdmission();
+        lease.check();
         if (!opened) throw new AIError('UNSUPPORTED_UNSAFE_FILE','');
         await prepared;
-        checkAdmission();
+        lease.check();
         if (sourceDigest !== digest) throw new AIError('SOURCE_MISMATCH','');
         ready(ticket);
         while (live.hostState().status !== 'online') {
           if (live.hostState().status === 'error') throw new AIError(live.admissionTimedOut?'TIMEOUT':'SESSION_CLOSED','');
-          await wait();
+          await lease.wait();
         }
-        checkAdmission();
+        lease.check();
         live.finishHostAdmission();
         mountHostView(live,origin,digest);
         const bar=document.getElementById("co-bar")!;
@@ -415,18 +378,9 @@ export function installWorkspace(
         });
         return live;
       } catch (e) {
-        const revoked=denied||live.terminal==='revoked';
-        live.disconnectHost();
-        if (timedOut) throw new AIError('TIMEOUT','');
-        if (revoked) throw new AIError('PERMISSION_DENIED','');
-        if (signal.aborted) throw new AIError('OPERATION_CANCELLED','');
-        if (e instanceof AIError) throw e;
-        if (e instanceof Error&&e.message==='DENIED') throw new AIError('PERMISSION_DENIED','');
-        if (e instanceof Error&&e.message==='LOCAL_CHANGED') throw new AIError('STALE_DOCUMENT','');
-        throw new AIError('SESSION_CLOSED','');
+        throw lease.failure(e, live.terminal === 'revoked');
       } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort',disconnect);
+        lease.close();
         connecting = false;
       }
     });
@@ -760,11 +714,7 @@ export function installWorkspace(
   if (previous || ownerLink) {
     const whenReady = () => {
       if (!autoJoin) return;
-      if (
-        !document.querySelector('#pages .page') ||
-        document.documentElement.dataset.workspaceStartup ||
-        held()
-      ) {
+      if (!editorReady()) {
         setTimeout(whenReady, 120);
         return;
       }
@@ -772,94 +722,7 @@ export function installWorkspace(
     };
     setTimeout(whenReady, 160);
   }
-  // Commit the OS preedit through native focus change, never synthesize text.
-  window.addEventListener(
-    'pointerdown',
-    (e) => {
-      if (
-        editor.liveText &&
-        e.isTrusted &&
-        e.button === 0 &&
-        live.composing &&
-        e.target instanceof Element &&
-        e.target.closest('#pages,#co-review')
-      )
-        input.blur();
-    },
-    true,
-  );
-  // Some IBus paths deliver Process/Control before cancelling preedit and
-  // forwarding the shortcut. End that native composition before dispatch so
-  // paste and Undo see the last Hangul syllable exactly once.
-  let echo = '';
-  const endEcho = () => {
-    echo = '';
-  };
-  for (const event of ['pointerdown', 'keyup', 'compositionstart', 'paste'])
-    window.addEventListener(event, endEcho, true);
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      endEcho();
-      if (
-        !editor.liveText ||
-        !e.isTrusted ||
-        e.target !== input ||
-        !live.composing ||
-        e.repeat ||
-        e.keyCode !== 229 ||
-        !e.ctrlKey ||
-        !/^Control(Left|Right)$/.test(e.code)
-      )
-        return;
-      const committed = (event: CompositionEvent) => {
-        if (event.isTrusted) echo = event.data;
-      };
-      input.addEventListener('compositionend', committed, true);
-      try {
-        input.blur();
-      } finally {
-        input.removeEventListener('compositionend', committed, true);
-      }
-      input.focus({ preventScroll: true });
-    },
-    true,
-  );
-  // IBus may echo a native blur commit as a separate insertText before
-  // forwarding the same modifier. Consume only that immediate, exact echo.
-  const onEcho = (event: Event) => {
-    if (!echo || event.target !== input) return;
-    const e = event as InputEvent;
-    const matches = e.isTrusted && !e.isComposing && e.inputType === 'insertText' && e.data === echo;
-    if (!matches) {
-      endEcho();
-      return;
-    }
-    if (e.type === 'beforeinput' && !e.cancelable) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    endEcho();
-    if (e.type === 'input') input.value = '';
-  };
-  window.addEventListener('beforeinput', onEcho, true);
-  window.addEventListener('input', onEcho, true);
-  // Ctrl+V, the context menu and the toolbar all use the standard clipboard
-  // planner. Let it decide on Markdown, HTML, fragments and explicit text.
-  window.addEventListener(
-    'paste',
-    (e) => {
-      if (!editor.liveText || e.target !== input) return;
-      if (live.composing) input.blur();
-      if (live.composing || held()) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
-      editor.history.endTypingRun();
-      input.focus({ preventScroll: true });
-    },
-    true,
-  );
+  installLiveInput(editor, input, () => live.composing, held);
   byId('co-retry').onclick = () => live.connect(true);
   // Read only. Tests send all edits through pointer/key/IME UI events.
   if (!hostRoom && !directWorkspace)

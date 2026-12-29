@@ -101,7 +101,8 @@ export async function releases(folder,baseline,{interval=10000,probation=5000,lo
   const expected=await protocol(resolve(runtime));
   const file=join(folder,'web-release.json');
   const engine=createHash('sha256');
-  for(const module of ['room','room-engine','room-history','room-access','workspace-ledger','workspace-room','source'])
+  for(const module of ['room','room-host','room-engine','room-history','room-access','room-delivery',
+    'room-recovery','workspace-pool','workspace-commits','workspace-writer','workspace-ledger','workspace-room','source'])
     engine.update(sha(await readFile(new URL('./'+module+'.mjs',import.meta.url))));
   const ownerCode=engine.digest('hex');
   let receipt;
@@ -202,6 +203,7 @@ export async function releases(folder,baseline,{interval=10000,probation=5000,lo
           'referrer-policy','cross-origin-resource-policy','x-content-type-options']){
           const v=response.headers.get(name);if(v)headers[name]=v;
         }
+        if(key.endsWith('.html'))headers['cache-control']='no-store, no-transform';
         if(key==='index.html')headers['set-cookie']=response.headers.getSetCookie();
         res.writeHead(200,headers);
         if(req.method==='HEAD')res.end();else sendBytes(res,data);

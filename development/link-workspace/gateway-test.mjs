@@ -5,7 +5,9 @@ import {mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {roomMailbox} from './room-delivery.mjs';
+import {roomMailbox,validBatchReceipts,deliverBatch} from './room-delivery.mjs';
+import {verifyPreview} from './room-host.mjs';
+import {validSaveReceipt} from './room-recovery.mjs';
 import {History,configureLedger,ledgerWriter} from './room-history.mjs';
 import {workspaceLedger} from './workspace-ledger.mjs';
 import {createCommitter} from './workspace-commits.mjs';
@@ -273,4 +275,101 @@ test('idle maintenance on a file-backed writer retires only its proven prefix af
   assert.equal(commits.stats().written,2);
   assert.equal(commits.stats().refused,2);
   assert.equal(commits.stats().transactions,3);
+});
+
+
+test('batch receipt validation precedes every publication, including duplicates and refusals',()=>{
+  const batch=['A.1','A.1','A.2','B.1'].map(id=>({action:{id}}));
+  const entry=i=>({seq:i===3?2:1,action:batch[i].action});
+  const items=[{entry:entry(0)},{entry:entry(1),duplicate:true},{error:'STALE_TARGET'},{entry:entry(3)}];
+  const view={edition:4,revision:2};
+  const valid=(items,v=view)=>validBatchReceipts(items,batch,0,4,v);
+  assert(valid(items));
+  assert(!valid(items,{...view,edition:5}));
+  assert(!valid(items,{...view,revision:3}));
+  assert(!valid(items.slice(0,-1)));
+  const wrong=structuredClone(items);
+  wrong[1].entry.seq=2;
+  assert(!valid(wrong));
+  wrong[1].entry.seq=1;
+  wrong[3].entry.action.id='A.2';
+  assert(!valid(wrong));
+  const sent=[];
+  deliverBatch(new Map(),batch,items,0,
+    (_,row)=>sent.push(row.entry.seq),(_,reason,head)=>sent.push([reason,head]));
+  assert.deepEqual(sent,[1,1,['STALE_TARGET',1],2]);
+});
+
+test('Host approval digest and save confirmation are bound to source, grant and edition',async()=>{
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  const digest=xs=>hash(JSON.stringify(xs));
+  const grant={documentId:'doc',sessionId:'current'},links={generation:3},view={fileSha:hash('source'),revision:6,head:10,edition:4};
+  const receipt={source:view.fileSha,generation:3,room:'room',revision:5,head:9,edition:4,sha:hash('export')};
+  assert(validSaveReceipt(receipt,'room',links,view));
+  for(const diff of [{room:'elsewhere'},{source:hash('elsewhere')},{generation:2},{head:11,revision:7},{revision:6}]){
+    assert(!validSaveReceipt({...receipt,...diff},'room',links,view));
+  }
+  const p={proposalId:'p',binding:{documentId:'doc',workingCopyId:'room',hostVersion:'4'},
+    rangeId:'target',before:'가',after:'나',layout:{afterPages:1},expiresAt:Date.now()+60000,
+    evidence:{formatDigest:hash('style'),sourceSha256:hash('가')},
+    range:{revision:6,edition:4,generation:3,stamp:hash('stamp'),target:'b0_1'}};
+  p.previewDigest=digest([p.proposalId,p.binding,p.rangeId,p.before,p.after,p.layout,p.expiresAt,p.evidence,p.range,grant.sessionId]);
+  const check=(patch={},actor=grant)=>verifyPreview({...p,...patch},actor,'room',links,view,digest,new Map());
+  assert.equal((await check()).proposal.previewDigest,p.previewDigest);
+  assert.equal((await check({after:'다'})).status,403);
+  assert.equal((await check({},{...grant,sessionId:'rejoined'})).status,403);
+  assert.equal((await check({range:{...p.range,edition:3}})).status,409);
+});
+
+test('an approved change is published once and the same receipt survives a lost response',async()=>{
+  const {roomApprovals,hasPendingApproval}=await import('./room-approval.mjs');
+  const jobs=[],published=[];
+  const grant={userId:'editor',actor:'B',sessionId:'user-session',id:'member',edition:1,
+    undoFrom:5,documentId:'doc',expiresAt:Date.now()+120000};
+  const links={generation:2},view={edition:1,revision:7},socket={joinedAt:6};
+  const hash=v=>createHash('sha256').update(v).digest('hex');
+  const digest=v=>hash(JSON.stringify(v));
+  const preview={proposalId:'item',binding:{documentId:'doc',workingCopyId:'room',hostVersion:'1'},
+    rangeId:'range',before:'원문',after:'수정',layout:{afterPages:1},expiresAt:Date.now()+60000,
+    evidence:{formatDigest:hash('style'),sourceSha256:hash('원문')},
+    range:{revision:7,edition:1,generation:2,stamp:hash('anchor'),target:'p'}};
+  preview.previewDigest=digest([preview.proposalId,preview.binding,preview.rangeId,preview.before,preview.after,
+    preview.layout,preview.expiresAt,preview.evidence,preview.range,grant.sessionId]);
+  let active=true;
+  const approvals=roomApprovals({room:'room',recoveryBase:true,digest,
+    still:s=>s===socket&&active,activity:s=>assert.equal(s,socket),publish:change=>published.push(change),
+    execute:async job=>{
+      jobs.push(job);
+      if(job.kind==='lookup')return {status:'unknown'};
+      if(job.kind==='reserveApproval')return {reserved:true};
+      if(job.kind==='resolveApproval')return {status:'committed'};
+      assert.equal(job.kind,'submit');
+      return {entry:{seq:8}};
+    }
+  });
+  const request=(path,x,owner=false)=>approvals.handle(path,x,{owner,grant,socket,links,view,
+    result:x=>x,refuse:(status,reason)=>({status,reason})});
+  assert.deepEqual(await request('preview',preview),{ready:true});
+  assert.equal(hasPendingApproval(grant,Date.now()),true);
+  const proofRequest={operationId:'edit',proposalId:'item',previewDigest:preview.previewDigest};
+  assert.equal((await request('approve',proofRequest)).status,403);
+  const {proof}=await request('approve',proofRequest,true);
+  const apply={...proofRequest,proof};
+  active=false;
+  assert.equal((await request('apply',apply)).status,409);
+  active=true;
+  const result={status:'committed',revision:8};
+  assert.deepEqual(await request('apply',apply),result);
+  assert.deepEqual(await request('apply',apply),result);
+  assert.equal((await request('apply',{...apply,proof:'wrong'})).status,403);
+  assert.equal(published.length,1);
+  assert.equal(hasPendingApproval(grant,Date.now()),false);
+  await approvals.resolve({operationId:'edit',edition:1,userId:grant.userId},links,view);
+  assert.deepEqual(jobs.map(j=>j.kind),['lookup','reserveApproval','submit','resolveApproval']);
+  assert.equal(jobs[2].undoFrom,5);
+  assert.equal(jobs[2].joinedAt,6);
+  const receipt=digest(['live-v1','room','editor',1,'edit']);
+  for(const j of jobs)assert.equal(j.receipt??j.hostEdit.receipt,receipt);
+  assert.equal(jobs[1].operation,digest(['approval-v1','room','edit']));
+  assert.equal(jobs[1].operation,jobs[3].operation);
 });

@@ -1,27 +1,27 @@
-import {extendConfirmed} from './live-journal.js';
+import {confirmedText,prepareNativeReplay,receiptPath,replayPendingText} from './live-reconcile.js';
 import {LiveIdle} from './live-idle.js';
 import {diagnostics} from './editor-diagnostics.js';
 import {exactMemo} from './review-memo.js';
 import {ReplacementInbox,displaced} from './live-replacements.js';
 import {HostPublication,paintStatus,statusView} from './live-status.js';
-import {baseKey,memberPath,sessionKey,channel,roomPost} from './live-connection.js';
-import {RecoveryWindow,ReceiptTimer,receiptDelay,validRestoreHead,HistoryInbox,collectReceipts,acknowledged,type ReplayBatch,type Rejection} from './live-replay.js';
-import {resizeHistorySelection,formatHistorySelection} from './history-selection.js';
+import {baseKey,memberPath,sessionKey,roomPost} from './live-connection.js';
+import {RecoveryWindow,ReceiptTimer,receiptDelay,validRestoreHead,collectReceipts,acknowledged,type ReplayBatch,type Rejection} from './live-replay.js';
+import {prepareFrameSelection,type FrameChange,type LocalTravel} from './live-frame-selection.js';
 import {projectTextSelection} from './live-selection.js';
-import {smallDraft,packDrafts,readBackup,draftCount,draftText,type Draft,type PendingBackup,type Review} from './live-drafts.js';
-import {largeCommand,maxCommandBytes,packBinary,unpackBinary} from './command-payload.js';
-import {pendingUpgrade} from './live-host.js';
+import {showDraftRecovery,showLockedBackup,downloadText,paintReview} from './live-recovery-view.js';
+import {ownPendingText,type BackupText,smallDraft,packDrafts,readBackup,draftCount,draftText,type Draft,type PendingBackup,type Review} from './live-drafts.js';
+import {largeCommand,maxCommandBytes,packBinary} from './command-payload.js';
+import {LiveTransport,type RoomMessage,type RoomReady} from './live-transport.js';
 import {HostDrafts} from './live-host-drafts.js';
 import {BinaryOutbox,LocalOutbox} from './live-outbox.js';
 import {sameSelection} from './selection-identity.js';
-import {advance,editAction,enhanced,executeEdit,requiresTransaction,projectJournal,type Frame,type Origin} from './live-edit.js';
-import {inspectEntities,type EditGraph} from './edit-entities.js';
+import {editAction,executeEdit,requiresTransaction,projectJournal,type Frame,type Origin} from './live-edit.js';
+import {inspectEntities} from './edit-entities.js';
 import {drawingAddress,followDrawing} from './live-objects.js';
 import {refreshRuns} from './edit-fields.js';
-import type {Props} from './model.js';
 import type {LiveCommand} from './live-model.js';
 import {historyDialog,readCheckedCopy} from './live-history.js';
-import { Flow, fieldKey, cellAccess, rich, changeReceived, differences, verifyRich } from './live-flow.js';
+import { Flow, rich, changeReceived, differences, verifyRich } from './live-flow.js';
 import type { Interaction } from './interaction.js';
 import type { FileLifecycle } from './file-lifecycle.js';
 import {samePosition,sameTable, type Position, type Selection} from './model.js';
@@ -29,13 +29,9 @@ import {fitsTextStream,inputText,type PendingChange,type Reconcile,type SharedCo
 import {viewportPoint} from './integration/a-view-menu.js';
 import {PeerOverlay,type Peer} from './live-presence.js';
 import {Model, clientSubmission, operation, patches, value, project, must, textLength, actorPattern, boundary,
-  redoGuard,type Action,type EditorAction,type Write,type Atom,type Entry, type Seed} from './live-model.js';
-import {selectedBlockCells,uniqueCells} from './cell-block-scope.js';
-import {RhwpAdapter} from './adapter.js';
-import {siblingDocument} from './core-runtime.js';
-import {applyFontEnvironment} from './font-provider.js';
-import {existingHwpxLayoutProof} from './markdown-compose.js';
-import {locateRange,unchangedHistory,affectedByRange,checkedWrite,type LiveRange,type LiveAnchor} from './live-range.js';
+  redoGuard,type Action,type EditorAction,type Write,type Atom,type Entry} from './live-model.js';
+import {textAnchor,blockAnchor,checkRangeHistory,previewLiveRange} from './live-host-selection.js';
+import {locateRange,affectedByRange,type LiveRange,type LiveAnchor} from './live-range.js';
 import {AIError,need,digest} from './ai-integration/contract.js';
 import type { LiveState } from './ai-host-v1/wire.js';
 
@@ -76,65 +72,25 @@ export class LiveBridge implements SharedSession{
     need(this.active&&!this.held()&&!this.busy&&!this.accepting&&!this.hostState().pending,
       'BUSY','공동편집 동기화를 기다리세요.');
   }
+  private rangeEpoch(){
+    return {revision:this.seq,generation:this.generation,edition:this.edition};
+  }
+  private selectedTextRange(selection:Selection){
+    const p=this.capture(selection);
+    this.checkRange(p,4000);
+    return p;
+  }
   async hostBlock(previous?:LiveRange,skip=false,extended=false,tableEdit?:LiveRange["tableEdit"],combined=false,tableSteps?:LiveRange["tableSteps"],includeParts=false){
     this.assertSynced();
     const s=this.editor.selection,focus=s.focus;
-    const epoch={revision:this.seq,generation:this.generation,edition:this.edition};
+    const epoch=this.rangeEpoch();
     try{
       let range:LiveAnchor;
       if(s.kind==='cells'||s.kind==='table'){
-        must(focus.kind==='cell'&&(s.kind==='table'||sameTable(s.anchor,focus)),'SELECTION');
-        const group=(previous?.block?.at(-1)?.group??(previous?1:0))+1;
-        const grouped=!!previous||skip||combined;
-        const operations=combined?[...(previous?.operations??Array(group-1).fill(null)),tableEdit??null]:undefined;
-        const excludedCells=[...(previous?.excludedCells??[])];
-        const block:NonNullable<LiveAnchor["block"]>=(previous?.block??[]).map(c=>({...c,group:c.group??1}));
-        const first=block.length;
-        const boxes=uniqueCells(selectedBlockCells(this.a.cells(focus),s));
-        extended=extended||!!previous?.extended;
-        must(boxes.length+block.length+excludedCells.length<=(combined?256:extended?128:64),'LIMIT');
-        // Only expose already admitted text intervals, never an anchor or
-        // a flattened view of its nested contents. A physical owner can
-        // contribute several separately approval-bound paragraph ranges.
-        const fragments=new Map<string,{target:string,paragraphStart:number,paragraphCount:number}[]>();
-        if(includeParts)for(const [name,field] of this.flow.byName){
-          const p=field.position;
-          if(!field.fragment||p.kind!=='cell'||!sameTable(focus,p))continue;
-          const key=fieldKey(p);
-          const entries=fragments.get(key)??[];
-          entries.push({target:name,
-            paragraphStart:p.cellPara+1,paragraphCount:field.starts.length});
-          fragments.set(key,entries);
-        }
-        for(const c of boxes){
-          const pos={...focus,cell:c.cellIdx,cellPara:0,offset:0};
-          const target=this.name(pos),f=target&&this.flow.byName.get(target);
-          const box={row:c.row+1,column:c.col+1,rowSpan:c.rowSpan,columnSpan:c.colSpan,...(grouped?{group}:{})};
-          const parts=fragments.get(fieldKey(pos));
-          if(parts&&cellAccess(this.a.doc,pos)){
-            for(const entry of parts.sort((a,b)=>a.paragraphStart-b.paragraphStart)){
-              this.a.assertEditable(this.flow.byName.get(entry.target)!.position);
-              block.push({...entry,...box});
-            }
-            continue;
-          }
-          if(!target||!f||f.fragment||f.position.kind!=='cell'||f.position.cellPara!==0||!cellAccess(this.a.doc,pos)){
-            must(skip,'SELECTION');
-            excludedCells.push(box);
-            continue;
-          }
-          this.a.assertEditable(pos);
-          block.push({target,...box});
-        }
-        must(block.length>first,'SELECTION');
-        range={...epoch,target:block[0].target,first:0,last:0,start:0,end:0,block,
-          ...(excludedCells.length?{excludedCells}:{}),...(extended?{extended:true}:{}),...(tableSteps?{tableSteps}:{}),...(operations?{operations}:tableEdit?{tableEdit}:{})};
+        range=blockAnchor(this.a,this.flow,s,epoch,{previous,skip,extended,tableEdit,combined,tableSteps,includeParts});
       }else{
         must(s.kind==='text'&&focus.kind==='cell'&&focus.ancestors?.length,'SELECTION');
-        const p=this.capture(s);
-        this.checkRange(p,4000);
-        const {target}=p,left=this.flow.point(target,p.from),right=this.flow.point(target,p.to);
-        range={...epoch,target,first:this.flow.index(target,left),last:this.flow.index(target,right),start:left.offset,end:right.offset};
+        range=textAnchor(this.flow,this.selectedTextRange(s),epoch);
       }
       this.verify(this.model,this.flow,affectedByRange(range));
       const {text,proof}=locateRange(this.flow,this.model,range,this.a.doc);
@@ -145,24 +101,9 @@ export class LiveBridge implements SharedSession{
   }
   previewLive(range:LiveRange,before:string,after:string){
     this.assertSynced();
-    const original=this.a;
-    const memo=range.memoId!==undefined;
-    const proof=existingHwpxLayoutProof(original,memo);
-    const doc=siblingDocument(original.doc,original.exportChecked().bytes);
-    try{
-      const a=new RhwpAdapter(doc);
-      applyFontEnvironment(a,original);
-      const beforePages=a.pageCount;
-      must(beforePages===original.pageCount&&existingHwpxLayoutProof(a,memo)===proof,'SOURCE_LAYOUT');
-      const op=checkedWrite(doc,this.flow,this.model,range,before,after,this.actor,this.actor+'.'+(this.serial+1),this.seq,'0'.repeat(64));
-      const frame=advance(doc,{model:this.model,flow:this.flow},op);
-      if(op.type!=='edit')for(const k of affectedByRange(range)){
-        must(frame.flow.text(doc,k)===value(frame.model.visible(k)),'PREVIEW_DRIFT');
-        verifyRich(doc,frame.flow.byName.get(k)!.position,frame.model.visible(k));
-      }
-      must(existingHwpxLayoutProof(a,memo)===proof,'PREVIEW_LAYOUT');
-      return {beforePages,afterPages:a.pageCount,overflow:false as const};
-    }finally{doc.free()}
+    return previewLiveRange(this.a,{flow:this.flow,model:this.model},{
+      actor:this.actor,id:this.actor+'.'+(this.serial+1),revision:this.seq,
+    },range,before,after);
   }
   async hostRange(source:string):Promise<LiveRange>{
     this.assertSynced();
@@ -171,15 +112,12 @@ export class LiveBridge implements SharedSession{
       const m=s.kind==="text"&&s.anchor.para===s.focus.para&&(s.anchor.kind==="body"||s.focus.kind==="cell"&&s.anchor.cellPara===s.focus.cellPara)?exactMemo(this.a,s):undefined;
       if(m&&m.quote===source){
         const range={target:'@memo',memoId:m.id,first:0,last:0,start:m.start!,end:m.end!,
-          revision:this.seq,generation:this.generation,edition:this.edition};
+          ...this.rangeEpoch()};
         return {...range,stamp:await digest(locateRange(this.flow,this.model,range,this.a.doc).proof)};
       }
-      const p=this.capture(this.editor.selection);
-      this.checkRange(p,4000);
+      const p=this.selectedTextRange(s);
       must(source&&[...p.baseline].slice(p.from,p.to).join('')===source,'SELECTION');
-      const {target}=p,left=this.flow.point(target,p.from),right=this.flow.point(target,p.to);
-      const range={target,first:this.flow.index(target,left),last:this.flow.index(target,right),
-        start:left.offset,end:right.offset,revision:this.seq,generation:this.generation,edition:this.edition};
+      const range=textAnchor(this.flow,p,this.rangeEpoch());
       return {...range,stamp:await digest(locateRange(this.flow,this.model,range).proof)};
     }catch{throw new AIError('UNSUPPORTED_SELECTION','같은 본문 영역 또는 같은 셀의 일반 문단을 선택하세요.','recapture')}
   }
@@ -187,8 +125,7 @@ export class LiveBridge implements SharedSession{
     this.assertSynced();
     const seq=this.seq;
     try{
-      must(this.edition===range.edition&&this.generation===range.generation&&seq>=range.revision&&(!(range.memoId!==undefined||range.tableEdit||range.operations?.some(Boolean))||seq===range.revision)&&
-        affectedByRange(range).every(k=>this.journal.slice(range.revision).every(op=>unchangedHistory(op,this.model,k))),'STALE_TARGET');
+      checkRangeHistory(range,this.rangeEpoch(),this.journal,this.model);
       const {proof}=locateRange(this.flow,this.model,range,this.a.doc);
       must(await digest(proof)===range.stamp&&this.seq===seq,'STALE_TARGET');
     }catch{throw new AIError('STALE_DOCUMENT','선택한 문단이나 문서 구조가 바뀌었습니다. 다시 선택하세요.','recapture')}
@@ -252,10 +189,7 @@ export class LiveBridge implements SharedSession{
       protected:()=>this.protectedInput(),
       send:type=>this.send({type,room:this.room}),
       status:()=>this.status(),
-      park:()=>{
-        const socket=this.socket;
-        if(socket){this.disconnected(socket,4008);socket.close()}
-      },
+      park:()=>this.transport.interrupt(4008),
       wake:()=>this.connect()
     });
   }
@@ -304,10 +238,10 @@ export class LiveBridge implements SharedSession{
     return {reason,queued,awaitingAck,parked,composing,reviewRequired,backup};
   }
   disconnectHost(){
-    this.upgrade?.close();this.upgrade=undefined;
+    this.transport.cancelUpgrade();
     if(this.hostRole)void this.suspendHost('room-expired')
   }
-  private room='';private actor='';private documentId='';private socket?:WebSocket;
+  private room='';private actor='';private documentId='';
   private ownerAttachment=false;
   private active=false;private ever=false;private busy=false;private offline=false;
   private seq=0;private serial=0;private issue='';
@@ -318,7 +252,7 @@ export class LiveBridge implements SharedSession{
   private joinedAt=0;
   private joinedSerial=0;
   private serverOffset=0;
-  private attempts=0;private reconnectTimer=0;private sealed=false;
+  private sealed=false;
   private expires=0;
   private generation=0;
   private edition=0;private versionOffset=0;
@@ -372,40 +306,28 @@ export class LiveBridge implements SharedSession{
   private connectionWanted(){
     return (this.ever||!!this.joiningSource)&&(!this.idleBlocked||!!this.idle?.waking);
   }
-  private schedule(){
-    if(!this.connectionWanted()||this.issue||this.socket||this.reconnectTimer||!navigator.onLine)return;
-    if(!this.ever&&this.attempts>=3)return;
-    const delay=Math.min(8000,500*2**Math.min(this.attempts++,5))+Math.random()*200;
-    this.reconnectTimer=window.setTimeout(()=>{
-      this.reconnectTimer=0;
-      if(!this.issue&&!this.socket)this.connect();
-    },delay);
-  }
+  private readonly transport=new LiveTransport({
+    starting:()=>{this.offline=false;this.status()},
+    authenticate:retry=>this.authenticate(retry),
+    message:(msg,current)=>this.receive(msg,current),
+    disconnected:code=>this.disconnected(code),
+    failure:e=>this.stop(e)
+  });
   private readonly windowProof=Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join('');
-  private probeSupported=false;
-  private probeNonce=0;
-  private probeSince=0;
-  private nextProbe=0;
-  private joiningSince=0;
   private suspended=false;
   private laterPeers=new Map<string,Peer>();
   private interrupted(){
-    const s=this.socket;
-    if(!s||this.issue||!this.connectionWanted())return;
-    this.disconnected(s,1006);
-    s.close();
+    if(!this.issue&&this.connectionWanted())this.transport.interrupt();
   }
   offlineNow(){this.interrupted()}
   private hostAdmitted=false;
   finishHostAdmission(){this.hostAdmitted=true}
   get admissionTimedOut(){return !this.hostAdmitted&&this.issue==='ENTER_TIMEOUT'}
-  private disconnected(s:WebSocket,code:number){
-    if(s!==this.socket)return;
+  private disconnected(code:number){
     if(this.hostRole&&[4003,1008].includes(code)){void this.suspendHost('revoked');return}
     this.unsentInsert=undefined;
-    this.socket=undefined;this.inflight='';this.offline=true;this.active=false;this.trace('offline');diagnostics?.offline();
+    this.inflight='';this.offline=true;this.active=false;this.trace('offline');diagnostics?.offline();
     this.peers.clear();this.laterPeers.clear();this.others=[];this.previousCursor=undefined;
-    this.probeSince=this.joiningSince=0;
     // A failed first connection consumes the admission. Reconnection is for
     // an already established session only, including after the first replay.
     if(this.hostRole&&!this.hostAdmitted)return this.stop(Error('OFFLINE'));
@@ -415,48 +337,39 @@ export class LiveBridge implements SharedSession{
       this.idle.park(false,true);this.status();return;
     }
     if(this.idle&&(code===4008||code===4009)&&(this.idleBlocked||!this.protectedInput())){
-      clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
+      this.transport.cancelRetry();
       this.idle.park(code===4009);this.status();return;
     }
     if(!this.issue){
       if(code===4003||code===1008)return this.stop(Error(code===4003?'공유 종료':'참여 인증 거절'));
-      else this.schedule();
+      if(this.connectionWanted())this.transport.retry(this.ever,()=>this.connect());
     }
     this.status();
   }
   cachePage(){
     this.suspend();
     this.interrupted();
-    clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
+    this.transport.cancelRetry();
   }
   suspend(){
     this.suspended=true;
     this.overlay.clear();
     if(this.active&&this.previousCursor)this.send({type:'blur',room:this.room});
-    this.previousCursor=undefined;this.probeSince=0;
+    this.previousCursor=undefined;this.transport.pauseProbe();
   }
   resume(){
     if(document.hidden)return;
     this.suspended=false;
     if(!this.connectionWanted()||this.issue)return;
-    if(!this.socket){this.connect();return}
-    this.previousCursor=undefined;this.nextProbe=0;this.requestPresence();
+    if(!this.transport.attached){this.connect();return}
+    this.previousCursor=undefined;this.transport.resumeProbe();this.requestPresence();
     this.watch();
   }
   private watch(){
     if(this.joiningSource&&!this.sameSource())return this.stop(Error('LOCAL_CHANGED'));
-    const now=Date.now();
-    if(this.joiningSince&&now-this.joiningSince>20000){
-      if(this.hostRole&&!this.hostAdmitted)return this.stop(Error('ENTER_TIMEOUT'));
-      this.interrupted();return;
-    }
-    if(!this.active||!this.probeSupported)return;
-    if(this.probeSince){
-      if(now-this.probeSince>6000)this.interrupted();
-    }else if(now>=this.nextProbe){
-      this.probeSince=now;
-      this.send({type:'probe',room:this.room,nonce:++this.probeNonce});
-    }
+    const timeout=this.transport.watch(this.active,nonce=>this.send({type:'probe',room:this.room,nonce}));
+    if(timeout==='admission-timeout'&&this.hostRole&&!this.hostAdmitted)return this.stop(Error('ENTER_TIMEOUT'));
+    if(timeout)this.interrupted();
   }
   protectInput(e:BeforeUnloadEvent){
     if(this.ever&&(this.pending.length||this.review||this.composing||this.staging||this.accepting)){
@@ -480,8 +393,8 @@ export class LiveBridge implements SharedSession{
     this.editor.history.detachSession(this);
     this.active=this.ever=false;
     this.overlay.clear();
-    const socket=this.socket;this.socket=undefined;socket?.close();
-    clearTimeout(this.reconnectTimer);
+    this.transport.close();
+    this.inputEvents.abort();
     this.stopFollowing();
     this.a.doc.discardSnapshot(this.firstSnapshot);
   }
@@ -493,10 +406,10 @@ export class LiveBridge implements SharedSession{
     if(!r.ok)throw Error('STALE_SAVE');
     this.lockInvite()
   }
-  private unsent:{time:number,kind:string,after:string}[]=[];
+  private unsent:BackupText[]=[];
   private inflight='';private review?:Review;private reject?:Rejection;private drafts:Record<string,Draft>={};
   private fileSha='';private sourceId='';private sourceRevision=-1;private restored=0;
-  private needsSync=false;private readonly item=()=>byId('co-manual') as HTMLTextAreaElement;
+  private needsSync=false;
   bind(id:string,digest:string,revision:number){
     if(!this.ever){this.sourceId=id;this.fileSha=digest;this.sourceRevision=revision}
   }
@@ -523,8 +436,11 @@ export class LiveBridge implements SharedSession{
   private offer?:PendingBackup;
   private deferred=false;
   private clearing=false;
-  private recoveryDialog?:HTMLDialogElement;
-  private pauseRecovery?:()=>void;
+  private recoveryDialog?:ReturnType<typeof showDraftRecovery>;
+  private dismissRecovery(){
+    this.recoveryDialog?.dispose();
+    this.recoveryDialog=undefined;
+  }
   private storageWarning='';
   private savedLocally(){
     if(!this.hostRole)return '기기에 임시 보관';
@@ -617,72 +533,43 @@ export class LiveBridge implements SharedSession{
     if(!ops.length&&!r.review&&!r.unsent?.length){
       this.offer=undefined;this.remember();this.status();return;
     }
-    const box=document.createElement('dialog');box.id='co-recover';
-    this.recoveryDialog=box;
-    box.setAttribute('aria-labelledby','co-recover-title');
-    box.innerHTML='<h2 id="co-recover-title">미반영 입력 복구</h2><p role="status"></p><section></section><pre></pre><footer><button id="co-later">나중에 복구</button><button id="co-salvage">텍스트 백업</button><button id="co-discard-draft">입력 버리기</button><button id="co-restore">복구하고 반영</button></footer>';
     const copies=[...r.unsent??[],...draftText(ops,r.drafts,r.review)];
-    const preview=box.querySelector('pre')!;
-    preview.textContent=copies.map(x=>x.kind+' · '+(x.after||'(빈 내용)')).join('\n\n');
-    preview.hidden=!copies.length;
-    const message=box.querySelector('p')!,apply=box.querySelector<HTMLButtonElement>('#co-restore')!;
-    const download=box.querySelector<HTMLButtonElement>('#co-salvage')!;
-    download.hidden=!copies.length;download.onclick=()=>this.downloadText(copies);
-    const discard=box.querySelector<HTMLButtonElement>('#co-discard-draft')!;
+    const choices=targets.map(target=>{
+      const d=simple&&targets.length>1?draftText(ops.filter(a=>a.target===target),r.drafts)[0]:undefined;
+      return {target,blocked:blocked.has(target),
+        label:(d?.kind??'영역')+(blocked.has(target)?' (충돌)':'')+' · '+(d?.after||'(빈 내용)').slice(0,64)};
+    });
     const close=(keep=false)=>{
-      this.pauseRecovery=undefined;this.recoveryDialog=undefined;this.deferred=keep;
+      this.dismissRecovery();this.deferred=keep;
       if(!keep)this.offer=undefined;
-      box.close();box.remove();this.input.focus({preventScroll:true});
+      this.input.focus({preventScroll:true});
     };
-    const defer=()=>{if(!this.clearing){close(true);this.status()}};
-    box.querySelector<HTMLButtonElement>('#co-later')!.onclick=defer;
-    discard.onclick=async()=>{
-      if(discard.dataset.step!=='confirm'){
-        discard.dataset.step='confirm';discard.textContent='삭제 확인';return;
+    this.recoveryDialog=showDraftRecovery({copies,choices,count:ops.length,canApply:safe,allowSubset:simple},{
+      later:()=>{close(true);this.status()},
+      backup:()=>{if(this.offer===r&&!this.terminal)downloadText(copies)},
+      discard:async()=>{
+        this.clearing=true;
+        try{
+          await this.vault!.discard();
+          if(this.offer===r){close();this.status()}
+        }finally{this.clearing=false;this.later()}
+      },
+      apply:selected=>{
+        // Revalidate on the current edition and receipts, never trust the view.
+        const now=this.recoveryCheck(r);
+        if(this.offer!==r||this.clearing||!now.safe||!selected.size||(!now.simple&&selected.size!==targets.length)||
+          now.ops.length!==ops.length||now.ops.some((op,i)=>op!==ops[i])||
+          [...selected].some(t=>!targets.includes(t)||now.blocked.has(t)))return false;
+        const accepted=ops.filter(a=>selected.has(a.target));
+        const parked=draftText(ops.filter(a=>!selected.has(a.target)),r.drafts);
+        close();
+        this.unsent.push(...r.unsent??[],...parked);
+        this.serial=r.serial;this.pending=accepted;this.drafts=r.drafts;
+        this.needsSync=true;
+        try{this.drain();this.status()}catch(e){this.stop(e)}
+        return true;
       }
-      this.clearing=true;discard.disabled=apply.disabled=true;
-      try{
-        await this.vault!.discard();
-        if(this.offer===r){close();this.status()}
-      }catch{
-        discard.disabled=false;discard.textContent='삭제 재시도';
-        message.textContent='삭제 실패 · 임시본을 유지했습니다. 백업하거나 다시 시도하세요.';
-      }finally{this.clearing=false;this.later()}
-    };
-    const stale=()=>{
-      apply.disabled=true;
-      message.textContent='문서 변경 또는 연결 상태 때문에 바로 반영할 수 없습니다. '+(copies.length?'텍스트를 백업한 뒤 현재 문서를 확인하세요.':'현재 문서는 그대로 유지됩니다.');
-    };
-    this.pauseRecovery=stale;
-    const selected=new Set(targets.filter(t=>!blocked.has(t)));
-    if(!safe||!selected.size)stale();
-    else if(simple&&targets.length>1){
-      message.textContent='복구할 영역을 선택하세요. 충돌하거나 선택하지 않은 영역은 입력 백업에 텍스트로 남습니다.';
-      for(const t of targets){
-        const label=document.createElement('label'),check=document.createElement('input');
-        check.type='checkbox';check.disabled=blocked.has(t);check.checked=selected.has(t);
-        check.onchange=()=>{
-          if(check.checked)selected.add(t);else selected.delete(t);
-          apply.disabled=this.clearing||!this.active||!selected.size;
-        };
-        const d=draftText(ops.filter(a=>a.target===t),r.drafts)[0];
-        label.append(check,(d?.kind??'영역')+(check.disabled?' (충돌)':'')+' · '+(d?.after||'(빈 내용)').slice(0,64));
-        box.querySelector('section')!.append(label);
-      }
-    }else message.textContent='이 브라우저에 보관된 변경 '+ops.length+'건이 있습니다. 복구하면 공동 문서에 반영됩니다.';
-    apply.onclick=()=>{
-      const now=this.recoveryCheck(r);
-      if(this.clearing||!now.safe||!selected.size||now.ops.length!==ops.length||[...selected].some(t=>now.blocked.has(t)))return stale();
-      const accepted=ops.filter(a=>selected.has(a.target));
-      const parked=draftText(ops.filter(a=>!selected.has(a.target)),r.drafts);
-      close();
-      this.unsent.push(...r.unsent??[],...parked);
-      this.serial=r.serial;this.pending=accepted;this.drafts=r.drafts;
-      this.needsSync=true;
-      try{this.drain();this.status()}catch(e){this.stop(e)}
-    };
-    box.oncancel=e=>{e.preventDefault();defer()};
-    document.body.appendChild(box);box.showModal();
+    });
   }
   private parkDrafts(){
     // Never replay an outstanding edit onto a different historical branch.
@@ -693,13 +580,13 @@ export class LiveBridge implements SharedSession{
   }
   private pump(){
     const op=this.pending[0];
-    if(!op||this.replacing||this.issue||this.inflight||!this.active||this.reject||this.socket?.readyState!==1)return;
+    if(!op||this.replacing||this.issue||this.inflight||!this.active||this.reject||!this.transport.writable)return;
     if(this.review&&this.review.submitting!==op.id)return;
     if(!clientSubmission(op,this.actor)){this.stop(Error('MISSING_TRANSACTION'));return}
     this.unsentInsert=undefined;
     this.inflight=op.id;this.sentAt=Date.now();
     const message={type:'submit' as const,room:this.room,action:op,edition:this.edition};
-    this.socket.send(packBinary(message)??JSON.stringify(message));diagnostics?.send(op);
+    this.transport.send(packBinary(message)??JSON.stringify(message));diagnostics?.send(op);
     if(this.syncDetails)this.notifyHost();
   }
   private proposal(op:Action,draft:Draft,now:Atom[]){
@@ -741,80 +628,21 @@ export class LiveBridge implements SharedSession{
     return all.filter(o=>o.target!==k);
   }
   private show(){
-    const d=byId('co-review'),r=this.review;
-    if(d.hidden!==!r)d.hidden=!r;
-    if(!r)return;
-    const stale=r.at!==this.seq||!!r.stale,paused=!this.active||!!this.issue||!!r.submitting;
-    const fit=r.reason==='CELL_FIT';
-    byId('co-heading').textContent=fit?'셀에 들어갈 내용 확인':'동시 수정 확인';
-    byId('co-origin').textContent=r.original||'(빈칸)';
-    byId('co-current').textContent=r.current||'(빈칸)';
-    byId('co-own').textContent=r.mine||'(빈칸)';
-    byId('co-scope').textContent=(r.target.startsWith('c')?'표 셀':'본문 문단')+' · 변경 '+r.at;
-    byId('co-warning').textContent=r.submitting?'선택한 내용을 확인하고 있습니다.':
-      stale?'검토 중에 문서가 변경됐습니다. 최신 내용을 다시 확인하세요.':
-      fit?'셀 경계에서 글자가 잘릴 수 있어 반영하지 않았습니다. 입력한 내용을 복사하거나 직접 조정해 주세요.':
-      r.proposed===undefined?'주변 내용도 바뀌었습니다. 직접 조정하거나 현재 내용을 유지하세요.':
-      '같은 부분이 바뀌었습니다. 적용할 내용을 확인하세요.';
-    byId('co-warning').dataset.state=stale?'stale':'compare';
-    if(this.item().value!==r.manual)this.item().value=r.manual;
-    this.item().disabled=paused;
-    for(const id of ['co-keep','co-mine','co-merge'])(byId(id) as HTMLButtonElement).disabled=paused||stale;
-    byId('co-mine').hidden=fit||r.proposed===undefined;
-    byId('co-refresh').hidden=!stale;
-    (byId('co-refresh') as HTMLButtonElement).disabled=paused;
-    byId('co-candidate').textContent=!fit&&r.proposed!==undefined&&r.proposed!==r.mine?'내 수정 반영 결과　'+(r.proposed||'(빈칸)'):'';
+    paintReview(this.review,this.seq,this.active&&!this.issue);
   }
-  private lockedBackup?:{time:number;kind:string;after:string}[];
+  private lockedBackup?:BackupText[];
   private offerLocalBackup(fragment:string){
-    // draft.after contains the entire document paragraph. Only take visible
-    // atoms created by this author's pending writes, never a whole undo group.
-    const targets=new Map<string,Set<string>>();
-    for(const op of this.pending){
-      if(op.type!=='write'||op.actor!==this.actor||op.hostReceipt)continue;
-      const ids=targets.get(op.target)??new Set<string>();
-      ids.add(op.id);targets.set(op.target,ids);
-    }
-    const copies:{time:number;kind:string;after:string}[]=[];
-    this.lockedBackup=copies;
-    for(const [target,ids] of targets){
-      if(!this.model.fields.has(target))continue;
-      let after='';
-      for(const atom of this.model.visible(target)){
-        if(ids.has(atom.id.split(':',1)[0]))after+=atom.value;
-        else if(after){copies.push({time:Date.now(),kind:'내 미확정 입력',after});after=''}
-      }
-      if(after)copies.push({time:Date.now(),kind:'내 미확정 입력',after});
-    }
-    if(fragment)copies.push({time:Date.now(),kind:'조합 중',after:fragment});
-    if(!copies.length)return;
-    // Only a modal escapes inherited inert. Keep the document and all
-    // earlier dialogs locked even while the download control has focus.
-    for(const el of document.querySelectorAll<HTMLElement>('dialog:modal'))el.inert=true;
-    const box=document.createElement('dialog'),button=byId('co-unsent');
-    box.id='co-local-backup';
-    box.setAttribute('aria-label','내 입력 백업');
-    box.style.maxWidth='min(26rem, 85vw)';
-    const message=document.createElement('p');
-    message.textContent='편집이 중지되었습니다. 반영 여부가 확인되지 않은 내 입력만 이 기기에 저장할 수 있습니다.';
-    box.append(message,button);document.body.append(box);
-    box.oncancel=e=>e.preventDefault();
-    box.showModal();
+    this.lockedBackup=ownPendingText(this.model,this.pending,this.actor,fragment);
+    if(this.lockedBackup.length)showLockedBackup();
   }
   downloadUnsent(){
     if(this.terminal){
-      if(this.lockedBackup?.length)this.downloadText(this.lockedBackup);
+      if(this.lockedBackup?.length)downloadText(this.lockedBackup);
       return;
     }
     const waiting=this.active&&!this.lagging()?[]:draftText(this.pending,this.drafts,this.review);
     if(!waiting.length&&!this.unsent.length)return;
-    this.downloadText([...this.unsent,...waiting]);
-  }
-  private downloadText(copies:{time:number;kind:string;after:string}[]){
-    const content=copies.map(({time,kind,after})=>new Date(time).toLocaleString('ko-KR')+' · '+kind+'\n'+after).join('\n\n');
-    const url=URL.createObjectURL(new Blob(['\ufeff'+content],{type:'text/plain;charset=utf-8'}));
-    const link=document.createElement('a');link.href=url;link.download='공동편집-미반영-입력.txt';
-    link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    downloadText([...this.unsent,...waiting]);
   }
   manual(text:string){if(this.review&&!this.review.submitting){this.review.manual=text;this.remember()}}
   choose(mode:string){
@@ -869,12 +697,14 @@ export class LiveBridge implements SharedSession{
   private lastRemotePaint=-Infinity;
   private remotePaintMs=0;
   private events:Record<string,unknown>[]=[];
+  private readonly inputEvents=new AbortController();
   readonly editor:Interaction;
   constructor(editor:Interaction,readonly files:FileLifecycle,readonly input:HTMLTextAreaElement,
     private ticket:string,private readonly held:()=>boolean){
     this.editor=editor;
-    input.addEventListener('compositionupdate',e=>{if(this.hostRole)this.imeFragment=e.data},true);
-    input.addEventListener('compositionend',()=>{this.imeFragment=''},true);
+    const options={capture:true,signal:this.inputEvents.signal};
+    input.addEventListener('compositionupdate',e=>{if(this.hostRole)this.imeFragment=e.data},options);
+    input.addEventListener('compositionend',()=>{this.imeFragment=''},options);
   }
   private trace(type:string,data:object={}){this.events.push({type,at:performance.now(),seq:this.seq,...data});if(this.events.length>500)this.events.shift()}
   get a(){return this.editor.adapter}
@@ -895,19 +725,17 @@ export class LiveBridge implements SharedSession{
   private stop(e:unknown){
     this.idle?.dispose();this.idle=undefined;
     this.releaseDraftDb();
-    this.upgrade?.close();this.upgrade=undefined;
-    this.warming?.close();this.warming=undefined;
+    this.inputEvents.abort();
     this.replacements.clear();
     this.issue=e instanceof Error?e.message:String(e);this.active=false;
-    clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
-    const socket=this.socket;this.socket=undefined;socket?.close();
+    this.transport.close();
     if(diagnostics)diagnostics.metrics.failures++;this.trace('halt',{reason:this.issue});this.status();
     if(this.joiningSource&&!this.hostRole){
       this.joiningSource=undefined;
       this.onAdmission?.(this.issue);
     }
   }
-  private send(m:object){if(this.socket?.readyState===1)this.socket.send(JSON.stringify({edition:this.edition,...m}))}
+  private send(m:object){if(this.transport.writable)this.transport.send(JSON.stringify({edition:this.edition,...m}))}
   private refresh(){this.status();this.files.ui.change(true)}
   private sentAt=0;
   private following='';
@@ -915,7 +743,7 @@ export class LiveBridge implements SharedSession{
   private recentKey='';
   private lagging(){
     const now=Date.now();
-    return !!(this.active&&(this.inflight&&now-this.sentAt>=1500||this.probeSince&&now-this.probeSince>=1500));
+    return !!(this.active&&(this.inflight&&now-this.sentAt>=1500||this.transport.lagging(now)));
   }
   private canLocate(actor:string){
     return this.active&&!this.pending.length&&!this.received.length&&!this.needsSync&&!this.composing&&
@@ -1030,10 +858,10 @@ export class LiveBridge implements SharedSession{
   }
   private status(){
     if(this.terminal){
-      this.recoveryDialog?.close();this.recoveryDialog?.remove();
-      this.offer=undefined;this.recoveryDialog=undefined;this.pauseRecovery=undefined;
+      this.dismissRecovery();
+      this.offer=undefined;
       this.vault=undefined;this.draftTail=undefined;
-    }else if(!this.active)this.pauseRecovery?.();
+    }else if(!this.active)this.recoveryDialog?.pause();
     this.notifyHost();
     if(!this.active||this.issue){
       this.stopFollowing();byId('co-people').hidden=true;
@@ -1041,13 +869,13 @@ export class LiveBridge implements SharedSession{
     }
     const display={
       actor:this.actor,aliases:this.aliases,others:this.others,active:this.active,issue:this.issue,idle:this.idle?.state,
-      queued:this.pending.length,receiving:!!this.received.length||this.needsSync||!!this.joiningSince&&!this.offline,
+      queued:this.pending.length,receiving:!!this.received.length||this.needsSync||this.transport.joining&&!this.offline,
       online:navigator.onLine,offline:this.offline,composing:this.composing,replacing:!!this.replacing,
       staging:this.staging,review:this.review?.reason,lag:this.lagging(),host:!!this.hostRole,
       saved:this.savedStatus(!!this.name(this.editor.selection.focus)),backup:this.savedLocally(),vault:this.vault?.state??'none',
       warning:this.storageWarning||(this.vault?.state==='unavailable'?'임시 보관에 실패했습니다. 창을 닫기 전에 미반영 입력을 백업하세요.':''),
       ownerAttachment:this.ownerAttachment,count:this.unsent.length+(this.active&&!this.lagging()?0:draftCount(this.pending,this.drafts,this.review)),
-      resume:!!(this.deferred&&this.offer),wanted:this.connectionWanted(),socket:!!this.socket,joining:!!this.joiningSource,
+      resume:!!(this.deferred&&this.offer),wanted:this.connectionWanted(),socket:this.transport.attached,joining:!!this.joiningSource,
       sealed:this.sealed,version:this.version,ever:this.ever
     };
     this.shownLag=display.lag;
@@ -1058,16 +886,8 @@ export class LiveBridge implements SharedSession{
     this.historyNotice?.();
     if(this.review)this.show();
   }
-  // Overlap just the transport handshake with local layout. No credentials
-  // or messages until enter() validates the actual adopted document.
-  private transport(){
-    return new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+channel('/live'));
-  }
-  private warming?:WebSocket;
-  private upgrade?:ReturnType<typeof pendingUpgrade>;
   preconnectHostTransport(cancel:()=>void){
-    if(!memberPath||this.hostRole||this.connectionWanted()||this.socket||this.upgrade)return;
-    this.upgrade=pendingUpgrade(memberPath,()=>this.transport(),cancel);
+    if(!this.hostRole&&!this.connectionWanted())this.transport.preconnect(cancel);
   }
   private draftDb?:ReturnType<typeof HostDrafts.warm>;
   private releaseDraftDb(){
@@ -1075,182 +895,161 @@ export class LiveBridge implements SharedSession{
     this.draftDb=undefined;
   }
   warmHostTransport(){
-    if(!this.hostRole||this.connectionWanted()||this.socket||this.warming)return;
-    if(this.hostRole==="editor")this.draftDb=HostDrafts.warm();
-    if(this.upgrade)return;
-    try{this.warming=this.transport()}catch{/* connect retries normally */}
+    if(!this.hostRole||this.connectionWanted()||this.transport.attached)return;
+    if(this.hostRole==="editor")this.draftDb??=HostDrafts.warm();
+    this.transport.warm();
   }
   connect(manual=false){
-    if(this.terminal||this.issue||this.socket)return;
+    if(this.terminal||this.issue||this.transport.attached)return;
     if(!this.connectionWanted())return;
     if(!this.ever&&!this.sameSource())return this.stop(Error('LOCAL_CHANGED'));
     if(this.ever&&!manual&&!navigator.onLine)return;
-    this.joiningSince=Date.now();
-    clearTimeout(this.reconnectTimer);this.reconnectTimer=0;
-    let s:WebSocket;
-    const warm=this.upgrade?.take(memberPath)??this.warming;
-    this.upgrade=undefined;this.warming=undefined;
-    try{s=warm&&warm.readyState<=1?warm:this.transport()}
-    catch(e){if(this.idle?.waking){this.joiningSince=0;this.idle.park(false,true);return}return this.stop(e)}
-    this.socket=s;this.offline=false;this.status();
-    const inbox=new HistoryInbox();
-    let last=0,edition=0;
-    const authenticate=()=>{
-      if(s!==this.socket||this.issue)return;
-      if(!this.ever&&!this.sameSource())return this.stop(Error('LOCAL_CHANGED'));
-      let alias:string|null='';
-      if(!this.hostRole)try{alias=sessionStorage.getItem(sessionKey()+'/alias')}catch{}
-      last=this.seq;edition=this.edition;
-      this.send({type:'enter',historyPages:1,drafts:this.hostRole==='editor'?1:undefined,resuming:this.ever||this.attempts>0,windowProof:this.windowProof,alias,ticket:this.ticket,fileSha:this.fileSha,last:this.seq,app:document.querySelector<HTMLMetaElement>('meta[name=onedit-report-build]')?.dataset.product});
-    };
-    if(s.readyState===1)authenticate();else s.onopen=authenticate;
-    s.onclose=event=>this.disconnected(s,event.code);
-    s.binaryType='arraybuffer';
-    // Preserve message order when a reload has to rehydrate a large draft.
-    let order=Promise.resolve();
-    s.onmessage=e=>{order=order.then(()=>receive(e)).catch(e=>{if(s===this.socket)this.stop(e)})};
-    const receive=async(e:MessageEvent)=>{
-      if(s!==this.socket||this.issue)return;
-        const msg=e.data instanceof ArrayBuffer?unpackBinary(new Uint8Array(e.data),'commit'):JSON.parse(e.data);
-        if(msg.type==='idleWarning'){this.idle?.warning();return}
-        if(msg.type==='awake'){
-          if(this.probeSince&&this.probeNonce===msg.nonce){this.probeSince=0;this.nextProbe=Date.now()+15000}
-          return;
-        }
-        if(msg.type==='historyPart'){
-          inbox.append(msg);
-          // Restoration can arrive while editing. Keep the prior edition
-          // intact and park any outstanding writes when the seal arrives.
-          if(this.active){this.active=false;this.probeSince=0;this.status()}
-          this.joiningSince=Date.now();
-          return;
-        }
-        if(msg.type==='ready'){
-          msg.log=inbox.finish(msg,msg.edition===edition?last:0);
-          this.probeSupported=msg.probe===true;this.joiningSince=this.probeSince=0;
-          this.nextProbe=Date.now()+15000;
-          must(actorPattern.test(msg.actor)&&msg.fileSha===this.fileSha,'SESSION');
-          const first=!this.ever;
-          this.recoveryWindow=RecoveryWindow.ready(msg,!!this.hostRole,first,this.recoveryWindow);
-          if(this.recoveryWindow&&!first)must(msg.edition===this.edition,'WRONG_VERSION');
-          if(memberPath)must(memberPath===msg.room,'WRONG_ROOM');
-          this.ownerAttachment=msg.ownerAttachment===true;
-          this.attempts=0;this.expires=msg.expires||0;
-          if(!this.ever){
-            must(!this.held()&&!this.composing&&this.sameSource(),'LOCAL_CHANGED');
-            this.documentId=this.a.documentId;this.fields=msg.keys;this.room=msg.room;this.actor=msg.actor;
-            this.flow=new Flow(this.fields,msg.seed as Seed);
-            this.model=this.official=new Model(msg.seed as Seed,rich(this.a.doc,this.fields,msg.seed));
-            // rich() already compared every native paragraph and boundary
-            // to the seed. Verify the constructed atoms without reading WASM twice.
-            for(const k of Object.keys(this.fields))must(value(this.model.visible(k))===msg.seed[k],'MISMATCH_'+k);
-            this.origin={keys:this.fields,seed:msg.seed,styles:this.model.styles};
-            this.firstSnapshot=this.a.doc.saveSnapshot();
-            try{this.reconcile=this.editor.history.attachSession(this)}
-            catch(e){this.a.doc.discardSnapshot(this.firstSnapshot);throw e}
-            this.initialHead=msg.head;this.ever=true;
-            this.joiningSource=undefined;
-            this.edition=msg.edition;
-            this.restoring=this.restore(msg.head,msg.edition,msg.privateDraft);
-            document.dispatchEvent(new Event('onedit:session-change'));
-          }else must(this.room===msg.room&&this.actor===msg.actor,'WRONG_ROOM');
-          // Each socket orders its own messages. Across sockets the new ready
-          // must also wait for the first IndexedDB read before draining ACKs.
-          if(this.restoring){
-            await this.restoring;
-            if(s!==this.socket||this.issue)return;
-            this.restoring=undefined;
-            this.onAdmission?.();
-            this.onAdmission=undefined;
-            byId('co-enter').hidden=true;
-          }
-          if(this.hostRole&&msg.idleV1===true)this.enableIdle();
-          if(this.idle){
-            must(msg.idleV1===true,'SESSION');
-            this.idle.joined();
-          }
-          if(Number.isSafeInteger(msg.serverNow))this.serverOffset=msg.serverNow-Date.now();
-          this.joinedSerial=msg.serial;this.joinedAt=msg.head;this.active=true;
-          const offset=msg.historyHead-msg.head;
-          if(first||this.edition===msg.edition){
-            this.replacing=undefined;
-            this.edition=msg.edition;this.versionOffset=offset;
-            this.serial=Math.max(this.serial,msg.serial);
-          }else this.replacing={edition:msg.edition,offset,serial:msg.serial};
-          // Only the newly attached, pristine model has no speculative
-          // operations or undo state to reconcile. Reconnects still replay.
-          if(!first||msg.head||msg.log.length||this.pending.length||this.review||this.reject||this.replacing){
-            this.needsSync=true;this.received=msg.log;this.drain();
-          }
-          this.generation=msg.generation??0;
-          if(msg.sealed)this.lockInvite();
-          else if(msg.invite)this.updateInvite(msg);
-          else if(this.expires)byId('co-expiry').textContent='링크 만료 '+new Date(this.expires).toLocaleString('ko-KR');
-          if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
-        }else if(msg.type==='restored'){
-          this.joiningSince=0;
-          msg.log=inbox.finish(msg,0);
-          must(!this.recoveryWindow&&msg.room===this.room&&msg.edition>this.edition&&msg.log.length===msg.head&&
-            validRestoreHead(msg),'WRONG_VERSION');
-          this.active=true;
-          this.replacing={edition:msg.edition,offset:msg.historyHead-msg.head,serial:msg.serial,from:msg.from};
-          this.received=msg.log;this.needsSync=true;this.joinedSerial=msg.serial;this.joinedAt=msg.head;
-          this.drain();
-        }else if(msg.type==='renewed'){
-          this.updateInvite(msg);
-        }else if(msg.type==='closed'){
-          if(this.hostRole){
-            if(msg.reason==='restored')this.terminal='restored';
-            void this.suspendHost(msg.reason==='revoked'?'revoked':msg.reason==='expired'?'auth-expired':'room-expired');
-            return;
-          }
-          this.stop(Error(msg.reason==='Link replaced'?'공유 링크 변경':'공유 종료'));
-        }else if(msg.type==='sealed'){
-          this.lockInvite();
-        }else if(msg.type==='online'){
-          this.away=new Set(this.idle&&Array.isArray(msg.away)?msg.away:[]);
-          this.others=msg.actors;diagnostics?.participants(this.others.length);this.aliases=msg.names??{};
-          for(const peers of [this.peers,this.laterPeers])for(const k of peers.keys())if(!this.others.includes(k))peers.delete(k);
-          this.previousCursor=undefined;this.status();
-        }else if(msg.type==='commit'){
-          const entry:Entry=msg.entry;
-          if(msg.edition!==(this.replacing?.edition??this.edition))return;
-          if(!this.replacing&&entry.seq<=this.seq){
-            collectReceipts(this.journal,[entry],[],this.actor,this.serial);
-            this.trace('receipt-repeated',{id:entry.action.id});return;
-          }
-          this.received.push(entry);
-          this.trace('arrival',{id:entry.action.id,duringIME:this.composing,waiting:this.pending.length});
-          // Paint the first remote edit immediately after an idle interval.
-          // Keep batching during a burst (including a slow paint). Self receipts
-          // can still unblock the outbox without waiting for a display timer.
-          const ack=entry.action.id===this.inflight&&entry.action.actor===this.actor;
-          // A peer receipt may already have armed the timer. An ACK must
-          // validate all earlier receipts in order and release the next send
-          // immediately, even then. During local typing collect concurrent
-          // peer arrivals into one frame until that ACK or the timer.
-          if(ack)diagnostics?.ack();
-          else if(entry.action.actor!==this.actor)diagnostics?.received();
-          const wait=receiptDelay(ack,!!this.inflight,this.receipts.scheduled,
-            performance.now()-this.lastRemotePaint,this.remotePaintMs);
-          const peer=entry.action.actor!==this.actor;
-          if(wait||peer&&this.receipts.awaitingPaint)this.later(wait,peer);
-          else this.drain();
-        }else if(msg.type==='blur'){
-          this.peers.delete(msg.actor);this.laterPeers.delete(msg.actor);this.requestPresence();this.notifyHost();
-        }else if(msg.type==='cursor'){
-          // A cursor can follow its commit before the next paint or during IME.
-          if(!this.replacing&&msg.base===this.seq){
-            const first=!this.peers.has(msg.actor);
-            this.peers.set(msg.actor,msg);this.requestPresence();
-            if(first)this.notifyHost(); // Host only sees the presence flag.
-          }else if(!this.replacing&&msg.base>this.seq)this.laterPeers.set(msg.actor,msg);
-        }else if(msg.type==='reject'){
-          if(['STALE_TARGET','EDIT_REFUSED','DEPENDENT_EDIT'].includes(msg.reason)||msg.reason==='OVERLAPPING_REPLACE'||msg.reason==='STALE_REVIEW'||msg.reason==='CELL_FIT'){
-            this.reject=msg;if(diagnostics)diagnostics.metrics.failures++;this.trace('refusal',{reason:msg.reason});this.drain()
-          }else throw Error(msg.reason);
-        }
-    };
+    try{this.transport.connect()}
+    catch(e){
+      if(this.idle?.waking){this.idle.park(false,true);return}
+      this.stop(e);
+    }
+  }
+  private authenticate(retry:boolean){
+    if(!this.ever&&!this.sameSource()){this.stop(Error('LOCAL_CHANGED'));return}
+    let alias:string|null='';
+    if(!this.hostRole)try{alias=sessionStorage.getItem(sessionKey()+'/alias')}catch{}
+    const {seq:last,edition}=this;
+    this.send({type:'enter',historyPages:1,drafts:this.hostRole==='editor'?1:undefined,
+      resuming:this.ever||retry,windowProof:this.windowProof,alias,ticket:this.ticket,fileSha:this.fileSha,last,
+      app:document.querySelector<HTMLMetaElement>('meta[name=onedit-report-build]')?.dataset.product});
+    return {last,edition};
+  }
+  private async admit(msg:RoomReady,current:()=>boolean){
+    must(actorPattern.test(msg.actor)&&msg.fileSha===this.fileSha,'SESSION');
+    const first=!this.ever;
+    this.recoveryWindow=RecoveryWindow.ready(msg,!!this.hostRole,first,this.recoveryWindow);
+    if(this.recoveryWindow&&!first)must(msg.edition===this.edition,'WRONG_VERSION');
+    if(memberPath)must(memberPath===msg.room,'WRONG_ROOM');
+    this.ownerAttachment=msg.ownerAttachment===true;
+    this.expires=msg.expires||0;
+    if(!this.ever){
+      must(!this.held()&&!this.composing&&this.sameSource(),'LOCAL_CHANGED');
+      this.documentId=this.a.documentId;this.fields=msg.keys;this.room=msg.room;this.actor=msg.actor;
+      this.flow=new Flow(this.fields,msg.seed);
+      this.model=this.official=new Model(msg.seed,rich(this.a.doc,this.fields,msg.seed));
+      // rich() already compared every native paragraph and boundary
+      // to the seed. Verify the constructed atoms without reading WASM twice.
+      for(const k of Object.keys(this.fields))must(value(this.model.visible(k))===msg.seed[k],'MISMATCH_'+k);
+      this.origin={keys:this.fields,seed:msg.seed,styles:this.model.styles};
+      this.firstSnapshot=this.a.doc.saveSnapshot();
+      try{this.reconcile=this.editor.history.attachSession(this)}
+      catch(e){this.a.doc.discardSnapshot(this.firstSnapshot);throw e}
+      this.initialHead=msg.head;this.ever=true;
+      this.joiningSource=undefined;
+      this.edition=msg.edition;
+      this.restoring=this.restore(msg.head,msg.edition,msg.privateDraft);
+      document.dispatchEvent(new Event('onedit:session-change'));
+    }else must(this.room===msg.room&&this.actor===msg.actor,'WRONG_ROOM');
+    // Each socket orders its own messages. Across sockets the new ready
+    // must also wait for the first IndexedDB read before draining ACKs.
+    if(this.restoring){
+      await this.restoring;
+      if(!current()||this.issue)return;
+      this.restoring=undefined;
+      this.onAdmission?.();
+      this.onAdmission=undefined;
+      byId('co-enter').hidden=true;
+    }
+    if(this.hostRole&&msg.idleV1===true)this.enableIdle();
+    if(this.idle){
+      must(msg.idleV1===true,'SESSION');
+      this.idle.joined();
+    }
+    if(Number.isSafeInteger(msg.serverNow))this.serverOffset=msg.serverNow-Date.now();
+    this.joinedSerial=msg.serial;this.joinedAt=msg.head;this.active=true;
+    const offset=msg.historyHead-msg.head;
+    if(first||this.edition===msg.edition){
+      this.replacing=undefined;
+      this.edition=msg.edition;this.versionOffset=offset;
+      this.serial=Math.max(this.serial,msg.serial);
+    }else this.replacing={edition:msg.edition,offset,serial:msg.serial};
+    // Only the newly attached, pristine model has no speculative
+    // operations or undo state to reconcile. Reconnects still replay.
+    if(!first||msg.head||msg.log.length||this.pending.length||this.review||this.reject||this.replacing){
+      this.needsSync=true;this.received=msg.log;this.drain();
+    }
+    this.generation=msg.generation??0;
+    if(msg.sealed)this.lockInvite();
+    else if(msg.invite)this.updateInvite({invite:msg.invite,generation:msg.generation,expires:msg.expires});
+    else if(this.expires)byId('co-expiry').textContent='링크 만료 '+new Date(this.expires).toLocaleString('ko-KR');
+    if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
+  }
+  private async receive(msg:RoomMessage,current:()=>boolean){
+    if(this.issue)return;
+    if(msg.type==='idleWarning'){this.idle?.warning();return}
+    if(msg.type==='historyPart'){
+      // Park outstanding writes only when the next edition is sealed.
+      if(this.active){this.active=false;this.status()}
+      return;
+    }
+    if(msg.type==='ready')return this.admit(msg,current);
+    if(msg.type==='restored'){
+      must(!this.recoveryWindow&&msg.room===this.room&&msg.edition>this.edition&&msg.log.length===msg.head&&
+        validRestoreHead(msg),'WRONG_VERSION');
+      this.active=true;
+      this.replacing={edition:msg.edition,offset:msg.historyHead-msg.head,serial:msg.serial,from:msg.from};
+      this.received=msg.log;this.needsSync=true;this.joinedSerial=msg.serial;this.joinedAt=msg.head;
+      this.drain();
+    }else if(msg.type==='renewed'){
+      this.updateInvite(msg);
+    }else if(msg.type==='closed'){
+      if(this.hostRole){
+        if(msg.reason==='restored')this.terminal='restored';
+        void this.suspendHost(msg.reason==='revoked'?'revoked':msg.reason==='expired'?'auth-expired':'room-expired');
+        return;
+      }
+      this.stop(Error(msg.reason==='Link replaced'?'공유 링크 변경':'공유 종료'));
+    }else if(msg.type==='sealed'){
+      this.lockInvite();
+    }else if(msg.type==='online'){
+      this.away=new Set(this.idle&&Array.isArray(msg.away)?msg.away:[]);
+      this.others=msg.actors;diagnostics?.participants(this.others.length);this.aliases=msg.names??{};
+      for(const peers of [this.peers,this.laterPeers])for(const k of peers.keys())if(!this.others.includes(k))peers.delete(k);
+      this.previousCursor=undefined;this.status();
+    }else if(msg.type==='commit'){
+      const entry:Entry=msg.entry;
+      if(msg.edition!==(this.replacing?.edition??this.edition))return;
+      if(!this.replacing&&entry.seq<=this.seq){
+        collectReceipts(this.journal,[entry],[],this.actor,this.serial);
+        this.trace('receipt-repeated',{id:entry.action.id});return;
+      }
+      this.received.push(entry);
+      this.trace('arrival',{id:entry.action.id,duringIME:this.composing,waiting:this.pending.length});
+      // Paint the first remote edit immediately after an idle interval.
+      // Keep batching during a burst (including a slow paint). Self receipts
+      // can still unblock the outbox without waiting for a display timer.
+      const ack=entry.action.id===this.inflight&&entry.action.actor===this.actor;
+      // A peer receipt may already have armed the timer. An ACK must
+      // validate all earlier receipts in order and release the next send
+      // immediately, even then. During local typing collect concurrent
+      // peer arrivals into one frame until that ACK or the timer.
+      if(ack)diagnostics?.ack();
+      else if(entry.action.actor!==this.actor)diagnostics?.received();
+      const wait=receiptDelay(ack,!!this.inflight,this.receipts.scheduled,
+        performance.now()-this.lastRemotePaint,this.remotePaintMs);
+      const peer=entry.action.actor!==this.actor;
+      if(wait||peer&&this.receipts.awaitingPaint)this.later(wait,peer);
+      else this.drain();
+    }else if(msg.type==='blur'){
+      this.peers.delete(msg.actor);this.laterPeers.delete(msg.actor);this.requestPresence();this.notifyHost();
+    }else if(msg.type==='cursor'){
+      // A cursor can follow its commit before the next paint or during IME.
+      if(!this.replacing&&msg.base===this.seq){
+        const first=!this.peers.has(msg.actor);
+        this.peers.set(msg.actor,msg);this.requestPresence();
+        if(first)this.notifyHost(); // Host only sees the presence flag.
+      }else if(!this.replacing&&msg.base>this.seq)this.laterPeers.set(msg.actor,msg);
+    }else if(msg.type==='reject'){
+      if(['STALE_TARGET','EDIT_REFUSED','DEPENDENT_EDIT'].includes(msg.reason)||msg.reason==='OVERLAPPING_REPLACE'||msg.reason==='STALE_REVIEW'||msg.reason==='CELL_FIT'){
+        this.reject=msg;if(diagnostics)diagnostics.metrics.failures++;this.trace('refusal',{reason:msg.reason});this.drain()
+      }else throw Error(msg.reason);
+    }
   }
   private origin!:Origin;
   private firstSnapshot!:number;
@@ -1273,24 +1072,16 @@ export class LiveBridge implements SharedSession{
   // Direct format Redo collapses its block to a caret. Only its immediate
   // inverse may restore that local range, never a cursor that moved since.
   private formatRange?:{id:string,selection:Selection,epoch:number,revision:number,connection:number};
-  private commitFrame(run:()=>{frame:Frame,selection?:Selection,typing?:Props},unchanged?:()=>boolean,
-      travel?:{edit:EditorAction,redo:boolean}){
-    const a=this.a,old=this.flow,prev=this.model;
+  private commitFrame(run:()=>FrameChange,unchanged?:()=>boolean,travel?:LocalTravel){
+    const a=this.a;
     const state=this.editor.captureEditingState(),original=state.selection;
     const saved=this.formatRange;
     const repeat=saved&&travel&&!travel.redo&&saved.id===travel.edit.id&&
       saved.connection===this.generation&&saved.revision===a.revision&&
       saved.epoch===this.editor.currentSelectionGeneration?saved.selection:undefined;
     let collapsed:Selection|undefined;
-    const graphic=this.drawingBookmark(original);
-    const grouped=(p:Position)=>{
-      const k=old.name(p);
-      return k&&old.byName.get(k)!.starts.length>1;
-    };
-    // A gap before the first letter is not a stable anchor on a paragraph
-    // permutation. Bind it to the paragraph rather than its former neighbour.
-    const owners=grouped(original.focus)||('anchor' in original&&original.anchor&&grouped(original.anchor))
-      ?inspectEntities(a.doc,{model:prev,flow:old}):undefined;
+    const projectSelection=prepareFrameSelection(this.editor,state,
+      {flow:this.flow,model:this.model},this.drawingBookmark(original));
     let frame!:Frame,interrupted=false;
     this.busy=true;
     try{
@@ -1298,83 +1089,7 @@ export class LiveBridge implements SharedSession{
         let result;
         try{result=run()}finally{a.invalidateUpdateReads()}
         frame=result.frame;
-        const {flow,model}=frame;
-        let graph:EditGraph|undefined;
-        const current=()=>graph??=inspectEntities(a.doc,frame);
-        const move=(p:Position,right=false)=>{
-          const k=old.name(p);
-          const id=owners?.paragraph(p)?.id;
-          if(id&&k){
-            const q=current().ids.get(id)?.position;
-            const name=q&&flow.name(q);
-            if(q&&name&&(k!==name||model.reordered.has(k)||prev.reordered.has(k))){
-              const part=(f:Flow,m:Model,key:string,pos:Position)=>{
-                const field=f.byName.get(key)!,n=f.index(key,pos),start=field.starts[n];
-                return m.visible(key).slice(start,start+field.lengths[n]);
-              };
-              const from=part(old,prev,k,p),to=part(flow,model,name,q);
-              return {...q,offset:k===name?project(p.offset,from,to,right):Math.min(p.offset,to.length)};
-            }
-          }
-          if(!k||!flow.byName.has(k))return;
-          return flow.point(k,project(old.offset(k,p),prev.visible(k),model.visible(k),right));
-        };
-        if(result.selection){
-          state.selection=result.selection;
-          state.typing=result.typing??{};
-          state.block=false;
-        }else{
-          // Paragraph moves preserve atom IDs too. The native owner maps
-          // carets and field changes, never the interior of a live range.
-          const text=original.kind==='text'?projectTextSelection(original,old,flow,move,key=>({
-            was:prev.visible(key),now:model.visible(key)
-          })):undefined;
-          const focus=text?.selection.focus??move(original.focus);
-          const anchor=original.kind==='cells'?move(original.anchor):undefined;
-          const retained=graphic&&followDrawing(a,current(),original.kind,graphic);
-          if(retained)state.selection=retained;
-          else if(text){state.selection=text.selection;interrupted=text.interrupted}
-          else if(original.kind==='table'&&focus?.kind==='cell')state.selection={...original,focus};
-          else if(original.kind==='cells'&&focus?.kind==='cell'&&anchor?.kind==='cell'&&sameTable(anchor,focus))
-            state.selection={...original,anchor,focus};
-          else {
-            // The old cell may have been removed, merged or split. Collapse
-            // the block instead of applying the old selection to new cells.
-            interrupted=original.kind==='text'||original.kind==='cells';
-            const p=original.focus;
-            const near=[...flow.byName.values()].find(v=>v.position.sec===p.sec&&v.position.para===p.para&&v.position.kind===p.kind);
-            state.selection={kind:'caret',focus:focus??near?.position??flow.byName.values().next().value?.position??{kind:'body',sec:0,para:0,offset:0}};
-            state.block=false;
-            if(!focus)state.typing={};
-          }
-        }
-        // Only a local history traversal may resume typing. Keep the peer's
-        // own selection, an interrupted range or a newly selected target intact.
-        if(travel&&!interrupted&&!this.reselectRequired&&original.kind===state.selection.kind){
-          const {edit,redo}=travel, sel=state.selection;
-          if(repeat&&original.kind==='caret'&&sameSelection(original,sel)){
-            state.selection=repeat;
-            state.block=false;state.typing={};
-          }else if(original.kind===edit.kind&&old.name(original.focus)===edit.target&&
-              old.offset(edit.target,original.focus)===edit.offset&&
-              (!edit.anchor||'anchor' in original&&original.anchor&&old.name(original.anchor)===edit.anchor.target&&
-               old.offset(edit.anchor.target,original.anchor)===edit.anchor.offset)){
-            const kind=edit.command.type==='line-spacing-step'?'paragraph-relative':edit.command.type;
-            const restore=kind==='resize'?resizeHistorySelection(sel):
-              kind==='char'||kind==='paragraph'||kind==='char-relative'||kind==='paragraph-relative'
-                ?formatHistorySelection(kind,sel,()=>this.editor.cells(sel).map(c=>c.cellIdx)):undefined;
-            const resumed=redo?restore?.redoSelection:restore?.undoSelection;
-            if(resumed){
-              if(redo&&(restore?.undoSelection.kind==='text'||restore?.undoSelection.kind==='cells'))
-                collapsed=restore.undoSelection;
-              state.selection=typeof resumed==='function'?resumed(sel):resumed;
-              state.block=false;state.typing={};
-            }
-          }
-        }
-        state.preferredX=undefined;
-        a.validate(state.selection.focus);
-        if(state.selection.kind==='text'||state.selection.kind==='cells')a.validate(state.selection.anchor);
+        ({interrupted,collapsed}=projectSelection(result,this.reselectRequired?undefined:travel,repeat));
         return state.selection;
       },unchanged);
       this.flow=frame.flow;this.fields=frame.flow.keys;
@@ -1514,76 +1229,24 @@ export class LiveBridge implements SharedSession{
     }else this.status();
   }
   private drainEdits(batch:ReplayBatch){
-    const {entries,head,mine,remaining,reject}=batch;
-    const reset=this.replacing;
-    let confirmed!:Frame;
-    const outstanding:Action[]=[],retiredOps:Action[]=[];
-    const ack=!reset&&!reject&&!remaining.length&&entries.length===mine.size&&mine.size===this.pending.length&&
-      this.model.seen.size===head&&entries.every(e=>this.model.seen.has(e.action.id)&&!(e.action.type==='edit'&&e.action.committed));
-    // A paragraph carrying an object is edited as @body, outside Flow.
-    // If a receipt confirms only the front of the local queue we replay the
-    // suffix. The native caret still belongs to that paragraph, not to the
-    // first spliceable field (which may be a completely unrelated cell).
-    const caret=this.editor.selection;
-    const ownPrefix=!reset&&!reject&&!this.needsSync&&entries.length>0&&remaining.length>0&&
-      entries.length===mine.size&&entries.every(({action},i)=>this.pending[i]?.id===action.id&&
-        !(action.type==='edit'&&action.committed));
-    const owner=ownPrefix&&caret.kind==='caret'&&caret.focus.kind==='body'&&!this.flow.name(caret.focus)
-      ?inspectEntities(this.a.doc,{model:this.model,flow:this.flow}).paragraph(caret.focus):undefined;
-    if(ack)confirmed={model:this.model,flow:this.flow};
-    else this.model=this.commitFrame(()=>{
-      // A single formatted insertion can advance the confirmed frame just
-      // like the server does. Full replay still owns rebases and undo/redo.
-      const op=entries.length===1?entries[0].action:undefined;
-      if(op&&!reset&&!reject&&!this.pending.length&&
-          (op.type==='edit'||(op.type==='write'&&op.format&&!op.members&&!op.cut.length&&
-            !op.hostReceipt&&!this.needsSync&&op.base===this.seq))){
-        confirmed=advance(this.a.doc,{model:this.model,flow:this.flow},op);
-        return {frame:confirmed};
-      }
-      if(!reset&&!reject&&!this.needsSync&&!this.review&&!mine.size&&!this.pending.length&&entries.length>1){
-        confirmed=extendConfirmed(this.a.doc,{model:this.model,flow:this.flow},this.seq,entries,advance,
-          ()=>this.project(this.journal.concat(entries.map(e=>e.action))));
-        return {frame:confirmed};
-      }
-      const actions=(reset?[]:this.journal).concat(entries.map(e=>e.action));
-      confirmed=this.project(actions);
-      let frame=confirmed;
-      for(const op of remaining){
-        let retired=reject?.id===op.id;
-        if(!retired)try{
-          if(op.type==='edit'&&actions.slice(op.base).some(a=>a.actor!==op.actor&&
-              (a.target===op.target||a.target===op.anchor?.target)&&a.type!=='edit'))throw Error('STALE_TARGET');
-          const snapshot=this.a.doc.saveSnapshot();
-          try{
-            frame=(op.type==='undo'||op.type==='redo')&&frame.model.commands.has(op.group)
-              ?this.project([...actions,...outstanding,op]):advance(this.a.doc,frame,op,op.base>=this.joinedAt);
-          }catch(e){this.a.doc.restoreSnapshot(snapshot,true);throw e}
-          finally{this.a.doc.discardSnapshot(snapshot)}
-        }catch{
-          // Do not discard an in-flight operation on a speculative conflict.
-          // The sequencer may still confirm it or reject it explicitly.
-          if(op.id===this.inflight){outstanding.push(op);continue}
-          retired=true;
-        }
-        if(!retired){outstanding.push(op);continue}
-        retiredOps.push(op);
-      }
-      if(owner&&outstanding.length===remaining.length&&frame.model.seen.size===this.model.seen.size&&
-          remaining.every(op=>frame.model.seen.has(op.id))){
-        const restored=inspectEntities(this.a.doc,frame).ids.get(owner.id);
-        if(restored?.position?.kind==='body'&&restored.stamp===owner.stamp&&
-            restored.position.sec===caret.focus.sec&&restored.position.para===caret.focus.para){
-          return {frame,selection:caret,typing:this.editor.typing};
-        }
-      }
-      return {frame};
+    const current={model:this.model,flow:this.flow};
+    const replay=prepareNativeReplay({
+      batch,current,doc:this.a.doc,journal:this.journal,pending:this.pending,seq:this.seq,
+      joinedAt:this.joinedAt,inflight:this.inflight,reset:!!this.replacing,syncing:this.needsSync,
+      review:!!this.review,caret:this.editor.selection,typing:this.editor.typing,
+      project:actions=>this.project(actions)
+    });
+    let confirmed=current,outstanding:Action[]=[],retiredOps:Action[]=[];
+    if(replay)this.model=this.commitFrame(()=>{
+      const result=replay();
+      ({confirmed,outstanding,retiredOps}=result);
+      return result;
     });
     const orphan=this.review&&!confirmed.model.fields.has(this.review.target)?this.review:undefined;
     if(diagnostics&&(retiredOps.length||orphan))diagnostics.metrics.holds++;
     this.unsent.push(...draftText(retiredOps,this.drafts,orphan));
     if(orphan)this.review=undefined;
-    this.finishReplay(batch,confirmed.model,outstanding,!ack,!!retiredOps.length);
+    this.finishReplay(batch,confirmed.model,outstanding,!!replay,!!retiredOps.length);
   }
 
   private nextId(){return this.actor+'.'+(++this.serial)}
@@ -1936,11 +1599,10 @@ export class LiveBridge implements SharedSession{
     this.receipts.cancel();
     if(this.issue||(!this.received.length&&!this.reject&&!this.needsSync))return;
     if(this.clearing)return;
-    if(this.recoveryDialog?.open){
+    if(this.recoveryDialog){
       // A peer edit or reconnect while the decision dialog is open invalidates
       // its preview. Re-evaluate against the latest journal and ask again.
-      this.recoveryDialog.close();this.recoveryDialog.remove();
-      this.recoveryDialog=undefined;this.pauseRecovery=undefined;
+      this.dismissRecovery();
     }
     if(this.composing||this.busy||this.staging||this.held()){
       this.later();this.status();return;
@@ -1953,48 +1615,26 @@ export class LiveBridge implements SharedSession{
     if(reset){
       this.laterPeers.clear();this.parkDrafts();
     }
-    const {entries,head,mine,reject}=batch;
+    const {head,mine,reject}=batch;
     if(mine.has(this.inflight)||reject)this.inflight='';
-    if((reset&&this.model.commands.size)||entries.some(e=>enhanced(e.action,this.official))||
-        this.pending.some(op=>enhanced(op,this.model))||reject?.reason==='STALE_TARGET'){
-      this.drainEdits(batch);return;
-    }
-    // collectReceipts has matched every submitted field. With no intervening
-    // edit or speculative tail, the validated local model is already exact.
-    const only=entries.length===1?entries[0].action:undefined;
-    if(!reset&&!reject&&!this.needsSync&&!this.review&&only?.type==='write'&&
-        only.base===this.seq&&mine.has(only.id)&&this.pending.length===1&&
-        this.pending[0].id===only.id&&this.model.seen.size===head&&this.model.seen.has(only.id)){
-      this.finishReplay(batch,this.model,[],false);
-      return;
-    }
-    const next=reset?new Model(this.origin.seed,this.origin.styles):this.official.copy();
-    for(const {seq,action} of entries){
-      next.apply(action);
-      // Rebuild across the final Undo and the first new edit in a single batch.
-      if(action.type==='undo'&&next.backAtTextOrigin()&&
-          (seq<head||this.pending.some(op=>!next.seen.has(op.id)))){
-        this.drainEdits(batch);return;
-      }
-    }
+    const path=receiptPath(batch,{
+      official:this.official,model:this.model,pending:this.pending,reset:!!reset,
+      syncing:this.needsSync,review:!!this.review,seq:this.seq
+    });
+    if(path==='native')return this.drainEdits(batch);
+    if(path==='ack')return this.finishReplay(batch,this.model,[],false);
+
+    const next=confirmedText(batch,this.official,this.pending,this.origin,!!reset);
+    if(!next)return this.drainEdits(batch);
     let outstanding=batch.remaining;
     if(reject)outstanding=this.collision(outstanding[0],outstanding,next,head,reject.reason);
-    let local=outstanding.length?next.copy():next;
-    for(const op of outstanding){
-      if(this.review?.submitting===op.id)continue;
-      try{local.apply(op,op.base>=this.joinedAt)}
-      catch(e){
-        if(!(e instanceof Error)||e.message!=='OVERLAPPING_REPLACE')throw e;
-        // Wait for an in-flight decision before offering resolution. If replay
-        // discovers another incompatible pending field, keep it for later.
-        if(op.id===this.inflight)return;
-        if(!this.review&&op===outstanding[0]){
-          outstanding=this.collision(op,outstanding,next,head,e.message);
-          this.inflight='';local=next.copy();
-        }
-        break;
-      }
-    }
+    const replay=replayPendingText(next,outstanding,this.joinedAt,this.inflight,this.review);
+    if(replay.kind==='waiting')return;
+    let local:Model;
+    if(replay.kind==='conflict'){
+      outstanding=this.collision(replay.op,outstanding,next,head,'OVERLAPPING_REPLACE');
+      this.inflight='';local=next.copy();
+    }else local=replay.local;
     const changed=this.install(local);
     this.model=local;
     this.finishReplay(batch,next,outstanding,changed);

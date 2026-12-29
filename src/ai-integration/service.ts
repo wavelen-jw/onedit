@@ -702,8 +702,9 @@ export class AIService {
     };
     let out, pageFit:PageFit|undefined;
     try{
-     const fit=markdown; // All Markdown inputs share import typography. Leave DocumentSpec unchanged.
-     out=large?await composeSdkDocument(h.editor,plan,fit,checkpoint,report):composeDocumentPlan(h.editor,plan,fit,report);
+     // All Markdown inputs share import typography. DocumentSpec opts out.
+     const options={layout:{fitShortLines:markdown,publicReport:report},measureBlockLines:report};
+     out=large?await composeSdkDocument(h.editor,plan,options,checkpoint):composeDocumentPlan(h.editor,plan,options);
      assertSafeHwpxEntryNames(out.bytes);
      if(p.fitPage==='uniform-line-spacing'){
       const source=h.a.openVerificationSibling(out.bytes);

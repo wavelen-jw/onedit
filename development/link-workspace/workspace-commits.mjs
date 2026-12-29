@@ -19,7 +19,7 @@ export function createCommitter(home,identity,reserveMiB){
   const queue=[],maintenance=[],stages=durations();
   let ahead=0;
   const batchSize=32,windowMs=4;
-  let worker,active,timer,stopping,failed,done;
+  let worker,active,timer,stopping,failed,done,drain;
   const totals={starts:0,exits:0,failures:0,written:0,refused:0,maxWaitMs:0,peak:0,writeMs:0,
     transactions:0,maxBatch:0,maxCommitMs:0,commitOver100Ms:0};
   const pending=()=>queue.length+maintenance.length+(active?.length??0);
@@ -67,13 +67,18 @@ export function createCommitter(home,identity,reserveMiB){
       active=null;pump();resolve();
     }));
   }
+  function notifyDrained(){
+    drain?.resolve();
+    drain=undefined;
+  }
   function pump(){
-    if(stopping||failed||active||(!queue.length&&!maintenance.length))return;
+    if(!pending()){notifyDrained();return}
+    if(stopping||failed||active)return;
     if(!worker){
       try{launch()}catch{
         totals.failures++;
         for(const job of [...queue.splice(0),...maintenance.splice(0)])reject(job,'OFFLINE');
-        return;
+        notifyDrained();return;
       }
     }
     const wait=queue.length?windowMs-(performance.now()-queue[0].start):0;
@@ -113,9 +118,12 @@ export function createCommitter(home,identity,reserveMiB){
       });
     },
     idle:()=>!worker,
-    stop(){
+    async stop(){
+      // A validated job can still be waiting for COMMIT after its lane exits.
+      // Drain queued and active jobs even when the writer had to restart.
+      while(pending())await (drain??=Promise.withResolvers()).promise;
       if(!worker)return;
-      if(!stopping&&!pending()){stopping=true;worker.postMessage({stop:true})}
+      if(!stopping){stopping=true;worker.postMessage({stop:true})}
       return done;
     },
     stats:()=>({...totals,stages:stages.read(),pending:pending(),workers:worker?1:0,limit:1})

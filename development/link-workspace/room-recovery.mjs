@@ -102,3 +102,14 @@ export class Recovery{
     return {confirmed:true,head,sha,base:this.floor};
   }
 }
+
+// A durable Host save can finish after newer edits. The request must bind
+// to this source and a consistent historical revision. Recovery.confirm
+// separately verifies the exact exported HWPX and the durable ledger.
+export function validSaveReceipt(x,room,links,view){
+  return x.source===view.fileSha&&x.generation===links.generation&&x.room===room&&
+    Number.isSafeInteger(x.head)&&x.head>=0&&x.head<=view.head&&
+    Number.isSafeInteger(x.edition)&&x.edition>=0&&x.edition<=view.edition&&
+    Number.isSafeInteger(x.revision)&&x.revision>=0&&x.revision===x.head-x.edition&&
+    typeof x.sha==='string'&&/^[a-f0-9]{64}$/.test(x.sha);
+}

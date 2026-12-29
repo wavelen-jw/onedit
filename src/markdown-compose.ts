@@ -365,7 +365,24 @@ export function captureMarkdownBody(target:Interaction,section:number,plan:Nativ
 }
 
 export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines=true,publicReport=false){
-  const work=documentPlan(editor,plan,fitShortLines,false,publicReport);
+  return applyPlan(editor,plan,{fitShortLines,publicReport});
+}
+
+// Only layout choices enter the pagination generator. Line counts are a
+// read of the fully exported draft, independent of heading protection.
+type PlanLayout=Readonly<{fitShortLines:boolean;publicReport:boolean}>;
+type DraftOptions=Readonly<{layout:PlanLayout;measureBlockLines:boolean}>;
+
+// Older internal callers requested heading protection and measurement with
+// one flag. Resolve it here so neither policy can implicitly select the other.
+function draftOptions(options:DraftOptions|boolean,legacyReport:boolean):DraftOptions{
+  return typeof options==='boolean'
+    ?{layout:{fitShortLines:options,publicReport:legacyReport},measureBlockLines:legacyReport}
+    :options;
+}
+
+function applyPlan(editor:Interaction,plan:NativeDocumentPlan,layout:PlanLayout){
+  const work=documentPlan(editor,plan,layout,false);
   let result!:ReturnType<typeof work.next>;
   withSelectionRollback(editor, ({selection:before}) => {
     editor.retarget(editor.history.atomic('markdown-command-import',before,()=>{
@@ -377,7 +394,7 @@ export function applyDocumentPlan(editor:Interaction,plan:NativeDocumentPlan,fit
   return result.value;
 }
 
-function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?:boolean,detached=false,publicReport=false){
+function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,{fitShortLines,publicReport}:PlanLayout,detached:boolean){
   const headings=new Set<number>();
   assertValidatedMergedGrids(plan);
   const a=editor.adapter;
@@ -620,10 +637,12 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,fitShortLines?
 // The SDK prepares an isolated document and yields between finite batches.
 // Existing edit commands retain their local rollback; the entire draft is
 // discarded on deadline, stale binding, validation failure, or disconnect.
-export async function composeSdkDocument(source:Interaction,plan:NativeDocumentPlan,fitShortLines:boolean|undefined,checkpoint:()=>void,measure=false){
+export async function composeSdkDocument(source:Interaction,plan:NativeDocumentPlan,options:DraftOptions|boolean|undefined,checkpoint:()=>void,legacyReport=false){
+  // Cooperative drafts historically left tracking alone when unspecified.
+  const {layout,measureBlockLines}=draftOptions(options??false,legacyReport);
   const {adapter:a,editor,dispose}=markdownDraft(source,plan);
   try{
-    const work=documentPlan(editor,plan,fitShortLines,true,measure);
+    const work=documentPlan(editor,plan,layout,true);
     let result!:ReturnType<typeof work.next>;
     do{
       checkpoint();
@@ -638,7 +657,7 @@ export async function composeSdkDocument(source:Interaction,plan:NativeDocumentP
     checkpoint();
     const exported=exportMarkdownDraft(a,plan);
     checkpoint();
-    const blockLines=measure?measureBlocks(a,result.value.locations):undefined;
+    const blockLines=measureBlockLines?measureBlocks(a,result.value.locations):undefined;
     checkpoint();
     return{...exported,...result.value,blockLines};
   }finally{dispose();}
@@ -649,11 +668,12 @@ export function composeMarkdownHwpx(source:Interaction,request:MarkdownRequest){
 }
 
 /** Internal trusted plan; never accept a caller-supplied MarkdownPlan on the wire. */
-export function composeDocumentPlan(source:Interaction,plan:NativeDocumentPlan,fitShortLastLine?:boolean,measure=false){
+export function composeDocumentPlan(source:Interaction,plan:NativeDocumentPlan,options:DraftOptions|boolean=true,legacyReport=false){
+  const {layout,measureBlockLines}=draftOptions(options,legacyReport);
   const {adapter:a,editor,dispose}=markdownDraft(source,plan);
   try{
-    const result=applyDocumentPlan(editor,plan,fitShortLastLine,measure);
-    return{...exportMarkdownDraft(a,plan),...result,blockLines:measure?measureBlocks(a,result.locations):undefined};
+    const result=applyPlan(editor,plan,layout);
+    return{...exportMarkdownDraft(a,plan),...result,blockLines:measureBlockLines?measureBlocks(a,result.locations):undefined};
   }
   finally{dispose();}
 }

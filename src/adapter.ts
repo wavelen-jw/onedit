@@ -1,5 +1,5 @@
 import { pixelsToHu } from "./layout-units.js";
-import { checkModelAddress, checkModelRead, controlRequiresReadOnly, isModelRead, type CellBorders, type CoreModelReads } from "./core-model-reads.js";
+import { checkModelAddress, checkModelRead, controlRequiresReadOnly, isModelRead, type CoreModelReads } from "./core-model-reads.js";
 import { coreCommandPolicy } from "./core-command-policy.js";
 import { bodyParagraphIndex } from "./body-paragraph-owners.js";
 import { rootEditorCoreSha256 } from "./root-editor-core-binding.js";
@@ -26,7 +26,8 @@ import {UnsupportedTableOperation} from './table-capability.js';
 import { cellTableAnchors } from "./search-object-safety.js";
 import {fragmentClipboardObjects} from './object-clipboard.js';
 import { prepareMixedCellPictureRemoval } from './mixed-cell-picture.js';
-import { cellLayoutKeys, hasCellLayout, validateCellLayout } from "./cell-layout.js";
+import { characterSpanPatch, singleFontPatch, paragraphPatch, cellPatch } from "./adapter-format.js";
+import { hasCellLayout, validateCellLayout } from "./cell-layout.js";
 import type { ListCatalog } from "./paragraph-lists.js";
 import { HwpDocument } from "../development/core/rhwp.js";
 import { coreRuntimeIdentity, coreRuntimeHasCapability, coreRuntimeHasUpdateReadProvenance, coreRuntimeOwnsCursorMemo, coreRuntimeRequestsCursorMemo, siblingDocument } from "./core-runtime.js";
@@ -944,103 +945,14 @@ export class RhwpAdapter {
     this.validate(p);
     if (!Number.isSafeInteger(end) || end < p.offset || end > this.length(p))
       throw Error("잘못된 서식 범위입니다.");
-    const metricPattern =
-      /^(ratios|spacings|relativeSizes|charOffsets)Language([0-6])$/;
-    const metricChanges = Object.entries(props).filter(([key]) =>
-      metricPattern.test(key),
-    );
-    if (metricChanges.length) {
-      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
-        const raw = this.charProps(here);
-        const patch: any = Object.fromEntries(
-          Object.entries(props).filter(([key]) => !metricPattern.test(key)),
-        );
-        for (const [key, value] of metricChanges) {
-          const [, name, index] = metricPattern.exec(key)!;
-          if (
-            !Number.isInteger(value) ||
-            Number(value) <
-              (name === "ratios" || name === "relativeSizes" ? 1 : -100) ||
-            Number(value) >
-              (name === "ratios" || name === "relativeSizes" ? 200 : 100)
-          )
-            throw Error("잘못된 언어별 글자 간격");
-          if (!Array.isArray(raw[name]) || raw[name].length !== 7)
-            throw Error("언어별 글자 간격 조회 실패");
-          if (!Array.isArray(patch[name]) || patch[name] === props[name])
-            patch[name] = [...(patch[name] ?? raw[name])];
-          patch[name][Number(index)] = value;
-        }
-        this.format(here, next, patch);
-      }
+    const resolveFont = (language: number, name: string) => this.doc.findOrCreateFontIdForLang(language, name);
+    const translate = characterSpanPatch(props, resolveFont);
+    if (translate) {
+      for (const span of this.characterFormatSpans(p, end))
+        this.format(span.p, span.end, translate(this.charProps(span.p)));
       return;
     }
-    const languageChanges = Object.entries(props).filter(([k]) =>
-      /^fontLanguage[0-6]$/.test(k),
-    );
-    if (languageChanges.length) {
-      const rest = Object.fromEntries(
-        Object.entries(props).filter(
-          ([k]) => !/^fontLanguage[0-6]$/.test(k) && k !== "fontFamily",
-        ),
-      );
-      // Preserve each existing run's OTHER language slots, not just the first run.
-      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
-        const families = this.charProps(here).fontFamilies;
-        if (!Array.isArray(families) || families.length !== 7)
-          throw Error("언어별 글꼴 조회 실패");
-        const names =
-          typeof props.fontFamily === "string"
-            ? Array(7).fill(props.fontFamily)
-            : [...families];
-        for (const [key, value] of languageChanges) {
-          if (
-            typeof value !== "string" ||
-            !value.trim() ||
-            value.length > 200 ||
-            /[\u0000-\u001f]/.test(value)
-          )
-            throw Error("잘못된 글꼴 이름");
-          names[Number(key.at(-1))] = value;
-        }
-        const fontIds = names.map((name, lang) =>
-          this.doc.findOrCreateFontIdForLang(lang, name),
-        );
-        if (fontIds.some((id) => id < 0)) throw Error("언어별 글꼴 등록 실패");
-        this.format(here, next, { ...rest, fontIds });
-      }
-      return;
-    }
-    if (Object.keys(props).some(key => key === "characterBackground" || /^charBorder(Left|Right|Top|Bottom)\./.test(key))) {
-      // The existing Core creates a BorderFill from an original ID. Preserve
-      // each selected character's own fill, other sides and dormant metadata;
-      // never flatten mixed runs to the selection's first BorderFill.
-      for (const {p: here, end: next} of this.characterFormatSpans(p, end)) {
-        const current: any = this.charProps(here), patch: any = { ...props, borderFillId: current.borderFillId };
-        for (const [key, value] of Object.entries(props)) {
-          if (key === "characterBackground") {
-            delete patch[key]; patch.fillType = value === "none" ? "none" : "solid";
-            if (value !== "none") { patch.fillColor = value; patch.patternColor = current.patternColor; patch.patternType = current.fillType === "solid" ? current.patternType : -1; }
-          } else if (/^charBorder(Left|Right|Top|Bottom)\.(type|width|color)$/.test(key)) {
-            delete patch[key]; const [side, field] = key.slice(4).split(".");
-            const name = side[0].toLowerCase() + side.slice(1);
-            patch[name] ??= { ...current[name] }; patch[name][field] = value;
-          }
-        }
-        this.format(here, next, patch);
-      }
-      return;
-    }
-    let coreProps: any = props;
-    if (typeof props.fontFamily === "string") {
-      const { fontFamily, ...rest } = props;
-      const fontIds = Array.from({ length: 7 }, (_, lang) =>
-        this.doc.findOrCreateFontIdForLang(lang, fontFamily),
-      );
-      if (fontIds.some((id) => id < 0))
-        throw Error("글꼴을 등록할 수 없습니다.");
-      coreProps = { ...rest, fontIds };
-    }
+    const coreProps = singleFontPatch(props, resolveFont);
     if (nested(p))
       return this.call(
         "applyCharFormatInCellByPath",
@@ -1075,33 +987,7 @@ export class RhwpAdapter {
         );
   }
   paragraph(p: Position, props: Props, target?: ParagraphTarget) {
-    const patch: any = { ...props };
-    const current: any = this.paraProps(p);
-    for (const [key, value] of Object.entries(props)) {
-      if (key === "paragraphBackground") {
-        delete patch[key];
-        patch.borderFillId = current.borderFillId;
-        patch.fillType = value === "none" ? "none" : "solid";
-        if (value !== "none") {
-          patch.fillColor = value;
-          patch.patternType =
-            current.fillType === "solid" ? current.patternType : -1;
-          patch.patternColor = current.patternColor;
-        }
-      } else if (
-        /^border(Left|Right|Top|Bottom)\.(type|width|color)$/.test(key)
-      ) {
-        delete patch[key];
-        patch.borderFillId = current.borderFillId;
-        const [side, field] = key.split(".");
-        patch[side] ??= { ...current[side] };
-        patch[side][field] = value;
-      } else if (/^borderGap[0-3]$/.test(key)) {
-        delete patch[key];
-        patch.borderSpacing ??= [...current.borderSpacing];
-        patch.borderSpacing[Number(key.at(-1))] = value;
-      }
-    }
+    const patch = paragraphPatch(props, this.paraProps(p));
     if (nested(p)) {
       const resolved = this.resolveParagraph(target ?? this.captureParagraph(p));
       return this.call("applyParaFormatToCellTargets", JSON.stringify([resolved.targetId]), JSON.stringify(patch));
@@ -1165,31 +1051,7 @@ export class RhwpAdapter {
       throw Error("Core API 미지원: 중첩 셀 속성 변경");
     const current = this.cellAppearanceProps(p);
     if (hasCellLayout(props)) this.validateCellBox(p, props, current);
-    // Clone the existing border-fill in Core; don't reconstruct unrelated fill/diagonal fields.
-    const patch: any = { borderFillId: current.borderFillId };
-    if (preserveNeighborBorders) patch.preserveNeighborBorders = true;
-    for (const [key, value] of Object.entries(props)) {
-      if (key === "background") {
-        patch.fillType = value === "none" ? "none" : "solid";
-        if (value !== "none")
-          Object.assign(patch, {
-            fillColor: value,
-            patternType:
-              current.fillType === "solid" ? current.patternType : -1,
-            patternColor: current.patternColor,
-          });
-      } else if (
-        /^border(Left|Right|Top|Bottom)\.(type|width|color)$/.test(key)
-      ) {
-        const [side, field] = key.split(".");
-        patch[side] ??= { ...current[side as keyof CellBorders] };
-        patch[side][field] = value;
-      } else if ((cellLayoutKeys as readonly string[]).includes(key)) patch[key] = value;
-      else throw Error(`미지원 셀 서식: ${key}`);
-    }
-    // The typed Core API recognizes borderLeft as its border-edit discriminator.
-    if (Object.keys(props).some((k) => k.startsWith("border")))
-      patch.borderLeft ??= current.borderLeft;
+    const patch = cellPatch(props, current, preserveNeighborBorders);
     if (nested(p)) {
       const target = this.resolveParagraph(this.captureParagraph(p));
       return this.call("setCellAppearanceByPath", target.sectionIndex, target.parentParaIndex,
@@ -1952,12 +1814,18 @@ export class RhwpAdapter {
   exportChecked() {
     return exportCheckedCoreHwpx.call(this);
   }
+  /** Transfer a detached native document once. If construction fails there
+   * is no adapter to own it, so release the handle at this boundary. */
+  static takeDetachedDocument(doc: HwpDocument) {
+    try { return new RhwpAdapter(doc); }
+    catch (error) { doc.free(); throw error; }
+  }
   /** @internal The caller owns this detached handle and must free it. */
   openVerificationSibling(bytes: Uint8Array) {
-    return new RhwpAdapter(siblingDocument(this.doc, bytes));
+    return RhwpAdapter.takeDetachedDocument(siblingDocument(this.doc, bytes));
   }
-  // Rare resize certificate only. Reopen checked bytes through this document's
-  // private runtime; never replace the live document, selection or History.
+  // Resize certificates and shared previews reopen checked bytes through this
+  // document’s private runtime. Never replace the live document, selection or History.
   withCheckedReopen<T>(read: (reopened: RhwpAdapter) => T): T {
     const { bytes } = this.exportChecked();
     const reopened = this.openVerificationSibling(bytes);

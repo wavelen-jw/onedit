@@ -6,6 +6,7 @@ import {openSync,closeSync,fsyncSync,readFileSync,writeFileSync,renameSync,linkS
 import {join,dirname} from 'node:path';
 import assert from 'node:assert/strict';
 
+export const visualName=name=>typeof name==='string'&&/^[\p{L}\p{N} ._-]{0,14}$/u.test(name)?name.trim():'';
 export const token=()=>randomBytes(18).toString('hex');
 export const freshCredentials=n=>({room:token(),invite:token(),tickets:Array.from({length:n},token)});
 const mac=(credentials,domain,value)=>createHmac('sha256',credentials.tickets[0])
@@ -68,4 +69,11 @@ export function memberIndex(credentials,state,token){
   if(typeof token!=='string'||!/^[a-f0-9]{36}$/.test(token)||ended(state))return 0;
   const id=parseInt(token.slice(0,6),16);
   return id&&matches(token,memberToken(credentials,state,id))?id:0;
+}
+
+// Pending grants have a short entry deadline. After redemption they remain
+// bound to the same room generation, document and edition until expiration.
+export function activeGrant(g,links,view){
+  return !ended(links)&&g.generation===links.generation&&
+    (!view||g.edition===view.edition&&g.source===view.fileSha)&&Date.now()<(g.actor?g.expiresAt:g.joinUntil);
 }

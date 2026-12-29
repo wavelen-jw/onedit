@@ -125,6 +125,33 @@ export function operation(model:Model,actor:string,id:string,base:number,target:
     ...(source==='paste'&&to>from&&text?{paste:true as const}:{}),
     left:before[from-1]?.id??null,right:before[to]?.id??null,cut:before.slice(from,to).map(a=>a.id),text};
 }
+// Both sides of a fork may keep editing. Share the index only until either
+// side writes it. Values (including a version's owners) are replaced, never
+// mutated in place, so detaching the container is sufficient.
+class HistoryIndex<T extends object>{
+  constructor(private data:T,private clone:(src:T)=>T,private shared=false){}
+  fork(){
+    this.shared=true;
+    return new HistoryIndex(this.data,this.clone,true);
+  }
+  get read():Omit<T,'set'|'add'|'delete'|'clear'>{return this.data}
+  write(){
+    if(this.shared){
+      this.data=this.clone(this.data);
+      this.shared=false;
+    }
+    return this.data;
+  }
+}
+function historyMap<V>(){
+  return new HistoryIndex(new Map<string,V>(),src=>{
+    const out=new Map<string,V>();
+    src.forEach((v,k)=>out.set(k,v));
+    return out;
+  });
+}
+const historySet=()=>new HistoryIndex(new Set<string>(),src=>new Set(src));
+
 export class Model{
   // An immutable overlay maps the current logical locations to their births.
   // Scalar transactions share it. Only a change of topology replaces it.
@@ -136,21 +163,23 @@ export class Model{
   // baseline AND checks each approved string upon every guard and reopen.
   readonly hostEdits=new Map<string,{initial:string,current:string}>();
   readonly reordered=new Set<string>();
-  readonly inactive=new Set<string>();
-  readonly replacements=new Set<string>();
+  private inactiveIds=historySet();
+  private replacedIds=historySet();
+  get inactive():ReadonlySet<string>{return this.inactiveIds.read}
+  get replacements():ReadonlySet<string>{return this.replacedIds.read}
   // Only exact selections of the same stable atoms compete. A family links the
   // original span and full replacements of it, never a paragraph or whole cell.
-  private readonly familyByRun=new Map<string,string>();
-  private readonly familyByOwner=new Map<string,string>();
-  private readonly versions=new Map<string,{base:string[],owners:string[]}>();
-  private readonly entered=new Map<string,number>();
+  private familyByRun=historyMap<string>();
+  private familyByOwner=historyMap<string>();
+  private versions=historyMap<{base:string[],owners:string[]}>();
+  private entered=historyMap<number>();
   previousOwner(group:string){
-    const family=this.familyByOwner.get(group);
-    if(!family||this.latest.get(family)!==group)return;
-    const owners=this.versions.get(family)?.owners??[];
+    const family=this.familyByOwner.read.get(group);
+    if(!family||this.latest.read.get(family)!==group)return;
+    const owners=this.versions.read.get(family)?.owners??[];
     for(let i=owners.length-2;i>=0;i--)if(!this.inactive.has(owners[i]))return owners[i];
   }
-  private readonly latest=new Map<string,string>();
+  private latest=historyMap<string>();
   private applied=new Set<string>();
   get seen(){return this.applied}
   // One journal sequence and one undo entry for a checked block of cells.
@@ -195,21 +224,23 @@ export class Model{
     // applyPart itself copies both stacks of the changing actor.
     for(const [k,v] of this.undo)out.undo.set(k,tentative?v:v.slice());
     for(const [k,v] of this.redo)out.redo.set(k,tentative?v:v.slice());
-    this.familyByRun.forEach((g,k)=>out.familyByRun.set(k,g));
-    this.familyByOwner.forEach((g,k)=>out.familyByOwner.set(k,g));
-    this.versions.forEach((g,k)=>out.versions.set(k,g));
-    this.entered.forEach((time,g)=>out.entered.set(g,time));
-    this.latest.forEach((g,k)=>out.latest.set(k,g));
-    this.replacements.forEach(g=>out.replacements.add(g));
-    if(!tentative)this.seen.forEach(g=>out.seen.add(g));
-    this.inactive.forEach(g=>out.inactive.add(g));
+    out.familyByRun=this.familyByRun.fork();
+    out.familyByOwner=this.familyByOwner.fork();
+    out.versions=this.versions.fork();
+    out.entered=this.entered.fork();
+    out.latest=this.latest.fork();
+    out.replacedIds=this.replacedIds.fork();
+    out.inactiveIds=this.inactiveIds.fork();
+    // Every accepted client operation adds an ID. Clone this native Set
+    // directly, preserving order and avoiding a JS callback for each ID.
+    if(!tentative)out.applied=new Set(this.applied);
     return out;
   }
   visible(target:string){
     const list=this.fields.get(target);must(list,'UNKNOWN_TARGET');
     return list.filter(a=>{
-      const family=this.familyByOwner.get(a.owner);
-      return (!family||this.latest.get(family)===a.owner)&&
+      const family=this.familyByOwner.read.get(a.owner);
+      return (!family||this.latest.read.get(family)===a.owner)&&
         !this.inactive.has(a.owner)&&a.cuts.every(c=>this.inactive.has(c));
     });
   }
@@ -246,13 +277,13 @@ export class Model{
       const g=(restore?r:u).pop();
       must(g&&g.id===group&&g.target===target&&this.inactive.has(group)===restore,'NOT_OWN_TOP');
       for(const group of [g.id,...(this.batches.get(g.id)??[]).map(m=>m.id)]){
-        if(restore)this.inactive.delete(group);else this.inactive.add(group);
-        const family=this.familyByOwner.get(group);
+        if(restore)this.inactiveIds.write().delete(group);else this.inactiveIds.write().add(group);
+        const family=this.familyByOwner.read.get(group);
         if(family){
           // Redo preserves the server's order. Undoing a superseded edit must
           // never overwrite someone else's newer version.
-          const newest=this.versions.get(family)!.owners.findLast(id=>!this.inactive.has(id));
-          if(newest)this.latest.set(family,newest);else this.latest.delete(family);
+          const newest=this.versions.read.get(family)!.owners.findLast(id=>!this.inactive.has(id));
+          if(newest)this.latest.write().set(family,newest);else this.latest.write().delete(family);
         }
       }
       (restore?u:r).push(g);
@@ -319,7 +350,7 @@ export class Model{
       must(!op.text.includes('\n') || (op.text.split('\n').length<=maxWriteLines &&
         before.filter(x=>x.value==='\n').length+op.text.split('\n').length-(approved?slots.filter(i=>atoms[i].value==='\n').length:0)<=256),'PARAGRAPH_LIMIT');
       const signature=op.cut.length?JSON.stringify(op.cut):'';
-      const family=this.familyByRun.get(signature);
+      const family=this.familyByRun.read.get(signature);
       if(op.cut.length){
         const present=new Set(before.map(a=>a.id));
         const replaces=op.text.length>0;
@@ -332,10 +363,10 @@ export class Model{
           // Offline ordering is only defined for the same intact selection.
           // A fragmented or partially edited run is not the same selection.
           must(family,'OVERLAPPING_REPLACE');
-          const last=this.latest.get(family);
+          const last=this.latest.read.get(family);
           must(last,'OVERLAPPING_REPLACE');
           if(!live){
-            const time=this.entered.get(last);
+            const time=this.entered.read.get(last);
             must(time!==undefined&&op.inputAt!==undefined&&op.inputAt>=time&&
               !member&&!op.members&&!op.hostReceipt&&op.reviewAt===undefined,'OVERLAPPING_REPLACE');
           }
@@ -345,7 +376,7 @@ export class Model{
             (!current.length||before.indexOf(current.at(-1)!) - before.indexOf(current[0])===current.length-1),
             'OVERLAPPING_REPLACE');
           must(slots.every(i=>atoms[i].cuts.every(c=>this.inactive.has(c)||
-            this.familyByOwner.get(c)===family)),'OVERLAPPING_REPLACE');
+            this.familyByOwner.read.get(c)===family)),'OVERLAPPING_REPLACE');
         }
       }
       // No silent overwrite of inserted peer text. A concurrent deletion only
@@ -357,9 +388,9 @@ export class Model{
         must(addOnly&&last?.addOnly&&last.id===group&&last.target===target&&
           last.tail===op.left&&op.left!==null,'GROUP_OWNER');
         // Continued typing belongs to the winning replacement as a whole.
-        if(this.entered.has(group)&&op.inputAt!==undefined){
+        if(this.entered.read.has(group)&&op.inputAt!==undefined){
           must(Number.isSafeInteger(op.inputAt)&&op.inputAt>0,'INVALID_TEXT');
-          this.entered.set(group,op.inputAt);
+          this.entered.write().set(group,op.inputAt);
         }
         u.pop();
       }
@@ -377,7 +408,7 @@ export class Model{
           (first?.value!=='\n'?first?.shape:undefined)??head?.shape;
       const insert:Atom[]=[...op.text].map((value,i)=>({id:id+':'+i,value,owner:group,cuts:[],shape,
         after:value==='\n' && shape!==undefined?{shape}:undefined}));
-      if(op.cut.length&&op.text)this.replacements.add(group);
+      if(op.cut.length&&op.text)this.replacedIds.write().add(group);
       if(approved){
         // Preserve existing paragraph marks where possible. Extra LFs use
         // the ordinary native split and deleted LFs the ordinary join.
@@ -414,16 +445,16 @@ export class Model{
       const fresh=atoms.slice();
       if(op.cut.length){
         const root=family??signature;
-        const prior=this.versions.get(root)??{base:op.cut.slice(),owners:[]};
-        this.versions.set(root,{base:prior.base,owners:[...prior.owners,group]});
-        this.familyByRun.set(signature,root);
-        if(insert.length)this.familyByRun.set(JSON.stringify(insert.map(a=>a.id)),root);
-        this.familyByOwner.set(group,root);
+        const prior=this.versions.read.get(root)??{base:op.cut.slice(),owners:[]};
+        this.versions.write().set(root,{base:prior.base,owners:[...prior.owners,group]});
+        this.familyByRun.write().set(signature,root);
+        if(insert.length)this.familyByRun.write().set(JSON.stringify(insert.map(a=>a.id)),root);
+        this.familyByOwner.write().set(group,root);
         if(op.inputAt!==undefined&&!member&&!op.hostReceipt&&op.reviewAt===undefined){
           must(Number.isSafeInteger(op.inputAt)&&op.inputAt>0,'INVALID_TEXT');
-          this.entered.set(group,op.inputAt);
+          this.entered.write().set(group,op.inputAt);
         }
-        this.latest.set(root,group);
+        this.latest.write().set(root,group);
         // The immutable original stays hidden as long as *any* version is
         // active. An older user's Undo cannot resurrect it beside the winner.
         for(const key of prior.base){
@@ -435,7 +466,7 @@ export class Model{
       // Ordinary appends at the same gap keep their server order.
       fresh.splice(slots.length?slots[0]:continuing?l+1:h,0,...insert);
       this.fields.set(target,fresh);
-      u.push({id:group,target,tail:insert.at(-1)?.id??null,addOnly:!approved&&(addOnly||this.entered.has(group)&&!!op.text&&!op.paste)});
+      u.push({id:group,target,tail:insert.at(-1)?.id??null,addOnly:!approved&&(addOnly||this.entered.read.has(group)&&!!op.text&&!op.paste)});
       r.length=0;
     }else throw Error('KIND');
     if(member)return;

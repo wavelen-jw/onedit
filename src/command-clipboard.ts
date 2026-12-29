@@ -71,10 +71,12 @@ export function validPaste(c:PortablePaste){
 }
 export function bindPaste(c:PortablePaste):Paste{
   if(!c.markdown)return {...c,markdown:undefined};
-  // Prior room journals must reproduce the text that was accepted at the time.
-  const markdown=clipboardMarkdown('',c.text,c.latex===true);
+  // Missing journal flags select the original literal-symbol and per-block
+  // pagination modes. Never infer a public report from its heading markers.
+  const readSymbols=c.latex===true,stablePages=c.stablePages===true;
+  const markdown=clipboardMarkdown('',c.text,readSymbols);
   if(!markdown)throw new PasteFormatUnavailable(unavailable);
-  if(!c.stablePages)markdown.legacyClipboardPagination=true;
+  if(!stablePages)markdown.legacyClipboardPagination=true;
   return {type:'paste',text:c.text,markdown};
 }
 function signature(a:RhwpAdapter,sample:FormatCopySample,stamp:string){
