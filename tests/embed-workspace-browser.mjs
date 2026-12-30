@@ -6,6 +6,25 @@ import assert from 'node:assert/strict';
 const [candidate,previous]=process.argv.slice(2);
 const browser=await chromium.launch({channel:'chrome'});
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.json':'application/json'};
+async function checkArrowPicker(frame){
+ const dialog=frame.locator('#remaining-character-map');
+ await frame.locator('#insert-menu > summary').click();
+ await frame.locator('#insert-menu [data-studio-command="insert:symbols"]:visible').click();
+ const categories=dialog.getByLabel('문자 분류');
+ const grid=dialog.locator('.unicode-grid [data-character]');
+ const all=Array.from({length:112},(_,i)=>String.fromCodePoint(0x2190+i)).join('');
+ for(const [label,expected] of [['화살표',all],['자주 쓰는 화살표','←↑→↓↔↕↖↗↘↙⇒⇐⇔⇧➜'],['Unicode · 화살표 영역',all]]){
+   await categories.selectOption({label});
+   assert.equal(await categories.evaluate(el=>el.selectedOptions[0].text),label);
+   assert.equal(await grid.evaluateAll(cells=>cells.map(c=>c.textContent).join('')),expected);
+   assert.equal(await grid.evaluateAll(cells=>cells.map(c=>c.dataset.character).join('')),expected);
+ }
+ await categories.selectOption({label:'화살표'});
+ await frame.page().keyboard.press('ArrowRight');
+ assert.equal(await dialog.locator('.unicode-grid :focus').getAttribute('data-character'),'↑');
+ await frame.page().keyboard.press('Escape');
+ await dialog.waitFor({state:'hidden'});
+}
 async function check(runtime,path,marker,legacy=false,standalone=false){
  const page=await browser.newPage({viewport:{width:910,height:709}});
  const errors=[];
@@ -50,6 +69,7 @@ async function check(runtime,path,marker,legacy=false,standalone=false){
    if(marker || standalone) for(const width of [320,390,1180]){
      await page.setViewportSize({width,height:780});
      await f.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true)))));
+     if(width!==320)await checkArrowPicker(f);
      const tabs=await f.locator('#main-menu > details > summary').evaluateAll(items=>items.map(el=>{
        const r=el.getBoundingClientRect();
        return {x:r.left,y:r.top,right:r.right,hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))};

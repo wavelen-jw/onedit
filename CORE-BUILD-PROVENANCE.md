@@ -1,5 +1,5 @@
-# Onedit 2.2.0 Core binary provenance
+# Onedit 2.2.2 Core binary provenance
 
-The public editor uses a modified downstream RHWP 0.8.7 Core built with Rust 1.93.1 for `wasm32-unknown-unknown`. Its WASM SHA-256 is `abe0a39d9abb3d3d0fe67b232cabc50560816e6507278e1ba19b2a8060633b2b`. The public browser build identity is `4e7a8c9fc814521c24e18cbac681b9d3d816f0cbade9a0fb99b850d7c3e551ad`. The SDK example uses the same editor runtime.
+The public editor uses a modified downstream RHWP 0.8.7 Core built with Rust 1.93.1 for `wasm32-unknown-unknown`. Its WASM SHA-256 is `0c6d611ca5bb5e0c7741778e7d03a4e4ea5e9899fc83aa1039ac42f3693dfb40`. The public browser build identity is `7cdbd8b80de1a50ff04f96eaa8c6ac97ebb3e4838caf5afddcfba940aa7caeba`. The SDK example uses the same editor runtime.
 
 [RHWP](https://github.com/edwardkim/rhwp) is Copyright (c) 2025–2026 Edward Kim. The Core binary and browser runtime packages contain the upstream MIT terms, dependency notices and Rust standard library notices. `PUBLIC_CORE_BINARY_MANIFEST.json` identifies the four matched compiled files.

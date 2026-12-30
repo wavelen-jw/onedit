@@ -21,7 +21,10 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
   const fontNote=doc.createElement('p');fontNote.className='character-font-note';
   const tools=doc.createElement('div');tools.className='character-tools';
   const areas=doc.createElement('select');areas.setAttribute('aria-label','문자 분류');
-  for(const name of characterCategories)areas.add(new Option(name,'category:'+name));
+  for(const name of characterCategories){
+    areas.add(new Option(name,'category:'+name));
+    if(name==='화살표')areas.add(new Option('자주 쓰는 화살표','quick:arrows'));
+  }
   const ranges=[['기본 라틴',0x20],['라틴 확장',0xa0],['그리스',0x370],['키릴',0x400],['일반 문장부호',0x2000],['통화',0x20a0],['화살표 영역',0x2190],['수학 연산',0x2200],['괘선',0x2500],['도형',0x25a0],['기호',0x2600],['한글 자모',0x1100],['가나',0x3040],['한글 음절',0xac00],['한자',0x4e00]]as const;
   for(const[name,n]of ranges)areas.add(new Option('Unicode · '+name,'range:'+n));
   const code=doc.createElement('input');code.type='text';code.placeholder='16진수 코드 (U+203B)';code.title='정확한 16진수 코드로 해당 문자 영역으로 이동';code.setAttribute('aria-label','문자 코드 (16진수)');code.autocomplete='off';
@@ -62,7 +65,7 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
     if(entries.length)select(entries.some(e=>e.character===last)?last:entries[0].character);
     else{last='';code.value='';syncQueue();preview.textContent='—';name.textContent='문자를 선택하세요';unicode.textContent='';}
   }
-  function drawRange(at:number){
+  function drawRange(at:number,keepCategory=false){
     const arrows=at>=0x2190&&at<=0x21ff;
     const named=ranges.some(([,n])=>n===at);
     const start=arrows ? 0x2190 : named ? at : Math.floor(at/128)*128;
@@ -70,7 +73,7 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
     grid.dataset.symbols=String(arrows);
     areas.querySelector('[data-code-page]')?.remove();
     const range=ranges.find(([,n])=>n===start);
-    if(range)areas.value='range:'+start;
+    if(range){if(!keepCategory)areas.value='range:'+start;}
     else{const option=new Option(`Unicode · ${characterCode(String.fromCodePoint(start))} 영역`,'range:'+start);option.dataset.codePage='';areas.add(option);areas.value=option.value;}
     const entries:CharacterEntry[]=[];
     for(let n=start;n<stop;n++){const s=unicodeCharacter(n);if(s&&visibleCharacter(s))entries.push(describeCharacter(s));}
@@ -78,9 +81,10 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
   }
   function refresh(){
     if(search.value.trim()){render(searchCharacters(search.value));return;}
+    if(areas.value==='category:화살표')return drawRange(0x2190,true);
     if(areas.value.startsWith('range:'))drawRange(Number(areas.value.slice(6)));
     else {
-      const category=areas.value.slice(9);
+      const category=areas.value==='quick:arrows'?'화살표':areas.value.slice(9);
       render(characterCatalog.filter(e=>e.category===category||
         category==='화살표'&&'←↑→↓'.includes(e.character)||
         category==='숫자'&&'①②③④⑤⑥⑦⑧⑨'.includes(e.character)));

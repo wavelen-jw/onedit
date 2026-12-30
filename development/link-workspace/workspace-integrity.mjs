@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {closeSync,openSync,readSync} from 'node:fs';
 
-export const wasmSha='abe0a39d9abb3d3d0fe67b232cabc50560816e6507278e1ba19b2a8060633b2b';
+export const wasmSha='0c6d611ca5bb5e0c7741778e7d03a4e4ea5e9899fc83aa1039ac42f3693dfb40';
 export const sha=data=>createHash('sha256').update(data).digest('hex');
 
 // The launcher checks all files, including both copies of the selected WASM.
