@@ -74,7 +74,7 @@ export function prepareTablePartEdit(a:RhwpAdapter,s:Selection,operation:'split'
 export function prepareRemainingEdit(a:RhwpAdapter,s:Selection,change:Exclude<RemainingEdit,{kind:'table-part'}>):(()=>Selection)|undefined{
  if(change.kind==='caption')return prepareCaption(a,s,change);
  if (change.kind === 'table-calculation') throw Error('표 계산식 입력은 현재 지원하지 않습니다.');
- if(change.kind==='note-create'||change.kind==='note-edit')return prepareNote(a,s,change);
+ if(change.kind==='note-create'||change.kind==='note-edit'||change.kind==='note-delete')return prepareNote(a,s,change);
  if(change.kind==='object-group')return prepareGroup(a,s,change.targets);
  if(change.kind==='page-hide')return preparePageHide(a,s,change.flags);
  throw Error('수식 편집기는 현재 지원하지 않습니다.');

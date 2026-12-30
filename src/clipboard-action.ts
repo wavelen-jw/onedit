@@ -1,3 +1,4 @@
+import { operationNotice } from "./editor-operation-notice.js";
 import { clipboardPasteTarget, prepareClipboardWrite } from "./clipboard-edit.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
 import { latexSymbols } from "./latex-symbols.js";
@@ -127,7 +128,8 @@ export function createClipboardAction(ui: ClipboardUI) {
         return;
       }
       $("error").hidden = true;
-      $("clipboard-status").textContent = "클립보드 처리 중";
+      const status = $("clipboard-status");
+      status.textContent = "클립보드 처리 중";
       if (isPaste) {
         const target = clipboardPasteTarget(editor, captured, {
           focused: () => document.hasFocus(),
@@ -135,7 +137,8 @@ export function createClipboardAction(ui: ClipboardUI) {
         });
         let plain = kind === "paste-text";
         const dest = captured.selection;
-        const source = await prepareClipboardPaste(editor, captured, plain, native, target.assertCurrent);
+        const dismiss = native ? undefined : operationNotice(document, "클립보드 권한을 확인하고 있습니다.");
+        const source = await prepareClipboardPaste(editor, captured, plain, native, target.assertCurrent).finally(dismiss);
         target.assertCurrent();
         if (clipboardWriteFailed) {
           fallbackDialog = true;

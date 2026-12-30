@@ -1,3 +1,4 @@
+import { huToMm, mmToHu } from "./layout-units.js";
 import { bindObjectSizeRatio, objectPointsToHu } from "./object-size-inputs.js";
 import { popupForm } from "./popup-form.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
@@ -31,8 +32,8 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='취소';
   const widthRow=label('너비',width),heightRow=label('높이',height),placementRow=label('배치',placement);
   for(const [row,input,name] of [[widthRow,width,'너비'],[heightRow,height,'높이']] as const){
-    const unit=document.createElement('span');unit.className='popup-unit';unit.textContent='pt';
-    row.append(unit);input.setAttribute('aria-label',name+'(pt)');
+    const unit=document.createElement('span');unit.className='popup-unit';
+    row.append(unit);input.dataset.dimension=name;
   }
   const ratioRow=document.createElement('label');ratioRow.className='popup-check';ratioRow.append(ratio,'가로 세로 비율 유지');
   const insertLayout=popupForm(document,title,cancel,ok);
@@ -74,6 +75,14 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     const cellPicture=mode==='edit'&&editor.selection.focus.kind==='cell';
     file.disabled=placement.disabled=cellPicture;
     width.disabled=height.disabled=false;
+    // The property editor has its own mm controls backed by points. Only the
+    // new insertion fields are directly entered in mm.
+    for(const field of [width,height]){
+      const mm=mode==='insert', unit=mm?'mm':'pt';
+      field.min=mm?'0.353':'1';field.max=mm?'254':'720';field.step=mm?'any':'0.01';
+      field.setAttribute('aria-label',field.dataset.dimension+'('+unit+')');
+      (field===width?widthRow:heightRow).querySelector('.popup-unit')!.textContent=unit;
+    }
     if(cellPicture){description.disabled=true;description.title='일반셀 그림 설명문은 이 입구에서 변경하지 않습니다. 원본 유지';}
     note.textContent=cellPicture?cellPictureSizeNote+' 일반셀의 문자 없는 문단에 있는 단일 인라인 그림만 사용합니다. 혼합·복수·중첩 그림은 이 입구에서 지원하지 않습니다.':bodyNote;
     // Existing picture properties expose independent width and height, as in Hancom.
@@ -85,7 +94,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
       dialog.classList.remove('popup-file-task');file.hidden=remove.hidden=false;ratio.disabled=false;
       form.replaceChildren(title,file,widthRow,heightRow,ratioRow,placementRow,descriptionRow,message,note,ok,remove,cancel);
       layout=mountHancomObjectDialog(form,'picture',selectedPicture(editor.adapter,editor.selection).props,{title,width,height,ratio,placement,file,description,message,note,ok,cancel,remove,readOnlyReason:cellPicture?cellPictureSizeNote:undefined});
-    }else{resetInsert();message.textContent='';}
+    }else{resetInsert();message.textContent='그림을 선택하면 크기와 배치를 지정할 수 있습니다.';}
     guard.open();showDocumentEditingDialog(dialog);if(layout)layout.focus();else pick.focus();
   }catch(e){actions.error(e);}};
   file.onchange=async()=>{const f=file.files?.[0];const own=++generation;draft=undefined;reading=!!f;ok.disabled=mode==='insert'||reading;message.dataset.error='false';message.textContent=f?'그림 읽는 중…':'';
@@ -100,15 +109,18 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
         ctx.clearRect(0,0,preview.width,preview.height);ctx.drawImage(bitmap,(preview.width-w)/2,(preview.height-h)/2,w,h);
         preview.hidden=false;
       }:undefined);if(own!==generation||!dialog.open)return;current();
-      if(mode==='insert'){initial={...pictureInitialSize(next),placement:'inline'};width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;}
+      if(mode==='insert'){initial={...pictureInitialSize(next),placement:'inline'};width.value=displayMm(initial.width);height.value=displayMm(initial.height);factor=initial.width/initial.height;}
       draft=next;
       message.textContent=`그림 ${next.naturalWidth} × ${next.naturalHeight}px 준비됨`;
     }catch(e){if(own===generation){message.dataset.error='true';message.textContent=editorFeedbackText(e);}}finally{if(own===generation){reading=false;ok.disabled=mode==='insert'&&!draft;if(mode==='insert'){width.disabled=height.disabled=ratio.disabled=!draft;if(draft)pick.textContent='다시 선택…';}}}};
-  bindObjectSizeRatio(width, height, ratio, () => factor);
+  const displayMm=(hu:number)=>String(Number(huToMm(hu).toFixed(3)));
+  const toHu=(value:string,source:number)=>mode==='edit'?objectPointsToHu(value)
+    : value===displayMm(source)?source:Math.round(mmToHu(Number(value)));
+  bindObjectSizeRatio(width, height, ratio, () => factor,()=>mode==='insert'?1000:100);
   const finish=(changes:PictureChange[])=>{const captured=current();if(reading||!guard.ready())return;
     // The command receives one composite operation, never multiple History entries.
     (actions.execute??((command,target)=>editor.execute(command,target)))({type:'picture',change:changes[0]},captured);guard.consume();closeEditorDialog(dialog);actions.changed();};
-  form.onsubmit=e=>{e.preventDefault();try{if(reading||!guard.ready())return;const w=objectPointsToHu(width.value),h=objectPointsToHu(height.value);
+  form.onsubmit=e=>{e.preventDefault();try{if(reading||!guard.ready())return;const w=toHu(width.value,initial.width),h=toHu(height.value,initial.height);
     if(mode==='insert'){if(!draft)throw Error('그림 파일을 먼저 선택하세요.');finish([{action:'insert',file:draft,width:w,height:h,placement:placement.value}]);}
     else if(draft){if(Object.keys(layout?.layout() ?? {}).length || w!==initial.width||h!==initial.height||placement.value!==initial.placement||description.value!==initialDescription)throw Error('그림 교체와 크기·배치·설명문은 각각 적용하세요. 초안은 유지됩니다.');finish([{action:'replace',file:draft}]);}
     else {const c:Extract<PictureChange,{action:'properties'}>={action:'properties',...layout?.layout()};if(w!==initial.width)c.width=w;if(h!==initial.height)c.height=h;if(placement.value!==initial.placement){c.treatAsChar=placement.value==='inline';if(!c.treatAsChar)c.textWrap=placement.value;}if(!description.disabled&&description.value!==initialDescription)c.description=description.value;finish([c]);}

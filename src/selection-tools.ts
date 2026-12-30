@@ -51,7 +51,7 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
     if(!text&&!sources.length)return;
     const win=doc.defaultView!, visible=win.visualViewport, bounds=viewport.getBoundingClientRect();
     const left=visible?.offsetLeft??0, topEdge=visible?.offsetTop??0;
-    const v={left:Math.max(left,bounds.left),right:Math.min(left+(visible?.width??win.innerWidth),bounds.right),top:Math.max(topEdge,bounds.top),bottom:Math.min(topEdge+(visible?.height??win.innerHeight),bounds.bottom),get width(){return this.right-this.left;}},h=host.getBoundingClientRect();
+    const v={left:Math.max(left,bounds.left),right:Math.min(left+(visible?.width??win.innerWidth),bounds.right-viewport.offsetWidth+viewport.clientWidth),top:Math.max(topEdge,bounds.top),bottom:Math.min(topEdge+(visible?.height??win.innerHeight),bounds.bottom),get width(){return this.right-this.left;}},h=host.getBoundingClientRect();
     const marks=[...doc.querySelectorAll<HTMLElement>("#pages .overlay .highlight,#pages .picture-selection")].map(n=>n.getBoundingClientRect()).filter(r=>r.bottom>v.top&&r.top<v.bottom&&r.right>v.left&&r.left<v.right);
     const selectedGeometry=text?screenSelection(editor,doc.getElementById("pages")!,viewport,owners):undefined;
     if(text){
@@ -129,14 +129,22 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
       }
     }
     popup.hidden=false;popup.style.maxWidth=`${Math.max(0,v.width-16)}px`;
-    // Prefer below/above the active line. A short viewport scrolls the card
-    // inside its visible bounds; logical selection and hit testing stay intact.
+    // Prefer the space above the selection. Use the painted highlights to
+    // avoid covering selected text when the active end is on the last line.
     popup.style.maxHeight=`${Math.max(32,v.bottom-v.top-16)}px`;
-    const box=popup.getBoundingClientRect(),bottom=Math.min(mark.bottom,v.bottom),top=Math.max(v.top+8,Math.min(v.bottom-box.height-8,bottom+8+box.height<=v.bottom-8?bottom+8:mark.top-box.height-8));
-    // If there is no free band, retain the fixed keyboard-accessible tools.
+    const box=popup.getBoundingClientRect();
+    const above=Math.min(...marks.map(row=>row.top),mark.top)-box.height-8;
+    const below=Math.max(...marks.map(row=>row.bottom),mark.bottom)+8;
+    const top=above>=v.top+8?above:below+box.height<=v.bottom-8?below:
+      mark.top-box.height-8>=v.top+8?mark.top-box.height-8:mark.bottom+8;
     if(top<v.top+8||top+box.height>v.bottom-8){hide();return;}
-    popup.style.left=`${Math.max(v.left+8,Math.min(v.right-box.width-8,mark.right+8))-h.left}px`;
-    popup.style.top=`${top-h.top}px`;doc.body.dataset.selectionToolsActive="true";anchorLine=line;anchorOrigin=origin;
+    const x=Math.max(v.left+8,Math.min(v.right-box.width-8,mark.left));
+    popup.style.left=`${x-h.left}px`;
+    popup.style.top=`${top-h.top}px`;
+    // The containing block may have a border or scroll offset.
+    const painted=popup.getBoundingClientRect();
+    if(Math.abs(painted.left-x)>0.5)popup.style.left=`${x-h.left+x-painted.left}px`;
+    doc.body.dataset.selectionToolsActive="true";anchorLine=line;anchorOrigin=origin;
   });}
   const character=doc.createElement("div"),paragraph=doc.createElement("div");character.dataset.selectionSection="char";paragraph.dataset.selectionSection="paragraph";
   const touchActions=doc.createElement('div');touchActions.dataset.touchSelectionActions='';

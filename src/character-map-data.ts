@@ -62,7 +62,24 @@ export function unicodeCharacter(value:number):string|undefined {
   const s=String.fromCodePoint(value);return allowedCharacter(s)?s:undefined;
 }
 export const characterCode=(s:string)=>'U+'+s.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0');
+// The same name is used in category browsing, recent items and search.
+// Unicode Arrows, U+2190 through U+21FF. Catalog synonyms take precedence.
+const arrowNames = [
+  '왼쪽','위쪽','오른쪽','아래쪽','좌우','위아래','왼쪽 위','오른쪽 위','오른쪽 아래','왼쪽 아래','빗금 친 왼쪽','빗금 친 오른쪽','왼쪽 물결','오른쪽 물결','왼쪽 겹촉','위쪽 겹촉',
+  '오른쪽 겹촉','아래쪽 겹촉','꼬리 달린 왼쪽','꼬리 달린 오른쪽','막대에서 왼쪽','막대에서 위쪽','막대에서 오른쪽','막대에서 아래쪽','받침 있는 위아래','왼쪽 갈고리','오른쪽 갈고리','왼쪽 고리','오른쪽 고리','좌우 물결','빗금 친 좌우','아래쪽 번개',
+  '왼쪽으로 꺾인 위쪽','오른쪽으로 꺾인 위쪽','왼쪽으로 꺾인 아래쪽','오른쪽으로 꺾인 아래쪽','아래로 꺾인 오른쪽','왼쪽으로 굽은 아래쪽','반시계 방향 반원','시계 방향 반원','긴 막대가 있는 왼쪽 위','막대 사이 좌우','반시계 방향 원','시계 방향 원','왼쪽 위 갈퀴','왼쪽 아래 갈퀴','위쪽 오른 갈퀴','위쪽 왼 갈퀴',
+  '오른쪽 위 갈퀴','오른쪽 아래 갈퀴','아래쪽 오른 갈퀴','아래쪽 왼 갈퀴','오른쪽과 왼쪽','위쪽과 아래쪽','왼쪽과 오른쪽','왼쪽 두 개','위쪽 두 개','오른쪽 두 개','아래쪽 두 개','왼쪽과 오른쪽 갈퀴','오른쪽과 왼쪽 갈퀴','빗금 친 왼쪽 이중','빗금 친 좌우 이중','빗금 친 오른쪽 이중',
+  '왼쪽 이중','위쪽 이중','오른쪽 이중','아래쪽 이중','좌우 이중','위아래 이중','왼쪽 위 이중','오른쪽 위 이중','오른쪽 아래 이중','왼쪽 아래 이중','왼쪽 삼중','오른쪽 삼중','왼쪽 구불구불한','오른쪽 구불구불한','이중 획 위쪽','이중 획 아래쪽',
+  '왼쪽 점선','위쪽 점선','오른쪽 점선','아래쪽 점선','막대까지 왼쪽','막대까지 오른쪽','왼쪽 흰','위쪽 흰','오른쪽 흰','아래쪽 흰','막대에서 위쪽 흰','받침 있는 위쪽 흰','받침과 막대가 있는 위쪽 흰','받침과 세로선이 있는 위쪽 흰','위쪽 흰 이중','받침 있는 위쪽 흰 이중',
+  '벽에서 오른쪽 흰','모서리로 왼쪽 위','모서리로 오른쪽 아래','위아래 흰','원 표시 오른쪽','아래쪽과 위쪽','오른쪽 세 개','왼쪽 세로획','오른쪽 세로획','좌우 세로획','왼쪽 세로 두 획','오른쪽 세로 두 획','좌우 세로 두 획','왼쪽 빈 삼각','오른쪽 빈 삼각','좌우 빈 삼각',
+];
+export function visibleCharacter(s:string) {
+  return allowedCharacter(s) && !/[\p{Z}\p{Default_Ignorable_Code_Point}]/u.test(s);
+}
 export function describeCharacter(s:string):CharacterEntry {
+  const arrow = arrowNames[s.codePointAt(0)! - 0x2190];
+  if (arrow) return characterCatalog.find(e=>e.character===s) ??
+    {character:s,name:arrow+' 화살표',aliases:'arrow',category:'화살표'};
   return characterCatalog.find(e=>e.character===s)??{character:s,name:s===' '?'공백':'Unicode 문자',aliases:'',category:'Unicode 영역'};
 }
 export function searchCharacters(query:string):CharacterEntry[] {
@@ -70,7 +87,7 @@ export function searchCharacters(query:string):CharacterEntry[] {
   if(!q)return [];
   const code=/^(?:u\+|0x)([0-9a-f]{1,6})$/i.exec(q)??/^([0-9a-f]{4,6})$/i.exec(q);
   if(code){const s=unicodeCharacter(parseInt(code[1],16));return s?[describeCharacter(s)]:[];}
-  const results=characterCatalog.filter(e=>[e.character,e.name,e.aliases,e.category,characterCode(e.character)].join(' ').toLocaleLowerCase().includes(q));
+  const results=[...characterCatalog,...arrowNames.map((_,i)=>describeCharacter(String.fromCodePoint(0x2190+i)))].filter(e=>[e.character,e.name,e.aliases,e.category,characterCode(e.character)].join(' ').toLocaleLowerCase().includes(q));
   const literal=allowedCharacter(query.trim())?query.trim():undefined;
   if(literal&&!results.some(e=>e.character===literal))results.unshift(describeCharacter(literal));
   return results.filter((e,i) => results.findIndex(v=>v.character===e.character)===i);

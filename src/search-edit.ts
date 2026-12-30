@@ -25,6 +25,10 @@ export function searchPositionOrder(a: Position, b: Position): number {
 }
 
 function assertSearchEdit(a: RhwpAdapter, {start: p, end}: SearchMatch): ObjectAdjacentEdit | undefined {
+  // A hit never owns a paragraph separator, even when replacing with "".
+  if (!sameContainer(p, end) || paraIndex(p) !== paraIndex(end) ||
+      end.offset <= p.offset || end.offset > a.length(p))
+    throw Error("문단 안의 검색 범위를 다시 확인하세요.");
   a.assertEditable(p);
   if (p.kind === "body") {
     const edit = assertBodySearchEdit(a, p, end);
@@ -182,7 +186,7 @@ export function applySearchReplacement(editor: Interaction, cmd: Extract<Command
     if (s.kind !== "text" || !((samePosition(s.anchor,m.start) && samePosition(s.focus,m.end)) ||
         (samePosition(s.focus,m.start) && samePosition(s.anchor,m.end)))) throw Error(stale);
     const command = { type: "insert" as const, text };
-    if (edit) {
+    if (edit || !text) {
       const runs = text ? replacementRuns(a, m, Array.from(text).length, 0) : [];
       editor.finishSelection(editor.history.transact("바꾸기", editor.selection, () => {
         const focus = replaceRange(a, m, text, edit);
@@ -190,8 +194,7 @@ export function applySearchReplacement(editor: Interaction, cmd: Extract<Command
         a.validate(focus);
         return {kind: "caret", focus};
       }));
-    } else if (!text) editor.execute(command, token);
-    else {
+    } else {
       const runs = replacementRuns(a, m, Array.from(text).length, 0);
       const rollback = editor.captureDocumentReplacementRollback();
       try {

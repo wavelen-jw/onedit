@@ -96,7 +96,7 @@ export function applyStyleAt(
   const setter = p.kind === "body" ? "setParaShapeId" : "setCellParaShapeId";
   const charSetter = p.kind === "body" ? "setCharShapeId" : "setCharShapeIdInCell";
   if (resetDirect && (typeof a.doc[setter] !== "function" || typeof a.doc[charSetter] !== "function"))
-    throw Error("NOT_SUPPORTED: 설치 Core의 스타일 참조 복원 API가 필요합니다.");
+    throw Error("NOT_SUPPORTED: 현재 문서에서는 스타일 연결을 복원할 수 없습니다.");
   if (p.kind === "body") a.call("applyStyle", p.sec, p.para, id);
   else
     a.call("applyCellStyle", p.sec, p.para, p.control, p.cell, p.cellPara, id);

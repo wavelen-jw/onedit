@@ -97,7 +97,14 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     registerPageChrome(page,frame);page.append(frame);paint(b);
   };
   const currentTarget=():CanvasTarget|undefined=>{
-    const s=editor.selection;
+    // Keep editing text until a handle is actually dragged. A textbox text
+    // caret carries its body owner and control, even after save/reopening.
+    const current=editor.selection;
+    const focus=current.focus;
+    const fromText = current.kind==='caret' && focus.kind==='cell' && focus.textbox;
+    const s:Selection=fromText
+      ? {kind:'object', focus:{kind:'body',sec:focus.sec,para:focus.para,offset:0},control:focus.control}
+      : current;
     if(s.kind!=='object'||s.focus.kind!=='body')return;
     const a=editor.adapter;
     a.assertEditable(s.focus);
@@ -117,6 +124,7 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
         canReposition:!!textboxPaperOffsets(props),unitsPerPixel};
       return;
     }
+    if(fromText)return;
     const {props}=selectedPicture(a,s);
     const matches=pageIndices.flatMap(page=>pictureCanvasBoxes(editor,page))
       .filter(b=>b.sec===s.focus.sec&&b.para===s.focus.para&&b.control===s.control);
@@ -220,7 +228,14 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
         const {width,height,dx,dy}=next;
         if(shape){
           const layout={...(dx&&{horzOffset:props.horzOffset+dx}),...(dy&&{vertOffset:props.vertOffset+dy})};
-          editor.execute({type:'shape-size',change:{target:shape,width,height,layout}},d.target);
+          const textFocus = d.target.selection.focus;
+          const inText = d.target.selection.kind === 'caret' && textFocus.kind === 'cell' && textFocus.textbox;
+          if(inText) {
+            if (textFocus.sec!==shape.sec || textFocus.para!==shape.para || textFocus.control!==shape.control)
+              throw Error("글상자 위치가 변경되어 크기 조절을 취소했습니다.");
+            editor.finishSelection(selection(box));
+          }
+          editor.execute({type:'shape-size',change:{target:shape,width,height,layout}},inText?editor.capture():d.target);
         }else{
           const change=dx||dy
             ?{action:'resize-frame' as const,box,...next}

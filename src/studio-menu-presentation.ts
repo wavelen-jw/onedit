@@ -1,3 +1,4 @@
+import {placeMenu} from "./menu-placement.js";
 import { sequenceHint } from "./editor-key-sequence.js";
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import {activeWorkset} from './active-workset.js';
@@ -78,8 +79,24 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    if(row.children){const d=doc.createElement('details'),s=doc.createElement('summary'),p=doc.createElement('div');s.textContent=row.label!;s.setAttribute('role','menuitem');s.setAttribute('aria-haspopup','menu');d.id='studio-submenu-'+name+'-'+parent.querySelectorAll('.studio-submenu').length+'-'+bindings.length;d.className='studio-submenu';p.className='studio-subpanel';d.append(s,p);build(p,row.children);if(!p.children.length)continue;parent.append(d);mountDropdownKeys(d,busy);
     submenus.push({details:d,summary:s,panel:p});
     const unavailable=()=>s.getAttribute('aria-disabled')==='true';
-    s.addEventListener('click',e=>{if(unavailable())e.preventDefault();});
-    const position=()=>{s.setAttribute('aria-expanded',String(d.open));if(!d.open)return;const a=s.getBoundingClientRect(),b=p.getBoundingClientRect(),w=doc.defaultView!;p.style.left=Math.max(8,Math.min(a.right,w.innerWidth-b.width-8))+'px';p.style.top=Math.max(8,Math.min(a.top,w.innerHeight-b.height-8))+'px';};
+    let hovered=false;
+    const position=()=>{
+      s.setAttribute('aria-expanded',String(d.open));
+      if(d.open)placeMenu(s,p,true);
+      else hovered=false;
+    };
+    s.addEventListener('pointerenter',e=>{
+      if(e.pointerType!=='mouse'||e.buttons||busy()||unavailable()||d.open)return;
+      for(const sibling of parent.querySelectorAll<HTMLDetailsElement>(':scope>details[open]'))sibling.open=false;
+      hovered=true;d.open=true;position();
+    });
+    s.addEventListener('click',e=>{
+      if(unavailable() || (d.open&&hovered&&e.detail>0))e.preventDefault();
+      hovered=false;
+    });
+    d.addEventListener('pointerleave',e=>{
+      if(e.pointerType==='mouse' && d.open && !d.contains(doc.activeElement))d.open=false;
+    });
     d.addEventListener('toggle',position);
     const submenuKey=(e:KeyboardEvent)=>e.defaultPrevented||e.isComposing||e.keyCode===229||
       e.ctrlKey||e.altKey||e.metaKey||e.shiftKey;
@@ -115,7 +132,7 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
    // Use Edit's real shortcut where different; Studio reference chords are not bindings.
    const hint=source?.querySelector('kbd');
    if(name==='table'&&source?.dataset.menuLetter)b.dataset.menuLetter=source.dataset.menuLetter;
-   const key=hint && (name==='insert' ? browserInsertKeys[command] ?? hint.textContent : hint.textContent);
+   const key=command==='table:create'?'Alt+N,T':hint && (name==='insert' ? browserInsertKeys[command] ?? hint.textContent : hint.textContent);
    if(key){const k=doc.createElement('kbd');k.textContent=key;if(hint?.title)k.title=hint.title;b.append(k);}
    if (cellMode && cellCommand) {
      cellCommand.bind(b, cellMode, row.label!);
@@ -160,10 +177,24 @@ export function mountStudioMenus(doc:Document,busy:()=>boolean,focus:()=>void,op
     if(name==='table')cellCommand?.publish(panel);
     for(const {details,summary,panel:submenu} of submenus){
       const options=[...submenu.querySelectorAll<HTMLElement>(':scope>button,:scope>details>summary')].filter(option=>!option.hidden);
-      const disabled=options.every(option=>option.matches(':disabled,[aria-disabled="true"]'));
-      summary.setAttribute('aria-disabled',String(disabled));
-      summary.title=disabled?[...new Set(options.map(option=>option.title).filter(Boolean))].join(' / '):'';
-      if(disabled)details.open=false;
+      const readonly = options.every(option=>option.matches(':disabled,[aria-disabled="true"]'));
+      const reason = readonly ? [...new Set(options.map(option=>option.title).filter(Boolean))].join(' / ') : '';
+      // The column presets double as a readout. Their disclosure remains
+      // available when the live editor cannot change the layout.
+      const showReason = readonly && options.some(o => o.matches('[data-studio-command^="page:col-"]'));
+      let note = submenu.querySelector<HTMLElement>(':scope>.studio-menu-reason');
+      if (showReason && !note) {
+        note = doc.createElement('p');
+        note.className = 'studio-menu-reason';
+        submenu.append(note);
+      }
+      if (note) {
+        note.hidden = !showReason || !reason;
+        if (note.textContent !== reason) note.textContent = reason;
+      }
+      summary.setAttribute('aria-disabled',String(readonly && !showReason));
+      summary.title=reason;
+      if(readonly && !showReason)details.open=false;
     }
   };
   if(submenus.length)submenuRefreshes.push(refreshSubmenus);

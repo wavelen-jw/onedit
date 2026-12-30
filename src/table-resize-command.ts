@@ -47,7 +47,7 @@ export function redistribution(ctx: Scope, command: Resize, s: Selection) {
       new Set(all.map(c => c.cellIdx)).size !== all.length || !selected.length ||
       new Set(selected.map(c => c[index])).size !== 1 ||
       (axis === "y" && !a.heightCandidateIdentified))
-    throw new UnsupportedTableOperation("resize-boundary", "병합·분할·미확인 표의 내부 경계 재분배는 보류합니다.");
+    throw new UnsupportedTableOperation("resize-boundary", "병합하거나 분할한 셀이 있는 이 경계에서는 양쪽 크기를 동시에 변경할 수 없습니다.");
   const track = selected[0][index], first = independentRowWidth?selected:all.filter(c => c[index] === track && (!partial || c.row === 1)),
     second = all.filter(c => c[index] === track + 1 && (!partial || c.row === 1) && (!independentRowWidth||selected.some(t=>t.row===c.row)));
   if(!second.length&&track===Math.max(...all.map(c=>c[index])))return{p,axis,updates:[]};
@@ -67,7 +67,7 @@ export function redistribution(ctx: Scope, command: Resize, s: Selection) {
     // that agrees within that serialization precision; expanded rows need
     // an exact public measurement before compensating an adjacent row.
     if (axis === "y" && Math.abs(c.h * HU_PER_CSS_PX - props.height) >= 4)
-      throw new UnsupportedTableOperation("resize-boundary", "표시 높이와 선언 높이가 다른 행의 재분배는 보류합니다.");
+      throw new UnsupportedTableOperation("resize-boundary", "전체 높이를 유지하려면 행의 내용과 높이 설정을 먼저 확인하세요.");
     const base = axis === "x" ? props.width : props.height;
     const expected = base + signed;
     if(Number.isSafeInteger(expected)&&expected<200)

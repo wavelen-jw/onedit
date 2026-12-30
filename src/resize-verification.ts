@@ -122,7 +122,7 @@ function heightProof(
   if (multipleHeightRows && !certifiedHeightRows && (!heightFrame || different))
     throw new UnsupportedTableOperation(
       "resize-multirow-frame",
-      "여러 행의 표시·저장 높이가 달라 동시 높이 조절을 보류합니다.",
+      "화면에 표시된 높이가 설정값과 다른 행이 있습니다. 한 행씩 조절하세요.",
     );
   return {
     heightFrame,

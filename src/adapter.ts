@@ -917,6 +917,8 @@ export class RhwpAdapter {
     }
     if (numbers.some(d => !Array.isArray(d.levelFormats) || !d.levelFormats.length ||
         d.levelFormats.length > 7 || d.levelFormats.some((f: unknown) => typeof f !== "string") ||
+        (d.levelExamples !== undefined && (!Array.isArray(d.levelExamples) || d.levelExamples.length>4 ||
+          d.levelExamples.some((f:unknown)=>typeof f!=="string"))) ||
         (d.sectionOutline !== undefined && typeof d.sectionOutline !== "boolean")) ||
         bullets.some(d => typeof d.char !== "string")) throw Error("번호 정의 조회 실패");
     return { numbers, bullets };

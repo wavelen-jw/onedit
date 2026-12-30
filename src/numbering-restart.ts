@@ -31,7 +31,7 @@ export const restartScope='문단별 번호 연결은 본문의 일반 문단 �
 export function numberRestartReason(editor:Interaction):string {
   try {
     const s=editor.selection;
-    if(!numberRestartAvailable(editor.adapter.doc))throw Error('설치 Core의 번호 재조회·저장 보존 검사가 실패했습니다. 수정 Core 후보 통합 전까지 보류합니다.');
+    if(!numberRestartAvailable(editor.adapter.doc))throw Error('문단 번호 설정을 확인할 수 없어 기존 번호를 유지했습니다.');
 
     if(s.focus.kind!=='body'||(s.kind!=='caret'&&s.kind!=='text')||(s.kind==='text'&&(s.anchor.kind!=='body'||s.anchor.sec!==s.focus.sec||s.anchor.para!==s.focus.para)))throw Error(restartScope);
     editor.adapter.assertEditable(s.focus);

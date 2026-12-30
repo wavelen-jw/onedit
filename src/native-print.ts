@@ -112,10 +112,10 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       win.addEventListener("afterprint", after);
       unbind = () => win.removeEventListener("afterprint", after);
       cancel.hidden = true;
-      label.textContent = "인쇄 창이 열렸습니다.";
+      label.textContent = "인쇄 대상에서 ‘PDF로 저장’을 선택할 수 있습니다.";
       prepared.print();
       // Some sandbox/CSP combinations suppress print without afterprint.
-      if(surface===prepared){cancel.hidden=false;cancel.textContent='닫기';label.textContent='인쇄 창이 열리지 않으면 브라우저 인쇄 권한을 확인하세요.';}
+      if(surface===prepared){cancel.hidden=false;cancel.textContent='닫기';label.textContent='PDF 파일은 인쇄 대상에서 ‘PDF로 저장’을 선택하세요. 창이 열리지 않으면 인쇄 권한을 확인하세요.';}
     } catch (e) {
       if (ticket !== generation || disposed) return;
       if (groups.length > 1) {

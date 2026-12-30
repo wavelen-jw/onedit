@@ -112,6 +112,14 @@ export class TextSearch {
   }
   get count() { return this.matches.length; }
   get hasSelectedHit() { return this.token !== undefined; }
+  clearSelectedHit() {
+    const e = this.editor, hit = this.token;
+    this.token = undefined;
+    if (!hit || hit.revision !== e.adapter.revision || hit.documentId !== e.adapter.documentId ||
+        !sameSelection(hit.selection, e.selection) || hit.selection.kind !== "text") return false;
+    e.point(hit.selection.anchor);
+    return true;
+  }
   wholeAmount = false;
   partialAmounts = 0;
   query = "";
@@ -422,6 +430,14 @@ export function mountSearch(
     clearWrap();
     syncButtons();
     if (expired || scopeError) return;
+    if (root.open) {
+      sync();
+      if (expired) return;
+      if (search.clearSelectedHit()) {
+        dialogTarget = editor.capture();
+        changed();
+      }
+    }
     status.textContent = "";
     if (!root.open || !get("query").value) return;
     previewTimer = setTimeout(() => {
@@ -524,7 +540,9 @@ export function mountSearch(
         if (signature !== key) refreshMatches();
         const count = search.replaceAll(get("replacement").value);
         signature = currentKey();
-        status.textContent = `${count}개 바꾸기 완료 (지정 범위)`;
+        const scope = get("scope").value;
+        const label = scope === "selection" ? "선택 영역" : scope === "body" || !get("cells").checked ? "본문만" : "문서 전체";
+        status.textContent = `${count}개 바꾸기 완료 (${label})`;
       } else if (action === "replace" && key === signature && search.hasSelectedHit) {
         const result = search.replace(get("replacement").value);
         clearWrap();

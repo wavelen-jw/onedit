@@ -24,6 +24,9 @@ export function fontRecoveryAction(doc:Document, options:{
   button.onclick=async()=>{
     if(busy||options.blocked?.()||!canRetryFontSupply())return;
     busy=true;
+    button.setAttribute("aria-busy","true");
+    button.textContent = "글꼴을 불러오는 중…";
+    options.announce?.("글꼴을 다시 불러오고 있습니다.");
     sync();
     try {
       await retryFailedFontSupply();
@@ -34,6 +37,8 @@ export function fontRecoveryAction(doc:Document, options:{
       options.announce?.('글꼴을 다시 불러오지 못했습니다.');
     } finally {
       busy=false;
+      button.removeAttribute("aria-busy");
+      button.textContent = "글꼴 다시 불러오기";
       sync();
     }
   };

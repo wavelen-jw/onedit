@@ -15,7 +15,7 @@ export type OutlineSnapshot = {
 export function outlineSnapshot(editor: Interaction): OutlineSnapshot {
   const a = editor.adapter;
   if (typeof a.doc.getOutlineNavigation !== "function")
-    throw Error("설치 Core의 개요 조회가 없어 이 작업 창을 사용할 수 없습니다.");
+    throw Error("문서의 개요를 불러올 수 없습니다.");
   const raw = a.call("getOutlineNavigation");
   if (!raw || !Array.isArray(raw.outline)) throw Error("개요 조회 응답을 확인할 수 없습니다.");
   const seen = new Set<string>();

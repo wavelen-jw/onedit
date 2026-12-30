@@ -1,5 +1,5 @@
 import type { RhwpAdapter } from "./adapter.js";
-import { crossSectionBounds, nested, ordered, samePosition, type Command, type Position, type Selection } from "./model.js";
+import { nested, ordered, samePosition, type Command, type Position, type Selection } from "./model.js";
 
 type SelectionReader = Pick<RhwpAdapter, "cells" | "inline" | "length" | "count" | "validate" | "textOffset">;
 type RestoreSelection = {
@@ -27,36 +27,25 @@ function tableRedoCaret(reader: SelectionReader, applied: Selection, edge: "befo
 
 const caret = (focus: Position): Selection => ({kind:"caret", focus});
 
-/** The selection for repeated formatting is not the insertion point after
- * traversing history. Direct commands undo to the selection; relative commands
- * undo to the start of the work, except character steps which stay at focus.
- * Use the full block in document order, never just the changed cells. */
+/** Formatting has no text delta. Restore the directional range and caret
+ * affinity on both traversals. A cell block has its own navigation semantics. */
 export function formatHistorySelection(
   operation: "char" | "paragraph" | "char-relative" | "paragraph-relative",
   s: Selection,
   blockInReadingOrder: () => readonly number[],
 ): RestoreSelection {
-  if (s.kind !== "caret" && s.kind !== "text" && s.kind !== "cells") return {undoSelection:s};
-  if (s.kind === "caret" && (s.tableContinuation !== undefined ||
-      s.afterBodyTable !== undefined || s.afterCellTable !== undefined)) return {undoSelection:s};
-  if (s.kind === "text" && s.cellParagraphTable !== undefined) return {undoSelection:s};
+  if (s.kind === "text" || s.kind === "caret") return {undoSelection:s, redoSelection:s};
+  if (s.kind !== "cells") return {undoSelection:s};
   if (operation === "char-relative") {
-    const active = caret(s.kind === "cells" ? {...s.focus, cellPara:0, offset:0} : s.focus);
+    const active = caret({...s.focus, cellPara:0, offset:0});
     return {undoSelection:active, redoSelection:active};
   }
-  let first: Selection, last: Selection;
-  if (s.kind === "cells") {
-    const cells = blockInReadingOrder();
-    if (!cells.length) throw Error("서식을 적용할 셀 범위를 확인할 수 없습니다.");
-    const at = (cell: number) => caret({...s.focus, cell, cellPara:0, offset:0});
-    first = at(cells[0]);
-    last = at(cells[cells.length - 1]);
-  } else {
-    const start = s.kind === "text" ? (crossSectionBounds(s) ?? ordered(s.anchor,s.focus))[0] : s.focus;
-    first = last = caret(operation === "char" ? start : {...start, offset:0});
-  }
+  const cells = blockInReadingOrder();
+  if (!cells.length) throw Error("서식을 적용할 셀 범위를 확인할 수 없습니다.");
+  const at = (cell: number) => caret({...s.focus, cell, cellPara:0, offset:0});
+  const first = at(cells[0]), last = at(cells[cells.length - 1]);
   return {
-    undoSelection: operation === "paragraph-relative" || s.kind === "caret" ? first : s,
+    undoSelection: operation === "paragraph-relative" ? first : s,
     redoSelection: last,
   };
 }

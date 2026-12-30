@@ -143,7 +143,7 @@ export function editMenuState(editor: EditMenuRead, busy = false, onlyHistory = 
         }
       }
       if (!reason && ["format-copy", "format-paste"].includes(id)) reason = formatCopySelectionReason(editor);
-      if (!reason && id === "format-paste" && !["text", "cells"].includes(s.kind)) reason = "모양을 적용할 블록을 선택하세요";
+      if (!reason && id === "format-paste" && !["text", "cells", "caret"].includes(s.kind)) reason = "모양을 적용할 블록을 선택하세요";
       if (!reason && id === "clear" && s.kind !== "cells")
         reason = "F5 셀 블록을 선택하세요";
       return [id, reason];
@@ -164,7 +164,7 @@ export function mountEditMenu(
   let captured: ReturnType<Interaction["capture"]> | undefined;
   let bodyContext: ReturnType<typeof mountBodyContext> | undefined;
   const reasonFor = (id: EditAction, states: ReadonlyMap<EditAction, string>) =>
-    states.get(id) || (id === "format-paste" || (id === "format-copy" && editor.selection.kind !== "caret")
+    states.get(id) || (id === "format-paste" || (id === "format-copy" && editor.selection.kind === "cells")
       ? context?.formatPasteReason?.() ?? "" : "");
   const liveState = () => {
     const states = editMenuState(editor, busy());

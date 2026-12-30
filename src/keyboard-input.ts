@@ -429,11 +429,17 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
               editor.moveWord(route.key === "ArrowRight" ? 1 : -1,route.operation==='word-across',route.extend);
               break;
             case "document":
-              if (nativeWindows && editor.selection.focus.kind === "cell" &&
-                  editor.selection.kind !== "caret" && editor.selection.kind !== "text") break;
               if (files.busy || context.clipboardBusy || files.state().transition)
                 throw Error("문서 작업이 끝난 뒤 처음·끝으로 이동하세요.");
               editor.documentBoundary(route.key === "End", route.extend);
+              // Long jumps may mount their destination in the next paint.
+              {
+                const destination = editor.selection;
+                requestAnimationFrame(() => {
+                  if (editor.selection === destination && !files.busy && !dialog.open &&
+                      viewport.isConnected) revealCursor();
+                });
+              }
               break;
             case "screen-boundary": {
               if (route.extend) break;

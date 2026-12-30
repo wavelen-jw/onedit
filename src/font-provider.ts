@@ -592,7 +592,7 @@ export function localFontCoreStatus(family:string,doc:object){return localCore.g
 export function fontSupplyRevision(){return revision;}
 function changed(){revision++;document.dispatchEvent(new CustomEvent('rhwp:fonts-updated'));}
 function record(family:string,status:FontSupply['status'],source:FontSupply['source'],weights:string[]=[],detail='',problems:FontProblem[]=[]){
-  if(!problems.length && status==='unavailable' && family!==substitutedHanyang)
+  if(!problems.length && status==='unavailable' && source!=='local' && family!==substitutedHanyang)
     problems=[{weight:'',reason:detail||'글꼴 확인 실패'}];
   if(problems.length){
     supplyProblems.set(family,problems);
@@ -712,7 +712,10 @@ function ensureFontFaces(family:string,regularOnly:boolean,retry=false,fallback=
           detail=weights.includes('700')?'함초롬 웹 Regular / 설치 Bold':'함초롬 웹 Regular · 별도 Bold 파일 없음';
         }
       }
-      if(!weights.length&&!problems.length)throw Error(stage);
+      // A name absent from the OS is expected on the web. Keep the original
+      // face in the document and use the fallback below. Only actual supply
+      // failures (HTTP, bytes, decode, etc.) should prompt a retry.
+      if(!weights.length&&!problems.length && source!=='local')throw Error(stage);
       record(family,weights.length?'loaded':'unavailable',source,weights.sort(),detail,problems);
     }catch(error){
       problems.push({weight:source==='web'?'400':'',reason:fontFailure(error,stage+' 실패')});

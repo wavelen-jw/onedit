@@ -3,7 +3,7 @@ import type {RhwpAdapter} from './adapter.js';
 import {cellPath,copy,samePosition,type CellPathEntry,type Position,type Selection} from './model.js';
 export type NoteKind='footnote'|'endnote';
 export type NoteTarget={sec:number;para:number;control:number;kind:NoteKind;path?:CellPathEntry[]};
-export type NoteChange = {kind:'note-create';note:NoteKind;text:string} | {
+export type NoteChange = {kind:'note-delete';target:NoteTarget;expected:unknown} | {kind:'note-create';note:NoteKind;text:string} | {
  kind:'note-edit';target:NoteTarget;paragraph:number;expected:unknown;text:string;
  alignment?:string;fontSize?:number;bold?:boolean;
 };
@@ -117,6 +117,25 @@ export function noteAtPoint(a: RhwpAdapter, page: number, x: number, y: number) 
 }
 function input(text:string){if(typeof text!=='string'||[...text].length>16000||/[\u0000-\u0009\u000b-\u001f\u007f]/.test(text))throw Error('주석 내용은 16000자 이내의 평문·줄바꿈만 입력하세요.');}
 export function prepareNote(a:RhwpAdapter,s:Selection,c:NoteChange):(()=>Selection)|undefined{
+ if(c.kind==='note-delete'){
+  const t=c.target, view=noteView(a,t);
+  if(JSON.stringify(view)!==JSON.stringify(c.expected))throw Error("주석 내용이나 위치가 변경되었습니다. 다시 여세요.");
+  const p=ownerPosition(a,t);
+  a.assertEditable(s.focus);a.assertEditable(p);
+  if(t.path?.length) noteInsertion(a,{kind:'caret',focus:p});
+  const rows=noteCatalog(a);
+  const index=rows.findIndex(row=>sameNote(row.target,t));
+  if(index<0)throw Error('지우려는 주석의 위치를 확인하세요.');
+  const keep=rows.filter((_,i)=>i!==index).map(r=>[r.target.kind,r.texts]);
+  const body=a.text(p);
+  return ()=>{
+   if(t.path?.length)a.call('deleteEditorCellNote',t.sec,t.para,JSON.stringify(t.path),t.control);
+   else a.call('deleteFootnote',t.sec,t.para,t.control);
+   if(a.text(p)!==body||JSON.stringify(noteCatalog(a).map(r=>[r.target.kind,r.texts]))!==JSON.stringify(keep))
+    throw Error('주석 삭제 후 본문과 나머지 주석을 확인할 수 없습니다.');
+   return {kind:'caret',focus:p};
+  };
+ }
  input(c.text);
  if(c.kind==='note-create'){
   if(!['footnote','endnote'].includes(c.note))throw Error('주석 종류를 확인하세요.');
@@ -133,7 +152,13 @@ export function prepareNote(a:RhwpAdapter,s:Selection,c:NoteChange):(()=>Selecti
   };
   return()=>{const r=a.call(c.note==='footnote'?'insertFootnote':'insertEndnote',p.sec,p.para,a.textOffset(p)),t={sec:p.sec,para:p.para,control:r.controlIdx,kind:c.note},initial=noteView(a,t);
    if(r.paraIdx!==p.para||initial.texts.length!==1||initial.texts[0]!=='  ')throw Error('새 주석의 기본 번호·문자 경계를 확인할 수 없습니다.');
-   append(a,t,0,initial,c.text,true);const display=a.call('getNoteEditInfo',t.sec,t.para,t.control);if(display.kind!==c.note||!Number.isSafeInteger(display.pageNum)||display.pageNum<0||display.pageNum>=a.pageCount)throw Error('만든 주석의 실제 표시 위치를 확인할 수 없습니다.');return copy(s);
+   append(a,t,0,initial,c.text,true);const display=a.call('getNoteEditInfo',t.sec,t.para,t.control);if(display.kind!==c.note||!Number.isSafeInteger(display.pageNum)||display.pageNum<0||display.pageNum>=a.pageCount)throw Error('만든 주석의 실제 표시 위치를 확인할 수 없습니다.');
+   // Enter belongs after the new inline note, not between the last letter
+   // and its marker. Cell positions are plain text offsets (handled above).
+   const next=p.offset+1;
+   if(next<=a.length(p)&&a.textOffset(p,next)===a.textOffset(p))
+    return {kind:'caret',focus:{...p,offset:next}};
+   return copy(s);
   };
  }
  a.assertEditable(s.focus);a.assertEditable(ownerPosition(a,c.target));

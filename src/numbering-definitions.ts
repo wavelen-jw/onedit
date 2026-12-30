@@ -20,4 +20,4 @@ export function validateNumberDefinition(raw: NumberDefinition) {
     if(!numberCodes.some(([code])=>code===raw.numberFormats[i]))throw Error('지원하지 않는 번호 문자 종류입니다.');
   });
 }
-export const numberRestartHold='문단별 새 시작·이전 번호 이어가기는 설치 Core에서 재조회·저장 보존이 확인되지 않아 보류합니다. 기존 값은 유지됩니다.';
+export const numberRestartHold='이 문서에서는 새 번호로 시작하거나 이전 번호를 이어갈 수 없습니다. 기존 번호는 유지됩니다.';

@@ -15,7 +15,7 @@ export const paragraphAlignments = ['left', 'center', 'right', 'justify', 'distr
 export function paragraphAlignmentCommand(alignment: typeof paragraphAlignments[number]): Command {
   return { type: 'paragraph', props: { alignment } };
 }
-export type ParagraphAdjustment = { metric: 'indent' | 'marginLeft' | 'marginRight'; direction: 1 | -1 };
+export type ParagraphAdjustment = { metric: 'indent' | 'marginLeft' | 'marginRight'; direction: 1 | -1; steps?: number };
 export function paragraphAdjustmentCommand(change: ParagraphAdjustment): Command {
   return { type: 'paragraph-relative', change: { ...change } };
 }
@@ -51,7 +51,8 @@ export function paragraphAdjustmentRaw(a: RhwpAdapter, p: Position): Props {
 
 export function prepareParagraphAdjustment(a: RhwpAdapter, targets: {p: Position}[], change: ParagraphAdjustment,
   checkEditable: (p:Position)=>void = p=>a.assertEditable(p)) {
-  if (!change || Object.keys(change).some(k => !['metric','direction'].includes(k)) ||
+  if (!change || Object.keys(change).some(k => !['metric','direction','steps'].includes(k)) ||
+      (change.steps !== undefined && (!Number.isSafeInteger(change.steps) || change.steps < 1 || change.steps > 1200)) ||
       !['indent','marginLeft','marginRight'].includes(change.metric) || ![1,-1].includes(change.direction))
     throw Error('문단 여백 증감 요청을 확인하세요.');
   const key = { indent: 'Indentation', marginLeft: 'LeftMargin', marginRight: 'RightMargin' }[change.metric];
@@ -59,7 +60,7 @@ export function prepareParagraphAdjustment(a: RhwpAdapter, targets: {p: Position
     checkEditable(p);
     const old = paragraphAdjustmentRaw(a, p)[key];
     const min = horizontalParagraphBoundsPt.min * 200, max = horizontalParagraphBoundsPt.max * 200;
-    const next = Number(old) + change.direction * 200; // Existing paragraph IR: 200 units/pt.
+    const next = Number(old) + change.direction * (change.steps ?? 1) * 200; // Existing paragraph IR: 200 units/pt.
     if (typeof old !== 'number' || !Number.isSafeInteger(old) || old < min || old > max || next < min || next > max)
       throw Error('문단 여백 범위를 벗어나 선택 전체의 증감을 취소했습니다. 여백과 첫 줄 범위는 −200~1000pt입니다.');
     return { p, props: { [change.metric]: next }, key, expected: next };
@@ -69,20 +70,72 @@ export function prepareParagraphAdjustment(a: RhwpAdapter, targets: {p: Position
 // A draft only. The shared dialog commits the chosen operation once, or discards it.
 export function mountParagraphAdjustments(container: HTMLElement, state: FormatState) {
   const panel = document.createElement('div');
-  const note = document.createElement('p');note.textContent = '각 문단의 값을 1pt씩 조절합니다. 다른 항목 변경과는 따로 적용하세요.';
-  const choice = document.createElement('select');choice.name = 'paragraphAdjustment';
-  choice.add(new Option('증감 없음 / 유지', ''));
-  paragraphAdjustmentItems.forEach((item, n) => choice.add(new Option(item.label, String(n))));
-  const label = document.createElement('label');label.append(document.createTextNode('문단 여백·첫 줄 증감'),choice);
-  panel.append(note,label);
-  for (const [metric, title] of [['indent','첫 줄'],['marginLeft','왼쪽 여백'],['marginRight','오른쪽 여백']]) {
-    const value = document.createElement('p');value.textContent = `${title}: ${state[metric] === undefined ? '혼합 / 유지' : state[metric] + 'pt (근사 표시)'}`;panel.append(value);
+  panel.dataset.paragraphAdjustments = "";
+  const note = document.createElement("p");
+  note.textContent = "한 번 누르면 1pt씩 바뀝니다. 적용을 눌러야 문서에 반영됩니다.";
+  panel.append(note);
+  const controls = (["indent","marginLeft","marginRight"] as const).map((metric,i) => {
+    const title = ["첫 줄","왼쪽 여백","오른쪽 여백"][i];
+    const source = container.querySelector<HTMLInputElement>(`[name="${metric}"]`)!;
+    const row = document.createElement("div"), caption = document.createElement("span");
+    caption.textContent = title;
+    const value = document.createElement("output"); value.dataset.adjustmentValue = metric;
+    value.setAttribute("aria-label",title);
+    const button = (delta:1|-1) => {
+      const b = document.createElement("button"); b.type = "button";
+      b.setAttribute("aria-label", title + (delta===1 ? " 늘리기" : " 줄이기"));
+      b.textContent = delta === 1 ? "+" : "−";
+      b.onclick = () => step(metric,source,delta);
+      return b;
+    };
+    const less = button(-1), more = button(1);
+    row.append(caption, less, value, more); panel.append(row);
+    return {metric,source,value,less,more};
+  });
+  let mixed:ParagraphAdjustment["metric"]|undefined, offset = 0;
+  function update() {
+    for(const {metric,source,value,less,more} of controls){
+      const blank = source.value === "";
+      const delta = metric === mixed ? offset : 0;
+      const pt = Number(source.value);
+      value.value = blank ? (delta ? `각각 ${delta>0?"+":""}${delta}pt` : "각각 유지") : `${pt}pt`;
+      const held = source.disabled || source.readOnly || source.validity.badInput ||
+        !!mixed && mixed !== metric || blank && state[metric] !== undefined;
+      less.disabled = held || (blank ? delta<=-1200 : pt-1<horizontalParagraphBoundsPt.min);
+      more.disabled = held || (blank ? delta>=1200 : pt+1>horizontalParagraphBoundsPt.max);
+    }
+  }
+  function step(metric:ParagraphAdjustment["metric"],source:HTMLInputElement,delta:1|-1) {
+    if(!source.value) {
+      offset += delta; mixed = offset ? metric : undefined;
+      note.textContent = offset
+        ? "값이 서로 달라 각 문단의 원래 값에서 조절합니다. 다른 설정은 적용 후 바꿀 수 있습니다."
+        : "적용을 눌러야 문서에 반영됩니다.";
+    } else {
+      const next = Number((Number(source.value)+delta).toFixed(6));
+      if(metric==="indent") {
+        const mode=container.querySelector<HTMLSelectElement>("[name=firstLineKind]")!;
+        const amount=container.querySelector<HTMLInputElement>("[name=firstLineAmount]")!;
+        amount.value = String(Math.abs(next));
+        mode.value = next < 0 ? "hanging" : next === 0 ? "normal" : "indent";
+        mode.dispatchEvent(new Event("change",{bubbles:true}));
+      } else {
+        source.value = String(next); source.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+    }
+    update();
+  }
+  function bind() {
+    for(const field of container.querySelectorAll<HTMLInputElement|HTMLSelectElement>(
+      "[name=firstLineKind],[name=firstLineAmount],[name=marginLeft],[name=marginRight]")) {
+      field.addEventListener("input",update);
+      field.addEventListener("change",update);
+    }
+    update();
   }
   container.append(panel);
-  return { panel, read: (): ParagraphAdjustment | undefined => {
-    if (choice.value === '') return;
-    const item = paragraphAdjustmentItems[Number(choice.value)];
-    if (!item || String(Number(choice.value)) !== choice.value) throw Error('문단 증감 방식을 선택하세요.');
-    return {metric:item.metric,direction:item.direction};
+  return {panel, bind, read:():ParagraphAdjustment|undefined => {
+    if (!offset || !mixed) return;
+    return {metric:mixed, direction:offset>0?1:-1, steps:Math.abs(offset)};
   }};
 }

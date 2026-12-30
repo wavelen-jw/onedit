@@ -32,7 +32,11 @@ export function mountPaper(doc:Document,editor:Interaction,actions:{blocked:()=>
   const marginPreset = doc.createElement('select');
   marginPreset.name = 'marginPreset';
   marginPreset.add(new Option('사용자 정의', ''));
-  for (const name of marginPresets.keys()) marginPreset.add(new Option(name, name));
+  for (const name of marginPresets.keys()) {
+    const option = new Option(name.replace(' (머리말·꼬리말 여백 포함)', ' · 머리·꼬리 포함'), name);
+    option.title = name; marginPreset.add(option);
+  }
+  marginPreset.title = '머리말·꼬리말 여백 포함 여부를 확인하세요.';
   const marginTemplate = label('여백 템플릿', marginPreset);
   marginTemplate.style.gridColumn = '1 / -1';
   margins.append(marginTemplate);

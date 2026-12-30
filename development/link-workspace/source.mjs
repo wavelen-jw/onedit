@@ -45,6 +45,7 @@ const {Flow,info,fieldKey:keyOf,rich,change,row,read,cellTextGaps,fieldText,shap
 const {controlRequiresReadOnly}=await import(srcPath+'core-model-reads.js');
 export {keyOf};
 const {RhwpAdapter}=await import(srcPath+'adapter.js');
+const {memos,memoSelection,exactMemo}=await import(srcPath+'review-memo.js');
 const {UnsupportedTableOwner}=await import(srcPath+'adapter-core.js');
 const {verifyReopenedDocument}=await import(srcPath+'adapter-save.js');
 // The owner browser's checks are mandatory here as well. Compare a freshly
@@ -61,6 +62,21 @@ export function validateCopy(doc,fresh){
    if(e instanceof UnsupportedTableOwner)throw Error('READ_ONLY');
    throw Error('ROUNDTRIP_DRIFT',{cause:e});
  }finally{if(!transferred)fresh.free()}
+}
+// A native review field retires plain splicing for the entire paragraph.
+// Check the existing @memo target independently, without inventing a writable
+// field, a different selection, or privileges for the surrounding text.
+function hasReviewTarget(d){
+ const a=new RhwpAdapter(d),notes=memos(a);
+ const m=notes.find(x=>x.editable&&x.quote&&x.quote.length<=8192&&x.target.cellPath.length<=3);
+ if(!m||notes.some(x=>x!==m&&x.id===m.id))return false;
+ const range=memoSelection(a,m);
+ for(const p of [range.anchor,range.focus]){
+   if(p.kind==='cell'&&!cellAccess(d,p))return false;
+   a.validate(p);
+   a.assertEditable(p);
+ }
+ return exactMemo(a,range)?.id===m.id;
 }
 export function discover(d,continued){
  const keys={},meta={},seed={},skipped={},counts={sections:d.getSectionCount(),pages:d.pageCount(),paragraphs:0,body:0,physical:0,merged:0,selectableCells:0,selectableMerged:0,empty:0,nested:0,mixed:0,multi:0};
@@ -134,7 +150,7 @@ export function discover(d,continued){
    skip('cellAnchor');
  }
  counts.tables=grids.size;
- if(!Object.keys(keys).length)throw Error('NO_SAFE_TARGET');
+ if(!Object.keys(keys).length&&!hasReviewTarget(d))throw Error('NO_SAFE_TARGET');
  return {keys,meta,counts,skipped,seed};
 }
 export function inspectFile(bytes,continuation){

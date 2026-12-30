@@ -21,10 +21,12 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
   const info=a.readLayout("getPageInfo",page),obstacles:Box[]=runs.filter(r=>Object.hasOwn(r,"charStart"));
   for(const c of a.readModel("getPageControlLayout",page).controls??[])if([c.x,c.y,c.w,c.h].every(Number.isFinite))obstacles.push(c);
   const bands=[
-    {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:4,bottom:info.headerArea.y-4},
-    {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:info.footerArea.y+info.footerArea.height+4,bottom:info.height-4},
+    // The left/right gutters preserve the source baseline. The horizontal
+    // margins are a last resort on paper too narrow for a side label.
     {x:4,w:info.bodyLeft-12,top:4,bottom:info.height-4},
     {x:info.bodyRight+8,w:info.width-info.bodyRight-12,top:4,bottom:info.height-4},
+    {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:4,bottom:info.headerArea.y-4},
+    {x:info.bodyLeft,w:info.bodyRight-info.bodyLeft,top:info.footerArea.y+info.footerArea.height+4,bottom:info.height-4},
   ].filter(b=>[b.x,b.w,b.top,b.bottom].every(Number.isFinite)&&b.w>=24&&b.bottom>b.top);
   // All candidates belong to this SVG invocation. Moving an accepted label
   // only reparents its existing nodes; no new text nodes are introduced.
@@ -37,8 +39,8 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
   const place = (run:Label,nodes:SVGElement[],x:number,y:number,baselineOffset=0) => {
     let placed:Box|undefined,scale=1;
     for(const band of bands){
-      const s=Math.min(1,12/run.fontSize,band.w/(run.w+4)),w=(run.w+4)*s,h=(run.h+4)*s;
-      const start=Math.max(band.top,Math.min(band.bottom-h,run.y));
+      const s=Math.min(1,12/run.fontSize,band.w/(run.w+4)),w=(run.w+4)*s,h=(Math.max(run.h,run.fontSize*1.25)+4)*s;
+      const start=Math.max(band.top,Math.min(band.bottom-h,run.y-(run.h===0?run.fontSize*s:0)));
       for(let i=0;i<Math.ceil((band.bottom-band.top)/(h+4));i++){
         for(const yy of i?[start+i*(h+4),start-i*(h+4)]:[start]){
           if(yy<band.top||yy+h>band.bottom)continue;
@@ -90,7 +92,7 @@ export function projectControlLabels(svg:SVGSVGElement, a:RhwpAdapter, page:numb
     }
     if(candidates.length!==1){unresolved++;continue;}
     const {nodes,x,y}=candidates[0];
-    place({...run,fontSize:run.fontSize!},nodes,x,y);
+    place({...run,fontSize:run.fontSize!},nodes,x,y,run.h===0?run.fontSize!:0);
   }
   for(const node of tableLabels){
     const text=node.textContent??"";

@@ -3,7 +3,7 @@ import {checkPasteWork} from "./paste-work.js";
 import {assertSharedCommand,bodyRangeInput,plainPaste,usesAtomStream} from "./command-transaction.js";
 import {applyMergedAlignmentCommand} from "./merged-valign-command.js";
 import {applyPageFitCommand} from "./page-fit.js";
-import {applyReportBlock} from "./report-block-command.js";
+import {applyReportBlock,endOfReportTitle} from "./report-block-command.js";
 import {applySearchReplacement} from "./search-edit.js";
 import {applyTextEdit} from "./text-edit-command.js";
 import {applyTableInsertion} from "./table-insert-command.js";
@@ -797,7 +797,35 @@ export class Interaction {
   }
   formatSelectionTargets(s: Selection = this.selection): ReturnType<Interaction["targets"]> {
     const sections = crossSectionTextSegments(this.adapter, s);
-    if (!sections) return this.targets(s);
+    if (!sections) {
+      const ordinary = this.targets(s);
+      const body = wholeBodySection(this.adapter, s);
+      if (!body) return ordinary;
+      // A floating table has no selectable character slot in its paragraph.
+      // Enumerate physical cell owners once, including nested tables. Never
+      // change the range used by deletion, clipboard or ordinary text edits.
+      const lists = ownerLists(this.adapter);
+      const byId = new Map(lists.map(row => [row.listId, row]));
+      const targets = ordinary.filter(t => t.p.kind === "body");
+      for (const row of lists) {
+        if (!row.isCell || row.sectionIndex !== body.from.sec) continue;
+        let root = row;
+        let depth=0;
+        while (root.hostListId !== 0) {
+          if (++depth > lists.length) throw Error("표 안의 문단 위치를 확인할 수 없습니다.");
+          const parent = byId.get(root.hostListId);
+          if (!parent?.isCell) break; // Shapes and notes own separate text lists.
+          root = parent;
+        }
+        if (root.hostListId !== 0) continue;
+        const cell = this.adapter.listPosition(row, lists);
+        for (let i=0; i<row.paraCount; ++i) {
+          const p = withPara(cell, i);
+          targets.push({p, end:this.adapter.length(p)});
+        }
+      }
+      return targets;
+    }
     return sections.flatMap(([anchor, focus]) => {
       const segment = {kind: "text", anchor, focus} as const;
       this.assertSupportedSelection(segment);
@@ -1994,6 +2022,10 @@ export class Interaction {
     } else if (nested(p) && !(cellBlock && (backward || s.phase === 2))) this.point(this.adapter.parent(p, backward));
     // Shift+Tab in the first root cell retains the original caret/paragraph.
   }
+  private wholeSectionCharacterFormat(command: Command, s: Selection) {
+    return ["char","bold","underline","script","toggle-char","script-cycle","char-relative"].includes(command.type)
+      && !!wholeBodySection(this.adapter, s);
+  }
   private hasFloatingBodyTable(s: Selection, owners?:OwnerProjection) {
     if (
       s.kind !== "text" ||
@@ -2319,12 +2351,28 @@ export class Interaction {
   private completedCommand?: EditOutcome;
   /** Observation only. No document, user text, or exception is retained here. */
   get lastCommandOutcome() { return this.completedCommand; }
+  // Set only by the explicit title shortcut. Never infer a title from an
+  // opened document or from manually formatted text.
+  private slashTitle?:{doc:string;position:Position};
+  rememberSlashTitle(){
+    this.slashTitle={doc:this.adapter.documentId,position:copy(this.selection.focus)};
+  }
   execute(
     command: Command,
     captured?: ExecutionCapture,
   ) {
     const revision = this.adapter.revision;
     const prior = this.history.lastTransaction;
+    const title=this.slashTitle;
+    if(title){
+      const p=this.selection.focus;
+      const same=title.doc===this.adapter.documentId && samePosition(title.position,{...p,offset:title.position.offset});
+      if(!same || command.type==="report-block") this.slashTitle=undefined;
+      else if(command.type==="break"&&!command.soft&&endOfReportTitle(this)){
+        this.slashTitle=undefined;
+        command={type:"report-block",role:"bodyAfterTitle"};
+      }
+    }
     const trace = this.commandTrace(command);
     try {
       const doc=this.adapter.doc;
@@ -2578,7 +2626,7 @@ export class Interaction {
       if (this.executeBodyBlockEdit(s, a)) return;
     } else if ((command.type === 'break' || command.type === 'insert') && bodyRangeInput(command) && this.hasFloatingBodyTable(s)) {
       if (this.executeBodyBlockEdit(s, a, command)) return;
-    } else if (!crossSection) this.assertSupportedSelection(s);
+    } else if (!crossSection && !this.wholeSectionCharacterFormat(command, s)) this.assertSupportedSelection(s);
     if (route.kind === "position") {
       this.executeCurrentPositionCommand(s, a, captured);
       return;
@@ -2667,7 +2715,8 @@ export class Interaction {
         if(command.cellOnly)assertLocalResizeProof(this,command,true);
         emptyResize=true;return plan;
       }
-      for (const t of crossSection ? this.formatSelectionTargets(s) : this.targets(s)) a.assertEditable(t.p);
+      for (const t of crossSection || this.wholeSectionCharacterFormat(command, s)
+        ? this.formatSelectionTargets(s) : this.targets(s)) a.assertEditable(t.p);
       return plan;
     };
     // Synchronous reads only, ending BEFORE History/snapshot/Core mutation.
@@ -2884,7 +2933,8 @@ export class Interaction {
         ? sample.snapshot.native !== a.doc : sample.revision !== a.revision))
         throw Error("모양을 가져온 문서 또는 지원되는 상태가 변경되었습니다. 다시 가져오세요.");
       if (!["char", "paragraph", "both", "cell"].includes(sample.mode) ||
-          !["text", "cells"].includes(s.kind) || (nested(s.focus) && !sample.snapshot))
+          !(s.kind === "text" || s.kind === "cells" || s.kind === "caret" && sample.mode === "paragraph") ||
+          (nested(s.focus) && !sample.snapshot))
         throw Error("선택한 블록에 복사한 글자·문단 모양을 적용할 수 없습니다.");
       if (s.kind === "text" && samePosition(s.anchor, s.focus)) throw Error("모양을 적용할 대상 블록을 선택하세요.");
       if (captured && !sameSelection(s, this.selection)) throw Error("모양 적용 대상 선택이 변경되었습니다.");
@@ -2907,11 +2957,9 @@ export class Interaction {
           throw Error("NOT_SUPPORTED: 기존 본문 글자 위치 제한을 모양 복사로 변경할 수 없습니다.");
       }
       if (paragraph) this.validateCommand({ type: "paragraph", props: paragraph }, s);
-      // Undo restores the format target selection. Redo returns to the start
-      // of a text range, so the next input does not overwrite that selection.
-      const redoSelection: Selection | undefined = s.kind === "text" &&
-        sameContainer(s.anchor, s.focus) && (s.focus.kind === "body" || !s.focus.textbox)
-        ? { kind: "caret", focus: copy(ordered(s.anchor, s.focus)[0]) }
+      // Format paste does not move the selected text.
+      const redoSelection: Selection | undefined = s.kind === "text"
+        ? copy(s)
         : s.kind === "cells" && s.phase === 1 && samePosition(s.anchor, s.focus) &&
           s.focus.cellPara === 0 && s.focus.offset === 0
           ? { kind: "caret", focus: copy(s.focus) } : undefined;
@@ -3175,6 +3223,7 @@ export class Interaction {
         a.assertEditable(t.p);
         if (nested(t.p)) throw Error("NOT_SUPPORTED: 중첩 셀 문단 번호 변경은 지원하지 않습니다.");
         const list = listPlan(a.paraProps(t.p), request, catalog);
+        if ("marginLeft" in paragraphProps || "indent" in paragraphProps) delete list.props.marginLeft;
         const delta = deltas.find(d => samePosition(d.p, t.p));
         return { ...t, props: { ...delta?.props, ...list.props }, create: list.create };
       }).filter(t => t.create || Object.keys(t.props).length);

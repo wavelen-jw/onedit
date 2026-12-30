@@ -31,13 +31,13 @@ export function mountEmptyParagraphHint(doc: Document, editor: Interaction, busy
       const caret = pages.querySelector(".page:not([data-render-pending]) > .overlay > .caret");
       if (!caret) return hide();
       const rect = caret.getBoundingClientRect(), visible = viewport.getBoundingClientRect();
-      const x = rect.left, y = rect.top + rect.height / 2;
+      const x = rect.right, y = rect.top + rect.height / 2;
       if (rect.height <= 0 || x < visible.left || x > visible.right || y < visible.top || y > visible.bottom)
         return hide();
       assertSlashStart(editor);
       const origin = host.getBoundingClientRect();
       hint.style.maxWidth = Math.max(0, visible.right - x - 20) + "px";
-      hint.style.left = (x + 8 - origin.left) + "px";
+      hint.style.left = (x + 12 - origin.left) + "px";
       hint.style.top = (y - origin.top) + "px";
       hint.hidden = false;
     } catch {
@@ -55,6 +55,10 @@ export function mountEmptyParagraphHint(doc: Document, editor: Interaction, busy
   doc.addEventListener("scroll", schedule, { capture: true, passive: true, signal });
   const observer = new MutationObserver(schedule);
   observer.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+  // Text deletion and page reflow can replace the caret after the state event.
+  const caretPaint = new MutationObserver(() => { if (!hint.hidden) schedule(); });
+  caretPaint.observe(pages, { subtree:true, childList:true });
+  signal.addEventListener("abort",()=>caretPaint.disconnect(),{once:true});
   const size = new ResizeObserver(schedule);
   size.observe(viewport);
   schedule();

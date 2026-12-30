@@ -11,7 +11,7 @@ export const styleCharFields = ["fontFamily", "fontSize", "bold", "italic", "und
 export const styleParaFields = ["alignment", "indent", "marginLeft", "marginRight", "spacingBefore", "spacingAfter"] as const;
 export function styleCatalog(a: RhwpAdapter): StyleRow[] {
   for (const key of ["getStyleList", "getStyleDetail", "createStyle", "updateStyle", "updateStyleShapes", "deleteStyle"] as const)
-    if (typeof a.doc[key] !== "function") throw Error("NOT_SUPPORTED: 설치 Core의 스타일 관리 API가 없습니다.");
+    if (typeof a.doc[key] !== "function") throw Error("NOT_SUPPORTED: 이 문서의 스타일을 편집할 수 없습니다.");
   const rows = a.call("getStyleList");
   if (!Array.isArray(rows) || !rows.length || rows.length > 256 || rows.some((s, id) =>
     s.id !== id || ![0, 1].includes(s.type) || typeof s.name !== "string" || typeof s.englishName !== "string" ||
@@ -23,7 +23,7 @@ export function styleDetail(a: RhwpAdapter, row: StyleRow) {
   const detail = a.call("getStyleDetail", row.id);
   if (!detail.charProps || !detail.paraProps || detail.charProps.charShapeId !== row.charShapeId ||
       detail.paraProps.paraShapeId !== row.paraShapeId)
-    throw Error("NOT_SUPPORTED: 스타일의 기본/실효 모양 참조가 달라 편집을 보류합니다. 이름 편집은 가능합니다.");
+    throw Error("NOT_SUPPORTED: 기본 스타일과 적용된 모양이 달라 이름만 변경할 수 있습니다.");
   return detail;
 }
 // Core deleteStyle does not recursively remap every nested/control list. A full
@@ -32,7 +32,7 @@ export function styleReferences(a: RhwpAdapter, id: number) {
   const controls = a.readModel("getControls"), lists = a.readModel("getCursorModel").lists;
   if (!Array.isArray(controls) || controls.some(c => !["secd", "cold", "tbl"].includes(c.ctrlId)) ||
       !Array.isArray(lists) || lists.some((l: any) => !l.isCell || l.hostListId !== 0))
-    throw Error("NOT_SUPPORTED: 중첩 표·머리말·각주·개체의 스타일 참조를 완전히 조회할 수 없어 모양 편집/삭제를 보류합니다.");
+    throw Error("NOT_SUPPORTED: 중첩 표·머리말·각주·개체에 사용된 스타일을 확인할 수 없어 변경하거나 삭제할 수 없습니다.");
   const body: Position[] = [], cells: Position[] = [];
   let total = 0;
   for (let sec = 0; sec < a.doc.getSectionCount(); sec++) {
@@ -69,7 +69,7 @@ export function styleShapeReason(a: RhwpAdapter, row: StyleRow) {
   try {
     styleDetail(a, row);
     const refs = styleReferences(a, row.id);
-    if (refs.cells.length) throw Error("NOT_SUPPORTED: 셀이 사용하는 스타일의 모양 편집은 실제 참조 보존 검증 전까지 보류합니다.");
+    if (refs.cells.length) throw Error("NOT_SUPPORTED: 표 셀에 적용된 스타일은 여기에서 모양을 변경할 수 없습니다.");
     for (const p of refs.body) a.assertEditable(p);
     return "";
   } catch (e) { return String(e); }

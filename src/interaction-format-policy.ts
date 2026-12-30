@@ -17,7 +17,7 @@ export function assertCharacterFormat(
   const changesBody = (changed: (current: Props) => boolean) =>
     targets().some(t => t.p.kind === "body" && samples(t).some(changed));
   if ("outlineType" in props && changesBody(current => current.outlineType !== props.outlineType))
-    throw Error("NOT_SUPPORTED: 본문 외곽선은 저장만 지원하고 설치 Core SVG 화면에는 반영되지 않습니다. 기존 값은 보존됩니다.");
+    throw Error("NOT_SUPPORTED: 편집 화면에서는 글자 외곽선을 표시할 수 없습니다. 기존 값은 유지됩니다.");
 
   const offsets = [2, 3, 5, 6];
   if ((Array.isArray(props.charOffsets) || offsets.some(n => `charOffsetsLanguage${n}` in props)) &&

@@ -219,8 +219,8 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
         insideLines.InsideV.push(cell.lines.Right, other.lines.Left);
     }
   const inside = (["InsideH", "InsideV"] as const).filter(side => insideLines[side].length);
-  const chosen = new Set<Edge>(blockScope ? sides : []);
-  let defaultBlockSelection = blockScope;
+  const chosen = new Set<Edge>(sides);
+  let defaultBlockSelection = true;
   const innerValues = new Map<string, string>(), innerInitial = new Map<string, string>();
   for (const side of inside) {
     const lines = insideLines[side];
@@ -349,7 +349,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   dialog.querySelector("form")!.append(note);
   const close = document.createElement("button"); close.type = "button"; close.className = "cell-close"; close.setAttribute("aria-label", "표/셀 대화상자 닫기"); close.textContent = "×"; close.onclick = () => dialog.querySelector<HTMLButtonElement>("#cancel")!.click(); root.before(close);
   dialog.querySelector("#format-title")!.textContent = borderOnly
-    ? blockScope ? "선택 범위 테두리·배경" : "셀 테두리·배경"
+    ? "셀 테두리/배경"
     : "표/셀 속성";
   function sync() {
     dialog.dataset.cellPage = borderOnly ? "border" : "properties";

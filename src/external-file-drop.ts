@@ -37,15 +37,20 @@ export function mountExternalFileDrop(doc:Document,pages:HTMLElement,files:FileL
   const localDocument=()=>win===win.parent && files.ui.standalone && !editor.liveText;
   const ribbon=(e:DragEvent)=>e.target instanceof Element &&
     !!e.target.closest('body > header,#main-menu,#toolbar,#format-bar,#workspace-quickbar');
+  // The import dialog owns its file picker, drop validation, stale target
+  // guard and any unsaved-document confirmation. Never forward its drops
+  // through the page-level HWP/HWPX or image handlers.
+  const importing=(e:DragEvent)=>e.target instanceof Element &&
+    e.target.closest('dialog#markdown-import-dialog[open]')!==null;
   const over=(e:DragEvent)=>{
-    if(!isFile(e))return;e.preventDefault();
+    if(!isFile(e)||importing(e))return;e.preventDefault();
     const dt=e.dataTransfer!;
     const picture=Array.from(dt.items).some(item=>item.type.startsWith('image/'));
     const allowed=!!pageAt(e)||(localDocument()&&ribbon(e)&&!picture);
     dt.dropEffect=!image&&!actions.blocked()&&allowed?'copy':'none';
   };
   const drop=(e:DragEvent)=>{
-    if(!isFile(e))return;e.preventDefault();e.stopImmediatePropagation();
+    if(!isFile(e)||importing(e))return;e.preventDefault();e.stopImmediatePropagation();
     // Snapshot Files synchronously: the native DataTransfer becomes protected
     // after this event returns. Exactly one file, never partial mixed batches.
     const incoming=pasteFiles(e.dataTransfer);

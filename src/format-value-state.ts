@@ -78,7 +78,7 @@ export function markFormatToggle(button:HTMLButtonElement,state:ReturnType<typeo
   if(button.getAttribute("aria-description")!==text)button.setAttribute("aria-description",text);
   let note=button.querySelector<HTMLElement>("[data-format-state-note]");
   if(!note){note=button.ownerDocument.createElement("small");note.dataset.formatStateNote="";button.append(note);}
-  const compact=button.matches("#bold,#italic,#underline,[data-script],[data-align]");
-  const label=state.valueState==="unavailable"?(compact?"?":" · 미조회"):state.valueState==="mixed"?(compact?"±":" · 혼합"):"";if(note.textContent!==label)note.textContent=label;
+  const compact=button.matches("#bold,#italic,#underline,#quick-shade,.selection-bold,[data-script],[data-align]");
+  const label=state.valueState==="unavailable"?(compact?"":" · 미조회"):state.valueState==="mixed"?(compact?"±":" · 혼합"):"";if(note.textContent!==label)note.textContent=label;
   if(note.hidden!==!label)note.hidden=!label;
 }

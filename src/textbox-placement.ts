@@ -8,6 +8,18 @@ import type {TextboxInsert} from "./shapes.js";
 const defaultSizeHu = 8504;
 type Point = {x:number; y:number};
 
+/** Slash and keyboard insertion share the same paper placement as a click. */
+export function textboxAtCaret(editor:Interaction):TextboxInsert {
+  const {adapter,selection}=editor;
+  const r=adapter.rect(selection.focus), page=r.pageIndex;
+  const bounds=adapter.readLayout("getPageInfo",page);
+  const pageWidth=Math.round(bounds.width*HU_PER_CSS_PX), pageHeight=Math.round(bounds.height*HU_PER_CSS_PX);
+  const width=Math.min(18000,pageWidth),height=Math.min(5400,pageHeight);
+  const x=Math.min(pageWidth-width,Math.max(0,Math.round(r.x*HU_PER_CSS_PX)));
+  const y=Math.min(pageHeight-height,Math.max(0,Math.round(r.y*HU_PER_CSS_PX)));
+  return {width,height,paper:{page,x,y}};
+}
+
 export function startTextboxPlacement(
   editor: Interaction,
   doc: Document,
@@ -29,6 +41,11 @@ export function startTextboxPlacement(
   const preview=doc.createElement("div");
   preview.hidden=true;
   Object.assign(preview.style,{position:"absolute",border:"1px dashed #087bbf",boxSizing:"border-box",pointerEvents:"none"});
+  const guide=doc.createElement("div");
+  guide.id="textbox-placement-guide";
+  guide.textContent="글상자를 놓을 곳을 클릭하거나 끌어 주세요. Enter로 바로 삽입 · Esc로 취소";
+  guide.setAttribute("role","status");
+  doc.body.append(guide);
   const life=new AbortController();
   const options={capture:true,signal:life.signal};
   let start:{point:Point; pointer:number; page:HTMLElement; surface:HTMLDivElement; scale:number}|undefined;
@@ -36,6 +53,7 @@ export function startTextboxPlacement(
   const stop=()=>{
     life.abort();
     observer.disconnect();
+    guide.remove();
     for (const surface of surfaces.values()) surface.remove();
     surfaces.clear();
     start=undefined;
@@ -58,11 +76,6 @@ export function startTextboxPlacement(
       const surface=doc.createElement("div");
       surface.dataset.textboxPlacement="";
       Object.assign(surface.style,{position:"absolute",inset:"0",zIndex:"8",cursor:"crosshair",touchAction:"none"});
-      const guide=doc.createElement("div");
-      guide.textContent="클릭하거나 끌어서 글상자를 놓으세요. Esc로 취소합니다.";
-      guide.setAttribute("role","status");
-      Object.assign(guide.style,{position:"absolute",top:"8px",left:"8px",background:"white",padding:"4px 8px",pointerEvents:"none"});
-      surface.append(guide);
       registerPageChrome(page,surface);
       page.append(surface);
       surfaces.set(page,surface);
@@ -129,7 +142,14 @@ export function startTextboxPlacement(
   // Only losing the window itself cancels paper placement.
   win.addEventListener("blur",stop,{signal:life.signal});
   win.addEventListener("keydown",e=>{
-    if (e.key==="Escape"&&!e.isComposing&&e.keyCode!==229){
+    if (e.key==="Enter"&&!start&&!e.isComposing&&e.keyCode!==229&&!e.altKey&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey){
+      consume(e);
+      try {
+        if(!current()) throw Error("문서가 변경되었습니다. 다시 글상자를 선택하세요.");
+        const change=textboxAtCaret(editor);
+        stop();apply(change,target);focus();
+      }catch (reason){reject(reason);}
+    } else if (e.key==="Escape"&&!e.isComposing&&e.keyCode!==229){
       consume(e);stop();focus();
     } else if (!e.isComposing && !["Shift","Control","Alt","Meta"].includes(e.key)) stop();
   },options);

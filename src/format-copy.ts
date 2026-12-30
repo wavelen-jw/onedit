@@ -9,7 +9,7 @@ import {activeWorkset} from './active-workset.js';
 import type { SelectionRead } from "./menu-read.js";
 import type { Interaction } from "./interaction.js";
 import {recordTableRefusal,UnsupportedTableOperation} from './table-capability.js';
-import { type Position, type Props, nested } from "./model.js";
+import { type Position, type Props, nested, ordered, samePosition } from "./model.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
 
 export type FormatCopyMode = "char" | "paragraph" | "both" | "cell";
@@ -77,13 +77,23 @@ function captureTextFormatTransfer(a: RhwpAdapter, p: Position, mode: TextFormat
 export function captureFormatCopy(editor: Interaction, mode: FormatCopyMode, cell?: CellCopyParts): FormatCopySample {
   if (!["char", "paragraph", "both", "cell"].includes(mode)) throw Error("지원하지 않는 모양 복사 항목입니다.");
   const reason = formatCopySelectionReason(editor); if (reason) throw Error(reason);
-  if (editor.selection.kind !== "caret") throw Error("원본 글자 바로 뒤에 커서를 두세요.");
+  const s = editor.selection;
+  let p = s.focus;
+  if (s.kind === "text" && !samePosition(s.anchor, s.focus)) {
+    // The same first selected character is sampled for either drag direction.
+    // Native snapshots take the position just after the sampled character.
+    const [first, last] = ordered(s.anchor, s.focus);
+    if (first.offset >= editor.adapter.length(first) || (first.para === last.para &&
+        first.kind === "body" && editor.adapter.textOffset(first) === editor.adapter.textOffset(last)))
+      throw Error("모양을 복사할 첫 글자를 선택하세요.");
+    p = {...first, offset:first.offset + 1};
+  } else if (s.kind !== "caret") throw Error("원본 글자 바로 뒤에 커서를 두세요.");
   // Retain text formatting locally, including the text-free shape fragment
   // needed when a native template cannot provide a document snapshot.
   // This does not enable inter-window sharing or cell-property capture.
   const localText = mode !== "cell" && !cell &&
     hasSelectedCoreAdmission(coreRuntimeIdentity(editor.adapter.doc)?.sha256, "editor-format-snapshot");
-  return captureFormatAt(editor.adapter,editor.selection.focus,mode,cell,formatSnapshotOptIn() || localText);
+  return captureFormatAt(editor.adapter,p,mode,cell,formatSnapshotOptIn() || localText);
 }
 
 // A shared command carries the identity of an admitted source, never a
@@ -196,7 +206,7 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
 <label><input type="checkbox" name="border" checked> 셀 테두리</label>
 <label><input type="checkbox" name="background" checked> 셀 배경</label>
 </fieldset></fieldset>
-<p>복사한 뒤 범위를 선택하고 모양 복사를 다시 실행하세요.</p>
+<p>범위를 선택한 뒤 모양 붙여넣기를 실행하세요. 문단 모양만 붙일 때는 해당 문단에 커서를 놓아도 됩니다.</p>
 <p id="format-copy-note" role="status"></p><footer><button type="button" data-format-copy-cancel>취소</button><button type="submit">복사</button></footer></form>`;
   doc.body.append(dialog);
   const status = doc.createElement("span"); status.id = "format-copy-status"; status.setAttribute("role", "status");
@@ -301,7 +311,7 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
     if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first?.focus(); }
   });
-  const run = () => {
+  const run = (action: "auto"|"copy"|"paste" = "auto") => {
     if (hooks.busy() || doc.querySelector("dialog[open]")) return;
     try {
       const reason = formatCopySelectionReason(editor);
@@ -311,7 +321,8 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
         status.textContent='이 표 선택의 모양 복사는 아직 지원하지 않습니다.';hooks.focus();return;
       }
       if (reason) throw Error(reason);
-      if (editor.selection.kind === "caret") {
+      if (action === "copy" || (action === "auto" && (editor.selection.kind === "caret" ||
+          editor.selection.kind === "text" && !sample && !shared?.transfer))) {
         target = editor.capture(); guard.open(); dialog.querySelector("#format-copy-note")!.textContent = "";
         cellOptions.hidden = cellOptions.disabled = editor.selection.focus.kind !== "cell" || !allowsFormatSnapshot(editor);
         updateScope();
@@ -339,12 +350,14 @@ export function mountFormatCopy(doc: Document, editor: Interaction, hooks: {
       return "원본 모양을 다시 가져오세요.";
     const reason = formatCopySelectionReason(editor);
     if (reason) return reason;
-    if (!["text", "cells"].includes(editor.selection.kind)) return "대상 블록을 선택하세요.";
+    const paragraphAtCaret = editor.selection.kind === "caret" &&
+      (sample?.mode ?? shared?.transfer?.mode) === "paragraph";
+    if (!paragraphAtCaret && !["text", "cells"].includes(editor.selection.kind)) return "대상 블록을 선택하세요.";
     if (sample?.snapshot?.cell && editor.selection.focus.kind !== "cell")
       return "셀 모양을 적용할 표 셀의 블록을 선택하세요.";
     if (sample && nested(editor.selection.focus) && !sample.snapshot) return "현재 복사한 모양은 중첩 셀에 적용할 수 없습니다.";
     return "";
   };
-  const paste = () => { const reason = pasteReason(); if(reason){hooks.feedback(Error(reason));hooks.focus();return;}run(); };
-  return { run, copy: run, paste, pasteReason, sync: update };
+  const paste = () => { const reason = pasteReason(); if(reason){hooks.feedback(Error(reason));hooks.focus();return;}run("paste"); };
+  return { run, copy: () => run(editor.selection.kind === "cells" ? "paste" : "copy"), paste, pasteReason, sync: update };
 }

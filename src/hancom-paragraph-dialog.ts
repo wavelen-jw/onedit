@@ -98,7 +98,7 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     // Keep the vertical alignment control after the checkboxes.
     other.append(rows.get('verticalAlign')!);
   }
-  const extra=root.querySelector<HTMLSelectElement>("[name=paragraphAdjustment]")?.closest<HTMLElement>("div");
+  const extra=root.querySelector<HTMLElement>("[data-paragraph-adjustments]");
   const extraDetails = extra && formatDisclosure("여백·들여쓰기 증감", extra);
   if (extra) extra.hidden = false;
   const tabEditor=root.querySelector<HTMLElement>("[data-tab-stops-draft]");
@@ -126,8 +126,14 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     target.append(palette.row);palettes.set(name,palette);
   }
   const borders=group(3,"테두리"),edges=document.createElement("div");edges.className="paragraph-edge-picker";let edge="Left";const edgeButtons:HTMLButtonElement[]=[];
+  const all = document.createElement("button");
+  all.type = "button"; all.dataset.paragraphEdge = "All"; all.textContent = "네 면";
+  let useAll = true;
+  all.onclick = () => { useAll = true; sync(); };
+  edges.append(all);
+  const directions = ["Left","Right","Top","Bottom"];
   for(const [side,text]of [["Left","왼쪽"],["Right","오른쪽"],["Top","위"],["Bottom","아래"]]){
-    const b=document.createElement("button");b.type="button";b.textContent=text;b.dataset.paragraphEdge=side;b.onclick=()=>{edge=side;sync();};edges.append(b);edgeButtons.push(b);
+    const b=document.createElement("button");b.type="button";b.textContent=text;b.dataset.paragraphEdge=side;b.onclick=()=>{edge=side;useAll=false;sync();};edges.append(b);edgeButtons.push(b);
     move(["type","width"].map(k=>`border${side}.${k}`),borders,3);for(const [k,label]of [["type","종류"],["width","굵기"]])caption(`border${side}.${k}`,label);
     colorProxy(`border${side}.color`,borders,'색',`${text} 문단 테두리 색`);
   }
@@ -160,17 +166,41 @@ export function mountHancomParagraphDialog(root: HTMLElement, nestedParagraph = 
     for(const r of firstRadios)r.checked=r.value===mode.value;
     for(const r of listRadios)r.checked=r.value===listMode?.value;
     for(const {proxy,source}of toggles){proxy.checked=source.value==="true";proxy.indeterminate=source.value==="";proxy.disabled=source.disabled||(!proxy.checked&&!!source.querySelector<HTMLOptionElement>('option[value="true"]')?.disabled);proxy.title=source.title;}
-    for(const b of edgeButtons)b.setAttribute("aria-pressed",String(b.dataset.paragraphEdge===edge));
+    for (const {proxy} of toggles) {
+      if (panels[1].contains(proxy)) proxy.closest("label")!.hidden = proxy.disabled;
+    }
+    const vertical = rows.get("verticalAlign");
+    if (vertical && fields.get("verticalAlign")?.disabled) vertical.hidden = true;
+    if (flow) flow.hidden = !panels[1].querySelector("input:not(:disabled),select[name=verticalAlign]:not(:disabled)");
+    all.setAttribute("aria-pressed",String(useAll));
+    for(const b of edgeButtons)b.setAttribute("aria-pressed",String(!useAll&&b.dataset.paragraphEdge===edge));
   }
   nav.addEventListener("click", () => { revealRequestedGroup(); sync(); });
   revealRequestedGroup();
   const events = {signal:lifetime.signal};
-  root.addEventListener("change",sync,events);
+  // Mirror only the field the user explicitly changed. Opening or changing
+  // sides must not normalize different borders in an imported document.
+  root.addEventListener("change",event=>{
+    const field = event.target as HTMLInputElement;
+    const key = /^border(Left|Right|Top|Bottom)\.(type|width|color)$/.exec(field.name);
+    if (useAll && key && key[1] === edge) {
+      for (const side of directions) {
+        if (side === edge) continue;
+        const control = fields.get(`border${side}.${key[2]}`);
+        if (!control || control.disabled) continue;
+        if (control instanceof HTMLSelectElement && ![...control.options].some(option=>option.value===field.value))
+          control.add(new Option(field.value,field.value));
+        control.value=field.value;
+        control.dispatchEvent(new Event("change"));
+      }
+    }
+    sync();
+  },events);
   root.addEventListener("input",sync,events);
   root.addEventListener("invalid",event=>{
     const field=event.target as HTMLInputElement;
     const side=/^border(Left|Right|Top|Bottom)\./.exec(field.name)?.[1];
-    if(side) edge=side;
+    if(side) { edge=side; useAll=false; }
     if(field.name==="firstLineAmount")tabs[0].click();
     const details=field.closest("details");
     if(details)details.open=true;

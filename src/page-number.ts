@@ -3,9 +3,9 @@ import type { RhwpAdapter } from "./adapter.js";
 import { coreRuntimeHasCapability } from "./core-runtime.js";
 import { copy, type Selection } from "./model.js";
 
-type FooterPosition = 4 | 5 | 6;
-export type PageNumberChange = { position: FooterPosition | 0 } | { removeBody: number };
-export type PageNumberState = { position: number | null; owners: number[]; bodyOffsets: number[] };
+type NumberPosition = 1 | 2 | 3 | 4 | 5 | 6;
+export type PageNumberChange = { position: NumberPosition | 0; start?:number } | { removeBody: number };
+export type PageNumberState = { start?:number|null; position: number | null; owners: number[]; bodyOffsets: number[] };
 
 export function readPageNumbers(a: RhwpAdapter, sec: number, para: number) {
   return a.call("getEditorPageNumbers", sec, para);
@@ -50,15 +50,23 @@ export function preparePageNumber(a: RhwpAdapter, s: Selection, change: PageNumb
       return {kind: "caret", focus: {...p, offset: a.logical(p, caret > bodyOffset ? caret - 1 : caret)}};
     };
   }
-  if (![0, 4, 5, 6].includes(change.position)) throw Error("쪽 번호 위치를 확인하세요.");
-  if (state.position === change.position || change.position === 0 && state.position === null) return;
-  const owners = change.position === 0 ? state.owners : [state.owners.at(-1) ?? 0];
+  const {position,start}=change;
+  if (!Number.isInteger(position)||position<0||position>6) throw Error("쪽 번호 위치를 확인하세요.");
+  if (start!==undefined && (!position || !Number.isSafeInteger(start)||start<1||start>65535))
+    throw Error("시작 번호는 1~65535 사이 정수로 입력하세요.");
+  const restart=start!==undefined && start!==state.start;
+  const move=state.position!==position && !(position===0 && state.position==null);
+  if (!move&&!restart) return;
+  const owners = move ? (position === 0 ? [...state.owners] : [state.owners.at(-1) ?? 0]) : [];
+  if (restart&&!owners.includes(0)) owners.push(0);
   const bodyOwner = (para: number) => ({kind: "body" as const, sec: p.sec, para, offset: 0});
   for (const para of owners) a.assertEditable(bodyOwner(para));
   const text = owners.map(para => a.text(bodyOwner(para)));
   return () => {
-    a.call("setEditorPageNumber", p.sec, change.position);
-    if (readPageNumbers(a, p.sec, p.para).position !== (change.position || null) ||
+    if (move) a.call("setEditorPageNumber", p.sec, position);
+    if (restart) a.call("setEditorPageNumberStart", p.sec, start);
+    const updated=readPageNumbers(a,p.sec,p.para);
+    if (updated.position !== (position || null) || (restart && updated.start!==start) ||
         owners.some((para, i) => a.text(bodyOwner(para)) !== text[i]))
       throw Error("쪽 번호 적용 후 본문 또는 쪽 번호를 확인할 수 없습니다.");
     return copy(s);

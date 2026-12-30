@@ -1092,7 +1092,6 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 .workspace-classic #format[data-format-kind="paragraph"] #paragraph-panel-1 details { grid-column:1/-1; font-size:10px; }
 .workspace-classic #format[data-format-kind="paragraph"] #fields [data-tab-stops-draft] { grid-column:1/-1; }
 .workspace-classic #format[data-format-kind="paragraph"] #fields [data-paragraph-group="자동 탭"] { grid-template-columns:1fr; }
-.workspace-classic #format[data-format-kind="paragraph"] #fields [data-paragraph-group="자동 탭"] label { grid-template-columns:minmax(0,1fr) 90px; }
 .workspace-classic #format[data-format-kind="paragraph"] #fields [data-tab-stops-draft] fieldset { display:block; }
 .workspace-classic #format[data-format-kind="paragraph"] [data-tab-stops-draft] fieldset > div { min-height:190px; border:1px solid #ddd; padding:6px; margin-bottom:6px; }
 .workspace-classic #format[data-format-kind="paragraph"] [data-tab-stops-draft] fieldset > div > div { display:grid; grid-template-columns:75px 1fr 1fr 45px; gap:4px; margin-bottom:4px; }
@@ -1290,11 +1289,11 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 #shortcut-results .shortcut-alternatives dt { font-weight:600; }
 #shortcut-results .shortcut-alternatives dd { margin:0; overflow-wrap:anywhere; }
 #shortcut-results .shortcut-result-scroll { min-height:100px; flex:1; overflow:auto; margin:0 16px; border:1px solid var(--ui-line,#ccd5e0); }
-#shortcut-results table { border-collapse:separate; border-spacing:0; table-layout:fixed; width:100%; min-width:1200px; font-size:13px; line-height:1.4; }
+#shortcut-results table { border-collapse:separate; border-spacing:0; table-layout:fixed; width:100%; min-width:0; font-size:13px; line-height:1.4; }
 #shortcut-results caption { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 #shortcut-results .shortcut-col-function { width:17%; }
-#shortcut-results .shortcut-col-native { width:13%; }
-#shortcut-results .shortcut-col-edit { width:14%; }
+#shortcut-results .shortcut-col-native { width:12%; }
+#shortcut-results .shortcut-col-edit { width:13%; }
 #shortcut-results .shortcut-col-state { width:9%; }
 #shortcut-results .shortcut-col-detail { width:6%; }
 #shortcut-results :is(th,td) { padding:6px 10px; border:0; border-bottom:1px solid var(--ui-line,#e1e7ef); text-align:left; vertical-align:middle; white-space:normal; word-break:keep-all; overflow-wrap:break-word; }
@@ -2160,7 +2159,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 #textbox-edit-dialog p { margin:0; font-size:12px; line-height:1.5; }
 #textbox-edit-dialog .manager-footer { display:flex; flex-wrap:wrap; gap:8px; padding:12px 16px; }
 
-#shortcut-results .shortcut-col-reason { width:14%; }
+#shortcut-results .shortcut-col-reason { width:18%; }
 #shortcut-results .shortcut-result-reason { font-size:12px; line-height:1.4; color:#6b481c; }
 
 /* RHW51: filename correction stays editable; compact read-only/settings dialogs. */
@@ -2245,7 +2244,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 #selection-tools .selection-icon-button svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5; }
 .workspace-modern #selection-tools .selection-bold { font-weight:700; }
 .workspace-modern #selection-tools .selection-bold[aria-pressed=mixed] { background:repeating-linear-gradient(135deg,#e5edf6cc 0 4px,#ffffff80 4px 8px); }
-#selection-tools .selection-bold[data-value-state=mixed]>[data-format-state-note] { display:none; }
+#selection-tools .selection-bold[data-value-state=mixed]>[data-format-state-note] { display:inline; font-weight:700; }
 #selection-tools [data-format-state-note] { font:10px/1 system-ui,sans-serif; }
 #selection-tools output { order:2; flex-basis:100%; min-width:0; color:var(--floating-muted); font:10px/14px system-ui,sans-serif; overflow-wrap:anywhere; }
 #selection-tools .selection-default-note { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
@@ -2300,6 +2299,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 /* RHW61: one inline block list anchored to the actual caret line. */
 .workspace-modern .ui2-slash-inline { position:fixed;margin:0;padding:6px;box-sizing:border-box;max-width:calc(100vw - 16px);overflow:auto; }
 .ui2-slash-inline form { display:flex;flex-direction:column;gap:4px;max-height:none; }
+.ui2-slash-inline .slash-query-label { position:sticky;top:0;z-index:2;background:var(--popup-surface,white);box-shadow:0 -6px 0 var(--popup-surface,white);flex-shrink:0; }
 .ui2-slash-inline .slash-category { padding:4px 8px;font:600 11px/16px system-ui;color:#667085; }
 .ui2-slash-inline #slash-results { display:block;max-height:none;overflow:visible; }
 .ui2-slash-inline #slash-results button { display:flex;align-items:center;gap:8px;min-height:30px;height:30px;width:100%;padding:4px 8px;font:13px/20px system-ui; }
@@ -2509,7 +2509,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 @media(max-width:720px) { .workspace-modern #main-menu {height:auto;flex-wrap:wrap;} }
 
 /* Approved compact toolbar: source commands remain in their menus. */
-.workspace-classic :is(#format-bar,#toolbar) :is(#italic,#underline),
+.workspace-classic :is(#format-bar,#toolbar) #italic,
 .workspace-modern #format-bar :is([data-command-proxy="#character"],[data-command-proxy="#paragraph"],[data-align="distribute"],[data-align="split"]),
 .workspace-modern :is(#format-additions,#table-tools,#new,#close-document),
 .workspace-modern #toolbar :is(#character,#paragraph) { display:none!important; }
@@ -2542,6 +2542,11 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 .workspace-modern #main-menu .studio-subpanel {position:fixed;z-index:95;box-sizing:border-box;min-width:200px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 20px #182b4328;}
 .workspace-modern #main-menu .studio-submenu:not([open])>.studio-subpanel {display:none;}
 .workspace-modern #main-menu .studio-subpanel>:is(button,details) {width:100%;}
+.workspace-modern #main-menu .studio-menu-reason {
+  width: 17em; max-width: calc(100vw - 56px); margin: 4px; padding: 6px;
+  white-space: normal; line-height: 1.5; font-size: .875em; word-break: keep-all;
+  color: var(--ui-muted,#42536f);
+}
 .workspace-modern #main-menu .studio-subpanel button {background:transparent;border:0;text-align:left;}
 .workspace-modern #main-menu .studio-subpanel button:hover:enabled {background:#edf3fc;}
 .workspace-modern #main-menu :is(button,summary):focus-visible {outline:2px solid #4a78b4;outline-offset:-2px;}
@@ -2685,7 +2690,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 .workspace-modern #format-bar :is(:is(#quick-format,[data-quick-form="quick-format"]),#quick-paragraph) {gap:4px;}
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) .editable-combo:has([name=quickFont]) {width:143px;}
 .workspace-modern :is(#quick-format,[data-quick-form="quick-format"]) .editable-combo:has([name=quickSize]) {width:63px;}
-.workspace-modern #quick-paragraph .editable-combo {width:82px;}
+.workspace-modern #quick-paragraph .editable-combo {width:114px;min-width:114px;}
 .workspace-modern #format-bar .editable-combo input {width:100%;padding-inline:5px;}
 .workspace-modern #format-bar .editable-combo>button {width:19px;min-width:19px;padding:0;}
 .workspace-modern #format-bar .editable-combo-options>button {width:100%;height:auto;min-height:27px;}
@@ -2929,7 +2934,8 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
 .workspace-classic dialog.compact-dialog[open]:is(#format#format[data-format-kind], #paper-dialog.web-paper-dialog) :is(#format-form, form) {
   display: flex;
   flex-direction: column;
-  max-block-size: calc(100dvh - 18px);
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - var(--popup-gutter) - 2px);
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -2946,6 +2952,14 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   overscroll-behavior: contain;
   margin: 0;
   padding: 10px 16px;
+}
+/* The tab strip itself covers the top inset while its fields scroll. */
+.workspace-classic dialog#format#format.compact-dialog[open]:is([data-format-kind="char"], [data-format-kind="paragraph"]) #fields {
+  padding-block-start: 0;
+  scroll-padding-block-start: 52px;
+}
+.workspace-classic dialog#format#format.compact-dialog[open]:is([data-format-kind="char"], [data-format-kind="paragraph"]) #fields > nav {
+  padding-block-start: 10px;
 }
 .workspace-classic #format#format.compact-dialog[open] #fields .cell-tab-panel {
   max-block-size: none;
@@ -2976,12 +2990,14 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
   order: 0;
 }
 .workspace-classic #format#format.compact-dialog[open][data-format-kind="char"] #fields .character-preview {
-  min-block-size: 0;
-  max-block-size: 68px;
-  overflow: auto;
-  padding: 4px 8px;
+  min-block-size: 62px;
+  max-block-size: none;
+  overflow: visible;
+  padding: 8px;
 }
 .workspace-classic #format#format.compact-dialog[open] #fields :is(.character-tab-panel, .paragraph-tab-panel, .cell-tab-panel) {
+  max-block-size: none;
+  overflow: visible;
   padding-block: 6px;
 }
 .workspace-classic #format#format.compact-dialog[open] #fields :is(.character-language-note, .cell-scope-note) {
@@ -3145,6 +3161,7 @@ dialog.compact-dialog[open] button[type="submit"]:not(:disabled) { font-weight: 
 /* One priority boundary for mounted and lazy dialogs. These declarations
    override legacy ID-based property grids. No rule targets document text,
    swatch contents or the drawing layers of a formatting preview. */
+@layer editor-night, popup-surface;
 @layer popup-surface {
   :is(.workspace-classic,.workspace-modern) dialog[open] {
     background-color: white !important;
@@ -3371,8 +3388,8 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
   border-radius: 8px;
   border-color: var(--popup-divider);
 }
-.workspace-classic #table-insert-form fieldset label:not([hidden]) { display: grid; gap: 5px; margin: 0; }
-.workspace-classic #table-insert-form fieldset :is(input,select) { width: 100%; margin: 0; }
+.workspace-classic #table-insert-form fieldset label:not([hidden]):not(:has(input:is([type=checkbox],[type=radio]))) { display: grid; gap: 5px; margin: 0; }
+.workspace-classic #table-insert-form fieldset :is(input:not([type=checkbox],[type=radio]),select) { width: 100%; margin: 0; }
 .workspace-classic #table-insert-form :is(h2,p,output) { margin: 0; }
 .workspace-classic #table-insert-form legend { padding-inline: 5px; font-weight: 600; }
 .workspace-classic #table-insert-form .table-insert-footer { display: flex; border-top: 1px solid var(--popup-divider); padding-top: 12px; }
@@ -3760,7 +3777,7 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
 .workspace-classic [data-object-wrap="BehindText"] .body-wrap-diagram i { z-index: -1; }
 .workspace-classic [data-object-wrap="InFrontOfText"] .body-wrap-diagram i { inset: 4px 5px; }
 
-#shortcut-results .current-shortcuts { min-width:540px; }
+#shortcut-results .current-shortcuts { min-width:0; }
 #shortcut-results .current-shortcuts .shortcut-col-function { width:24%; }
 #shortcut-results .current-shortcuts .shortcut-col-edit { width:32%; }
 #shortcut-results .current-shortcuts .shortcut-col-reason { width:32%; }
@@ -4052,3 +4069,284 @@ dialog:is(.workspace-classic .popup-file-task, .popup-choice-task) .popup-action
   cursor: pointer;
 }
 #co-idle-paused button:disabled { opacity: .6; cursor: wait; }
+
+/* Embedded widths can change continuously as the host splitter moves. */
+.workspace-modern #main-menu > details > div {box-sizing:border-box;overflow:auto;overscroll-behavior:contain;}
+.workspace-modern #main-menu .studio-submenu>summary[aria-disabled=true] {opacity:.55;cursor:not-allowed;}
+.workspace-modern #format-bar #underline {text-decoration:underline;}
+.workspace-modern #format-bar #quick-shade {display:inline-flex;align-items:center;justify-content:center;width:30px;min-width:30px;height:30px;padding:0;border-bottom:5px solid #ffe259;font-weight:600;}
+.workspace-modern #format-bar #quick-paragraph output {top:auto;left:auto;max-width:min(255px,calc(100vw - 16px));}
+.workspace-modern #format-bar #quick-paragraph :is(.editable-combo,input[name=quickSpacing]) {box-sizing:border-box;}
+.workspace-modern #format-tools-overflow-panel :is(.quick-tracking-icon,.quick-spacing-icon)::after {content:attr(aria-label);font:12px system-ui;white-space:nowrap;}
+.workspace-modern #format-tools-overflow-panel :is(.quick-tracking-icon,.quick-spacing-icon) {display:inline-flex;gap:3px;align-items:center;width:auto;min-width:max-content;}
+.workspace-modern #selection-tools {overflow:auto;overscroll-behavior:contain;box-sizing:border-box;}
+.workspace-modern #selection-tools .selection-bold[aria-pressed=mixed] {color:var(--ui-ink,#243853);background:#eef2f6;min-width:32px;}
+
+#remaining-character-map :is(.unicode-grid button,.character-preview,.character-recent button) {
+  font-variant-emoji:text; font-synthesis:none;
+}
+#remaining-character-map .character-recent button {font-family:"함초롬돋움","DejaVu Sans","Segoe UI Symbol",sans-serif;}
+#remaining-character-map .character-detail {word-break:keep-all;overflow-wrap:anywhere;}
+#remaining-character-map .character-tools input {min-width:0;}
+
+#textbox-placement-guide {
+  position:fixed;z-index:110;left:50%;bottom:50px;transform:translateX(-50%);
+  max-width:calc(100vw - 24px);width:max-content;padding:10px 16px;
+  pointer-events:none;border-radius:8px;color:white;background:#133861;
+  box-shadow:0 4px 12px #13284824;font:500 14px/1.5 system-ui;word-break:keep-all;
+}
+
+#review-memo-panel > h3 {padding-right:75px}
+#review-memo-panel > .memo-close {position:absolute;top:12px;right:14px}
+#review-memo-panel section {padding:10px 6px}
+#review-memo-panel .memo-current {border-radius:6px;background:var(--memo-bg,#ecf5ff)}
+#pages .page>.memo-gutter {
+  position:absolute;right:5px;z-index:6;width:26px;min-width:26px;height:25px;
+  display:grid;place-items:center;border:1px solid #90b5ef;border-radius:7px;
+  font:bold 11px/1.2 system-ui;background:#e8f2ff;color:#16488a;padding:0;cursor:pointer;
+}
+#pages .page>.memo-gutter:hover {background:#cde5ff}
+#remaining-notes-edit [data-note-delete] {margin-inline-end:auto}
+#remaining-notes-edit :is([data-note-delete],[data-note-confirm]) {color:#ac202e;border-color:#cc9da2}
+#remaining-notes-edit [hidden] {display:none}
+@media print {#pages .page>.memo-gutter, #textbox-placement-guide {display:none}}
+
+#shortcut-results .shortcut-result-controls > * { min-width:0; max-width:100%; }
+#shortcut-results td :is(.shortcut-result-badge,small), #shortcut-results td.shortcut-result-key,
+#shortcut-results th, #shortcut-results td { white-space:normal; overflow-wrap:anywhere; word-break:keep-all; }
+#shortcut-results :is(th,td) { padding-inline:6px; }
+#shortcut-results .shortcut-result-badge { box-sizing:border-box; max-width:100%; }
+#shortcut-results td small { display:block; margin:2px 0 0; }
+@media(max-width:940px) {
+  #shortcut-results thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  #shortcut-results table, #shortcut-results tbody, #shortcut-results tr, #shortcut-results td, #shortcut-results tbody th {display:block;}
+  #shortcut-results colgroup {display:none;}
+  #shortcut-results tr[data-shortcut-result] td { display:grid;grid-template-columns:minmax(82px,30%) 1fr;column-gap:8px; }
+  #shortcut-results tr[data-shortcut-result] td::before {content:attr(data-label);font-size:11px;color:var(--ui-muted,#51627c);grid-row:1/3;}
+  #shortcut-results .shortcut-result-detail dl {grid-template-columns:84px minmax(0,1fr);}
+  #shortcut-results .shortcut-result-controls {padding-top:3px;}
+  #shortcut-results .shortcut-result-controls select {flex:1 1 auto;}
+  #shortcut-results .shortcut-result-totals {line-height:1.4;word-break:keep-all;}
+  #shortcut-results tr[hidden] {display:none;}
+}
+
+/* 선택 항목은 글자 입력란의 폭을 상속하지 않는다. */
+.workspace-classic #format[data-format-kind="paragraph"] #fields [data-paragraph-group] > label:not([hidden]):has(> input:is([type=radio],[type=checkbox])),
+body.workspace-classic dialog[open] :is(form, #fields, #table-insert-form) label:not([hidden]):has(> input:is([type=radio],[type=checkbox])) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-height: 28px;
+  margin-block: 0;
+  word-break: keep-all;
+}
+.workspace-classic #format[data-format-kind="paragraph"] #fields [data-paragraph-group] > label > input:is([type=radio],[type=checkbox]),
+body.workspace-classic dialog[open] :is(form, #fields, #table-insert-form) label > input:is([type=radio],[type=checkbox]) {
+  order: -1; flex: none; width: 15px; min-width: 15px; height: 15px; min-height: 15px;
+  margin: 0; padding: 0;
+}
+.workspace-classic #format[data-format-kind="paragraph"] #fields [data-paragraph-group] > label:has(> input[type=checkbox]),
+#table-insert-form fieldset > label:has(input:is([name=keepSeparator],[name=inline])),
+#table-key-draft .split-fields label:has(input[type=checkbox]) { grid-column: 1 / -1; }
+#table-key-draft .split-fields { display: grid; gap: 14px 20px; padding-block: 6px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#table-key-draft .split-fields label { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+#table-key-draft .split-fields input[type=number] { width: 6em; min-width: 0; }
+#header-footer-form .header-footer-fields :is(label, textarea, input, select) { font-size: 14px; }
+.workspace-classic dialog:is(#format#format[data-format-kind],#paper-dialog.web-paper-dialog).compact-dialog[open] {
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0;
+}
+.workspace-classic #format#format #fields :is(.paragraph-first-amount,.object-color-popup label) {
+  display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px;
+}
+.workspace-classic #format#format #fields :is(.paragraph-first-amount,.object-color-popup label) input {
+  flex: 1; min-width: 0;
+}
+.workspace-classic #format#format #fields :is(.format-disclosure, legend, summary) { word-break: keep-all; }
+.workspace-classic #format#format #fields .font-field-control { align-items: stretch; grid-template-columns: minmax(0,1fr) 32px; }
+.workspace-classic #format#format #fields .font-field-control > :is(input,button) {
+  min-height: 32px; height: 32px; margin: 0;
+}
+.workspace-classic #format#format #fields .font-field-control > button {
+  display: grid; place-items: center; width: 32px; padding: 0; font-size: 16px; line-height: 1;
+}
+.workspace-classic #format#format #fields .character-preview small {
+  display: block; max-height: none; white-space: normal; overflow-wrap: anywhere; font-size: 12px;
+}
+.workspace-classic #format#format #fields .character-preview [data-font-preview] {
+  transform-origin: left center; line-height: 1.5; white-space: normal; overflow-wrap: anywhere;
+}
+.workspace-classic #format#format #fields [data-character-toggle][aria-pressed=false]:focus:not(:focus-visible) {
+  box-shadow: none; outline: none; border-color: #c8d3e3; background: white; color: inherit;
+}
+.workspace-classic #format#format #fields [data-character-toggle]:focus-visible {
+  outline: 2px dashed #254677; outline-offset: 2px;
+}
+.workspace-classic #format#format #fields [data-cell-edge][aria-pressed=true] {
+  color: #103e97; font-weight: 650; background: #dceaff; border-color: #316ac4;
+  box-shadow: inset 0 -2px #316ac4;
+}
+
+.workspace-classic #format#format[data-format-kind=char] #fields #character-panel-1 .character-preview { display: flex; }
+.workspace-classic #format#format[data-format-kind=char] #fields .character-attributes {
+  display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); gap: 4px;
+}
+.workspace-classic #format#format[data-format-kind=char] #fields .character-attributes [data-character-toggle] {
+  width: 100%; min-width: 0; height: 52px; padding: 0; border-radius: 4px; line-height: 1.3;
+}
+.workspace-classic #format#format #fields [data-character-toggle]::after {
+  content: attr(aria-label); display: block; line-height: 1.5; font-size: 12px; font-style: normal;
+  font-weight: 500; margin-top: 2px; white-space: nowrap;
+}
+.workspace-classic #format#format #fields [data-character-group="배경"] :is(.character-color-palette,small) {
+  grid-column: 1 / -1; max-width: 100%;
+}
+.workspace-classic #format#format #fields [data-character-group="배경"] .character-color-palette { grid-template-columns: 90px 92px; }
+@media (max-width: 630px) {
+  .workspace-classic #format#format[data-format-kind=char] #fields .character-attributes { grid-template-columns: repeat(5,minmax(0,1fr)); }
+}
+
+.workspace-classic #table-insert-form [data-separators],
+.workspace-classic #table-insert-form [data-separators] > label:has(input[type=text]) { grid-column: 1 / -1; }
+#format#format #fields [data-paragraph-adjustments] > div {
+  display: grid; align-items: center; gap: 8px; grid-template-columns: 1fr 36px 7em 36px; margin: 8px 0;
+}
+#format#format #fields [data-paragraph-adjustments] output { min-width: 0; padding: 0; text-align: center; }
+#format#format #fields [data-paragraph-adjustments] button { min-width: 0; min-height: 32px; padding: 0; font-size: 16px; }
+#format#format #fields .paragraph-edge-picker { flex-wrap: wrap; }
+
+.workspace-classic #number-manager #number-manager-tabs { min-height: 0; height: min(285px,44dvh); box-sizing: border-box; padding: 10px 0; }
+.workspace-classic #number-manager #number-manager-tabs [role=tabpanel] > section > label {
+  display: grid; grid-template-columns: minmax(78px, 30%) minmax(0,1fr); gap: 12px; font-size: 13px;
+}
+.workspace-classic #number-manager #number-manager-tabs select { width: 100%; }
+.workspace-classic #number-manager #number-manager-tabs [data-manager-group=definition] {
+  display: grid; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); align-content: start;
+}
+#number-manager-tabs [data-manager-group=definition] label { display: grid; gap: 4px; }
+#number-manager-tabs [data-manager-group=definition] label:first-child {grid-column: 1 / -1;}
+#number-manager #number-manager-form {display:flex;flex-direction:column; max-height:calc(100dvh - 72px);}
+#number-manager #number-manager-form :is(h2, footer) { flex: none; }
+#number-manager #number-manager-tabs { overflow:auto; }
+.workspace-classic #number-manager #number-manager-form :is(.manager-note,.manager-status) {
+  font-size: 13px; min-height: 1.45em; margin: 4px 0; line-height: 1.45;
+}
+.workspace-classic #number-manager #number-manager-form .manager-note {min-height: 3em;}
+.workspace-classic #format#format #fields [data-paragraph-lists] label:not([hidden]):not(:has(input)) {
+  display:grid; grid-template-columns: 10em minmax(0,1fr); gap: 8px; align-items: center; white-space: nowrap;
+}
+.workspace-classic #format#format #fields [data-paragraph-lists] label select { width:100%; min-width:0;max-width:none; }
+@media(max-width: 580px) {
+  .workspace-classic #format#format #fields [data-paragraph-lists] label:not([hidden]):not(:has(input)) { grid-template-columns: minmax(0,1fr); }
+  .workspace-classic #number-manager #number-manager-tabs [role=tabpanel] > section > label { grid-template-columns: minmax(0,1fr); gap: 4px; }
+}
+
+/* A host that owns the save command also owns the durable version label.
+   Keep the state and error announcements in the editor for other hosts. */
+html:has(meta[name="onedit-host-save"][content="request-v1"]) .workspace-modern
+  #workspace-save-state:is([data-state=clean],[data-state=dirty]) { display:none; }
+
+/* An embedded window follows the containing iframe's color-scheme.
+   Keep paper, native drawing, printed output, colour samples and previews intact. */
+@media screen and (prefers-color-scheme:dark) and (forced-colors:none) {
+  .workspace-modern {
+    color-scheme:dark;
+    --ui-surface:#202937; --ui-canvas:#101721; --ui-soft:#2a3647;
+    --ui-ink:#edf2fb; --ui-text:var(--ui-ink); --ui-muted:#b1bfd5; --ui-line:#415065;
+    --ui-accent:#9ac6ff; --ui-selected:#29466b; --ui-radius:7px;
+    --ui-ring:0 0 0 2px #92bbff80; --memo-bg:var(--ui-selected);
+    --popup-ink:var(--ui-ink); --popup-muted:var(--ui-muted);
+    --popup-divider:var(--ui-line); --popup-line:var(--ui-line);
+    --popup-selected:var(--ui-selected); --popup-tint:var(--ui-soft);
+    --popup-blue-dark:var(--ui-accent);
+  }
+  .workspace-modern #pages .page {color-scheme:light;color:#171717;background-color:white}
+  .workspace-modern :is(#viewport,#pages,.layout) {background-color:var(--ui-canvas)}
+  .workspace-modern :is(.editor-shade-preview,.paper-preview,.char-preview,[data-char-preview]) {color-scheme:light}
+  @layer editor-night {
+    /* Older dialog rules use ID selectors. Only override painted controls;
+       do not restyle document content, illustration fills or colour pickers. */
+    .workspace-modern :is(header.workspace-main-titlebar,#main-menu,#toolbar,#format-bar,#workspace-quickbar,footer,
+      #selection-properties,#navigation-panel,dialog,.ui2-slash-menu,#co-bar,#co-directory,
+      #format-tools-overflow-panel,#selection-tools,#workspace-status-notice-body>:not([hidden])) {
+        background-color:var(--ui-surface)!important;
+        border-color:var(--ui-line)!important;
+        color:var(--ui-ink)!important;
+    }
+    .workspace-modern :is(#main-menu details>div,#main-menu details>section,#main-menu [role=menu],#main-menu details>.studio-subpanel,
+      .menu-grid,.menu-grid-panel,.studio-menu-panel,.studio-submenu,.menu-branch-panel,.combo-list,
+      .ui2-panel-heading,.quick-color-menu,.combo-panel,[role=listbox],
+      #body-context-menu,#table-context-menu,#picture-context-menu,#shape-context-menu,.table-context-submenu,
+      .object-color-popup,.text-color-popup,.mobile-edit-choices,
+      dialog :is(header,h2,nav,footer,menu,fieldset,legend,form,.dialog-title,.manager-footer,.dialog-fields,.dialog-actions,.compact-footer,
+        [role=tablist],[role=tabpanel],.popup-heading,.popup-actions,.popup-body,.dialog-heading,.dialog-body,.form-fields,.group,
+        .memo-heading,.format-disclosure,.format-disclosure>summary,.form-actions,.group-row,.row-fields)) {
+      color:var(--ui-ink)!important;
+      border-color:var(--ui-line)!important;
+      background-color:var(--ui-surface)!important;
+    }
+    .workspace-modern :is(#main-menu,#toolbar,#format-bar,footer,header,#selection-properties,#navigation-panel,
+        #format-tools-overflow-panel,.ui2-slash-menu,#selection-tools,#co-bar,#co-directory,dialog,[role=listbox])
+      :is(button:not([style*="background"]):not([data-color]):not([class*="swatch"]),summary,.file,select,textarea,
+          input:not([type=color]):not([type=range]):not([type=checkbox]):not([type=radio])) {
+      background-color:var(--ui-soft)!important;
+      border-color:var(--ui-line)!important;
+      color:var(--ui-ink)!important;
+    }
+    .workspace-modern :is(dialog,#main-menu,#toolbar,#format-bar,.ui2-slash-menu,#navigation-panel,
+      #selection-tools,#selection-properties,footer,#co-directory,header.workspace-main-titlebar)
+      :is(h1,h2,h3,h4,legend,label,dt,dd,.label,.menu-label,.quick-label,small,kbd,output,.hint,
+        .menu-grid-shortcut,.menu-grid-label,.menu-grid-key,.menu-key,.caption) {
+      color:var(--ui-ink)!important;
+    }
+    .workspace-modern :is(#main-menu,#toolbar,#format-bar,dialog,.ui2-slash-menu,
+        #selection-properties,#navigation-panel,#selection-tools,footer,header,[role=listbox])
+      :is(button:disabled,[aria-disabled=true],select:disabled,input:disabled) {
+      color:var(--ui-muted)!important;
+      background-color:var(--ui-surface)!important;
+    }
+    .workspace-modern :is(dialog,#main-menu,#toolbar,#format-bar,.ui2-slash-menu,#co-bar,
+        #format-tools-overflow-panel,#selection-tools,#selection-properties,footer,header,[role=listbox])
+      :is(button:hover:not(:disabled),summary:hover,details[open]>summary,button[aria-pressed=true],
+        button[aria-selected=true],button[type=submit],button.primary,[role=option][aria-selected=true]):not([data-color]):not([style*="background"]) {
+      color:#e4f0ff!important; background-color:var(--ui-selected)!important; border-color:#82b6ff!important;
+    }
+    .workspace-modern #co-bar #co-status {color:#81e1b9!important}
+    .workspace-modern #co-bar[data-mode=stop] #co-status {color:#ffb2b3!important}
+    .workspace-modern #co-bar[data-mode=wait] #co-status {color:#ffcf88!important}
+    .workspace-modern #co-bar #co-near {color:#ffe2ae!important; background-color:#553a17!important}
+    .workspace-modern #workspace-status-notice-body {background-color:transparent!important}
+    .workspace-modern #workspace-status-notice-body :is(p,ul,li,small) {color:var(--ui-muted)!important}
+    .workspace-modern #workspace-status-notice-body strong {color:var(--ui-ink)!important}
+    .workspace-modern #workspace-document-title {color:var(--ui-ink)!important}
+    .workspace-modern :is(#workspace-save-state,#status,.menu-grid-shortcut,footer .status-command) {color:var(--ui-muted)!important}
+    .workspace-modern :is(dialog p:not(.character-preview p),#format-bar label>span,#co-directory p) {
+      color:var(--ui-muted)!important;
+    }
+    .workspace-modern dialog#format .character-preview small {color:#485979!important}
+    .workspace-modern dialog :is(.character-preview,.character-preview>*) {
+      color-scheme:light; background-color:#fff; color:#182131;
+    }
+    .workspace-modern dialog :is(.paragraph-align-icon,.cell-align-icon) i {background-color:currentColor}
+    .workspace-modern dialog .paragraph-align-icon.align-distribute i:nth-child(even) {
+      background:repeating-linear-gradient(to right,currentColor 0 3px,transparent 3px 5px);
+    }
+    .workspace-modern dialog :is([role=alert],[data-error=true]) {color:#ffb2b3!important}
+    .workspace-modern dialog :is(.memo-current,blockquote) {
+      color:var(--ui-ink)!important;background:var(--ui-soft)!important;border-color:var(--ui-accent)!important;
+    }
+    .workspace-modern dialog::backdrop {background-color:rgb(0 5 14 / .5)!important}
+    .workspace-modern dialog :is(input,textarea)::placeholder {color:#b0bac9!important}
+    .workspace-modern :is(dialog,.ui2-slash-menu,#main-menu) hr {border-color:var(--ui-line)!important}
+  }
+}
+
+
+/* Keep the indicator in the near margin on a narrow viewer, including a
+   manually enlarged sheet. The quote anchor still determines its page. */
+@media screen and (max-width:700px) {
+  #pages .page>.memo-gutter {right:auto;left:5px}
+}

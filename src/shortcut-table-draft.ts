@@ -116,6 +116,7 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
     }
     fields.replaceChildren();
     let firstControl: HTMLElement = rows;
+    fields.classList.toggle('split-fields', next === 'cell-split');
     fields.classList.toggle('track-delete-fields', next !== 'cell-split');
     if (next === 'cell-split') fields.append(label('줄 수',rows),label('칸 수',cols),label('줄 높이를 같게',equal));
     if (!tracks) {

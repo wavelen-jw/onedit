@@ -34,7 +34,7 @@ export function submitFormatDraft(
     const props = read(); // Invalid drafts stay retryable and never consume History.
     const list = readList?.();
     const adjustment = readAdjustment?.();
-    if(adjustment && (list || Object.keys(props).length)) throw Error("문단 증감과 다른 서식은 따로 적용하세요. 초안은 유지됩니다.");
+    if(adjustment && (list || Object.keys(props).length)) throw Error("문단마다 다른 값을 조절 중입니다. 증감을 먼저 적용하거나 0으로 되돌린 후 다른 서식을 적용하세요.");
     if (adjustment || list || Object.keys(props).length || tablePlacement) {
       const command: Command = adjustment ? paragraphAdjustmentCommand(adjustment)
         : list ? { type: "paragraph-list", list, props }

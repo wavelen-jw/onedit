@@ -55,6 +55,30 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
  field(notes.body,'주석',owner); field(notes.body,'주석 문단',paragraph); field(notes.body,'내용',noteText);
  field(notes.body,'정렬',alignment); field(notes.body,'글자 크기 (pt)',fontSize); field(notes.body,'굵기',bold);
  notes.ok.textContent = '적용';
+ const askDelete=button('주석 삭제',()=>{
+  if(!view||!notes.guard.ready())return;
+  const what=view.target.kind==='footnote'?'각주':'미주';
+  confirmLabel.textContent=`${what} ${view.number} 전체를 삭제할까요?${hasDraft()?' 입력 중인 변경도 사라집니다.':''}`;
+  notes.body.hidden=true;notes.note.hidden=true;notes.ok.hidden=true;askDelete.hidden=true;
+  decision.hidden=false;notes.status.textContent='';keepNote.focus();
+ });
+ askDelete.dataset.noteDelete='';notes.ok.parentElement!.prepend(askDelete);
+ const decision=doc.createElement('div'),confirmLabel=doc.createElement('p');
+ const keepNote=button('돌아가기',()=>{normalNote();askDelete.focus();});
+ const confirmDelete=button('삭제',()=>{
+  if(!view||!notes.guard.ready()||decision.hidden)return;
+  try{
+   if(actions.inFlight()||!sameFormatTarget(notes.target,editor.capture()))throw Error('문서 또는 선택이 바뀌었습니다. 다시 여세요.');
+   editor.execute({type:'remaining-edit',change:{kind:'note-delete',target:view.target,expected:view}},notes.target);
+   notes.guard.consume();closeEditorDialog(notes.dialog);actions.changed();actions.focus();
+  }catch(e){notes.status.textContent=editorFeedbackText(e);}
+ });
+ confirmDelete.dataset.noteConfirm='';decision.append(confirmLabel,keepNote,confirmDelete);
+ notes.body.after(decision);
+ const normalNote=()=>{
+  decision.hidden=true;notes.body.hidden=false;notes.note.hidden=false;notes.ok.hidden=false;askDelete.hidden=false;
+ };
+ notes.form.addEventListener('submit',e=>{if(!decision.hidden){e.preventDefault();e.stopImmediatePropagation();}},{capture:true});
  let rows: ReturnType<typeof noteCatalog> = [], view: ReturnType<typeof noteView> | undefined;
  let initialText = '', currentOwner = '0', currentParagraph = '0';
  const hasDraft = () => noteText.value !== initialText || !!(alignment.value || fontSize.value || bold.value);
@@ -76,6 +100,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
   const row = rows[Number(owner.value)];
   if (!row) throw Error('주석을 고르세요.');
   view = noteView(editor.adapter,row.target);
+  askDelete.textContent=(view.target.kind==='footnote'?'각주':'미주')+' 삭제';
   paragraph.replaceChildren(...view.texts.map((_,i)=>new Option(String(i+1),String(i))));
   paragraph.value = String(index < view.texts.length ? index : 0);
   currentOwner = owner.value;
@@ -90,6 +115,7 @@ export function mountRemainingShortcutUI(doc:Document,editor:Interaction,actions
   readNoteParagraph();
  };
  const openNote = (preferred?: NoteTarget, index = 0) => {
+  normalNote();
   rows = noteCatalog(editor.adapter);
   if (!rows.length) throw Error('현재 문서에 각주·미주가 없습니다.');
   const requested = preferred ?? noteAtCaret(editor.adapter,editor.selection,rows);

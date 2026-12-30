@@ -14,20 +14,27 @@ export function mountPageNumber(doc: Document, editor: Interaction, actions: {
   const dialog = doc.createElement('dialog'); dialog.id = 'page-number-dialog'; dialog.className = 'manager-dialog'; dialog.setAttribute('aria-label', '쪽 번호 매기기');
   const form = doc.createElement('form'); form.id = 'page-number-form';
   const title = doc.createElement('h2'); title.textContent = '쪽 번호 매기기';
-  const label = doc.createElement('label'); label.textContent = '쪽 아래 위치';
+  const label = doc.createElement('label'); label.textContent = '번호 위치';
   const kind = doc.createElement('select'); kind.name = 'pageNumberPosition';
-  for (const [value, text] of [['4', '왼쪽'], ['5', '가운데'], ['6', '오른쪽']]) {
+  for (const [value, text] of [
+    ['1','위쪽 왼쪽'], ['2','위쪽 가운데'], ['3','위쪽 오른쪽'],
+    ['4','아래쪽 왼쪽'], ['5','아래쪽 가운데'], ['6','아래쪽 오른쪽'],
+  ]) {
     const option = doc.createElement('option'); option.value = value; option.textContent = text; kind.append(option);
   }
   label.append(kind);
+  const startLabel=doc.createElement('label');startLabel.textContent='시작 번호';
+  const start=doc.createElement('input');start.type='number';start.name='pageNumberStart';
+  start.min='1';start.max='65535';start.step='1';start.placeholder='이전 구역에 이어서';
+  startLabel.append(start);
   const preview = doc.createElement('p'); preview.setAttribute('role', 'status');
-  const note = doc.createElement('p'); note.className = 'manager-note'; note.textContent = '현재 구역의 각 쪽 아래에 번호를 표시합니다. 새 번호의 기본 모양은 - 1 - 입니다.';
+  const note = doc.createElement('p'); note.className = 'manager-note'; note.textContent = '현재 구역의 쪽 번호를 설정합니다. 시작 번호를 지정하지 않으면 기존 번호를 유지합니다.';
   const footer = doc.createElement('div'); footer.className = 'manager-footer';
   const ok = doc.createElement('button'); ok.type = 'submit'; ok.id = 'page-number-apply'; ok.textContent = '적용';
   const remove = doc.createElement('button'); remove.type = 'button'; remove.id = 'page-number-remove'; remove.textContent = '쪽 번호 지우기';
   const removeBody = doc.createElement('button'); removeBody.type = 'button'; removeBody.id = 'page-number-remove-body'; removeBody.textContent = '본문 번호 지우기';
   const cancel = doc.createElement('button'); cancel.type = 'button'; cancel.textContent = '취소'; cancel.id = 'page-number-cancel'; footer.append(removeBody, remove, cancel, ok);
-  form.append(title, label, preview, note, footer); dialog.append(form); doc.body.append(dialog);
+  form.append(title, label, startLabel, preview, note, footer); dialog.append(form); doc.body.append(dialog);
   const guard = formatInputGuard(form);
   let captured: ReturnType<Interaction['capture']> | undefined;
   let target: ReturnType<typeof pageNumberTarget> | undefined;
@@ -44,7 +51,7 @@ export function mountPageNumber(doc: Document, editor: Interaction, actions: {
     setViewAttribute(launch, 'title', reason || note.textContent!);
     if (!dialog.open) return;
     const message = stale() ? '문서·리비전·선택이 변경되었습니다. 취소 후 다시 여세요.' : reason;
-    ok.disabled = kind.disabled = !!message; ok.title = message;
+    ok.disabled = kind.disabled = start.disabled = !!message; ok.title = message;
     remove.hidden = target?.state.position == null;
     removeBody.hidden = target?.bodyOffset === undefined;
     remove.disabled = removeBody.disabled = !!message;
@@ -56,7 +63,9 @@ export function mountPageNumber(doc: Document, editor: Interaction, actions: {
     try {
       captured = editor.capture();
       target = pageNumberTarget(editor.adapter, captured.selection);
-      kind.value = [4, 5, 6].includes(target.state.position ?? 0) ? String(target.state.position) : '5';
+      start.value=String(target.state.start??'');
+      start.placeholder=target.p.sec===0?'기본값 1':'이전 구역에 이어서';
+      kind.value = [1, 2, 3, 4, 5, 6].includes(target.state.position ?? 0) ? String(target.state.position) : '5';
       guard.open();
       doc.querySelectorAll('#main-menu details[open]').forEach(d => d.removeAttribute('open'));
       showDocumentEditingDialog(dialog); sync(); kind.focus();
@@ -75,7 +84,9 @@ export function mountPageNumber(doc: Document, editor: Interaction, actions: {
   };
   form.onsubmit = event => {
     event.preventDefault();
-    apply({position: Number(kind.value) as 4 | 5 | 6});
+    const position=Number(kind.value) as 1 | 2 | 3 | 4 | 5 | 6;
+    if(!start.reportValidity())return;
+    apply(start.value ? {position,start:start.valueAsNumber} : {position});
   };
   remove.onclick = () => apply({position: 0});
   removeBody.onclick = () => {

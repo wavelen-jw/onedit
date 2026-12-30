@@ -148,7 +148,7 @@ export type Props = Record<
 export type Command =
   | {type:"fit-one-page"; percent:number; source:string; layout:string;
      marks:boolean; codes:boolean; borders:boolean}
-  | {type:"report-block"; role:"text" | typeof import("./report-block-presets.js").slashReportRoles[number]}
+  | {type:"report-block"; role:"text" | "bodyAfterTitle" | typeof import("./report-block-presets.js").slashReportRoles[number]}
   | {type:"replace-matches"; mode:"one"|"ranges"|"document"; includeCells:boolean; query:string; text:string; sensitive:boolean;
      matches:import("./search-edit.js").SearchMatch[]}
   | {type:"textbox-edit";change:import("./textbox-edit.js").TextboxEdit}

@@ -12,7 +12,7 @@ export type ParagraphListChange = {
   custom?: import("./numbering-definitions.js").NumberDefinition;
 };
 export type ListCatalog = {
-  numbers: { id: number; levelFormats: string[]; startNumber?: number; sectionOutline?: boolean }[];
+  numbers: { id: number; levelFormats: string[]; levelExamples?: string[]; startNumber?: number; sectionOutline?: boolean }[];
   bullets: { id: number; char: string }[];
 };
 export const listGroup = "문단 번호·글머리표";
@@ -69,8 +69,20 @@ export function listPlan(raw: Props, change: ParagraphListChange, catalog: ListC
     throw Error("이 번호 모양이 지원하지 않는 수준입니다. 기본 글머리표는 1수준만 지원합니다.");
   if (raw.headType !== mode || (change.explicit && change.mode !== undefined)) props.headType = mode as ListMode;
   if (raw.paraLevel !== level || (change.explicit && change.level !== undefined)) props.paraLevel = level;
+  // Indent the default numbered hierarchy one 10pt step per level. Preserve
+  // manually indented, hanging and named outline styles.
+  const step = 10 * 200;
+  const oldLevel = raw.headType === "Number" ? Number(raw.paraLevel) : 0;
+  if (mode === "Number" && change.level !== undefined && oldLevel !== level &&
+      raw.indentUnits === 0 && (raw.marginLeftUnits === 0 || raw.marginLeftUnits === oldLevel*step))
+    props.marginLeft = level * step;
   if (id !== undefined && (raw.numberingId !== id || (change.explicit && change.definition !== undefined))) props.numberingId = id;
   return { props, create: change.custom ? "custom" as const : id === undefined ? mode === "Bullet" ? "Bullet" as const : "Number" as const : undefined };
+}
+
+export function numberStyleLabel(definition: ListCatalog["numbers"][number]) {
+  const examples = definition.levelExamples?.filter(Boolean).slice(0, 4).join(" / ");
+  return examples ? `${definition.id} · ${examples}` : `번호 모양 ${definition.id}`;
 }
 
 // Draft-only controls; hidden groups and untouched mixed values never mutate Core.
@@ -92,7 +104,7 @@ export function mountParagraphLists(root: HTMLElement, state: FormatState, catal
   mode.value = initialMode;
   const note = document.createElement("small");
   note.textContent = catalog
-    ? "새 번호 정의는 번호 관리에서 만들 수 있습니다."
+    ? "새 번호 모양은 문단 번호 관리에서 만들 수 있습니다."
     : "이 문단의 번호 정보를 읽을 수 없습니다. 기존 번호는 유지됩니다.";
   const captions = [["종류", mode], ["번호·글머리표 모양", definition], ["번호 수준", level]] as const;
   for (const [text, select] of captions) {
@@ -105,22 +117,22 @@ export function mountParagraphLists(root: HTMLElement, state: FormatState, catal
     const defs = ["Number","Outline"].includes(selected) ? catalog?.numbers : selected === "Bullet" ? catalog?.bullets : [];
     if (["Number","Outline","Bullet"].includes(selected)) {
       definition.add(new Option(selected === "Outline" ? "구역 개요 번호" : selected === "Number" ? "기본 번호" : `기본 글머리표 ${defaultBulletCharacter}`, "default"));
-      for (const d of defs ?? []) definition.add(new Option("levelFormats" in d ? `번호 ${d.id}: ${d.levelFormats.join(" / ")}` : `글머리표 ${d.id}: ${d.char}`, String(d.id)));
+      for (const d of defs ?? []) definition.add(new Option("levelFormats" in d ? numberStyleLabel(d) : `글머리표 ${d.id}: ${d.char}`, String(d.id)));
     }
     const initialDefinition = initialMode !== selected ? ""
       : initialMode === "Outline" && state.numberingId === 0 ? "default"
       : defs?.some(d => d.id === state.numberingId) ? String(state.numberingId) : "";
-    definition.value = reset ? "" : initialDefinition;
+    definition.value = reset && ["Number","Outline","Bullet"].includes(selected) ? "default" : initialDefinition;
     level.replaceChildren(new Option("혼합 / 유지", ""));
     for (let i = 0; i < 7; i++) { const o = new Option(`${i + 1}수준`, String(i)); o.disabled = selected === "Bullet" && i !== 0; level.add(o); }
-    level.value = reset ? "" : initialLevel;
+    level.value = reset ? "0" : initialLevel;
     definition.disabled = level.disabled = !catalog || !["Number", "Bullet", "Outline"].includes(selected);
     return initialDefinition;
   };
-  const initialDefinition = populate(false);
+  populate(false);
   mode.disabled = !catalog;
   const touched = new Set<string>();
-  mode.addEventListener("change", () => { touched.add("mode"); touched.delete("definition"); touched.delete("level"); populate(true); });
+  mode.addEventListener("change", () => { touched.add("mode"); touched.delete("definition"); touched.delete("level"); populate(mode.value !== initialMode); });
   definition.addEventListener("change", () => touched.add("definition"));
   level.addEventListener("change", () => touched.add("level"));
   const read = (): ParagraphListChange | undefined => {
@@ -130,9 +142,9 @@ export function mountParagraphLists(root: HTMLElement, state: FormatState, catal
       if (!["None", "Number", "Bullet", "Outline"].includes(mode.value)) throw Error("개요 번호 편집은 미지원입니다.");
       patch.mode = mode.value as ListMode;
     }
-    if (!definition.disabled && definition.value && (definition.value !== initialDefinition || touched.has("definition")))
+    if (!definition.disabled && definition.value && (touched.has("definition") || (mode.value !== initialMode && touched.has("mode"))))
       patch.definition = definition.value === "default" ? "default" : Number(definition.value);
-    if (!level.disabled && level.value && (level.value !== initialLevel || touched.has("level"))) patch.level = Number(level.value);
+    if (!level.disabled && level.value && (touched.has("level") || (mode.value !== initialMode && touched.has("mode")))) patch.level = Number(level.value);
     // A definition/level change on a mixed selection needs an explicit kind.
     if ((patch.definition !== undefined || patch.level !== undefined) && !patch.mode && !["Number", "Bullet", "Outline"].includes(initialMode))
       throw Error("혼합 선택의 종류를 먼저 선택하세요.");

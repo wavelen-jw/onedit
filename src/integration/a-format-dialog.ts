@@ -517,6 +517,7 @@ export function mountFields(
     labels.push({element: adjustments.panel, group: paragraphAdjustmentGroup});
   }
   const validateLayout = kind === "cell" ? () => {} : mountDialogLayout(container, kind, controls);
+  adjustments?.bind();
   if (kind === "char") {
     const note = document.createElement("p"); note.dataset.characterBorderScope = "true";
     note.textContent = "글자 테두리와 단색 배경을 설정합니다. 이 창에서 그림·그라데이션 배경을 편집할 수 없습니다.";

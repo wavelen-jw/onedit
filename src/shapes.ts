@@ -261,6 +261,16 @@ export function prepareTextboxInsert(a: RhwpAdapter, s: Selection, change: Textb
             control.paraIdx===p.para&&control.controlIdx===r.controlIdx))
         throw Error('삽입한 글상자 또는 기존 표의 배치가 일치하지 않습니다.');
     }
+    // Only new user-placed frames receive padding. A small dragged frame
+    // retains the native defaults so its usable size cannot collapse.
+    if (paper && change.width >= 3600 && change.height >= 3000) {
+      const padding={tbMarginLeft:800,tbMarginRight:800,tbMarginTop:500,tbMarginBottom:500};
+      a.call('setShapeProperties',p.sec,p.para,r.controlIdx,JSON.stringify(padding));
+      const actual=a.readModel('getShapeProperties',p.sec,p.para,r.controlIdx);
+      if(Object.entries(padding).some(([key,value])=>actual[key]!==value) ||
+         actual.width!==row.props.width || actual.horzOffset!==paper.x || actual.vertOffset!==paper.y)
+        throw Error('글상자의 크기와 안쪽 여백을 확인할 수 없습니다.');
+    }
     if (paper) return {kind:'caret',focus:{kind:'cell',textbox:true,sec:p.sec,para:p.para,
       control:r.controlIdx,cell:0,cellPara:0,offset:0}};
     return copy(s);

@@ -1,3 +1,4 @@
+import {setMemoAuthor} from '../review-memo-marks.js';
 import {configuredHostOrigins,validOrigin} from '../host-origins.js';
 export {validOrigin} from '../host-origins.js';
 import {attachDiagnostics,EditorDiagnostics} from '../editor-diagnostics.js';
@@ -51,6 +52,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   setPrintGrant(win.document);
   win.document.body.removeAttribute('data-live-host-save');
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
+  setMemoAuthor(host.editor);
   a.service.close();shared?.disconnectHost();a.port.close();
  }
  function publish(snapshot?:ReturnType<AIService['notification']>,source?:Event){
@@ -149,7 +151,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   active=connection;
   if(h.memos===true&&read){
    service.memoEnabled=true;
-   if(!shared&&typeof h.memoAuthor==='string')service.memoAuthor=h.memoAuthor;
+   if(!shared&&typeof h.memoAuthor==='string'){service.memoAuthor=h.memoAuthor;setMemoAuthor(host.editor,h.memoAuthor);}
   }
   if(h.print===true&&read&&permissions.includes('edit')&&(!shared||shared.hostRole==='editor')){
    service.printEnabled=true;

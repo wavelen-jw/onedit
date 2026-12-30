@@ -7,11 +7,11 @@ import type { Props } from "./model.js";
 export type FormatKind = "char" | "paragraph" | "cell";
 export type FormatState = Record<string, Props[string] | string[] | undefined>;
 export const keepWithNextHold =
-  "다음 문단과 함께 새 활성화 보류: 저장 속성은 보존되지만 설치 Core 쪽 배치 실패 · B 계약 검토 중";
+  "이 문단에서는 ‘다음 문단과 함께’를 새로 설정할 수 없습니다. 기존 설정을 유지하거나 해제할 수 있습니다.";
 export const lineProtectionBodyUnsupported = (
   name: "keepLines" | "widowOrphan",
 ) =>
-  `NOT_SUPPORTED: ${name === "keepLines" ? "줄 함께" : "외톨이줄 보호"}의 일반 본문 배치는 미지원입니다. 새 활성화는 보류하며 기존 값 유지·명시적 해제는 가능합니다.`;
+  `NOT_SUPPORTED: ${name === "keepLines" ? "줄 함께" : "외톨이줄 보호"} 설정은 이 문단에서 추가할 수 없습니다. 기존 설정을 유지하거나 해제할 수 있습니다.`;
 export const sides = ["Left", "Right", "Top", "Bottom"] as const;
 // Core line appearance. HWPX's serialized border names are a separate mapping.
 export const borderLineStyles = [

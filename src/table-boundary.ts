@@ -141,7 +141,7 @@ export function boundaryBlockReason(editor:Interaction,page:number,x:number,y:nu
   const cells=editor.adapter.cells(p),near=cells.some(c=>c.pageIndex===page&&x>=c.x-tolerance&&x<=c.x+c.w+tolerance&&y>=c.y-tolerance&&y<=c.y+c.h+tolerance&&(Math.min(Math.abs(x-c.x),Math.abs(x-c.x-c.w),Math.abs(y-c.y),Math.abs(y-c.y-c.h))<=tolerance));
   if(!near)return '';
   if(p.ancestors?.length)return '중첩 표 경계 조절은 미지원입니다.';
-  if(cells.some(c=>c.rowSpan!==1||c.colSpan!==1)&&!boundaryAt(editor,page,x,y,tolerance))return '병합·부분 span 경계 조절은 검증 전 보류합니다.';
+  if(cells.some(c=>c.rowSpan!==1||c.colSpan!==1)&&!boundaryAt(editor,page,x,y,tolerance))return '이 경계는 병합된 셀의 일부만 지나므로 여기서 크기를 조절할 수 없습니다.';
   if(cells.some(c=>c.pageIndex!==page)||new Set(cells.map(c=>c.cellIdx)).size!==cells.length)return '쪽에 나뉜 표 경계 조절은 미지원입니다.';
   // Editability belongs to each actual cell, not to the focused cell's text
   // paragraph/offset (which may not exist in a shorter neighboring cell).

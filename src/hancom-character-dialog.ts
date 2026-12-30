@@ -102,7 +102,7 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
     const source = controls.get(name) as HTMLSelectElement;
     const button = document.createElement("button");button.type = "button";
     button.textContent = sample;button.setAttribute("aria-label", label);button.dataset.characterToggle = label;
-    button.disabled = source.disabled;button.title = source.disabled ? source.title : label;
+    button.disabled = source.disabled;button.title = source.disabled && source.title ? `${label} · ${source.title}` : label;
     button.onclick = () => {
       source.value = (name === "outlineType" || name === "shadowType"
         ? source.value !== "" && source.value !== "0" : source.value === on) ? off : on;
@@ -129,7 +129,7 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
     const source=controls.get(name)!,row=rows.get(name)!;row.dataset.characterBacking='true';
     const palette=objectLinePalette(source.value,lifetime.signal,{
       id:name==='textColor'?'character-text-color-popup':'character-color-'+name.replace('.','-')+'-popup',
-      label,caption:text,keep:true,allowNone,boundary:row.closest<HTMLElement>('.character-tab-panel')!,onChange:value=>{
+      label,caption:text,keep:true,allowNone,boundary:root,onChange:value=>{
         if(source instanceof HTMLSelectElement&&![...source.options].some(o=>o.value===value))source.add(new Option(value,value));
         source.value=value;source.dispatchEvent(new Event('change',{bubbles:true}));
       }
@@ -183,17 +183,24 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
   colorProxy('strikeColor','취소선 색','색');
   const other = group(1, "기타");move(["outlineType", "emphasisDot", "kerning"], other, 1);
   const border = group(1, "테두리"), edgePicker=document.createElement("div");edgePicker.className="character-edge-picker";
-  const edgeButtons: HTMLButtonElement[] = [];let edge="Left";
+  const edgeButtons: HTMLButtonElement[] = [];let edge="Left", pickedEdge=false;
   for (const [side, text] of [["Left", "왼쪽"], ["Right", "오른쪽"], ["Top", "위"], ["Bottom", "아래"]]) {
     const b=document.createElement("button");b.type="button";b.textContent=text;b.dataset.characterEdge=side;
-    b.onclick=()=>{edge=side;sync();};edgePicker.append(b);edgeButtons.push(b);
+    b.onclick=()=>{edge=side;pickedEdge=true;sync();};edgePicker.append(b);edgeButtons.push(b);
     move(["type", "width", "color"].map(k=>`charBorder${side}.${k}`), border, 1);
     for (const [key,text] of [["type","종류"],["width","굵기"],["color","색"]]) caption(`charBorder${side}.${key}`,text);
     colorProxy(`charBorder${side}.color`,`${text} 글자 테두리 색`,'색');
   }
   border.append(edgePicker);
   const background=group(1, "배경");move(["characterBackground"], background, 1);caption("characterBackground", "면 색");
-  colorProxy('characterBackground','글자 배경 면 색','면 색',true);
+  colorProxy('characterBackground','글자 배경 면 색','테두리 면 색',true);
+  // Shade and border fill are separate HWP fields. Show the same shade draft
+  // in both tabs without overwriting an independent border fill.
+  const shadeRow = colorPalettes.get("shadeColor")!.row;
+  const fillRow = colorPalettes.get("characterBackground")!.row;
+  const fillHelp = document.createElement('small');
+  fillHelp.textContent = "음영 색은 글자 뒤에, 테두리 면 색은 글자 테두리 안쪽에 적용됩니다.";
+  background.append(fillHelp);
   const supplemental=document.createElement("details"),supplementTitle=document.createElement("summary");supplemental.className="dialog-supported-more";supplementTitle.textContent="추가 글자 속성";supplemental.append(supplementTitle,shadow,other);panels[1].append(supplemental);
   // Four primary groups retain the real named drafts and are ordered as the
   // Web reference. The extra existing shadow/kerning controls remain reachable.
@@ -214,6 +221,43 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
   const close=document.createElement("button");close.type="button";close.className="character-close";close.setAttribute("aria-label","글자 모양 닫기");close.textContent="×";
   close.onclick=()=>dialog.querySelector<HTMLButtonElement>("#cancel")!.click();
   dialog.querySelector(".character-close")?.remove();root.before(close);
+  function paintPreview() {
+    const sample = preview.querySelector<HTMLElement>("[data-font-field]:not([hidden]) [data-font-preview]");
+    if (!sample) return;
+    const value = (name:string) => controls.get(name)?.value || "";
+    const color = (name:string, fallback:string) => /^#[\da-f]{6}$/i.test(value(name)) ? value(name) : fallback;
+    const suffix = language.value === "all" ? "" : `Language${language.value}`;
+    const metric = (name:string, fallback:number) => Number(value(name+suffix) || fallback);
+    const position = value("scriptMode"), script = position === "super" || position === "sub";
+    const baseline = (position === "super" ? -.35 : position === "sub" ? .25 : 0) + metric("charOffsets",0)/100;
+    const width = Math.max(0.5, Math.min(2, metric("ratios",100)/100));
+    const size = Math.max(6, Math.min(48, Number(value("fontSize") || 12) * metric("relativeSizes",100)/100));
+    const underline = value("underlineType");
+    const style = sample.style;
+    style.fontSize = `${size*(script ? 0.7 : 1)}pt`;
+    style.letterSpacing = `${metric("spacings",0)/100}em`;
+    style.transform = `translateY(${baseline}em) scaleX(${width})`;
+    style.width = `${100/Math.max(1,width)}%`;
+    style.marginBlock = `${Math.abs(baseline)}em`;
+    style.color = color("textColor","#222222");
+    style.backgroundColor = color("characterBackground","transparent");
+    style.textDecorationLine = underline === "Top" ? "overline" : underline === "Bottom" || value("underline")==="true" ? "underline" : "none";
+    style.textDecorationStyle = ({"2":"dashed","3":"dotted","8":"double"} as Record<string,string>)[value("underlineShape")] || "solid";
+    style.textDecorationColor = color("underlineColor","currentColor");
+    style.fontKerning = value("kerning")==="true" ? "normal" : "auto";
+    style.textShadow = Number(value("shadowType"))>0
+      ? `${Number(value("shadowOffsetX"))/100}em ${Number(value("shadowOffsetY"))/100}em ${color("shadowColor","#888888")}`
+      : value("emboss")==="true" ? "1px 1px #ccc" : value("engrave")==="true" ? "-1px -1px #aaa" : "none";
+    // A nested span keeps strike and underline colours independent.
+    let ink = sample.querySelector("span");
+    if (!ink) {
+      ink = document.createElement("span"); ink.textContent = sample.textContent;
+      sample.replaceChildren(ink);
+    }
+    ink.style.backgroundColor = color("shadeColor","transparent");
+    ink.style.textDecorationLine = value("strikethrough")==="true" ? "line-through" : "none";
+    ink.style.textDecorationColor = color("strikeColor","currentColor");
+  }
   function sync() {
     const active=tabs.findIndex(tab=>tab.getAttribute("aria-selected")==="true");
     panels.forEach((panel,index)=>panel.hidden=index!==active);
@@ -231,7 +275,9 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
       }
     }
     for(const panel of panels)for(const section of panel.querySelectorAll<HTMLElement>("fieldset"))section.hidden=false;
-    for(const [name,palette]of colorPalettes){palette.row.hidden=rows.get(name)!.hidden;palette.setValue(controls.get(name)!.value);if(palette.row.hidden)palette.close(false);}
+    if(active===1 && shadeRow.parentElement!==background)fillRow.before(shadeRow);
+    if(active===0 && shadeRow.parentElement!==attributes)attributes.append(shadeRow);
+    for(const [name,palette]of colorPalettes){palette.row.hidden=name!=="shadeColor"&&rows.get(name)!.hidden;palette.setValue(controls.get(name)!.value);if(palette.row.hidden)palette.close(false);}
     for (const radio of shadowRadios) {
       radio.checked = shadowSource.value === radio.value;
       radio.disabled = shadowSource.disabled;
@@ -240,17 +286,20 @@ export function mountHancomCharacterDialog(root: HTMLElement) {
     shadowState.textContent = shadowSource.value === "" ? "기존 값 유지 · 혼합/미조회 포함"
       : shadowRadios.some(radio => radio.checked) ? ""
       : `현재 값 ${shadowSource.value} · 원본 유지`;
-    for(const b of edgeButtons)b.setAttribute("aria-pressed",String(b.dataset.characterEdge===edge));
+    const hasLine = Number(controls.get(`charBorder${edge}.type`)?.value) > 0;
+    for (const b of edgeButtons) b.setAttribute("aria-pressed",String(b.dataset.characterEdge===edge && (pickedEdge || hasLine)));
     metricsTitle.textContent = language.value === "all" ? "글꼴 상세 설정"
       : `글꼴 상세 설정 · ${language.selectedOptions[0]?.text ?? ""}`;
     const fontName=language.value==="all"?"fontFamily":`fontLanguage${language.value}`;
     for(const box of fontPreviews)box.hidden=box.dataset.fontField!==fontName;
+    paintPreview();
     for(const {button,source,on,off} of proxies){button.dataset.valueState=source.dataset.valueState;
       if(source.value===""&&source.dataset.valueState==="unavailable")button.removeAttribute("aria-pressed");else button.setAttribute("aria-pressed",source.value===""?"mixed":String(off==="0"?source.value!=="0":source.value===on));}
   }
   // Run after the pre-existing group/tab listeners, including invalid-field
   // reveal. This changes presentation, never the captured target or drafts.
   nav.addEventListener("click",sync,options);language.addEventListener("change",sync,options);
+  root.addEventListener("input",paintPreview,options);
   root.addEventListener("change",sync,options);sync();
   root.addEventListener("invalid", event=>{
     const target = event.target as HTMLInputElement;

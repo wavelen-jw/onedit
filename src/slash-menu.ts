@@ -6,6 +6,7 @@ import type { Command } from "./model.js";
 import type { SearchCommand } from "./command-search-catalog.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { assertSlashStart, refreshSlashCatalog, matchesSlash, slashRange, executeSlash, executeSlashBlock } from "./slash-commands.js";
+import { textboxAtCaret } from "./textbox-placement.js";
 import { slashInput } from "./slash-input.js";
 
 /** Categorized presentation of existing supported commands; owner/atomic gates shared. */
@@ -60,8 +61,8 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
     preset("literal-4","※","참고2","※ 참고2 당구장 reference","※ 기호가 있는 참고 문단을 넣습니다."),
     preset("character-map","Ω","문자표","문자표 특수문자 기호 특수문자·기호 symbol symbols character map","특수문자를 고르는 창을 엽니다."),
     preset("table","▦","3×3 표 바로 삽입","표 만들기 table 3×3 3x3 표 바로 삽입","본문에 3줄 3칸 표를 바로 넣습니다."),
-    preset("inline-box","▭","글상자","글상자 상자 textbox box","본문에 한 칸짜리 글상자를 넣습니다."),
-    preset("markdown-import","MD","Markdown 가져오기","Markdown 마크다운 가져오기 import md","Markdown을 새 문서로 가져옵니다.","가져오기"),
+    preset("inline-box","▭","글상자","글상자 상자 textbox box","커서에 크기를 조절할 수 있는 글상자를 넣습니다."),
+    preset("markdown-import","MD","Markdown 가져오기","Markdown 마크다운 가져오기 import md","마크다운을 붙이거나 파일에서 가져옵니다.","가져오기"),
   ];
   const hotkeys:Record<string,string>={"literal-5":"#","literal-0":"a","literal-1":"d","literal-2":"-","literal-3":"*","literal-4":"%",table:"T","character-map":";","inline-box":"b"};
   const characterMap:SearchCommand={id:"character-map",label:"문자표",group:"입력",entrance:'[data-remaining-entry="character-map"]'};
@@ -74,18 +75,26 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
   const show=()=>{
     // An inline suggestion list must not run dialog.show()'s focusing steps.
     // open is non-modal; existing dialog[open] admission remains intact.
-    dialog.open=true;input.setAttribute('aria-label','빠른 삽입 검색');input.setAttribute('aria-controls','slash-results');input.setAttribute('aria-haspopup','listbox');input.setAttribute('aria-autocomplete','list');position();
+    dialog.open=true;input.setAttribute('aria-label','빠른 삽입 검색');input.setAttribute('aria-controls','slash-results');input.setAttribute('aria-haspopup','listbox');input.setAttribute('aria-autocomplete','list');position();dialog.scrollTop=0;
   };
   const position=()=>{if(!dialog.open||!target)return;try{
     const r=editor.adapter.rect(target.selection.focus),svg=doc.querySelector<SVGSVGElement>(`#pages [data-page="${r.pageIndex}"]>svg`),matrix=svg?.getScreenCTM();if(!matrix)return;
-    const point=new DOMPoint(r.x,r.y+r.height).matrixTransform(matrix),v=viewport.getBoundingClientRect(),win=doc.defaultView!;
-    const left=Math.max(8,v.left),right=Math.min(win.innerWidth-8,v.right),top=point.y+4;
-    dialog.style.width=`${Math.max(0,Math.min(300,right-left))}px`;dialog.style.left=`${Math.max(left,Math.min(point.x,right-dialog.getBoundingClientRect().width))}px`;dialog.style.top=`${top}px`;
-    dialog.style.maxHeight=`${Math.max(0,Math.min(390,win.innerHeight-top-8))}px`;
-    dialog.style.visibility=point.y<v.top||point.y>v.bottom?"hidden":"visible";
+    const point=new DOMPoint(r.x,r.y+r.height).matrixTransform(matrix);
+    const lineTop=new DOMPoint(r.x,r.y).matrixTransform(matrix).y;
+    const v=viewport.getBoundingClientRect(),win=doc.defaultView!,visual=win.visualViewport;
+    const ox=visual?.offsetLeft??0,oy=visual?.offsetTop??0;
+    const left=Math.max(ox+8,v.left),right=Math.min(ox+(visual?.width??win.innerWidth)-8,v.right);
+    const minY=Math.max(v.top,oy)+6,maxY=Math.min(v.bottom,oy+(visual?.height??win.innerHeight))-6;
+    const above=lineTop-4-minY,below=maxY-point.y-4,flip=below<390 && above>below;
+    dialog.style.width=`${Math.max(0,Math.min(300,right-left))}px`;
+    dialog.style.maxHeight=`${Math.max(0,Math.min(390,flip?above:below))}px`;
+    const box=dialog.getBoundingClientRect();
+    dialog.style.left=`${Math.max(left,Math.min(point.x,right-box.width))}px`;
+    dialog.style.top=`${flip?lineTop-4-box.height:point.y+4}px`;
+    dialog.style.visibility=point.y<minY-6||lineTop>maxY+6?"hidden":"visible";
   }catch{close(false);}};
   const schedule=()=>{if(frame)cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{frame=0;position();});};
-  const reason=(id:string)=>target&&editor.adapter.text(target.selection.focus)!==""&&!id.startsWith("literal-")&&id!=="text"?"기존 기본블록에는 서식만 다시 적용할 수 있습니다.":(id==="table"||id==="inline-box")&&target?.selection.focus.kind!=="body"?"새 표는 본문에서 만들 수 있습니다.":"";
+  const reason=(id:string)=>target&&editor.adapter.text(target.selection.focus)!==""&&!id.startsWith("literal-")&&id!=="text"?"기존 기본블록에는 서식만 다시 적용할 수 있습니다.":(id==="table"||id==="inline-box")&&target?.selection.focus.kind!=="body"?"새 표와 글상자는 본문에서 만들 수 있습니다.":"";
   const options=()=>[...list.querySelectorAll<HTMLElement>('[role="option"]')];
   const mark=()=>{options().forEach((b,i)=>b.setAttribute("aria-selected",String(i===active)));const selected=options()[active];if(selected)input.setAttribute("aria-activedescendant",selected.id);else input.removeAttribute("aria-activedescendant");const row=choices[active];preview.textContent=row?(reason(row.id)||row.description):"";preview.hidden=!row;};
   const navigate = (event: KeyboardEvent) => {
@@ -99,7 +108,7 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
     if (key === "PageDown" || key === "PageUp") {
       const first = active + direction;
       const origin = items[active].getBoundingClientRect().top;
-      const pageHeight = dialog.clientHeight;
+      const pageHeight = dialog.clientHeight - query.parentElement!.offsetHeight;
       for (let i = first; i >= 0 && i < items.length; i += direction) {
         if (i !== first && Math.abs(items[i].getBoundingClientRect().top - origin) > pageHeight) break;
         active = i;
@@ -110,15 +119,16 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
     mark();
     // Scroll only the popup. scrollIntoView can also move outer scroll containers.
     const item = items[active].getBoundingClientRect();
-    const top = dialog.getBoundingClientRect().top + dialog.clientTop;
-    const bottom = top + dialog.clientHeight;
+    const edge = dialog.getBoundingClientRect().top + dialog.clientTop;
+    const top = edge + query.parentElement!.offsetHeight + 6;
+    const bottom = edge + dialog.clientHeight - 4;
     if (item.top < top) dialog.scrollTop += item.top - top;
     else if (item.bottom > bottom) dialog.scrollTop += item.bottom - bottom;
     return true;
   };
-  const render=()=>{const normalized=query.value.trim().normalize("NFKC").toLowerCase(),exact=normalized?rows.filter(r=>r.aliases.split(/\s+/).some(word=>word.normalize("NFKC").toLowerCase()===normalized)):[];choices=exact.length?exact:rows.filter(r=>matchesSlash(r.aliases,query.value));active=Math.min(active,Math.max(0,choices.length-1));list.replaceChildren();
+  const render=()=>{dialog.scrollTop=0;const normalized=query.value.trim().normalize("NFKC").toLowerCase(),exact=normalized?rows.filter(r=>r.aliases.split(/\s+/).some(word=>word.normalize("NFKC").toLowerCase()===normalized)):[];choices=exact.length?exact:rows.filter(r=>matchesSlash(r.aliases,query.value));active=Math.min(active,Math.max(0,choices.length-1));list.replaceChildren();
     const groups=new Map<string,HTMLElement>();
-    for(const[r,i]of choices.map((r,i)=>[r,i] as const)){let group=groups.get(r.category);if(!group){group=doc.createElement("div");group.setAttribute("role","group");group.setAttribute("aria-label",r.category);const heading=doc.createElement("div");heading.className="slash-category";heading.textContent=r.category;heading.setAttribute("aria-hidden","true");group.append(heading);groups.set(r.category,group);list.append(group);}const b=doc.createElement("button"),icon=doc.createElement("span"),name=doc.createElement("span");b.type="button";b.id=`slash-result-${i}`;b.dataset.slashCommand=r.id;b.setAttribute("role","option");b.setAttribute("aria-disabled",String(!!reason(r.id)));b.tabIndex=-1;icon.className="slash-icon";icon.textContent=r.icon;icon.setAttribute("aria-hidden","true");name.textContent=r.name;b.append(icon,name);const key=hotkeys[r.id];if(key){const hint=doc.createElement('kbd');hint.className='slash-key';hint.textContent=key;b.append(hint);}b.title=r.description;b.setAttribute("aria-description",r.description);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{active=i;run();};group.append(b);}
+    for(const[r,i]of choices.map((r,i)=>[r,i] as const)){let group=groups.get(r.category);if(!group){group=doc.createElement("div");group.setAttribute("role","group");group.setAttribute("aria-label",r.category);const heading=doc.createElement("div");heading.className="slash-category";heading.textContent=r.category;heading.setAttribute("aria-hidden","true");group.append(heading);groups.set(r.category,group);list.append(group);}const b=doc.createElement("button"),icon=doc.createElement("span"),name=doc.createElement("span");b.type="button";b.id=`slash-result-${i}`;b.dataset.slashCommand=r.id;b.setAttribute("role","option");b.setAttribute("aria-disabled",String(!!reason(r.id)));b.tabIndex=-1;icon.className="slash-icon";icon.textContent=r.icon;icon.setAttribute("aria-hidden","true");name.textContent=r.name;b.append(icon,name);b.title=r.description;b.setAttribute("aria-description",r.description);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{active=i;run();};group.append(b);}
     status.textContent=choices.length?"":"찾는 블록이 없습니다. “제목”이나 “표”로 검색하거나 Esc로 닫으세요.";mark();schedule();};
   async function run(){if(!draft.ready()||!guard.ready()||!current()||actions.busy())return;const row=choices[active];if(!row)return;running=true;
     try{const why=reason(row.id);if(why)throw Error(why);slashRange(editor,target!,"/"+query.value);
@@ -145,7 +155,8 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
         return;
       }
       if(row.id.startsWith("literal-")||row.id==="text")executeSlashBlock(editor,target!,"/"+query.value,row.id);
-      else if(row.id==="table"||row.id==="inline-box")executeSlash(editor,target!,"/"+query.value,{type:"insert-table",rows:row.id==="inline-box"?1:3,cols:row.id==="inline-box"?1:3,inline:true});
+      else if(row.id==="table")executeSlash(editor,target!,"/"+query.value,{type:"insert-table",rows:3,cols:3,inline:true});
+      else if(row.id==="inline-box")executeSlash(editor,target!,"/"+query.value,{type:"textbox-insert",change:textboxAtCaret(editor)});
       // Text shares the explicit default preset with Markdown report import.
       guard.consume();close();actions.changed();
     }catch(e){status.textContent=editorFeedbackText(e);}finally{running=false;if(!dialog.open)release?.();}}
@@ -174,7 +185,9 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
     if(e.key==="Escape"){e.preventDefault();if(draft.canCancel())close();}else if(e.key==="Enter"){e.preventDefault();if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)run();}else navigate(e);
   },{signal});
   doc.addEventListener("pointerdown",e=>{if(dialog.open&&!dialog.contains(e.target as Node)){if(draft.composing()){e.preventDefault();e.stopImmediatePropagation();return;}close(false);}},{capture:true,signal});
-  doc.addEventListener("scroll",schedule,{capture:true,passive:true,signal});doc.defaultView?.addEventListener("resize",schedule,{signal});const size=new ResizeObserver(schedule);size.observe(viewport);
+  doc.addEventListener("scroll",schedule,{capture:true,passive:true,signal});doc.defaultView?.addEventListener("resize",schedule,{signal});doc.defaultView?.visualViewport?.addEventListener("resize",schedule,{signal});
+  doc.defaultView?.visualViewport?.addEventListener("scroll",schedule,{signal});
+  const size=new ResizeObserver(schedule);size.observe(viewport);
   const sync=()=>{if(dialog.open){if(!current())close(false);else schedule();}};
   if(release)doc.addEventListener("rhwp:editor-state",sync,{signal});
   return{begin,get open(){return dialog.open;},execute(_command:Command,_captured:ReturnType<Interaction["capture"]>){return false;},sync,dispose(){life.abort();guard.dispose();draft.dispose();restoreAria();size.disconnect();if(frame)cancelAnimationFrame(frame);dialog.remove();}};

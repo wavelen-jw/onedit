@@ -69,4 +69,5 @@ export function executeSlashBlock(editor:Interaction,target:ReturnType<Interacti
   const index=Number(id.slice("literal-".length)),role=id==='text'?'text':slashReportRoles[index];
   if(!role)throw Error("알 수 없는 기본 블록입니다.");
   editor.execute({type:"report-block",role},target);
+  if(role==="slashTitle")editor.rememberSlashTitle();
 }

@@ -25,13 +25,17 @@ export function mountWorkspaceChrome(doc: Document, readDocument: () => {name: s
   const body=doc.createElement('aside');body.id='workspace-status-notice-body';body.setAttribute('aria-label','편집 안내');
   // File warnings and font actions share the same visible stack at every width.
   for(const id of ['file-notice','font-notice','clipboard-status','paste-result']){const node=doc.getElementById(id);if(node)body.append(node);}
+  const progress = doc.createElement("output");
+  progress.id = "editor-operation-notice";
+  progress.setAttribute("role", "status"); progress.hidden = true;
+  body.append(progress);
   doc.body.append(body);
   // Keep the existing node/owner, without restoring the excluded Help menu.
   const help=doc.getElementById('clipboard-support');if(help){help.hidden=true;doc.body.append(help);}
   const clipboard=doc.getElementById('clipboard-status');let lastNotice='';
   const timers=new Map<HTMLElement,ReturnType<typeof setTimeout>>();
   const transient=(node:HTMLElement)=>{const prior=timers.get(node);if(prior)clearTimeout(prior);node.hidden=!node.textContent;const value=node.textContent;if(value)timers.set(node,setTimeout(()=>{timers.delete(node);if(node.textContent===value)node.hidden=true;},3000));};
-  doc.addEventListener('rhwp:transient-notice',e=>{const node=(e as CustomEvent).detail;if(node instanceof HTMLElement&&node.matches('#paste-result'))transient(node);});
+  doc.addEventListener('rhwp:transient-notice',e=>{const node=(e as CustomEvent).detail;if(node instanceof HTMLElement&&node.matches('#paste-result,#editor-operation-notice'))transient(node);});
   const notice=()=>{const value=clipboard?.textContent??'';if(value===lastNotice)return;lastNotice=value;if(clipboard){if(/붙이기|붙여넣기|복사|클립보드/.test(value)&&!/실패|오류|거절|보류|지원하지|필요|없습/.test(value))clipboard.hidden=true;else transient(clipboard);}};
   const error=doc.getElementById('error');let lastError='';
   if(clipboard)new MutationObserver(()=>{lastNotice='';notice();}).observe(clipboard,{subtree:true,childList:true,characterData:true});

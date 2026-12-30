@@ -1,3 +1,4 @@
+import {memoAuthor,mountMemoMarks} from './review-memo-marks.js';
 import type {Interaction} from './interaction.js';
 import {makeMemo,memoSelection,memos,selectedQuote,type ReviewMemo,type MemoChange} from './review-memo.js';
 
@@ -33,7 +34,7 @@ export function confirmMemo(c:MemoChange){
 }
 export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=>void){
  const doc=document;
- const open=(create:boolean)=>{
+ const open=(create:boolean,focusId?:number)=>{
   if(busy())return;
   const a=editor.adapter,cap=editor.capture(),original=editor.liveText;
   const readonly=a.scope!=='edit'||a.documentLocked||doc.body.hasAttribute('data-viewer')||original?.memoViewer?.();
@@ -48,12 +49,12 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
    const q=m?.quote??selectedQuote(a,cap.selection).quote;
    const area=add('div','');
    add('blockquote',q,area);
-   const author=doc.createElement('input');author.placeholder='작성자';author.value=original?.memoAuthor?.()||'작성자';author.maxLength=64;
+   const author=doc.createElement('input');author.placeholder='작성자';author.value=memoAuthor(editor)??'';author.setAttribute('aria-label','메모 작성자');author.maxLength=64;
    if(!m&&!original)area.append(author);
    const t=doc.createElement('textarea');t.value=m?.text??'';t.placeholder='검토 의견';t.maxLength=4000;t.rows=3;
    t.style.cssText='width:100%;box-sizing:border-box;margin:8px 0';area.append(t);
    const submit=(remove=false)=>guard(()=>{
-    const change:MemoChange=m?{action:remove?'delete':'update',id:m.id,previous:m.text,quote:q,...(remove?{}:{text:t.value})}:makeMemo(editor,t.value,author.value);
+    const change:MemoChange=m?{action:remove?'delete':'update',id:m.id,previous:m.text,quote:q,...(remove?{}:{text:t.value})}:makeMemo(editor,t.value,author.value.trim()||'작성자');
     if(m)editor.finishSelection(memoSelection(a,m));
     editor.execute({type:'memo',change},m?editor.capture():cap);
     finish();
@@ -65,7 +66,8 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
    }
    return area;
   };
-  button('닫기',()=>d.close());
+  button('닫기',()=>d.close()).className='memo-close';
+  let focused:HTMLElement|undefined;
   if(create&&!readonly){
    try{form()}catch{add('p','본문 또는 한 셀의 글자를 선택한 뒤 메모를 추가하세요.')}
   }
@@ -73,6 +75,7 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
   add('h4','메모 '+list.length+'개');
   for(const m of list){
    const item=add('section','');item.style.borderTop='1px solid #dbe2ef';
+   if(m.id===focusId){focused=item;item.tabIndex=-1;item.classList.add('memo-current');}
    add('strong',m.author||'작성자 미상',item);
    add('small',m.created?' · '+m.created:'',item);
    add('blockquote',m.quote??'위치를 확인할 수 없는 메모',item);
@@ -85,7 +88,9 @@ export function mountReviewMemos(editor:Interaction,busy:()=>boolean,refresh:()=
   },{once:true});
   d.showModal();
   if(create)d.querySelector('textarea')?.focus();
+  if(focused){focused.focus();focused.scrollIntoView({block:'nearest'});}
  };
+ mountMemoMarks(editor,id=>open(false,id));
  for(const [id,create] of [['I35',true],['V07',false]] as const){
   const button=doc.querySelector<HTMLButtonElement>('#main-menu [data-menu-scope-id="'+id+'"]');
   if(!button)continue;

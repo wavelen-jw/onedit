@@ -122,7 +122,7 @@ export function pictureSelectionRect(a:RhwpAdapter,s:Selection) {
 }
 export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): (()=>Selection)|undefined {
   a.assertEditable(s.focus);
-  const dimension=(n:number)=>{if(!Number.isInteger(n)||n<100||n>72000)throw Error('그림 크기는 1~720pt 범위입니다.');};
+  const dimension=(n:number)=>{if(!Number.isInteger(n)||n<100||n>72000)throw Error('그림 크기는 0.353~254mm 범위입니다.');};
   if(change.action==='insert') {
     let target=s;
     let erase:(()=>void)|undefined;

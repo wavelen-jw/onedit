@@ -39,7 +39,7 @@ const unsupported = () =>
 
 function requireBodyControls(a: RhwpAdapter, p: BodyPosition) {
   const controls = paragraphControls(a, p);
-  if (!controls) throw Error("문단 개체의 종류·위치를 확인할 수 없어 치환을 보류합니다.");
+  if (!controls) throw Error("문단의 개체 위치를 확인할 수 없어 바꾸지 않았습니다.");
   return controls;
 }
 

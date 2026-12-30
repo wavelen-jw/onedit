@@ -62,7 +62,29 @@ export function alignReportPrefix(editor:Interaction,marker:string){
 /** Existing character/paragraph Commands in one existing History transaction.
  * Empty paragraph formatting uses Core's documented empty-run shape range;
  * no placeholder glyph or new heading model is inserted. */
+export function endOfReportTitle(editor:Interaction) {
+  const s=editor.selection,p=s.focus;
+  if (s.kind!=="caret" || p.offset!==editor.adapter.length(p)) return false;
+  const c=editor.formatState("char"),q=editor.formatState("paragraph");
+  return c.fontSize===reportBlockPresets.slashTitle.size && c.bold===true &&
+    c.underline===true && q.alignment==="center";
+}
+
+// Store the semantic action in the shared transaction as well. A plain
+// paragraph split inherited the title run on both the sender and replicas.
+function continueBody(editor:Interaction) {
+  if (!endOfReportTitle(editor)) throw Error("제목 끝에 커서를 두고 다시 시도하세요.");
+  withSelectionRollback(editor,({selection})=>{
+    editor.retarget(editor.history.atomic("title-to-body",selection,()=>{
+      editor.execute({type:"break"},editor.capture());
+      executeReportBlockSteps(editor,"text");
+      return editor.selection;
+    }));
+    editor.continueTyping(reportBlockFormat("text").character);
+  });
+}
 export function applyReportBlock(editor:Interaction,role:Extract<Command,{type:"report-block"}>["role"]){
+  if(role==="bodyAfterTitle")return continueBody(editor);
   assertSlashStart(editor);
   const range=editor.selection;
   const spec=role&&reportBlockPresets[role];if(!spec)throw Error("알 수 없는 기본 블록입니다.");

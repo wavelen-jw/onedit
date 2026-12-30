@@ -130,7 +130,7 @@ export function mountStyles(
         editor.styleTargets();
       } catch (error) {
         state.textContent += ` · ${String(error)}`;
-        observed.textContent = "적용은 보류 중입니다. " + observed.textContent;
+        observed.textContent = "현재 적용할 수 없습니다. " + observed.textContent;
         button.disabled = reset.disabled = select.disabled = true;
         select.value = "";
         preview.textContent = "현재 선택에서 스타일 적용을 사용할 수 없습니다.";

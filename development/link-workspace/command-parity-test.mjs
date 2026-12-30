@@ -208,3 +208,35 @@ for(const reverse of [false,true]){
 }
 test('selected cell text insertion follows ordinary target',t=>
   compare(t,original,cellText,{type:'insert-table',rows:2,cols:2}));
+
+test('a sole reviewed paragraph can reopen and update its exact memo without a plain text field',async t=>{
+  const {memoSelection,memos}=await import(src+'review-memo.js');
+  const template=open(original),d=template.constructor.createEmpty();
+  template.free();
+  let bytes;
+  try{
+    d.createBlankDocument();
+    d.insertText(0,0,0,'LocalPeer');
+    const id=d.editEditorMemo(JSON.stringify({
+      target:{section:0,para:0,cellPath:[]},start:0,end:5,quote:'Local',
+      text:'검토 요청',author:'테스트',created:'2026-12-30T08:00:00Z',
+    }));
+    assert.ok(id>0);
+    bytes=checkedExport(d);
+  }finally{d.free()}
+  const source=inspectFile(bytes);
+  assert.deepEqual(source.keys,{});
+  assert.deepEqual(source.seed,{});
+  const doc=single(t,bytes);
+  const [note]=memos(doc.a),selected=memoSelection(doc.a,note);
+  assert.equal(note.quote,'Local');
+  const frame=startFrame(source);
+  assert.throws(()=>{
+    const op=editAction(doc.i,selected,{type:'insert',text:'X'},frame,'A','A.1');
+    executeEdit(doc.d,frame,op);
+  },/공동편집 중 읽기 전용|STALE_TARGET/);
+  assert.equal(memos(doc.a)[0].quote,'Local');
+  compare(t,bytes,()=>selected,{type:'memo',change:{
+    action:'update',id:note.id,quote:note.quote,previous:note.text,text:'의견 수정',
+  }});
+});

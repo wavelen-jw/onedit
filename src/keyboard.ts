@@ -124,12 +124,9 @@ export function routeKey(event: KeyInput, s: Selection, platform = shortcutPlatf
   if (plain && e.shiftKey && (e.key === "Insert" || e.key === "Delete"))
     return { kind: "clipboard", operation: e.key === "Insert" ? "paste" : "cut" };
   if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Home" || e.key === "End")) {
-    if (platform === "windows" && s.focus.kind === "cell") return view("screen-boundary");
     // Same-input Hancom 12.0.0.535 kept the caret and no selection for both
     // chords. Do not treat a generic browser/word shortcut as a Hancom binding.
     if (e.shiftKey) return { kind: "unsupported", message: "Ctrl+Shift+Home/End는 한컴 기준 선택 명령에 연결하지 않습니다. 기존 선택을 유지합니다. Shift+Home/End·블록 설정(F3)·전체 선택을 사용하세요." };
-    if (platform === "windows" && (s.kind === "caret" || s.kind === "text"))
-      return view("screen-boundary");
     return view("document");
   }
   if (primary && e.shiftKey && key === "s") return {kind:"save",as:true};

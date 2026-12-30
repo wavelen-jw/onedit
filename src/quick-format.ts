@@ -1,3 +1,4 @@
+import { operationNotice } from "./editor-operation-notice.js";
 import { requestEditorSubmit } from "./local-form-action.js";
 import { readFontSize, readTracking } from "./character-number-fields.js";
 import { recordToolbarFormat } from "./feature-usage.js";
@@ -254,7 +255,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   const note = doc.createElement("output"); note.setAttribute("aria-live", "polite"); form.append(note);
   const {button:retry,sync:syncRecovery}=fontRecoveryAction(doc,{
     blocked:()=>readBusy()||!!doc.querySelector('dialog[open]'),
-    announce:message=>{note.textContent=message;},
+    announce:message=>{operationNotice(doc,message);},
   });
   retry.dataset.fontRecovery='';
   (doc.querySelector('#format-menu [data-format-panel]') ?? form).append(retry);
@@ -304,7 +305,21 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     (props, target) => execute({ type: "char", props }, target), restoreFocus, note, blockedReason, readBusy);
   // Native change commits a chosen font/size. Typing remains a draft until
   // change or Enter; composing text and invalid targets still use the guard.
-  size.addEventListener("change", () => { if (!size.closest('[data-ui-relocating]')) requestEditorSubmit(form); });
+  // Toolbar overflow can place the field outside its form. An embedded
+  // browser can also suppress native implicit submission.
+  const commitSize = () => {
+    if (!size.closest('[data-ui-relocating]') && size.value !== initial.size)
+      requestEditorSubmit(form);
+  };
+  size.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.key !== "Enter" || event.isComposing ||
+        event.keyCode === 229 || event.repeat || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    requestEditorSubmit(form);
+  });
+  size.addEventListener("change", commitSize);
+  size.addEventListener("blur", commitSize);
   tracking.addEventListener("change", () => { if (!tracking.closest('[data-ui-relocating]')) requestEditorSubmit(form); });
   font.addEventListener("change", () => {const chosen=font.value; if(!chosen||font.closest('[data-ui-relocating]'))return;
     void ensureFont(chosen).then(()=>{if(font.value!==chosen||!toolbarFormContains(form,doc.activeElement))return;
@@ -347,7 +362,22 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     const hint = type.value === "Percent" ? "문단 전체 · 백분율" : type.value ? "문단 전체 · 근사 pt 조회 · 미변경 시 원본 유지" : formatValueHint(formatValueState(spacingState,"lineSpacingType"))+" · 방식과 값을 함께 지정";
     if (spacingNote.textContent !== hint) spacingNote.textContent = hint;
     if (spacingNote.title !== hint) spacingNote.title = hint;
+    spacingNote.dataset.hint = hint;
+    value.dataset.hint = hint;
   };
+  // Anchor the hint in viewport coordinates, including the overflow panel.
+  const positionSpacingHint = () => {
+    if (!spacing.contains(doc.activeElement)) return;
+    const a = value.getBoundingClientRect(), b = spacingNote.getBoundingClientRect();
+    const w = doc.defaultView!;
+    const x = Math.max(6,Math.min(a.left,w.innerWidth-b.width-6));
+    const y = a.top > b.height+8 ? a.top-b.height-6 : a.bottom+6;
+    spacingNote.style.left = x+"px";
+    spacingNote.style.top = y+"px";
+  };
+  spacing.addEventListener("focusin",()=>requestAnimationFrame(positionSpacingHint));
+  spacing.addEventListener("input",positionSpacingHint);
+  doc.addEventListener("rhwp:chrome-layout",positionSpacingHint);
   const paragraph = bindQuickDraft(spacing, editor, busy, "paragraph", [type, value, spacingApply], s => {
     spacingState=s;
     spacingInitial = {type: typeof s.lineSpacingType === "string" ? s.lineSpacingType : "", value: typeof s.lineSpacing === "number" ? String(s.lineSpacing) : ""};
@@ -389,6 +419,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     mountedButtons.push(button);
     icons.append(button);
     if (button.id === "bold") button.setAttribute("aria-label", "진하게");
+    if (button.id === "underline") button.setAttribute("aria-label", "밑줄");
     const align = button.dataset.align;
     if (align) {
       const names: Record<string,string> = {left:"왼쪽 정렬",center:"가운데 정렬",right:"오른쪽 정렬",justify:"양쪽 정렬",distribute:"배분 정렬",split:"나눔 정렬"};
@@ -404,6 +435,29 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
       svg.append(path); button.replaceChildren(svg);
     }
   }
+  const shade = doc.createElement("button");
+  shade.id = "quick-shade";
+  shade.type = "button";
+  shade.textContent = "가";
+  shade.title = "글자 음영 · 노랑 / 해제";
+  shade.setAttribute("aria-label", "글자 음영");
+  const yellow = "#fff2a8";
+  shade.onclick = () => {
+    try {
+      const entry = formatMenuState(editor, busy(), blockedReason()).get("character");
+      if (busy() || entry?.disabled) throw Error(entry?.reason || "열린 작업을 먼저 마치세요.");
+      const target = editor.capture();
+      const active = readFormatPresentation(editor, "char").shadeColor;
+      const shadeColor = typeof active === "string" && active.toLowerCase() === yellow ? "none" : yellow;
+      execute({type:"char",props:toCoreCharacter({shadeColor})},target);
+      restoreFocus();
+    } catch (error) { note.title = note.textContent = editorFeedbackText(error); }
+  };
+  const syncShade = () => {
+    if (shade.disabled !== size.disabled) shade.disabled = size.disabled;
+    markFormatToggle(shade,formatToggleState(state,"shadeColor",yellow));
+  };
+  icons.querySelector("#underline")?.after(shade);
   form.after(icons); icons.after(spacing);
   // Only this mounted subscriber consumes this set. Draft focus/submit,
   // menu opening and all command admission keep their own original reads.
@@ -454,7 +508,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
       // Focus/submit/click below still uses fresh command admission and capture.
       character.project(()=>"",true);paragraph.project(()=>"",true);
       fontChoices();syncRecovery();
-      colorSplit?.sync(state,"");
+      colorSplit?.sync(state,"");syncShade();
       // The home layout moves the alignment buttons out of icons.
       for(const button of mountedButtons) {
         const id=button.dataset.quickFormat??button.dataset.align??button.id;
@@ -482,7 +536,7 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
     paragraph.project(() => readStates().get("paragraph")?.reason ?? "",true);
     fontChoices();syncRecovery();
     const projected = readStates();
-    colorSplit?.sync(state,projected.get("character")?.reason);
+    colorSplit?.sync(state,projected.get("character")?.reason);syncShade();
     for (const {button, id} of catalogButtons) {
       const state = projected.get(id)!;
       button.disabled = state.disabled;

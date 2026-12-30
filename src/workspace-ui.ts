@@ -1,3 +1,4 @@
+import {bindMenuPlacement} from "./menu-placement.js";
 import {approvedLocalWorkspace} from "./approved-embed-chrome.js";
 import { shortcutKeyInput } from "./shortcut-letter.js";
 import { sequenceHint } from "./editor-key-sequence.js";
@@ -188,7 +189,9 @@ export function mountWorkspaceUI(
   };
   const file = make("file-menu", "파일");
   file.p.classList.add("ui1-file-panel"); file.p.id = "ui1-file-panel";
+  const hosted = !!doc.defaultView && doc.defaultView !== doc.defaultView.parent && !approvedLocalWorkspace(doc);
   const fileLive = (letter: string, label: string, selector: string, shortcut = "") => {
+    if (hosted && ["n","a","close"].includes(letter)) return;
     const button = proxy(label, selector, shortcut);
     button.dataset.fileEntry = letter; button.setAttribute("role", "menuitem");
     button.dataset.menuLetter = letter; file.p.append(button);
@@ -213,7 +216,7 @@ export function mountWorkspaceUI(
   fileHeld("PDF를 오피스 문서로 변환하기(D)…", heldFile, "", false, "F06");
   fileHeld("그림을 오피스 문서로 변환하기(H)…", heldFile, "", false, "F07");
   fileSeparator(); fileHeld("XML 문서(M)", heldFile, "", true, "F13"); fileSeparator();
-  fileLive("s", "저장하기(S)", "#save", fileAccessShortcuts[2].shortcut);
+  fileLive("s", "저장하기(S)", "#save", "Ctrl+S");
   fileLive("a", "다른 이름으로 저장하기(A)…", "#save-as", fileAccessShortcuts[3].shortcut);
   for (const id of ["download-confirm", "download-cancel"]) {
     const action = doc.getElementById(id);
@@ -228,12 +231,11 @@ export function mountWorkspaceUI(
   fileHeld("CCL 넣기(Q)…", heldFile, "", false, "F17"); fileHeld("공공누리 넣기(K)…", heldFile, "", false, "F17");
   fileSeparator(); fileHeld("점자로 바꾸기(L)", heldFile, "", true, "F18"); fileHeld("보내기(E)", heldFile, "", true, "F19");
   fileSeparator();
-  fileLive("p", "인쇄(P)…", "#print-button", "Ctrl+P / Alt+P");
-  fileLive("f", "PDF로 저장…", "#print-button");
+  fileLive("p", "인쇄 / PDF로 저장…", "#print-button", "Ctrl+P");
   fileSeparator(); fileHeld("최근 문서 목록", "로컬 경로·최근 문서 목록을 수집하거나 재현하지 않습니다.").dataset.fileEntry = 'recent';
   // Later approved UI: hide titlebar X, retain the real File Close entrance.
   // Use its current identity rather than the historically excluded c row.
-  fileSeparator(); fileLive("close", "문서 닫기(C)", "#close-document");
+  if (!hosted) { fileSeparator(); fileLive("close", "문서 닫기(C)", "#close-document"); }
   fileHeld("끝(X)", "브라우저 창 종료 명령은 제공하지 않습니다.", "Alt+X", false, "HK041");
   mountProductInfo(doc,file.p,busy);
   mountDropdownKeys(file.d, () => busy() || !!doc.querySelector("dialog[open]"));
@@ -254,7 +256,7 @@ export function mountWorkspaceUI(
   if (shapes) input.p.append(shapes);
   const objectClipboard=doc.getElementById('object-clipboard-menu');
   if(objectClipboard)input.p.append(objectClipboard);
-  const memoReason = '메모는 유지 대상이지만 설치 Core의 메모 조회·편집·표시 연결이 없습니다. 필드의 설명값과 메모를 혼동하지 않습니다. 기존 문서 메모는 제거하지 않습니다.';
+  const memoReason = '이 문서에서는 메모 기능을 사용할 수 없습니다. 기존 메모는 유지됩니다.';
   input.p.append(unavailableMenuButton(doc, 'I35', '메모 넣기', memoReason));
   if (!doc.querySelector('[data-view-panel] [data-menu-scope-id="V07"]'))
     doc.querySelector('[data-view-panel]')?.append(unavailableMenuButton(doc, 'V07', '메모 표시', memoReason));
@@ -307,7 +309,7 @@ export function mountWorkspaceUI(
     b.type = "button";
     b.disabled = true;
     b.textContent = name + " · 미지원";
-    b.title = "설치 Core와 연결된 편집 기능이 없습니다. 기존 값은 유지합니다.";
+    b.title = "이 항목은 현재 편집할 수 없습니다. 기존 설정은 유지됩니다.";
     page.p.append(b);
   }
   menu.prepend(file.d);
@@ -558,6 +560,16 @@ export function mountWorkspaceUI(
     contextTitle.textContent =
       root.querySelector("summary")!.textContent + " 도구 상자";
   }
+  bindMenuPlacement(menu);
+  let hoverMenu: HTMLDetailsElement | undefined;
+  // A mouse crossing from one menu to another opens the new one on hover.
+  // The first click pins it. A second click (or Escape) dismisses it.
+  menu.addEventListener("click", e => {
+    const active = hoverMenu;
+    hoverMenu = undefined;
+    if (e.detail > 0 && active?.open && active.querySelector(":scope>summary")?.contains(e.target as Node))
+      e.preventDefault();
+  }, true);
   function openMenu(id: string, focus = true) {
     if (busy() || doc.querySelector("dialog[open]")) return;
     const root = doc.getElementById(id) as HTMLDetailsElement | null;
@@ -580,6 +592,7 @@ export function mountWorkspaceUI(
     if (!entry || entry.parentElement !== menu || entry.open ||
         !menu.querySelector(":scope > details[open]")) return;
     openMenu(entry.id, false);
+    if (entry.open) hoverMenu=entry;
   });
   // The received native reference has separate toolbox labels and menu arrows.
   // Keep details/summary (and all existing menu routes) as the dropdown control;

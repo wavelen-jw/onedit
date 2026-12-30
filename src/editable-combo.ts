@@ -60,6 +60,8 @@ export function mountEditableCombo(control: HTMLInputElement, choices: () => Cho
     }
   };
   toggle.onpointerdown=e=>e.preventDefault();toggle.onclick=()=>list.hidden?open():close();
+  // A typed numeric draft supersedes a previously highlighted suggestion.
+  if (!settings.search) control.addEventListener('input', () => { if (!choosing) close(); });
   if(settings.search){
     control.addEventListener('compositionstart',()=>{composing=true;});
     control.addEventListener('compositionend',()=>{composing=false;if(!choosing)open(control.value,false);});

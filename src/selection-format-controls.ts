@@ -74,7 +74,7 @@ export function mountSelectionFormatControls(doc:Document,editor:Interaction,cha
       input.inputMode=key==='spacings'?'text':currentUnit==='%'?'numeric':'decimal';
       input.setAttribute('aria-label',currentUnit?`${label} (${currentUnit})`:label);
       suffix.textContent=currentUnit;
-      input.placeholder=formatValueState(state(kind),key)==='mixed'?'±':'?';
+      input.placeholder=formatValueState(state(kind),key)==='mixed'?'±':'—';
       if(doc.activeElement!==input)input.value=displayed;
     };
   };

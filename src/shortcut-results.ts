@@ -23,12 +23,14 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
   const controls=element('div');controls.className='shortcut-result-controls';
   const query=element('input');query.type='search';query.setAttribute('aria-label','기능·키·사유 검색');query.placeholder='기능, 단축키, 사유 검색';
   const select=(label:string,items:[string,string][])=>{const s=element('select');s.setAttribute('aria-label',label);for(const[value,text]of items){const o=element('option',text);o.value=value;s.append(o);}return s;};
-  const scope=select('단축키 목록 범위',[['current','온편집 주요 단축키'],['web','한컴 웹 단축키 (187)'],['official','한/글 2022 단축키 (330)'],['supplement','목록 밖 제외·설정 (69)'],['all','전체 대조 자료']]);
+  const scope=select('단축키 목록 범위',[['current',`온편집 주요 단축키 (${editorShortcutList.length})`],['web','한컴 웹 단축키 (187)'],['official','한/글 2022 단축키 (330)'],['supplement','목록 밖 제외·설정 (69)'],['all','전체 대조 자료']]);
   const group=select('단축키 메뉴 분류',[['','모든 메뉴']]);
   const referenceStates=['구현','일부 지원','미구현','사용 중지','수동제외','명시제외','브라우저 제한','미검증'];
   const currentStates=['사용','브라우저 제한','사용 중지'];
   const filter=select('단축키 결과 상태',[['전체','전체']]);
-  const count=element('output');count.setAttribute('aria-live','polite');controls.append(query,scope,group,filter,count);
+  const reset=element('button','필터 초기화');reset.type='button';
+  const labelOf=(value:string)=>value.replaceAll("수동제외","수동 제외").replaceAll("명시제외","명시 제외").replaceAll("끝줄로","끝 줄로");
+  const count=element('output');count.setAttribute('aria-live','polite');controls.append(query,scope,group,filter,reset,count);
   const totals=element('p');totals.className='shortcut-result-totals';
   const alternatives=element('details'),alternativesTitle=element('summary','브라우저 제한 · 웹용 Word 대체키 기준'),alternativesNote=element('p',browserReplacementPolicy),alternativesList=element('dl');alternatives.className='shortcut-alternatives';alternativesList.tabIndex=0;alternativesList.setAttribute('role','region');alternativesList.setAttribute('aria-label','브라우저 충돌키와 대체 여부');alternatives.append(alternativesTitle,alternativesNote,alternativesList);
   for(const [label,href]of [['Microsoft 공식 웹용 Word 단축키',wordWebShortcutsURL],['Microsoft 공식 표 삽입 안내 · Web 절',wordWebTableURL]]){const link=element('a',label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';alternatives.append(link);}
@@ -59,7 +61,7 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
     const text=normalize(fields.join(' '));
     return normalize(query.value.trim()).split(/\s+/).every(term=>text.includes(term));
   };
-  const option=(value:string)=>{const node=element('option',value);node.value=value;return node;};
+  const option=(value:string)=>{const node=element('option',labelOf(value));node.value=value;return node;};
   const setFilters=(preserveSelection=false)=>{
     const current=scope.value==='current';
     const previousGroup=group.value, previousFilter=filter.value;
@@ -76,7 +78,7 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
     alternatives.hidden=current;
   };
   const badge=(state:string,label=state)=>{
-    const node=element('span',label);node.className='shortcut-result-badge';node.dataset.state=state;return node;
+    const node=element('span',labelOf(label));node.className='shortcut-result-badge';node.dataset.state=state;return node;
   };
   const sectionRow=(section:string,columns:number)=>{
     const tr=element('tr');tr.className='shortcut-result-section';
@@ -101,7 +103,8 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
       const context=element('td',item.context);
       if(item.note)context.append(element('small',item.note));
       const status=element('td');status.append(badge(item.state??'사용'));
-      row.append(element('td',item.name),key,context,status);fragment.append(row);
+      row.append(element('td',labelOf(item.name)),key,context,status);fragment.append(row);
+      for (const td of row.cells) td.dataset.label=head.rows[0].cells[td.cellIndex].textContent!;
     }
     updateRows(fragment,selected.length,editorShortcutList.length,4);
   };
@@ -111,7 +114,7 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
     const base=sourceRows();
     const selected=base.filter(r=>(!group.value||r.group===group.value)&&
       (filter.value==='전체'||r.status===filter.value||r.macStatus===filter.value)&&
-      matches(r.id,r.function,r.native,r.edit,r.macNative,r.macEdit,r.reason,r.scopeId,r.context,r.group,r.menu,r.proposal,
+      matches(r.id,r.function,labelOf(r.function),r.native,r.edit,r.macNative,r.macEdit,r.reason,r.scopeId,r.context,r.group,r.menu,r.proposal,
         r.status==='미구현'?shortcutResultReason(r.id):undefined));
     const fragment=doc.createDocumentFragment();let section='';
     for(const r of selected){
@@ -120,7 +123,7 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
       const tr=element('tr');tr.dataset.shortcutResult=r.id;tr.dataset.shortcutState=r.status;
       const pref=r.commandId?preferences.find(p=>p.id===r.commandId):undefined;
       const extra=pref?.shortcut?` · 사용자 추가 ${pref.shortcut.replace('Control','Ctrl').replace('Digit','')}`:'';
-      const name=element('td');name.append(element('span',r.function),element('small',r.id));
+      const name=element('td');name.append(element('span',labelOf(r.function)),element('small',r.id));
       const native=element('td',official(r)||web(r)?r.native:'—');native.className='shortcut-result-key';
       const edit=element('td',r.edit+extra);edit.className='shortcut-result-key';
       const macNative=element('td',r.macNative??'—'),macEdit=element('td',r.macEdit??'한컴 웹 목록에서 확인');macNative.className=macEdit.className='shortcut-result-key';
@@ -133,10 +136,14 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
       for(const[label,value]of(r.status==='미구현'?[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra]]:[['사용 문맥',r.context],['한/글 메뉴',r.menu],['Edit 연결',r.edit+extra],['사유 · 가능한 조작',r.reason],['대체안',r.proposal]])){dl.append(element('dt',label),element('dd',value));}cell.append(dl);detail.append(cell);
       toggle.onclick=()=>{detail.hidden=!detail.hidden;toggle.setAttribute('aria-expanded',String(!detail.hidden));toggle.textContent=detail.hidden?'상세':'접기';};
       tr.append(name,native,edit,macNative,macEdit,state,reason,more);fragment.append(tr,detail);
+      for (const td of tr.cells) td.dataset.label=head.rows[0].cells[td.cellIndex].textContent!;
     }
     updateRows(fragment,selected.length,base.length,8);
-    totals.textContent=referenceStates.map(state=>`${state} ${base.filter(r=>r.status===state).length}`).join('  /  ');
+    totals.textContent='검색 결과 · Windows 기준  '+referenceStates.map(state=>`${labelOf(state)} ${selected.filter(r=>r.status===state).length}`).join('  /  ');
   }
+  reset.onclick=()=>{
+    query.value=""; group.value=""; filter.value="전체"; render(); query.focus();
+  };
   query.oninput=render;filter.onchange=render;group.onchange=render;
   scope.onchange=()=>{setFilters();render();};
   launch.onclick=async()=>{
@@ -152,6 +159,11 @@ export function mountShortcutResults(doc:Document, options:{blocked:()=>boolean;
         import('./shortcut-reference-data.js'),import('./hancom-web-shortcut-reference.js'),
       ]);
       entries=[...shortcutReference,...hancomWebShortcutReference].map(withCurrentShortcut);
+      for (const opt of scope.options) {
+        const total=opt.value==='current'?editorShortcutList.length:entries.filter(r=>opt.value==='all'||
+          (opt.value==='web'?web(r):opt.value==='official'?official(r):!official(r)&&!web(r))).length;
+        opt.text=opt.text.replace(/\s*\(\d+\)$/, '')+` (${total})`;
+      }
       alternativesList.replaceChildren(...entries.filter(r=>r.status==='브라우저 제한'||['HK031','HK262','HK268'].includes(r.id))
         .flatMap(r=>[element('dt',`${r.function} (${r.native})`),element('dd',r.proposal)]));
       if(scope.value!=='current'){setFilters(true);if(dialog.open)render();}
