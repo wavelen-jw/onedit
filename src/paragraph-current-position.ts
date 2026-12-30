@@ -22,8 +22,8 @@ export function prepareCurrentPosition(a: RhwpAdapter, s: Selection, caret: Navi
   if (p.kind === 'body' && a.hasBodyLayoutObject(p))
     throw Error('개체를 포함한 본문 문단의 현재 위치 맞추기는 미지원입니다.');
   const props = a.paraProps(p);
-  if (!['left', 'justify'].includes(String(props.alignment)) || !['None', 'none', '0'].includes(String(props.headType ?? 'None')))
-    throw Error('현재 위치 맞추기는 왼쪽·양쪽 정렬의 일반 텍스트 문단만 지원합니다.');
+  if (!['left', 'justify'].includes(String(props.alignment)) || !['None', 'none', '0', 'Number', 'Outline'].includes(String(props.headType ?? 'None')))
+    throw Error('현재 위치 맞추기는 왼쪽·양쪽 정렬의 일반·번호·개요 문단만 지원합니다.');
   const original = exactParagraphPosition(a, p), first = a.navigationRect(a.rect({ ...p, offset: 0 }));
   const dpi = a.presentationDpi();
   if (!Number.isFinite(dpi) || dpi <= 0 || first.pageIndex !== caret.pageIndex || !Number.isFinite(caret.x))

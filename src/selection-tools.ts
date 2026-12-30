@@ -135,10 +135,37 @@ export function mountSelectionTools(doc:Document,editor:Interaction,options:{bus
     const box=popup.getBoundingClientRect();
     const above=Math.min(...marks.map(row=>row.top),mark.top)-box.height-8;
     const below=Math.max(...marks.map(row=>row.bottom),mark.bottom)+8;
-    const top=above>=v.top+8?above:below+box.height<=v.bottom-8?below:
+    let top=above>=v.top+8?above:below+box.height<=v.bottom-8?below:
       mark.top-box.height-8>=v.top+8?mark.top-box.height-8:mark.bottom+8;
     if(top<v.top+8||top+box.height>v.bottom-8){hide();return;}
-    const x=Math.max(v.left+8,Math.min(v.right-box.width-8,mark.left));
+    let x=Math.max(v.left+8,Math.min(v.right-box.width-8,mark.left));
+    // Prefer clear space near the marked lines, including across page boundaries.
+    if(text){
+      const obstacles:DOMRect[]=[];
+      // Bound DOM layout reads, even on pages containing many tiny runs.
+      let remaining=1200;
+      for(const page of doc.querySelectorAll("#pages .page > svg")){
+        const r=page.getBoundingClientRect();
+        if(remaining<=0)break;
+        if(r.bottom<above-64||r.top>below+box.height+64)continue;
+        for(const item of page.querySelectorAll("text,line,path,rect,image")){
+          if(remaining--<=0)break;
+          if(item.closest("defs,clipPath"))continue;
+          const b=item.getBoundingClientRect();
+          if(b.bottom>=above-64&&b.top<=below+box.height+64&&b.height<r.height)
+            obstacles.push(b);
+        }
+      }
+      let best=Infinity;
+      const preferred=x;
+      for(const y of [above,below,above-32,below+32,above-64,below+64]){
+        if(y<v.top+8||y+box.height>v.bottom-8)continue;
+        for(const left of [preferred,v.left+8,v.right-box.width-8]){
+          const cost=obstacles.filter(b=>b.right>left&&b.left<left+box.width&&b.bottom>y&&b.top<y+box.height).length;
+          if(cost<best){best=cost;x=left;top=y;}
+        }
+      }
+    }
     popup.style.left=`${x-h.left}px`;
     popup.style.top=`${top-h.top}px`;
     // The containing block may have a border or scroll offset.

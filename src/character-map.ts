@@ -61,7 +61,13 @@ export function mountCharacterMap(doc:Document,editor:Interaction,actions:Action
   function focusSelected(){grid.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus({preventScroll:true});}
   function render(entries:CharacterEntry[]){
     grid.replaceChildren();grid.scrollTop=0;status.textContent='';count.textContent=entries.length?`${entries.length}개 문자`:'검색 결과 없음 · 다른 이름이나 U+코드를 입력하세요.';syncQueue();
-    for(const entry of entries){const s=entry.character,b=makeButton(s,()=>select(s));b.dataset.character=s;b.setAttribute('role','option');b.setAttribute('aria-label',`${entry.name} ${characterCode(s)}`);b.title=`${entry.name} · ${characterCode(s)}`;b.ondblclick=e=>{e.preventDefault();e.stopPropagation();collect(s);};grid.append(b);}
+    // Activation without native pointer focus must also move the keyboard origin.
+    for(const entry of entries){
+      const s=entry.character,b=makeButton(s,()=>{
+        select(s);
+        if(doc.activeElement!==b)b.focus({preventScroll:true});
+      });
+      b.dataset.character=s;b.setAttribute('role','option');b.setAttribute('aria-label',`${entry.name} ${characterCode(s)}`);b.title=`${entry.name} · ${characterCode(s)}`;b.ondblclick=e=>{e.preventDefault();e.stopPropagation();collect(s);};grid.append(b);}
     if(entries.length)select(entries.some(e=>e.character===last)?last:entries[0].character);
     else{last='';code.value='';syncQueue();preview.textContent='—';name.textContent='문자를 선택하세요';unicode.textContent='';}
   }

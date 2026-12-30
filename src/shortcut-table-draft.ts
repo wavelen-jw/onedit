@@ -67,6 +67,8 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
       : merged ? "선택한 셀을 기준으로 지정한 수만큼 추가합니다."
       : next === "cell-split" ? "선택한 각 셀을 지정한 줄·칸 수로 나눕니다."
       : "선택한 첫 셀을 기준으로 적용합니다.";
+    const block=!tracks && next!=="cell-split" && editor.hasMultipleSelectedCells();
+    if(block)status.textContent=next==="table-add"?"선택 영역의 바깥쪽에 추가합니다.":"선택 영역이 걸친 줄 또는 칸 전체와 그 내용을 지웁니다.";
     exactTracks=tracks;
     keep.hidden=description.hidden=!tracks;
     // Match the native cell-delete prompt. These buttons are also reused by
@@ -93,8 +95,18 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
       [...(tracks.row?[new Option('선택한 '+tracks.row+'줄','row')]:[]),...(tracks.col?[new Option('선택한 '+tracks.col+'칸','col')]:[])]
       :child ? nestedOptions.map(({axis}) => new Option(axis==='row'?'줄':'칸',axis))
       :[new Option('줄','row'),new Option('칸','col')]));
+    if (block && deleteCounts) {
+      const grid=editor.adapter.cells(p);
+      for(const option of axis.options){
+        const key=option.value==="row"?"row":"col";
+        option.disabled=deleteCounts[key]>16 || deleteCounts[key]>=new Set(grid.map(c=>c[key])).size;
+      }
+      const valid=[...axis.options].find(o=>!o.disabled);
+      if(!valid)throw Error("표에 한 줄과 한 칸 이상 남도록 16개 이하의 줄 또는 칸을 선택하세요.");
+      axis.value=valid.value;
+    }
     if (next === 'table-delete' && !tracks && lastDeletionAxis &&
-        [...axis.options].some(option => option.value === lastDeletionAxis)) {
+        [...axis.options].some(option => !option.disabled && option.value === lastDeletionAxis)) {
       axis.value = lastDeletionAxis;
     }
     if(tracks)status.textContent='';
@@ -157,7 +169,7 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
         ? editor.cells() : grid.filter(cell => cell.cellIdx === p.cell);
       // A complete track block starts at its first track. Other edits use the
       // first selected cell, just as the structural edit command does.
-      const origin = tracks ? selected : selected.slice(0, 1);
+      const origin = tracks || block ? selected : selected.slice(0, 1);
       const preview = doc.createElement('figure');
       preview.className = 'delete-track-preview';
       const drawing = doc.createElement('canvas');
@@ -225,6 +237,7 @@ export function mountTableKeyDraft(doc:Document,editor:Interaction,actions:{bloc
         const radio = doc.createElement('input');
         radio.type = 'radio';
         radio.name = 'delete-axis';
+        radio.disabled = option.disabled;
         if (!tracks) radio.setAttribute('aria-keyshortcuts',option.value === 'row' ? 'Alt+R' : 'Alt+C');
         radio.value = option.value;
         radio.checked = option.selected;

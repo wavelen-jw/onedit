@@ -41,9 +41,9 @@ export function cellFields(layoutGroup?: string): FormatField[] {
   return [
     { name: "verticalAlign", label: "셀 세로 정렬", ...group, numeric: true,
       options: [["0", "위"], ["1", "가운데"], ["2", "아래"]] },
-    { name: "applyInnerMargin", label: "셀 안 여백 사용", ...group, options: toggleOptions },
+    { name: "applyInnerMargin", label: "셀 안쪽 여백 사용", ...group, options: toggleOptions },
     ...sides.map(side => ({
-      name: `padding${side}`, label: `${sideLabels[side]} 안 여백 (pt)`, ...group,
+      name: `padding${side}`, label: `${sideLabels[side]} 안쪽 여백 (pt)`, ...group,
       type: "number" as const, min: 0, max: 327.67, step: 0.01,
     })),
     ...cellAppearanceFields(),

@@ -64,10 +64,10 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     const row = rows.get(name)!; row.dataset.cellBacking = "true";
     const label = document.createElement("label"), text = document.createElement("span"), input = document.createElement("input");
     text.textContent = caption; input.type = "number"; input.min = "0"; input.max = String(327.67 * 25.4 / 72); input.step = "any";
-    input.dataset.cellMargin = name; input.setAttribute("aria-label", `${caption} 안 여백 (mm)`);
+    input.dataset.cellMargin = name; input.setAttribute("aria-label", `${caption} 안쪽 여백 (mm)`);
     input.placeholder = source.placeholder || "혼합 / 유지"; input.disabled = source.disabled;
     input.dataset.valueState=source.dataset.valueState;input.dataset.mixed=source.dataset.mixed;
-    input.title = source.title || "안 여백 (mm)";
+    input.title = source.title || "안쪽 여백 (mm)";
     input.value = source.value === "" ? "" : (Number(source.value) * 25.4 / 72).toFixed(2);
     input.oninput = () => {
       source.value = input.value === "" ? "" : String(Math.round(Number(input.value) * 72 / 25.4 * 100) / 100);
@@ -143,12 +143,12 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
   marginDetails.classList.add("cell-margin-details");
   const margins = group(marginDetails, "", "cell-margins");
   margins.querySelector("legend")!.remove();
-  move("applyInnerMargin", margins, "안 여백 지정");
+  move("applyInnerMargin", margins, "안쪽 여백 지정");
   const apply = controls.get("applyInnerMargin") as HTMLSelectElement;
   rows.get("applyInnerMargin")!.dataset.cellBacking = "true";
   const applyLabel = document.createElement("label"), applyProxy = document.createElement("input"); applyProxy.type = "checkbox"; applyProxy.dataset.cellInnerMargin = "true";
   applyProxy.onchange = () => { apply.value = String(applyProxy.checked); apply.dispatchEvent(new Event("change", { bubbles: true })); };
-  applyLabel.className = "cell-inner-toggle"; applyLabel.append(applyProxy, document.createTextNode("안 여백 지정")); margins.append(applyLabel);
+  applyLabel.className = "cell-inner-toggle"; applyLabel.append(applyProxy, document.createTextNode("안쪽 여백 지정")); margins.append(applyLabel);
   for (const [side, label] of [["Left", "왼쪽"], ["Top", "위쪽"], ["Right", "오른쪽"], ["Bottom", "아래쪽"]]) marginProxy("padding" + side, margins, label);
   const properties = group(layout, "셀 속성", "cell-properties");
   move("verticalAlign", properties); rows.get("verticalAlign")!.dataset.cellBacking = "true";
@@ -374,7 +374,7 @@ export function mountHancomCellDialog(root: HTMLElement, borderFirst = false, ne
     applyProxy.checked = apply.value === "true"; applyProxy.indeterminate = apply.value === ""; applyProxy.disabled = apply.disabled; applyProxy.title = apply.title;
     applyProxy.dataset.valueState=apply.dataset.valueState;applyProxy.dataset.mixed=apply.dataset.mixed;
     const marginWhy=apply.disabled?(apply.title):
-      apply.value!=="true"?`${apply.value===""?(apply.dataset.valueState==="mixed"?"셀마다 안 여백 설정이 다릅니다.":"안 여백 설정을 읽을 수 없습니다."):"안 여백 지정이 꺼져 있습니다."} 안 여백을 바꾸려면 지정을 켜세요.`:"";
+      apply.value!=="true"?`${apply.value===""?(apply.dataset.valueState==="mixed"?"셀마다 안쪽 여백 설정이 다릅니다.":"안쪽 여백 설정을 읽을 수 없습니다."):"안쪽 여백 지정이 꺼져 있습니다."} 안쪽 여백을 바꾸려면 지정을 켜세요.`:"";
     const alignWhy=align.disabled?(align.title):align.value===""?`세로 정렬이 ${align.dataset.valueState==="mixed"?"혼합":"미조회"}입니다. 명시적으로 선택하기 전에는 유지됩니다.`:"";
     for(const [note,text]of [[marginReason,marginWhy],[alignReason,alignWhy]] as const){if(note.textContent!==text)note.textContent=text;note.hidden=!text;}
     for (const input of root.querySelectorAll<HTMLInputElement>("[data-cell-margin]")) input.disabled = controls.get(input.dataset.cellMargin!)!.disabled || apply.value !== "true";

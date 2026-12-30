@@ -437,7 +437,23 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
                 const destination = editor.selection;
                 requestAnimationFrame(() => {
                   if (editor.selection === destination && !files.busy && !dialog.open &&
-                      viewport.isConnected) revealCursor();
+                      viewport.isConnected) {
+                    revealCursor();
+                    // A virtual page can move after font/layout and scroll anchoring.
+                    // Correct only this jump while the same caret still owns input.
+                    const scroll=viewport.scrollTop;
+                    requestAnimationFrame(()=>{
+                      if(editor.selection!==destination||files.busy||dialog.open||
+                         document.activeElement!==input||viewport.scrollTop!==scroll)return;
+                      const caret=pages.querySelector<HTMLElement>('.caret')?.getBoundingClientRect();
+                      if(!caret?.height)return;
+                      const view=viewport.getBoundingClientRect();
+                      const bottom=Math.min(window.innerHeight,view.bottom)-16;
+                      const top=Math.max(0,view.top)+16;
+                      if(caret.bottom>bottom)viewport.scrollTop+=caret.bottom-bottom;
+                      else if(caret.top<top)viewport.scrollTop-=top-caret.top;
+                    });
+                  }
                 });
               }
               break;

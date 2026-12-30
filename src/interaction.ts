@@ -2101,6 +2101,16 @@ export class Interaction {
     const p = s.focus;
     const cell = p.kind === "cell" && (grid ?? this.adapter.cells(p)).find(c => c.cellIdx === p.cell);
     if (!cell) throw Error("줄이나 칸을 지울 기준 셀을 확인할 수 없습니다.");
+    if (s.kind === "cells" && !nested(p)) {
+      const selected = this.cells(s);
+      if (selected.length > 1) {
+        const row = new Set(selected.map(c=>c.row)).size;
+        const col = new Set(selected.map(c=>c.col)).size;
+        if (row*col !== selected.length || selected.some(c=>c.rowSpan!==1 || c.colSpan!==1))
+          throw Error("일반 셀을 직사각형으로 선택하세요.");
+        return {row,col};
+      }
+    }
     return { row: cell.rowSpan, col: cell.colSpan };
   }
 

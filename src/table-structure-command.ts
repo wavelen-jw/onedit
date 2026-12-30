@@ -76,7 +76,10 @@ export function applyTableStructure(
       : a.cells(p).filter((c) => c.cellIdx === cellIndex);
   const first = cells[0];
   if(command.count!==undefined||command.after!==undefined) {
-    const row=command.operation.startsWith('row'),add=command.operation.endsWith('add'),at=row?first.row:first.col;
+    const row=command.operation.startsWith('row'),add=command.operation.endsWith('add'),at=cells.reduce((n,c)=>{
+      const track=row?c.row:c.col;
+      return add && (command.after??true) ? Math.max(n,track) : Math.min(n,track);
+    },row?first.row:first.col);
     const count=command.count??1;
     const rowDelete=command.operation==='row-delete';
     if(command.operation==='col-delete'||rowDelete){
@@ -164,7 +167,7 @@ export function applyTableStructure(
       return collapse(destination);
     }
     const singleBlock=s.kind==='cells'&&s.phase===1;
-    const caret=(s.kind==='caret'||singleBlock)&&add&&a.cells(p).every(c=>c.rowSpan===1&&c.colSpan===1)
+    const caret=(s.kind==='caret'||s.kind==='cells')&&add&&a.cells(p).every(c=>c.rowSpan===1&&c.colSpan===1)
       ? a.captureParagraph(p) : undefined;
     for (let i=0;i<(command.count??1);i++) {
       if (add) a.call(row?'insertTableRow':'insertTableColumn',p.sec,p.para,p.control,at,command.after??true);

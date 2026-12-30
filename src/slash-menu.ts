@@ -166,7 +166,11 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
   if(!release)input.addEventListener("beforeinput",e=>{if(e.inputType==="insertText"&&e.data==="/"&&!e.isComposing)begin(e);},{capture:true,signal});
   const draft=slashInput(input,{
     change:text=>{if(!dialog.open)return;if(!current()){close(false);return;}query.value=text;active=0;render();},
-    blur:()=>{if(dialog.open)close(false);},
+    blur:next=>{
+      if(!dialog.open)return;
+      if(next===query&&!draft.composing())return;
+      close(false);
+    },
     commitSpace:()=>{if(dialog.open)void run();},
     key:e=>{
       if(!dialog.open)return;
@@ -177,6 +181,14 @@ function createSlashMenu(doc:Document,editor:Interaction,actions:SlashActions,re
       else if(e.key==='Tab')close(false);
     },
   });
+  // Keyboard/accessibility focus may reach the mirror without a pointerdown.
+  // Keep exactly one receiver for search, navigation, and native composition.
+  query.addEventListener("focus",()=>{
+    if(!dialog.open)return;
+    if(!current()){close(false);return;}
+    input.focus({preventScroll:true});
+    if(doc.activeElement!==input)close(false);
+  },{signal});
   form.onsubmit=e=>{e.preventDefault();run();};
   const closeButton=form.querySelector<HTMLButtonElement>('[data-slash-close]')!;
   guard.bindCancel(closeButton, () => close(true,true), draft.canCancel);

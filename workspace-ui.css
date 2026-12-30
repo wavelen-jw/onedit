@@ -4350,3 +4350,23 @@ html:has(meta[name="onedit-host-save"][content="request-v1"]) .workspace-modern
 @media screen and (max-width:700px) {
   #pages .page>.memo-gutter {right:auto;left:5px}
 }
+
+/* Keep paragraph tabs and actions anchored as the active pane changes. */
+.workspace-classic dialog#format#format.compact-dialog[data-format-kind="paragraph"][open] {
+  height: min(830px, calc(100dvh - 32px));
+}
+.workspace-classic dialog#format#format.compact-dialog[data-format-kind="paragraph"][open] #format-form {
+  height:100%;
+}
+.workspace-classic #paper-dialog.web-paper-dialog[open] label:has(> select[name="marginPreset"]) {
+  grid-template-columns: minmax(0,1fr) min(220px,70%) !important;
+}
+.workspace-classic #paper-dialog.web-paper-dialog[open] select[name="marginPreset"] {
+  width:min(220px,100%) !important; max-width:100% !important; min-width:0;
+}
+#format-tools-overflow-panel button:is([data-align],#quick-shade,#text-color-apply) {
+  width:auto !important; max-width:none; flex:0 0 auto !important; gap:4px; padding-inline:5px;
+}
+#format-tools-overflow-panel button:is([data-align],#quick-shade,#text-color-apply)::after {
+  content:attr(title); font:12px system-ui; white-space:nowrap; color:inherit;
+}

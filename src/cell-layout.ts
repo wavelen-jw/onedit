@@ -3,7 +3,7 @@ import type { Props } from './model.js';
 export const cellPaddingKeys = ['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom'] as const;
 export const cellLayoutKeys = ['verticalAlign', 'applyInnerMargin', ...cellPaddingKeys] as const;
 export const hasCellLayout = (props: Props) => cellLayoutKeys.some(k => k in props);
-export const cellLayoutHold = '병합된 셀에서는 안 여백과 세로 정렬을 변경할 수 없습니다.';
+export const cellLayoutHold = '병합된 셀에서는 안쪽 여백과 세로 정렬을 변경할 수 없습니다.';
 
 // setCellProperties consumes signed i16 HWPUNIT for padding, not paragraph IR units.
 export function cellLayoutInput(props: Props): Props {

@@ -1,7 +1,7 @@
 /** A UI-only search draft on the existing editor receiver. Never focus another
  * text control, synthesize text/IME, or publish the draft to Command/History. */
 export function slashInput(input:HTMLTextAreaElement, hooks:{
-  commitSpace:()=>void; change:(text:string)=>void; key:(event:KeyboardEvent)=>void; blur:()=>void;
+  commitSpace:()=>void; change:(text:string)=>void; key:(event:KeyboardEvent)=>void; blur:(next:EventTarget|null)=>void;
 }) {
   const life=new AbortController(),signal=life.signal,win=input.ownerDocument.defaultView!;
   let owned=false,composing=false,processDown=false,committed=false,retired=false,disposed=false,orphanEnter=false,spaceDown=false,tail:string|undefined;
@@ -83,7 +83,7 @@ export function slashInput(input:HTMLTextAreaElement, hooks:{
       if(execute)hooks.commitSpace();
     }
   },{capture:true,signal});
-  input.addEventListener('blur',()=>{if(owned)hooks.blur();},{signal});
+  input.addEventListener('blur',event=>{if(owned)hooks.blur(event.relatedTarget);},{signal});
   return {
     open(){if(owned||input.value||input.ownerDocument.activeElement!==input)return false;owned=true;retired=false;dismissedComposition=false;tail=undefined;return true;},
     ready,

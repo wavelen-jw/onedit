@@ -53,7 +53,7 @@ export function editorSequenceTakesKey(input: HTMLElement, key: KeyboardEvent) {
 }
 
 export function sequenceHint(prefix: string, key: string) {
-  return `${prefix},${key} / ${prefix}+${key}`;
+  return `${prefix},${key}`;
 }
 
 export const tableCreationShortcuts = {

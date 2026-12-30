@@ -88,7 +88,8 @@ export function planTableDraft(editor: Interaction, mode: TableDraft, projection
   } else if (mode === "cell-split") {
     editor.tableSplitDraftTarget(s, grid);
   } else {
-    if (projection?.multiple ?? editor.hasMultipleSelectedCells()) throw Error(singleTrackReason);
+    if ((projection?.multiple ?? editor.hasMultipleSelectedCells()) &&
+        (child || s.kind !== "cells")) throw Error(singleTrackReason);
     if (child) {
       nestedOptions.push(...editor.nestedTrackDraftOptions(mode === "table-add" ? "add" : "delete"));
       if (!nestedOptions.length) throw Error("중첩 표에서 줄이나 칸을 편집할 기준 셀 하나를 선택하세요.");
