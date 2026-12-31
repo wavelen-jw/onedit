@@ -49,7 +49,6 @@ import { cellRowBlock } from './cell-row-block.js';
 import { exactParagraphPosition, prepareCurrentPosition } from './paragraph-current-position.js';
 import type { SelectionBox } from "./selection-display.js";
 import { bodyPageBounds } from "./body-corner-guides.js";
-import { stylesUnavailable } from "./style-availability.js";
 import { hasCellLayout } from "./cell-layout.js";
 import {pictureSelectionRect} from "./pictures.js";
 import {bodyClipboardObjects} from './object-clipboard.js';
@@ -73,7 +72,7 @@ import { RhwpAdapter, type BodyLine, type NavigationRect } from "./adapter.js";
 import { History, HistoryRestoreError, type EditOutcome } from "./history.js";
 import {formatHistorySelection, historySelection} from "./history-selection.js";
 import { prepareCharacterDelta } from "./character-count-delta.js";
-import { applyStyleAt, observeStyle, styleAt } from "./style-observation.js";
+import { applyStyleAt, observeStyle, prepareCharacterStyle, styleAt } from "./style-observation.js";
 import {type Selection, type Position, type Command, type Props, type Run, type SelectionReference, type ParagraphTarget, copy, start, ordered, crossSectionBounds, isTextRangeFormatCommand, sameContainer, samePosition, paraIndex, withPara, sameTable, cellPath, nested} from "./model.js";
 import type {ExecutionCapture, PreparedEdit} from "./prepared-edit.js";
 import {preparePageObjectEdit} from "./page-object-edit.js";
@@ -165,9 +164,6 @@ export class Interaction {
   presentationCursorRect() {
     const rect = this.blockPresentation?.rect();
     return rect && copy(rect);
-  }
-  private assertStylePolicy(command: Command) {
-    if(command.type === "style" || command.type === "style-manage") throw Error(stylesUnavailable);
   }
   private current: Selection = { kind: "caret", focus: start() };
   private reference?: SelectionReference;
@@ -1008,11 +1004,9 @@ export class Interaction {
     const targets = this.formatTargets("paragraph", s);
     for (const { p } of targets) {
       this.adapter.assertEditable(p);
-      if (nested(p)) throw Error("중첩 셀 스타일 적용은 미지원입니다");
-      if (!queryOnly && p.kind === "cell")
-        throw Error(
-          "NOT_SUPPORTED: Core22 셀 스타일 API가 스타일 ID만 바꾸고 실제 서식을 적용하지 않습니다.",
-        );
+      if (p.kind === "cell" && (p.textbox || typeof this.adapter.doc.getCellStyleAtByPath !== "function" ||
+          (!queryOnly && typeof this.adapter.doc.applyCellStyleByPath !== "function")))
+        throw Error("NOT_SUPPORTED: 이 위치에 스타일을 적용할 수 없습니다.");
     }
     return targets;
   }
@@ -2802,7 +2796,6 @@ export class Interaction {
       throw Error("잘라낼 대상을 다른 명령에 사용할 수 없습니다.");
     const emptyInsert = command.type === "insert" && command.text === "";
     if (!emptyInsert) this.resetBlockSequence();
-    this.assertStylePolicy(command);
     if (captured?.resizeSelectionBefore &&
         (command.type !== "resize" || !sameSelection(captured.resizeSelectionBefore, this.selection)))
       throw Error("크기 조절 시작 선택이 변경되었습니다.");
@@ -3077,7 +3070,7 @@ export class Interaction {
     if (command.type === "style-manage") {
       if (captured && !sameSelection(captured.selection, this.selection))
         throw Error("스타일 관리 대상 선택이 변경되었습니다.");
-      a.assertEditable(s.focus);
+      this.styleTargets(s);
       const mutate = prepareStyleMutation(a, command.request);
       if (!mutate) return;
       const reference = a.captureSelection(s);
@@ -3095,11 +3088,22 @@ export class Interaction {
       const targets = this.styleTargets(s),
         styles = a.call("getStyleList"),
         id = command.id;
-      if (
-        !Number.isInteger(id) ||
-        !styles.some((v: any) => v.id === id && v.type === 0)
-      )
-        throw Error("지원하지 않는 문단 스타일입니다");
+      if (!Number.isInteger(id) || styles[id]?.id !== id) throw Error("잘못된 스타일입니다.");
+      if (styles[id].type === 1) {
+        if (resetDirect || !["text","cells","table"].includes(s.kind))
+          throw Error("스타일을 적용할 글자를 먼저 선택하세요.");
+        const mutate = prepareCharacterStyle(a, this.formatTargets("char",s), id);
+        if (!mutate) return;
+        const reference = a.captureSelection(s);
+        this.selection = this.history.transact("style", s, () => {
+          mutate();
+          return a.resolveSelection(reference);
+        });
+        this.typing = {};
+        this.preferredX = undefined;
+        return;
+      }
+      if (styles[id].type !== 0) throw Error("지원하지 않는 스타일입니다.");
       const needed = targets.filter(({ p }) => {
         if (styleAt(a, p).id !== id) return true;
         if (!resetDirect) return false;

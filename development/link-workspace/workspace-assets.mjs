@@ -8,6 +8,24 @@ import {setImmediate as yieldIO} from 'node:timers/promises';
 import {join,extname} from 'node:path';
 import {sha,wasmSha} from './workspace-integrity.mjs';
 
+// Standalone link kits do not depend on the personal editor server.
+// Apply to the whole request, including early exits and release fallback.
+export function setWorkspaceDefaults(res){
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+}
+
+function workspacePolicy(origin){
+  // The server supplies its configured origin. The host header is not a policy source.
+  const socket=origin.replace(/^http/,'ws');
+  return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "+
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' "+socket+
+    "; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+}
+
 export const runtime=process.env.ONEDIT_BASELINE==='1'?'app/baseline':readFileSync('runtime.path','utf8').trim();
 const inventory=JSON.parse(readFileSync(join(runtime,'runtime-files.json'),'utf8'));
 const manifestBytes=readFileSync(join(runtime,'asset-manifest.json'));
@@ -119,7 +137,7 @@ export function createRuntimeFiles(){
       response.writeHead(200,{'Content-Length':data.length,'Cache-Control':key.endsWith('.html')?'no-store, no-transform':'no-store',
         'Content-Type':mime[extname(key)]||'application/octet-stream','Referrer-Policy':'no-referrer',
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff',
-        'Content-Security-Policy':"connect-src 'self' "+origin.replace(/^http/,'ws')+"; object-src 'none'; frame-ancestors 'none'"});
+        'Content-Security-Policy':workspacePolicy(origin)});
       sendBytes(response,data);
     }catch{if(response.headersSent)response.destroy();else fail(404)}
   }

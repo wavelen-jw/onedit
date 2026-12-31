@@ -1,10 +1,11 @@
+import { acquireEditorPointerFocus } from "./editor-popup-focus.js";
 import { HU_PER_CSS_PX } from "./layout-units.js";
 import { sameSelection } from "./selection-identity.js";
 import { afterShortcutRelease, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { contextMenuAnchor } from "./context-menu-placement.js";
 import type { Interaction } from "./interaction.js";
 import { pictureCanvasBoxes, pictureCanvasHit } from "./picture-canvas.js";
-import { selectedPicture } from "./pictures.js";
+import { selectedPicture, withinPictureRotation } from "./pictures.js";
 import { pagePoint } from "./integration/a-view-menu.js";
 import { tableContextKey } from "./table-context.js";
 import { bodyContextAppShortcut } from "./body-context.js";
@@ -43,20 +44,32 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     const row=selectedCellPicture(editor.adapter,{kind:"object",focus,control:box.controlIdx});
     if(!row)return;
     const p=row.props;
-    if((!p.treatAsChar&&box.wrap==="behindText")||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||
+    if((!p.treatAsChar&&box.wrap==="behindText")||
       Math.abs(box.w-p.width/HU_PER_CSS_PX)>.11||Math.abs(box.h-p.height/HU_PER_CSS_PX)>.11)return;
-    // Core represents a nested table node with a placeholder (0,0) cell
-    // address followed by its control index. Normalize that table address
-    // before comparing with the image's actual ancestor tables.
-    const owners = new Set(path.flatMap((h,i)=>{
-      const prefix=address.slice(0,2+i*3);
-      const table=[...prefix,h.controlIndex];
-      return i===0?[JSON.stringify(table)]:[
-        JSON.stringify(table),JSON.stringify([...table,0,0,h.controlIndex]),
-      ];
-    }));
-    if(controls.some((c:any)=>c!==box&&contains(c)&&
-      !(c.type==="table"&&owners.has(JSON.stringify(c.stableIndex)))))return;
+    if(!withinPictureRotation(box,p.rotationAngle,point))return;
+    // The image path is rooted at the body paragraph. Nested table layout
+    // also uses a cell-local paragraph and a placeholder (0,0) cell. Match
+    // that form only for this path, at the actual owner cell, once per level.
+    const seen = new Set<number>();
+    const owns = (c:typeof box) => {
+      if(c.type!=="table" || !Array.isArray(c.stableIndex))return false;
+      const id=JSON.stringify(c.stableIndex);
+      return path.some((h,i)=>{
+        if(seen.has(i))return false;
+        const table=address.slice(0,3+i*3);
+        if(id!==JSON.stringify(table)) {
+          if(!i)return false;
+          const padded=[...table,0,0,h.controlIndex];
+          if(id!==JSON.stringify(padded)){
+            padded[1]=path[i-1].cellParaIndex;
+            if(id!==JSON.stringify(padded)||!c.cells?.some(cell=>cell.cellIdx===h.cellIndex&&contains(cell)))return false;
+          }
+        }
+        seen.add(i);
+        return true;
+      });
+    };
+    if(controls.some(c=>c!==box&&contains(c)&&!owns(c)))return;
     const selection:Selection={kind:"object",focus:row.focus,control:row.control};
     return {selection,outline:onControlOutline(page,box,x,y)};
   };
@@ -88,14 +101,16 @@ export function mountPictureContext(doc: Document, editor: Interaction, actions:
     lastPointer={page,documentId:editor.adapter.documentId,revision:editor.adapter.revision,x:e.clientX,y:e.clientY,time:e.timeStamp};
     try{const hit=cellHit(page,e.clientX,e.clientY);if(!hit||hit.outline)return;
       e.preventDefault();e.stopImmediatePropagation();if(actions.busy())return;
-      editor.adapter.assertEditable(hit.selection.focus);editor.finishSelection(hit.selection);(actions.selectionChanged??actions.changed)();actions.focus();
+      editor.adapter.assertEditable(hit.selection.focus);editor.finishSelection(hit.selection);
+      acquireEditorPointerFocus(doc,e);
+      (actions.selectionChanged??actions.changed)();actions.focus();
     }catch(error){e.preventDefault();e.stopImmediatePropagation();actions.error(error);}
   };
   const key = (e: KeyboardEvent) => {
     const keys = shortcutKeyInput(e);
     // The native picture menu advertises Ctrl+E. Keep normal text alignment and
     // other object policies outside this exact, typed picture selection.
-    if(e.target===input&&editor.selection.kind==="object"&&editor.selection.focus.kind==="body"&&e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&shortcutLetter(keys)==="e") {
+    if(e.target===input&&editor.selection.kind==="object"&&e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&shortcutLetter(keys)==="e") {
       try {selectedPicture(editor.adapter,editor.selection);}catch{return;}
       e.preventDefault();e.stopImmediatePropagation();if(keys.isComposing||keys.altGraph||isProcessKey(keys)||e.repeat||!e.cancelable||actions.busy())return;
       afterShortcutRelease(input, e, () => {try{menu.remove(editor.capture());}catch(error){actions.error(error);}});return;

@@ -1,4 +1,5 @@
 import type {Action,Model} from './live-model.js';
+import {element} from './live-elements.js';
 
 type Notice={target:string,original:string,mine:string,current:string,offset:number,revision:number,ids:string[]};
 
@@ -48,11 +49,15 @@ export class ReplacementInbox{
     if(!item||this.dialog)return;
     const dialog=this.dialog=document.createElement('div');
     dialog.id='co-replacement';dialog.popover='auto';dialog.setAttribute('role','dialog');
-    dialog.innerHTML='<strong>같은 범위에 동료의 입력이 반영됐습니다</strong><p></p><label>내 입력<textarea readonly></textarea></label><label>반영된 입력<textarea readonly></textarea></label><output role="status"></output><button>내 입력 복사</button><button>다시 적용</button><button>확인</button><button>닫기</button>';
-    dialog.querySelector('p')!.textContent=(item.target.startsWith('c')?'표 셀':'본문')+' '+(item.offset+1)+'번째 글자부터 · 원문 '+item.original;
-    const [mine,current]=dialog.querySelectorAll('textarea');
+    const mine=element('textarea'),current=element('textarea');
+    mine.readOnly=current.readOnly=true;
     mine.value=item.mine;current.value=item.current;
-    const [copy,apply,done,close]=dialog.querySelectorAll('button'),status=dialog.querySelector('output')!;
+    const copy=element('button','내 입력 복사'),apply=element('button','다시 적용'),
+      done=element('button','확인'),close=element('button','닫기'),status=element('output');
+    status.setAttribute('role','status');
+    dialog.append(element('strong','같은 범위에 동료의 입력이 반영됐습니다'),
+      element('p',(item.target.startsWith('c')?'표 셀':'본문')+' '+(item.offset+1)+'번째 글자부터 · 원문 '+item.original),
+      element('label','내 입력',mine),element('label','반영된 입력',current),status,copy,apply,done,close);
     copy.onclick=async()=>{
       try{await navigator.clipboard.writeText(item.mine);status.textContent='복사했습니다.'}
       catch{mine.focus();mine.select();status.textContent='선택한 문구를 복사하세요.'}

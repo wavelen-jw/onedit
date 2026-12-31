@@ -9,7 +9,8 @@ import { composeDocumentPlan, applyDocumentPlan } from "./markdown-compose.js";
 import type { MarkdownPlan } from "./markdown-import.js";
 import { initializeBlankDocument } from './blank-document-defaults.js';
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
-import { isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
+import { inspect } from "./inspection.js";
+import { inspectionModule, isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
 import { DownloadReceipt, type Download } from "./download-receipt.js";
 import { RhwpAdapter, UnsupportedTableOwner } from "./adapter.js";
 import { controlRequiresReadOnly } from "./core-model-reads.js";
@@ -440,7 +441,9 @@ export class FileLifecycle {
   }
   private openLocal(file: SavedFile, source: OpenSource) {
     const hostJoin = source.kind === "host-room";
-    const signal = hostJoin ? source.signal : undefined;
+    const local = source.kind === "local" && typeof document !== "undefined"
+      ? new AbortController() : undefined;
+    const signal = hostJoin ? source.signal : local?.signal;
     const recovered = source.kind === "recovery" ? source.adopted : undefined;
     const shared = hostJoin || source.kind === "link-room";
     const desktopOwner = !shared || (source.kind === "link-room" && source.owner);
@@ -455,15 +458,20 @@ export class FileLifecycle {
       return next;
     };
     const release = () => { take()?.doc.free(); };
-    const prepare = async () => {
+    const inspectCandidate = async () => {
       const version = captureDocumentVersion(this.adapter);
       const current = () => !signal?.aborted && version.current();
+      const work = new OpenWork(current, signal);
+      const module = typeof document === "undefined" ? undefined : inspectionModule(this.adapter.doc);
+      if (typeof document !== "undefined" && !module)
+        throw Error("검증된 문서 검사 모듈이 없습니다.");
       if (!bytes) {
         checkOpenSize(file, source, this.ui.standalone, file.size);
-        bytes = new Uint8Array(await file.arrayBuffer());
+        bytes = new Uint8Array(await work.read(file));
         checkOpenSize(file, source, this.ui.standalone, bytes.length);
         if (!current())
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
+        work.charge(0);
         assertSafeHwpxEntryNames(bytes);
       }
       // A repair is confined to a detached local display copy. All attempts
@@ -475,47 +483,70 @@ export class FileLifecycle {
         let copy = bytes;
         let masks = false, thumbnail = false;
         for (;;) {
+          work.charge(0);
           try {
+            // The worker has no authority to create a live handle. Only the
+            // original binding can adopt bytes after the bounded preflight.
+            if (module) await inspect({kind:"hwpx",module,bytes:copy,owner:desktopOwner},work);
             doc = largeDesktopHwpx(this.adapter.doc, copy, desktopOwner);
             break;
           } catch (error) {
             if (!localCopy || !(error instanceof Error)) throw error;
+            work.charge(0);
             if (!masks && (error.cause==="OPEN_INVALID_IMAGE" || error.cause==="OPEN_UNSUPPORTED_CONTENT")) {
               masks = true;
-              const normalized = await normalizeLocalWmf(copy).catch(() => copy);
+              const normalized = await work.wait(normalizeLocalWmf(copy,work).catch(() => copy));
               if (!current()) throw error;
               if (normalized !== copy) { copy=normalized; continue; }
             }
             if (!thumbnail && error.cause==="OPEN_INVALID_IMAGE") {
               thumbnail = true;
-              copy = await withoutInvalidThumbnail(copy).catch(() => { throw error; });
+              copy = await work.wait(withoutInvalidThumbnail(copy,work).catch(() => { throw error; }));
             } else if (!partial && error.cause==="OPEN_INVALID_XML") {
-              const view = await partialLocalView(copy).catch(() => { throw error; });
+              const view = await work.wait(partialLocalView(copy,work).catch(() => { throw error; }));
               copy = view.display;
               partial = view.section;
             } else throw error;
             if (!current()) throw error;
           }
         }
-      } else doc = localHwp(this.adapter.doc, bytes);
+      } else {
+        if (module) await inspect({kind:"hwp",module,bytes,owner:desktopOwner},work);
+        doc = localHwp(this.adapter.doc, bytes);
+      }
       candidate = RhwpAdapter.takeDetachedDocument(doc);
-      const work = new OpenWork(current);
       // Page metadata and DOM surfaces, independent of visible SVG caching.
       work.charge(candidate.pageCount * 8192);
       await this.ui.loadOpenFonts?.(candidate,work,hostJoin);
       if (!current())
         throw Error("글꼴을 준비하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
+      work.charge(0);
       this.ui.prepareDisplay?.(candidate, true);
       // Reject malformed structure before asking about the old document.
       await this.validateLocalReplacement(candidate,work);
       if (partial) {
         candidate.scope = "readonly";
         candidate.viewerOnlyReason = `${partial}번 구역을 읽지 못했습니다. 읽을 수 있는 내용만 표시합니다`;
-      } else if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes);
+      } else if (this.ui.standalone) caret = await readTextboxCaret(candidate, bytes, work);
+      work.charge(0);
       if (recovered && candidate.scope !== "edit")
         throw Error("이 복구본을 편집 가능한 문서로 열 수 없습니다.");
       if (!current())
         throw Error("문서를 검사하는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
+    };
+    // Escape belongs to the open only during inspection. Save prompts and
+    // deferred continuations keep their own keyboard and cancellation policy.
+    const prepare = async () => {
+      if (!local) return inspectCandidate();
+      const cancel = (e:KeyboardEvent) => {
+        if (e.key !== "Escape" || e.isComposing || document.querySelector("dialog[open]")) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        local.abort();
+      };
+      document.addEventListener("keydown",cancel,true);
+      try { await inspectCandidate(); }
+      finally { document.removeEventListener("keydown",cancel,true); }
     };
     return this.transition(
       "현재 변경을 닫고 선택한 문서를 여시겠습니까?",
@@ -542,6 +573,7 @@ export class FileLifecycle {
         // Keep only the imported bytes after handing off to that continuation.
         beforeDeferredSave: release,
         onError: error => {
+          if (local?.signal.aborted) return;
           freezeDiagnosticFor(error, "LOAD_FAILED", "file-open", "open");
           this.reportError(error);
         },

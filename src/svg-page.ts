@@ -2,6 +2,7 @@ import { parseSvgMarkup, type SvgTextTemplates } from "./svg-parse.js";
 import { rememberSvgTextSource } from './svg-text-region.js';
 const SVG = "http://www.w3.org/2000/svg";
 const pageTemplates = new WeakMap<SVGSVGElement, SvgTextTemplates>();
+export function forgetPageTemplates(svg: SVGSVGElement) { pageTemplates.delete(svg); }
 // Shared by renderer instances in the same DOM, without owning document state.
 const instanceKey = Symbol.for("rhwp.edit.svg-instance");
 

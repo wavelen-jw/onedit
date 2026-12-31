@@ -1,3 +1,4 @@
+import {pairMode} from './clipboard-envelope.js';
 import {projectActions} from './live-journal.js';
 export {withTextOrigin} from './live-journal.js';
 import {cellBlock,selectedBlockCells,uniqueCells} from './cell-block-scope.js';
@@ -50,6 +51,8 @@ export function editAction(i:Interaction,s:Selection,c:Command,f:Frame,actor:str
       return {target:'@body',offset:p.offset};
     if(c.type==='memo'&&c.change.action==='replace')return {target:'@memo',offset:p.offset};
     if(!target&&c.type==='memo'&&c.change.action!=='create')return {target:'@memo',offset:p.offset};
+    if(!target&&p.kind==='cell'&&(s.kind==='caret'||s.kind==='cells')&&c.type==='paste'&&pairMode(c.structured))
+      return {target:'@carrier',offset:p.offset};
     if(!target&&childRemoval)return {target:'@carrier',offset:p.offset};
     if(!target&&p.kind==='cell'&&(s.kind==='table'||s.kind==='cells')&&(c.type==='move-grip'||cut))
       return {target:'@carrier',offset:p.offset};
@@ -99,6 +102,15 @@ function tableCarrier(d:Doc,f:Frame,g:EditGraph,p:Position):boolean{
   return host.children.every(para=>!para.children.length?!!para.position&&!!f.flow.name(para.position):
     para.children.every(t=>t.kind==='t'&&t.children.length>0&&
     t.children.every(cell=>!!cell.position&&(wholeField(f,cell.position)||tableCarrier(d,f,g,cell.position)))));
+}
+
+// A paragraph with an inline picture has no text flow. A confirmed mixed
+// fragment can be spliced there only after resolving a pinned paragraph and
+// checking every enclosing cell. Do not expose it to general text commands.
+function pictureCarrier(d:Doc,g:EditGraph,p:Position){
+  if(p.kind!=='cell'||p.textbox||!cellAccess(d,p))return false;
+  const owner=g.paragraph(p);
+  return !!owner?.children.length&&owner.children.every(child=>child.kind==='i');
 }
 
 // Only genuine picture or table owners qualify. A failed text admission
@@ -174,9 +186,10 @@ function resolve(f:Frame,op:EditorAction,d:Doc,graph:EditGraph,projecting:boolea
     }
     if(k==='@carrier'){
       const p=pin&&graph.ids.get(pin)?.position;
-      must(p&&p.kind==='cell'&&(childRemoval||
-        (op.kind==='table'||op.kind==='cells')&&(op.command.type==='move-grip'||op.cut))&&
-        !f.flow.name(p)&&tableCarrier(d,f,graph,p),'STALE_TARGET');
+      const pair=(op.kind==='caret'&&!op.anchor||op.kind==='cells')&&op.command.type==='paste'&&pairMode(op.command.structured);
+      must(p&&p.kind==='cell'&&!f.flow.name(p)&&(pair?pictureCarrier(d,graph,p):
+        (childRemoval||(op.kind==='table'||op.kind==='cells')&&(op.command.type==='move-grip'||op.cut))&&
+          tableCarrier(d,f,graph,p)),'STALE_TARGET');
       const a=new RhwpAdapter(d);
       must(int(n,0,a.length(p)),'STALE_TARGET');
       const pos={...p,offset:n};
@@ -345,11 +358,13 @@ export function affected(f:Frame,op:EditorAction,d:Doc,before=inspectEntities(d,
       must(anchor.kind==='cell',refusal);
       const start=cells.find(c=>c.cellIdx===anchor.cell),end=cells.find(c=>c.cellIdx===p.cell);
       must(start&&end,refusal);
+      const pair=s.kind==='cells'&&cmd.type==='paste'&&pairMode(cmd.structured);
       for(const c of cells){
         if(s.kind==='table'||(c.row<=Math.max(start.row,end.row)&&c.row+c.rowSpan>Math.min(start.row,end.row)&&
           c.col<=Math.max(start.col,end.col)&&c.col+c.colSpan>Math.min(start.col,end.col))){
           const current={...p,cell:c.cellIdx,cellPara:0};
-          must(wholeField(f,current)||(cmd.type==='move-grip'||op.cut)&&tableCarrier(d,f,before,current),refusal);
+          must(wholeField(f,current)||pair&&pictureCarrier(d,before,current)||
+            (cmd.type==='move-grip'||op.cut)&&tableCarrier(d,f,before,current),refusal);
         }
       }
     }
@@ -505,6 +520,35 @@ function columnFit(a:RhwpAdapter,p:Position){
   };
 }
 
+// Native paragraph splits clone suffix controls. Match their *ordered*
+// stamped trees around the inserted inline slots, never by picture hash
+// alone (identical adjacent pictures are common). No surviving handle may
+// switch owners. A mismatch rolls back before the journal can publish.
+function bindPairNeighbors(a:RhwpAdapter,s:Selection,command:Command,before:EditGraph,after:EditGraph) {
+  const mode=command.type==='paste'&&pairMode(command.structured);
+  if(!mode||command.type!=='paste'||s.focus.kind!=='body')return;
+  const old=before.paragraph(s.focus),next=after.paragraph(s.focus);
+  const start=s.kind==='text'?Math.min(s.focus.offset,s.anchor.offset):s.focus.offset;
+  const slot=start+(mode==='pair-text-first'?[...command.text].length:0);
+  const count=(next?.children.length??0)-(old?.children.length??0);
+  const hits=a.inlinePictures(s.focus).filter(p=>p.offset>=slot&&p.offset<slot+count);
+  must(old&&next&&count>0&&hits.length===count&&new Set(hits.map(p=>p.offset)).size===count,'TRANSACTION_MISMATCH');
+  const added=new Set(hits.map(hit=>after.objectAt(s.focus,hit.controlIndex)));
+  must(added.size===count&&[...added].every(c=>c?.kind==='i'&&!before.handles.has(c.handle)),'TRANSACTION_MISMATCH');
+  const siblings=next.children.filter(c=>!added.has(c));
+  must(old.children.length===siblings.length,'TRANSACTION_MISMATCH');
+  type Owner=typeof siblings[number];
+  const bind=(x:Owner,y:Owner)=>{
+    must(x.kind===y.kind&&x.stamp===y.stamp&&x.children.length===y.children.length,'TRANSACTION_MISMATCH');
+    if(x.handle!==y.handle) {
+      must(!after.handles.has(x.handle)&&!before.handles.has(y.handle),'TRANSACTION_MISMATCH');
+      y.id=x.id;
+    }
+    x.children.forEach((child,i)=>bind(child,y.children[i]));
+  };
+  old.children.forEach((child,i)=>bind(child,siblings[i]));
+}
+
 export function executeEdit(d:Doc,frame:Frame,op:EditorAction,typing?:Props,replaying=false,projecting=false,verifyOrigin?:()=>void,component=false){
   const before=inspectEntities(d,frame);
   const {s,nestedDrop}=affected(frame,op,d,before,projecting);
@@ -535,9 +579,13 @@ export function executeEdit(d:Doc,frame:Frame,op:EditorAction,typing?:Props,repl
   fit?.();
   if(!result.changed&&!replaying)return {...result,frame};
   const after=new EditGraph(d);
+  if(host)bindPairNeighbors(local,s,command,before,after);
   const join=command.type==='delete'||command.type==='paste'&&plainPaste(command)?crossSectionBounds(s):undefined;
   trackEntities(before,after,op.id,command.type==='move-grip'?[s,result.selection]:undefined,join);
   const record=changes(d,before,after,s);
+  // Definition-only changes need not move any paragraph owner. Verify the
+  // independently reopened candidate even when no object topology changed.
+  if(command.type==='style'||command.type==='style-manage')record.checkCopy=true;
   const resize=command.type==='resize'&&priorCells.length>0;
   const nextCells=resize||saved.length?tableCells(d):[];
   if(saved.length)checkReserved(saved,reserved(d,s.focus,nextCells,after),command,before,s.focus);
@@ -545,8 +593,16 @@ export function executeEdit(d:Doc,frame:Frame,op:EditorAction,typing?:Props,repl
   if(host){
     const prior=before.paragraph(s.focus),next=after.paragraph(s.focus);
     const earlier=f.model.hostEdits.get(host.key);
-    must(prior&&next&&prior.id===next.id&&prior.children.length===next.children.length&&
-      !structural(record)&&prior.children.every((owner,n)=>owner.id===next.children[n].id&&owner.stamp===next.children[n].stamp)&&
+    must(prior&&next&&prior.id===next.id,'TRANSACTION_MISMATCH');
+    const paired = command.type==='paste' && pairMode(command.structured);
+    let survivors=next.children;
+    if(paired){
+      const fresh=next.children.filter(child=>!before.ids.has(child.id));
+      must(record.added===fresh.length&&record.retired===0&&fresh.length>0&&fresh.every(c=>c.kind==='i'),'TRANSACTION_MISMATCH');
+      survivors=next.children.filter(child=>before.ids.has(child.id));
+    }else must(!structural(record),'TRANSACTION_MISMATCH');
+    must(prior.children.length===survivors.length&&
+      prior.children.every((owner,n)=>owner.id===survivors[n].id&&owner.stamp===survivors[n].stamp)&&
       (!earlier||earlier.current===host.previous)&&read(d,s.focus)===host.current,'TRANSACTION_MISMATCH');
     const initial=earlier?.initial??host.previous;
     if(initial===host.current)f.model.hostEdits.delete(host.key);

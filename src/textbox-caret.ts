@@ -1,3 +1,4 @@
+import type {OpenWork} from "./open-work.js";
 import type { RhwpAdapter } from "./adapter.js";
 import type { Position } from "./model.js";
 import { shapeCatalog } from "./shapes.js";
@@ -17,13 +18,16 @@ function setting(xml: Document) {
 // Native lists include headers and footers, even when Core exposes only
 // drawing and table lists. Resolve against the serialized order, then require
 // an unambiguous, editable root shape in the corresponding body paragraph.
-async function resolve(a: RhwpAdapter, bytes: Uint8Array, target: number | Position, paragraph: number) {
+async function resolve(a: RhwpAdapter, bytes: Uint8Array, target: number | Position, paragraph: number, work?:OpenWork) {
   // Native body is list 0; sublists begin at 2, in document order.
   let list = 1;
   let shapes: ReturnType<typeof shapeCatalog> | undefined;
   for (let sec = 0; sec < a.doc.getSectionCount(); sec++) {
-    const xml = await readHwpxXmlMember(bytes, `Contents/section${sec}.xml`);
+    work?.charge(0);
+    const xml = await readHwpxXmlMember(bytes, `Contents/section${sec}.xml`,work);
+    work?.charge(0);
     for (const sub of Array.from(xml.getElementsByTagNameNS(paraNS, "subList"))) {
+      if ((list&127)===0) work?.charge(0);
       list++;
       const owner = sub.parentElement;
       if (!owner || owner.namespaceURI !== paraNS ||
@@ -49,21 +53,22 @@ async function resolve(a: RhwpAdapter, bytes: Uint8Array, target: number | Posit
   }
 }
 
-export async function readTextboxCaret(a: RhwpAdapter, bytes: Uint8Array): Promise<Position | undefined> {
+export async function readTextboxCaret(a: RhwpAdapter, bytes: Uint8Array, work?:OpenWork): Promise<Position | undefined> {
   if (bytes[0] !== 80 || bytes[1] !== 75 || a.viewerOnlyReason || a.scope !== "edit") return;
   try {
-    const item = setting(await readHwpxXmlMember(bytes, "settings.xml"));
+    const item = setting(await readHwpxXmlMember(bytes, "settings.xml",work));
     if (!item) return;
     const list = number(item.getAttribute("listIDRef")), cellPara = number(item.getAttribute("paraIDRef")),
       pos = number(item.getAttribute("pos"));
     if (list < 2 || cellPara < 0 || pos < 0) return;
-    const hit = await resolve(a,bytes,list,cellPara);
+    const hit = await resolve(a,bytes,list,cellPara,work);
+    work?.charge(0);
     if (!hit || pos > hit.text.length || /[\uDC00-\uDFFF]/.test(hit.text.charAt(pos))) return;
     const {sec,para,control} = hit;
     const p: Position = {kind:"cell",textbox:true,sec,para,control,cell:0,cellPara,offset:[...hit.text.slice(0,pos)].length};
     a.validate(p);
     return p;
-  } catch { return; } // Optional view metadata must not prevent opening a document.
+  } catch { work?.charge(0); return; } // Optional view metadata must not prevent opening a document.
 }
 
 export async function writeTextboxCaret(a: RhwpAdapter, bytes: Uint8Array, p: Position) {

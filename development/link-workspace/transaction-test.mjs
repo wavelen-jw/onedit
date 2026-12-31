@@ -945,3 +945,19 @@ for (const [version, expected] of [[true,"×"],[false,"$\\times$"]]) {
     complete(q,op);
   });
 }
+
+test('a peer using a new paragraph style prevents dropping its definition by undo',t=>{
+  const q=lab(t);
+  const first=q.proc({type:'style-manage',request:{operation:'create',baseId:0,
+    name:'공유 문단',englishName:'',nextStyleId:0,char:{bold:true}}},q.caret(body,1));
+  q.post(first);
+  const id=q.a.call('getStyleList').length-1;
+  const second=q.proc({type:'style',id,resetDirect:true},q.caret(body,1),'B');
+  q.post(second);
+  const authored=q.verify(true);
+  assert.throws(()=>q.travel(first),/STALE_TARGET/);
+  assert.equal(q.verify(),authored);
+  q.travel(second);
+  q.travel(first);
+  assert.equal(q.verify(),q.source.fileSha);
+});

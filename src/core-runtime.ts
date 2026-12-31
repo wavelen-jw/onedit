@@ -17,6 +17,11 @@ type Identity = Readonly<{ sha256: string }>;
 type ExternalConstructor = (bytes: Uint8Array, format: 'hwp' | 'hwpx') => HwpDocument;
 type Binding = { identity: Identity; create: (bytes?: Uint8Array) => HwpDocument; fragment: (bytes:Uint8Array)=>HwpBodyClipboard; openExternal?: ExternalConstructor; openDesktopHwpx?: (bytes:Uint8Array,owner:boolean)=>HwpDocument };
 const documents = new WeakMap<HwpDocument, Binding>();
+const inspectedModules = new WeakMap<Binding,WebAssembly.Module>();
+export function inspectionModule(doc:HwpDocument) {
+  const binding=documents.get(doc);
+  return binding && inspectedModules.get(binding);
+}
 const checkedDocuments = new WeakSet<HwpDocument>();
 // Only this verified factory can grant admission. Installing a fence on a
 // prototype already exposed to callers cannot make earlier aliases observable.
@@ -220,6 +225,7 @@ export async function loadCoreRuntime() {
   startupStage('core-private-init',stage);
   const binding = bindRuntime(api,window.parent === window ? 'root' :
     configuredHostOrigins(window.document)?.length ? 'embed' : 'unconfigured');
+  inspectedModules.set(binding,module);
   return Object.freeze({
     createDocument: binding.create,
     ownerBatchPortFor: undefined as ((doc: HwpDocument) => PassiveOwnerBatchPort | undefined) | undefined,

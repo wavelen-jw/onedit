@@ -16,6 +16,9 @@ async function exercise(name, run, prepare) {
   const p = await browser.newPage({ viewport: { width: 1650, height: 900 } });
   p.setDefaultTimeout(12000);
   p.on('pageerror', (e) => failures.push(e.message));
+  p.on('console', message => {
+    if (/Content Security Policy/i.test(message.text())) failures.push('CSP violation');
+  });
   p.on('dialog', (d) => d.accept());
   try {
     // The public top-level library requires an explicit opt-in for loopback.
@@ -30,7 +33,9 @@ async function exercise(name, run, prepare) {
       watch.observe(document, { childList: true, subtree: true });
     });
     await prepare?.(p);
-    await p.goto(w.origin + '/');
+    const response = await p.goto(w.origin + '/');
+    assert.equal(response.headers()['referrer-policy'], 'no-referrer');
+    assert(response.headers()['content-security-policy'].includes("script-src 'self' 'wasm-unsafe-eval'"));
     await p.waitForFunction(
       () =>
         window.studioNext &&

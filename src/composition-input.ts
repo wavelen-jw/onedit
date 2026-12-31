@@ -27,6 +27,27 @@ export function mountCompositionInput(context: CompositionInputContext) {
   let native: { value: string; start: Position; expected: string; endsAtCaret: boolean } | undefined;
   const identity = () => JSON.stringify([editor.adapter.documentId, editor.adapter.revision, editor.selection]);
   const resetNative = () => { native = undefined; committedTail = undefined; if (!context.composing) input.value = ''; };
+  // Clearing a textarea does not retire Chromium's native undo stack. Keep the
+  // input and its listeners, but drop the previous file's native editing root
+  // after a committed switch. A failed replacement restores the old identity
+  // synchronously. Neither a new revision nor a peer edit changes identity.
+  let inputOwner: string | undefined;
+  document.addEventListener("rhwp:editor-state", () => {
+    if (!inputOwner || inputOwner === editor.adapter.documentId) return;
+    queueMicrotask(() => {
+      if (!inputOwner || inputOwner === editor.adapter.documentId ||
+          context.composing || context.composition || !input.isConnected) return;
+      const parent = input.parentNode, next = input.nextSibling;
+      if (!parent) return;
+      const focused = document.activeElement === input;
+      inputOwner = undefined;
+      typingStart = undefined;
+      resetNative();
+      input.remove();
+      parent.insertBefore(input, next);
+      if (focused) input.focus({preventScroll:true});
+    });
+  });
   // The DOM buffer may advance before a command is accepted. Never bind a
   // pending character to a revision in which it was not actually inserted.
   const confirmInput = (before: ReturnType<Interaction["capture"]>, undoDepth: number, append: boolean) => {
@@ -269,6 +290,7 @@ export function mountCompositionInput(context: CompositionInputContext) {
     (ev.isComposing ? typingStart?.target.selection.kind === 'caret' :
       !native || input.value === native.value + (ev.data ?? '')));
   input.addEventListener("input", e => {
+    inputOwner = editor.adapter.documentId;
     const ev=e as InputEvent, selection=editor.selection;
     if (ev.inputType==="insertText" && ev.data && !/[\r\n]/.test(ev.data) &&
         !context.composing && !ev.isComposing && selection.kind==="caret" && selection.focus.kind==="cell")

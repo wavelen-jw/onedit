@@ -105,7 +105,14 @@ export function createDocument(folder,{storagePin=pin,credentials:access,expires
       assert(session.head===journal.head,'SESSION_STALE');
       journal.edition=session.edition;
       if(session.bytes)setSeed(session.bytes,new Set(session.continued));
-      const actions=session.blocks.flatMap(b=>JSON.parse(inflateRawSync(b).toString())).concat(session.tail);
+      // Mirror the pool's expanded epoch ceiling during reconstruction.
+      let remaining=(64<<20)-(session.bytes?.byteLength??0);
+      const actions=session.blocks.flatMap(block=>{
+        assert(remaining>0,'SESSION_SIZE');
+        const raw=inflateRawSync(block,{maxOutputLength:remaining});
+        remaining-=raw.byteLength;
+        return JSON.parse(raw.toString());
+      }).concat(session.tail);
       assert(actions.length+session.edition===journal.head,'SESSION_STALE');
       const proof=journal.recovery.meta,count=journal.recovery.floor-session.edition;
       let resumed;

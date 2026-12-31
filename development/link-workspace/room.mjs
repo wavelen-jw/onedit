@@ -10,7 +10,7 @@ import {isHostRequest,recoveryHistory} from './workspace-routes.mjs';
 import {createHmac} from 'node:crypto';
 import {freshCredentials,token,matches,visualName,activeGrant,initialLink,explicitClose,readLink,storeLink,ended,invitation,actorFor,memberToken,memberIndex} from './room-access.mjs';
 import {createRequire} from 'node:module';
-import {pin,runtime,createRuntimeFiles,sendBytes} from './workspace-assets.mjs';
+import {pin,runtime,createRuntimeFiles,setWorkspaceDefaults,sendBytes} from './workspace-assets.mjs';
 import {sha} from './workspace-integrity.mjs';
 export {pin,runtime,manifest} from './workspace-assets.mjs';
 export {freshCredentials} from './room-access.mjs';
@@ -833,6 +833,7 @@ export async function startRoom(folder,n,{linkMs=0,port=0,credentials=freshCrede
   let host,origin;
   const files=createRuntimeFiles(),ws=liveSockets(),posts=livePosts(s=>acceptSocket(s,service.connect));
   const httpd=http.createServer((req,res)=>{
+    setWorkspaceDefaults(res);
     if(req.headers.host!==host)return reply(res,403,'DENIED');
     if(req.method==='POST'){
       if(req.headers.origin!==origin)return reply(res,403,'DENIED');

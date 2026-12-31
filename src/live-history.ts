@@ -1,3 +1,5 @@
+import {element,named} from './live-elements.js';
+
 // Only an owner already in this room can request a version. The normal
 // document save path keeps its file name, dirty state and save handle.
 type Version={version:number,time:number,actor:string,kind:'edit'|'original'|'restore'|'write'|'undo'|'redo',
@@ -39,11 +41,15 @@ export function historyDialog(snapshot:()=>Snapshot,input:HTMLElement,css:HTMLSt
   const button=document.querySelector<HTMLButtonElement>('#co-history')!;
   const box=document.createElement('dialog');
   box.id='co-versions';box.setAttribute('aria-labelledby','co-versions-name');
-  box.innerHTML=`<header><h2 id="co-versions-name">버전 기록</h2><button id="co-dismiss">닫기</button></header>
-    <p>서버에 자동 저장된 기록입니다. 사본을 내려받아 내용을 확인할 수 있습니다.</p>
-    <div class="controls"><span role="status" aria-live="polite"></span><button id="co-refresh-log">새로고침</button></div>
-    <div class="scroll"><ol></ol><button id="co-more">이전 기록 더 보기</button></div>
-    <footer></footer>`;
+  const close=named('button','co-dismiss','닫기'),reload=named('button','co-refresh-log','새로고침');
+  const list=element('ol'),notice=element('span'),first=element('footer');
+  const more=named('button','co-more','이전 기록 더 보기');
+  notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+  const controls=element('div',notice,reload),scroll=element('div',list,more);
+  controls.className='controls';scroll.className='scroll';
+  box.append(element('header',named('h2','co-versions-name','버전 기록'),close),
+    element('p','서버에 자동 저장된 기록입니다. 사본을 내려받아 내용을 확인할 수 있습니다.'),
+    controls,scroll,first);
   document.body.append(box);
   css.textContent+=`
   #co-versions{width:min(570px,90vw);color:#1f3555;padding:20px 22px;box-sizing:border-box;
@@ -68,9 +74,6 @@ export function historyDialog(snapshot:()=>Snapshot,input:HTMLElement,css:HTMLSt
   @media print{#co-versions{display:none!important}}
   @media(max-width:480px){#co-versions{padding:14px}#co-versions button{padding:5px}}
   `;
-  const el=<T extends HTMLElement=HTMLElement>(s:string)=>box.querySelector<T>(s)!;
-  const list=el('ol'),notice=el('[role=status]'),first=el('footer');
-  const close=el<HTMLButtonElement>('#co-dismiss'),more=el<HTMLButtonElement>('#co-more'),reload=el<HTMLButtonElement>('#co-refresh-log');
   let state:Snapshot|undefined,loading=false,cursor=0;
   const say=(s:string,warn=false)=>{notice.textContent=s;notice.toggleAttribute('data-warn',warn)};
   const locked=(lock:boolean)=>{

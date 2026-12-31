@@ -12531,6 +12531,34 @@
                   },
                   "maxItems": 32,
                   "minItems": 0
+                },
+                "thumbnail": {
+                  "type": "object",
+                  "properties": {
+                    "mime": {
+                      "const": "image/png"
+                    },
+                    "width": {
+                      "const": 480
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 240
+                    },
+                    "base64": {
+                      "type": "string",
+                      "maxLength": 349528,
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "mime",
+                    "width",
+                    "height",
+                    "base64"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

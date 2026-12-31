@@ -32,12 +32,18 @@ export function cellPictureSelectionBoxes(a: RhwpAdapter, s: Selection): Box[] {
   const row = selectedCellPicture(a, s);
   return row ? cellPictureBoxes(a, row) : [];
 }
-function cellPictureBoxes(a: RhwpAdapter, row: NonNullable<ReturnType<typeof inlineCellPicture>>): Box[] {
+// Restrict handle discovery to mounted pages. Keyboard selection still
+// requests every box, including repeated table headings on following pages.
+export function cellPictureBoxes(a: RhwpAdapter,
+  row: Pick<NonNullable<ReturnType<typeof inlineCellPicture>>, 'sec'|'para'|'path'|'control'>,
+  pages?: readonly number[]): Box[] {
   const path = JSON.parse(row.path), stable = [row.sec, row.para, ...path.flatMap((p: any) => [p.controlIndex, p.cellIndex, p.cellParaIndex]), row.control];
   const boxes: Box[] = [];
-  for (let page = 0; page < a.pageCount; page++) {
+  for (let i = 0; i < (pages?.length ?? a.pageCount); i++) {
+    const page = pages?.[i] ?? i;
     for (const c of a.readModel('getPageControlLayout', page).controls ?? []) {
       if (c.type !== 'image' || JSON.stringify(c.stableIndex) !== JSON.stringify(stable)) continue;
+      if (pages && (c.headerFooter || c.noteRef || c.missing)) continue;
       if (![c.x,c.y,c.w,c.h].every(Number.isFinite) || c.w <= 0 || c.h <= 0)
         throw Error('셀 그림의 표시 위치가 유효하지 않습니다.');
       boxes.push({pageIndex:page,x:c.x,y:c.y,width:c.w,height:c.h});

@@ -7,7 +7,7 @@ import { activeWorkset, activeMenuDemand } from "./active-workset.js";
 import type { Command } from "./model.js";
 import type { Interaction } from './interaction.js';
 import { mountHancomObjectDialog, resetHancomObjectDialog } from './hancom-object-dialog.js';
-import { pictureCatalog, selectedPicture, pictureCanvasPlacement, decodePictureBytes, pictureInitialSize, cellPictureSizeNote, type PictureFile, type PictureChange } from './pictures.js';
+import { pictureCatalog, selectedPicture, pictureCanvasPlacement, decodePictureBytes, pictureInitialSize, cellPictureSizeNote, pictureEditOptions, squareRotationFrame, type PictureFile, type PictureChange } from './pictures.js';
 import { sameFormatTarget, formatInputGuard } from './integration/a-format-input-guard.js';
 import { bodyTextWrapOptions } from './body-text-wrap.js';
 export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execute?:(command:Command,target:ReturnType<Interaction["capture"]>)=>void;busy:()=>boolean;changed:()=>void;focus:()=>void;error:(e:unknown)=>void}) {
@@ -25,7 +25,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
   const description=document.createElement('textarea');description.rows=2;description.dataset.pictureDescription='true';description.setAttribute('aria-label','개체 설명문');
   const descriptionRow=label('개체 설명문',description);descriptionRow.hidden=true;
   const message=document.createElement('p');message.setAttribute('role','status');
-  const note=document.createElement('p');note.textContent='PNG·JPEG를 선택하세요. 교체할 그림은 픽셀 크기가 같아야 합니다.';
+  const note=document.createElement('p');note.id='picture-file-help';note.textContent='PNG·JPEG로 교체하면 그림 크기·배치와 기존 자르기·회전·대칭을 유지합니다.';
   const bodyNote=note.textContent;
   const ok=document.createElement('button');ok.type='submit';ok.textContent='적용';
   const remove=document.createElement('button');remove.type='button';remove.textContent='그림 삭제';
@@ -67,14 +67,30 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     if(list.value){const p=selectedPicture(editor.adapter,s).props,canvas=pictureCanvasPlacement(p);status.textContent=!canvas.supported?'이 배치의 캔버스 좌표는 미검증입니다. 목록/그림 속성을 사용하세요.':!canvas.click?'글 뒤로: 목록 선택 후 핸들 또는 그림 속성으로 크기를 변경하세요.':'';}
   }catch(e){properties.disabled=insert.disabled=true;status.textContent=editorFeedbackText(e);} };
   const show=(next:typeof mode)=>{try{if(actions.busy())throw Error('다른 작업을 마친 후 사용하세요.');resetHancomObjectDialog(form);editor.adapter.assertEditable(editor.selection.focus);mode=next;draft=undefined;reading=false;ok.disabled=false;generation++;file.value='';target=editor.capture();
-    if(mode==='edit'){const p=selectedPicture(editor.adapter,editor.selection).props;initial={width:p.width,height:p.height,placement:p.treatAsChar?'inline':p.textWrap};if(!Array.from(placement.options).some(o=>o.value===initial.placement))throw Error('현재 그림 배치의 편집은 미지원입니다.');description.disabled=typeof p.description!=='string';description.value=description.disabled?'':p.description;description.placeholder=description.disabled?'미조회 · 원본 유지':'그림의 개체 설명문';description.title=description.disabled?'설명문 미조회 · 변경하지 않고 원본 유지':'그림에 저장하는 개체 설명문입니다. 본문이나 캡션은 바뀌지 않습니다.';}
-    else{if(editor.selection.kind!=='caret'||editor.selection.focus.kind!=='body')throw Error('본문 입력 위치에서 넣으세요.');initial={width:7200,height:3600,placement:'inline'};}
+    const picture = mode==='edit' ? selectedPicture(editor.adapter,editor.selection) : undefined;
+    const options = picture && pictureEditOptions(picture.props);
+    if(picture && options){
+      const p=picture.props;
+      initial={width:p.width,height:p.height,placement:p.treatAsChar?'inline':p.textWrap};
+      if(!Array.from(placement.options).some(o=>o.value===initial.placement))throw Error('현재 그림 배치의 편집은 미지원입니다.');
+      description.disabled=!options.description;
+      description.value=typeof p.description==='string'?p.description:'';
+      description.placeholder=description.disabled?'미조회 · 원본 유지':'그림의 개체 설명문';
+      description.title=description.disabled?'설명문 미조회 · 변경하지 않고 원본 유지':'그림에 저장하는 개체 설명문입니다. 본문이나 캡션은 바뀌지 않습니다.';
+    } else {
+      if(editor.selection.kind!=='caret'||editor.selection.focus.kind!=='body')throw Error('본문 입력 위치에서 넣으세요.');
+      initial={width:7200,height:3600,placement:'inline'};
+    }
     // Textarea normalizes CRLF for display. Compare the initial displayed draft,
     // so opening/no-op never writes normalized text back into the original.
-    initialDescription=description.value;descriptionRow.hidden=mode!=='edit';
-    const cellPicture=mode==='edit'&&editor.selection.focus.kind==='cell';
-    file.disabled=placement.disabled=cellPicture;
-    width.disabled=height.disabled=false;
+    initialDescription=description.value;descriptionRow.hidden=!picture;
+    file.disabled=options?.replace===false;
+    placement.disabled=options?.placement===false;
+    width.disabled=height.disabled=ratio.disabled=options?.resize===false;
+    note.textContent=file.disabled?'보호되거나 외부 파일에 연결된 그림은 교체할 수 없습니다.':bodyNote;
+    if (picture) file.setAttribute('aria-describedby',note.id);
+    else file.removeAttribute('aria-describedby');
+    file.title=picture?note.textContent:'삽입할 PNG 또는 JPEG 그림을 선택하세요.';
     // The property editor has its own mm controls backed by points. Only the
     // new insertion fields are directly entered in mm.
     for(const field of [width,height]){
@@ -83,17 +99,22 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
       field.setAttribute('aria-label',field.dataset.dimension+'('+unit+')');
       (field===width?widthRow:heightRow).querySelector('.popup-unit')!.textContent=unit;
     }
-    if(cellPicture){description.disabled=true;description.title='일반셀 그림 설명문은 이 입구에서 변경하지 않습니다. 원본 유지';}
-    note.textContent=cellPicture?cellPictureSizeNote+' 일반셀의 문자 없는 문단에 있는 단일 인라인 그림만 사용합니다. 혼합·복수·중첩 그림은 이 입구에서 지원하지 않습니다.':bodyNote;
     // Existing picture properties expose independent width and height, as in Hancom.
     // Keep the default aspect-ratio lock when inserting a new picture.
-    ratio.checked = mode === 'insert';
-    width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;placement.value=initial.placement;remove.disabled=mode==='insert'||cellPicture;message.dataset.error='false';message.textContent=cellPicture?cellPictureSizeNote:mode==='edit'?'파일을 선택하면 같은 틀의 그림을 교체합니다.':'그림 파일을 선택하세요.';
+    const square=!!picture&&squareRotationFrame(picture.props);
+    ratio.checked = mode === 'insert'||square;
+    if(square)ratio.disabled=true;
+    width.value=String(initial.width/100);height.value=String(initial.height/100);factor=initial.width/initial.height;
+    placement.value=initial.placement;remove.disabled=!picture;
+    message.dataset.error='false';message.textContent='';
     layout=undefined;
-    if(mode==='edit'){
-      dialog.classList.remove('popup-file-task');file.hidden=remove.hidden=false;ratio.disabled=false;
+    if(picture){
+      dialog.classList.remove('popup-file-task');file.hidden=remove.hidden=false;
       form.replaceChildren(title,file,widthRow,heightRow,ratioRow,placementRow,descriptionRow,message,note,ok,remove,cancel);
-      layout=mountHancomObjectDialog(form,'picture',selectedPicture(editor.adapter,editor.selection).props,{title,width,height,ratio,placement,file,description,message,note,ok,cancel,remove,readOnlyReason:cellPicture?cellPictureSizeNote:undefined});
+      layout=mountHancomObjectDialog(form,'picture',picture.props,{
+        title,width,height,ratio,placement,file,description,message,note,ok,cancel,remove,
+        readOnlyReason:placement.disabled?'기존 배치와 여백을 유지합니다.':undefined,
+      });
     }else{resetInsert();message.textContent='그림을 선택하면 크기와 배치를 지정할 수 있습니다.';}
     guard.open();showDocumentEditingDialog(dialog);if(layout)layout.focus();else pick.focus();
   }catch(e){actions.error(e);}};

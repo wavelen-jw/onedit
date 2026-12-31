@@ -1,6 +1,6 @@
 import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import type { RhwpAdapter } from './adapter.js';
-import type { Selection } from './model.js';
+import {cellPath, type Selection} from './model.js';
 
 type BodyControl = {list:number;para:number;controlIndex:number;ctrlId:string;props?:{TreatAsChar?:number}};
 type BodyOwner = {sec:number;para:number};
@@ -48,7 +48,7 @@ export function bodyClipboardObjects(a: RhwpAdapter) {
       } catch { return []; }
     }
     const anchor = bodyDrawingAnchor(a,p,c,controls);
-    return [{ ...p, control: c.controlIndex, anchor, kind, props, locked: !!c.props?.Lock }];
+    return [{ ...p, control: c.controlIndex, anchor, kind, props, locked: !!c.props?.Lock || !!props.locked }];
   });
 }
 export function selectedClipboardObject(a: RhwpAdapter, s: Selection) {
@@ -67,11 +67,32 @@ export function assertSelectedBodyTextbox(a: RhwpAdapter, s: Selection) {
     throw Error('본문 글상자 한 개를 선택하세요.');
 }
 
+// A picture may be nested inside more than one protected owner. Check only
+// the cells on the address, never a neighbour in the same row.
+export function assertPictureOwners(a:RhwpAdapter, s:Selection) {
+  const p=s.focus;
+  if(p.kind!=='cell')return;
+  if(p.textbox)throw Error('글상자 내부 그림은 여기에서 변경할 수 없습니다.');
+  const path=cellPath(p);
+  for(let i=1;i<=path.length;i++){
+    const result=a.tablePropertyProjection({
+      target:{section:p.sec,paragraph:p.para,path:path.slice(0,i),range:{kind:'focus'},selectionGeneration:0},
+      fields:['cellProtect'],
+    },()=>0);
+    if(result.status!=='ok'||result.members.length!==1||result.members[0].cellIndex!==path[i-1].cellIndex)
+      throw Error('그림이 속한 셀을 확인할 수 없습니다. 다시 선택하세요.');
+    const protect=result.protection;
+    if(result.documentReadonly||protect.anyCellProtected||protect.ancestorCellProtected||protect.tableLocked)
+      throw Error('보호된 표나 셀의 그림은 변경할 수 없습니다.');
+  }
+}
+
 // Cell owners must have table-only ancestry. The catalog's typed getters admit
 // actual Picture/Shape slots, not arbitrary descendant lists or controls.
 export function selectedCutObject(a: RhwpAdapter, s: Selection) {
   if (s.focus.kind === 'body') return selectedClipboardObject(a, s);
   const row = selectedFragmentObject(a, s);
+  if(row.kind==='그림')assertPictureOwners(a,s);
   if (row.focus.kind !== 'cell') throw Error('표 셀의 개체 한 개를 선택하세요.');
   a.assertEditable(row.focus);
   const target = a.captureParagraph(row.focus);
@@ -190,7 +211,7 @@ export function fragmentClipboardObjects(a: RhwpAdapter) {
       :bodyDrawingAnchor(a,focus,c,controls);
     if(!Number.isSafeInteger(anchor)||anchor<0||anchor>a.length(focus))throw Error('개체의 정확한 문자 경계를 확인할 수 없습니다.');
     const at={...focus,offset:anchor};a.validate(at);
-    return [{focus:at,path,sec:focus.sec,para:focus.para,control:c.controlIndex,anchor,kind,props,locked:!!c.props?.Lock}];
+    return [{focus:at,path,sec:focus.sec,para:focus.para,control:c.controlIndex,anchor,kind,props,locked:!!c.props?.Lock || !!props.locked}];
   });
 }
 export function selectedFragmentObject(a:RhwpAdapter,s:Selection){

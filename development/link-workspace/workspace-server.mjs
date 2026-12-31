@@ -18,7 +18,7 @@ import {availableParallelism} from 'node:os';
 import {X509Certificate,createPrivateKey} from 'node:crypto';
 import {readFileSync,mkdirSync,existsSync,readdirSync,lstatSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {pin,createRuntimeFiles} from './workspace-assets.mjs';
+import {pin,createRuntimeFiles,setWorkspaceDefaults} from './workspace-assets.mjs';
 import assert from 'node:assert/strict';
 
 const idPattern=/^[0-9a-f]{36}$/;
@@ -209,6 +209,7 @@ export async function startWorkspace(folder,{port=0,publicOrigin='',browserLibra
   }
   const same=req=>req.headers.host===host&&req.headers.origin===origin;
   async function request(req,res){
+    setWorkspaceDefaults(res);
     if(stopping||req.headers.host!==host)return reply(res,403,'DENIED');
     if(release&&(req.method==='GET'||req.method==='HEAD')){
       lastStatic=Date.now();

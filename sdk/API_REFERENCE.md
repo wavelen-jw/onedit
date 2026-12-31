@@ -161,6 +161,25 @@ await client.request('commitPreparedDocument', {
 Host의 새 문서 개방은 기존 문서 전환 정책을 따릅니다. 기존 작업본의 편집기 메뉴 적용은 한 번의 실행 취소와 다시 실행을 지원합니다. 설치형 한/글과 로컬 글꼴 차이는 별도 검증 대상입니다.
 
 
+## HWPX 내장 그림
+
+Host SDK의 `checked-open-v1`은 HWPX에 내장된 PNG와 JPEG를 실제 형식으로 검사합니다. 두 형식의 확장자와 내용이 다르면 원래 압축 데이터를 유지하면서 사본의 형식 정보를 정정합니다.
+
+| 검사 대상 | 화소 한도 |
+|---|---|
+| HWPX에 내장된 PNG·JPEG 한 장 | 500만 |
+| HWP 그림 한 장 또는 미리보기 한 장 | 400만 |
+| 미리보기를 포함한 전체 그림 | 800만 |
+
+HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변은 최대 12,288픽셀, 그 외에는 최대 4,096픽셀이고 디코더 할당 한도는 32 MiB입니다. 400만 화소가 넘는 그림은 디코딩 결과와 RGBA8 표시 크기 중 큰 값이 2,000만 바이트를 넘거나, 그 값과 압축 원본의 합이 32 MiB를 넘으면 원래 해상도로 표시하지 않습니다.
+
+2.1.19부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
+
+2.2.14부터 검사에 실패한 HWPX의 선택적 PNG 미리보기(`Preview/PrvImage.png`)는 본문과 분리합니다. PNG 형식이 식별되고 정책 및 자원 검사를 통과한 경우에 한해 손상된 미리보기를 버리고 저장 시 안전한 기본 그림을 기록합니다. 본문 그림(`BinData/`)은 별도로 처리합니다. PNG의 구조와 크기를 확인했으나 디코더 초기화에서 실패한 경우에도 대체 표시하며, HWPX 저장 시 원본 바이트를 유지합니다.
+
+2.2.15부터 한/글이 문자 글머리표에 기록하는 선택적 그림 자리의 빈 참조를 독립판·개인 임베드·공동편집에서 동일하게 처리합니다. 문자가 없는 글머리표, 실제 그림의 빈 참조와 누락된 연결은 계속 거부합니다. 화면용으로 대체하거나 축소한 그림 자원은 편집기와 인쇄 전에 안내합니다. 파일의 그림 자원 수는 같은 그림을 재사용한 횟수와 다를 수 있습니다.
+
+열기 실패 시 `UNSUPPORTED_UNSAFE_FILE`과 함께 제공되는 `message`에서 손상과 자원 한도 초과를 구분할 수 있습니다. 독립 편집기에서 사용자가 직접 선택한 HWPX는 별도 검사 기준을 적용합니다.
 
 ## exact-text-target-v1
 
@@ -358,3 +377,13 @@ first wake gesture or a previous approval as a new edit.
 - 독립 창에서 HWP/HWPX 한 개를 본문이나 상단 도구 영역에 놓으면 파일 선택과 같은 열기 절차를 거칩니다. 그림 삽입은 유효한 본문 글줄에서만 가능합니다.
 - 임베드의 파일 선택·드롭은 호스트 소관입니다. 개인 편집 프레임을 확인하고 송신 창과 출처를 모두 검증한 다음 파일 선택과 같은 승인 및 미저장 보호 절차를 사용합니다. 공동 방의 원본은 드롭으로 교체할 수 없습니다. SDK 메서드와 메시지 계약은 그대로입니다.
 - 출하 전 check:candidate의 sdk-host 검사에 포함된 embedded-raster.test.mjs에서 실제 선택된 WASM 한 개로 Host·소유자·공동 참여자·기본 작업본의 경계와 저장 후 재열기를 대조합니다.
+
+### Optional export thumbnail (personal iframe, save scope)
+
+With the matching SDK and `getCapabilities().notes.includes('export-thumbnail-v1')`,
+request `exportDocument({format:'hwpx', thumbnail:'first-page-top'})` with the current binding.
+Optional `thumbnail` is `{mime:'image/png', width:480, height:number, base64:string}`.
+The top crop of page one is at most 240 pixels tall and 256 KiB decoded, without UI or selection.
+It belongs only to that response's binding, exportRevision and HWPX sha256. Cache privately
+only after the corresponding save succeeds. Absence is normal on failure. Never retry a save
+to obtain a thumbnail. Older SDKs must omit the option. Save acknowledgement and release are unchanged.

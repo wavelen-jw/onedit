@@ -179,6 +179,19 @@ function editorInput(doc: Document) {
       !input.closest('[inert]')) return input;
 }
 
+// A trusted canvas pointer can be the first action inside an iframe.
+// Its default mousedown focus is suppressed to keep the object selection.
+// Only this synchronous pointer handoff can acquire focus from the host.
+// Popup close, async cleanup and background redraws cannot acquire it.
+export function acquireEditorPointerFocus(doc: Document, event: PointerEvent) {
+  if (doc.hasFocus() || doc.hidden || !event.isTrusted || !event.isPrimary ||
+      event.type !== 'pointerdown' || event.button !== 0 || !event.defaultPrevented ||
+      !(event.target instanceof Element) || event.target.ownerDocument !== doc ||
+      !event.target.closest('#pages .page') || blocked.get(doc)?.() ||
+      doc.querySelector('dialog[open]')) return;
+  editorInput(doc)?.focus({preventScroll: true});
+}
+
 export function focusEditorAfterPopup(doc: Document) {
   if (!doc.hasFocus() || blocked.get(doc)?.() || doc.querySelector('dialog[open]')) return;
   const input = editorInput(doc);

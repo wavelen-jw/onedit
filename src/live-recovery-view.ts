@@ -1,4 +1,5 @@
 import type { BackupText, Review } from './live-drafts.js';
+import { element, named } from './live-elements.js';
 
 const byId = (id: string) => document.getElementById(id)!;
 
@@ -25,17 +26,20 @@ export function showDraftRecovery(
   const box = document.createElement('dialog');
   box.id = 'co-recover';
   box.setAttribute('aria-labelledby', 'co-recover-title');
-  box.innerHTML =
-    '<h2 id="co-recover-title">미반영 입력 복구</h2><p role="status"></p><section></section><pre></pre><footer><button id="co-later">나중에 복구</button><button id="co-salvage">텍스트 백업</button><button id="co-discard-draft">입력 버리기</button><button id="co-restore">복구하고 반영</button></footer>';
-  const preview = box.querySelector('pre')!;
+  const message = element('p'), areas = element('section'), preview = element('pre');
+  const later = named('button', 'co-later', '나중에 복구');
+  const download = named('button', 'co-salvage', '텍스트 백업');
+  const discard = named('button', 'co-discard-draft', '입력 버리기');
+  const apply = named('button', 'co-restore', '복구하고 반영');
+  message.setAttribute('role', 'status');
+  box.append(
+    named('h2', 'co-recover-title', '미반영 입력 복구'), message, areas, preview,
+    element('footer', later, download, discard, apply),
+  );
   preview.textContent = copies.map((x) => x.kind + ' · ' + (x.after || '(빈 내용)')).join('\n\n');
   preview.hidden = !copies.length;
-  const message = box.querySelector('p')!,
-    apply = box.querySelector<HTMLButtonElement>('#co-restore')!;
-  const download = box.querySelector<HTMLButtonElement>('#co-salvage')!;
   download.hidden = !copies.length;
   download.onclick = () => events.backup();
-  const discard = box.querySelector<HTMLButtonElement>('#co-discard-draft')!;
 
   let disposed = false,
     paused = false,
@@ -54,7 +58,7 @@ export function showDraftRecovery(
   const defer = () => {
     if (!disposed && !busy) events.later();
   };
-  box.querySelector<HTMLButtonElement>('#co-later')!.onclick = defer;
+  later.onclick = defer;
   discard.onclick = async () => {
     if (disposed || busy) return;
     if (discard.dataset.step !== 'confirm') {
@@ -92,7 +96,7 @@ export function showDraftRecovery(
         sync();
       };
       label.append(check, choice.label);
-      box.querySelector('section')!.append(label);
+      areas.append(label);
     }
   } else
     message.textContent =

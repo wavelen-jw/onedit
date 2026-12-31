@@ -35,7 +35,47 @@ await lab(process.argv[2],2,async({clients:[a,b],room,folder,step,sync,browser})
    assert.equal(new Set(hashes).size,1,label);
    return hashes[0];
   };
-  if(process.argv[2].startsWith('mixedstyle')){
+  if(process.argv[2].startsWith('paragraphstyle')){
+   // Use only the visible format menu and the real manager. The receiving
+   // client never receives a local style number. Downloads reopen in Core.
+   const show=async(c,p)=>{
+     await p.locator('#pages .page').first().click({position:{x:134,y:130}});
+     await c.press('Home');
+     assert.equal((await c.info()).selection.focus.para,0);
+     await p.locator('#format-menu > summary').click();
+     await p.locator('#format-menu [data-studio-command="format:paragraph-style"]').click();
+     return p.locator('#style-manager[open]');
+   };
+   const submit=async box=>{
+     await box.locator('button[type=submit]').click();
+     await box.waitFor({state:'hidden',timeout:2500});
+   };
+   const names=d=>JSON.parse(d.getStyleList()).map(r=>r.name);
+   const current=d=>JSON.parse(d.getStyleAt(0,0)).id;
+   const verify=d=>assert.equal(current(d),names(d).indexOf('현장 보고'));
+   await compare('style-create',async(c,p)=>{
+     const box=await show(c,p);
+     await box.locator('[name=operation]').selectOption('create');
+     await box.locator('[name=styleName]').fill('현장 보고');
+     await box.locator('[name=bold]').selectOption('yes');
+     await box.locator('[name=alignment]').selectOption('center');
+     await submit(box);
+   },d=>assert.equal(names(d).at(-1),'현장 보고'));
+   const applied=await compare('style-apply',async(c,p)=>{
+     const box=await show(c,p);
+     await box.locator('[name=source]').selectOption({label:'현장 보고'});
+     await box.locator('[name=resetDirect]').check();
+     await submit(box);
+   },verify);
+   await compare('style-undo',c=>c.press('Control+z'),d=>assert.equal(current(d),0));
+   assert.equal(await compare('style-redo',c=>c.press('Control+y'),verify),applied);
+   await compare('style-rename',async(c,p)=>{
+     const box=await show(c,p);
+     await box.locator('[name=operation]').selectOption('update');
+     await box.locator('[name=styleName]').fill('검토 보고');
+     await submit(box);
+   },d=>assert.equal(names(d)[current(d)],'검토 보고'));
+  }else if(process.argv[2].startsWith('mixedstyle')){
    const field=(d,k)=>{
      const n=k==='b0_0'?0:6;
      if(k.startsWith('c')){

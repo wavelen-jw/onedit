@@ -69,6 +69,8 @@ export type CoreEditorReads = {
   getStyleList:StyleRow[];
   getStyleAt:StyleRef;
   getCellStyleAt:StyleRef;
+  getCellStyleAtByPath:StyleRef;
+  getStyleReferences:[number,number,[number,number,number][]][];
   getNumberingList:ListCatalog["numbers"];
   getBulletList:ListCatalog["bullets"];
   getSectionDef:{outlineNumberingId:number;defaultTabSpacing:number;pageNum:number;pageNumType:number};

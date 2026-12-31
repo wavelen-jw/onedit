@@ -45,6 +45,40 @@ test('HTML disallows edge injection without changing the asset or CSP policy',as
  assert.equal(manifest.headers['Cache-Control'],'no-store');
  files.clear();
 });
+test('link pages allow only the local editor, WASM and the configured socket',async()=>{
+ const files=createRuntimeFiles();
+ for(const path of ['', 'index.html']){
+  const page=await ask(files,path);
+  const policy=page.headers['Content-Security-Policy'].split(';').map(item=>item.trim());
+  for(const directive of [
+   "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
+   "font-src 'self' data:", "img-src 'self' data: blob:", "connect-src 'self' wss://localhost",
+   "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+  ])assert(policy.includes(directive),directive);
+ }
+ files.clear();
+});
+
+test('workspace pages, absent assets and denied requests share privacy defaults',async t=>{
+ const {startWorkspace}=await import('./workspace-server.mjs');
+ const server=await startWorkspace(temporary(t),{workers:1});
+ try{
+  for(const [method,path,status] of [['GET','/',200],['GET','/missing.html',404],['POST','/',403]]){
+   const res=await fetch(server.origin+path,{method});
+   await res.arrayBuffer();
+   assert.equal(res.status,status);
+   assert.match(res.headers.get('cache-control'),/^no-store(?:, no-transform)?$/);
+   assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+   assert.equal(res.headers.get('x-content-type-options'),'nosniff');
+   assert.equal(res.headers.get('cross-origin-resource-policy'),'same-origin');
+   assert.equal(res.headers.get('permissions-policy'),'camera=(), microphone=(), geolocation=()');
+   if(status===200)assert(res.headers.get('content-security-policy').includes(
+    "connect-src 'self' "+server.origin.replace(/^http/,'ws')+";"));
+  }
+  assert.equal(server.active,0);
+ }finally{await server.close()}
+});
+
 test('one verified read and one compilation for concurrent requests, clear on retirement',async()=>{
  const files=createRuntimeFiles();
  assert.equal(files.stats().hasCore,false);

@@ -1,3 +1,4 @@
+import { parseClipboardFragment } from "./clipboard-fragment.js";
 import { htmlParagraphFamily, htmlParagraphLineSpacing } from "./html-block-format.js";
 
 export type ResponseTableSpacing = { tableIndex: number; beforePt: number; following: string[] };
@@ -28,17 +29,17 @@ function tableSpacing(root: DocumentFragment): ResponseTableSpacing[] {
   return result;
 }
 
+// Count the entire source before selectors or toolbar removal. An undefined
+// return would send the original HTML to the next importer, so a budget
+// refusal must use the editor's explicit plain-text alternative instead.
 /** A browser selection can include the response toolbar and its SVG icon.
  * Extract only document elements into a new inert tree. No source attribute,
  * resource URL or toolbar markup is passed to the HTML importer. */
 export function renderedResponseHtml(html: string, plain: string, spacing?: ResponseTableSpacing[]): string | undefined {
-  if (html.length > 2_000_000) return;
   const toolbar = html.includes("data-message-content-controls") && html.includes("data-table-copy-state");
   const components = html.includes("data-d-component");
   if (!toolbar && !components) return;
-  const source = document.createElement("template");
-  source.innerHTML = html;
-  const root = source.content;
+  const root = parseClipboardFragment(html, plain);
   const controls = root.querySelectorAll("[data-message-content-controls]");
   // Streaming word spans disappear when a response settles. Its semantic
   // paragraph and table components survive a subsequent selection copy.
@@ -56,9 +57,7 @@ export function renderedResponseHtml(html: string, plain: string, spacing?: Resp
   }
   const allowed = new Set("h1 h2 h3 h4 h5 h6 p div span strong b i em del s br table thead tbody tr td th ul ol li blockquote pre code".split(" "));
   const clean = document.createElement("template");
-  let count = 0;
-  function copy(node: Node, parent: Node, depth: number): boolean {
-    if (++count > 40000 || depth > 48) return false;
+  function copy(node: Node, parent: Node): boolean {
     if (node.nodeType === Node.COMMENT_NODE) return true;
     if (node.nodeType === Node.TEXT_NODE) {
       parent.appendChild(document.createTextNode(node.textContent ?? ""));
@@ -128,10 +127,10 @@ export function renderedResponseHtml(html: string, plain: string, spacing?: Resp
       if (node.style.textDecorationLine.split(/\s+/).includes("line-through"))
         dest = dest.appendChild(document.createElement("s"));
     }
-    for (const child of node.childNodes) if (!copy(child, dest, depth + 1)) return false;
+    for (const child of node.childNodes) if (!copy(child, dest)) return false;
     return true;
   }
-  for (const child of root.childNodes) if (!copy(child, clean.content, 0)) return;
+  for (const child of root.childNodes) if (!copy(child, clean.content)) return;
   // Clipboard text uses tabs and newlines for cell and paragraph boundaries.
   const compact = (value: string) => value.replace(/\s+/gu, "");
   if (!plain.trim() || compact(clean.content.textContent ?? "") !== compact(plain)) return;

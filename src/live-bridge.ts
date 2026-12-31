@@ -4,6 +4,7 @@ import {LiveIdle} from './live-idle.js';
 import {diagnostics} from './editor-diagnostics.js';
 import {exactMemo} from './review-memo.js';
 import {ReplacementInbox,displaced} from './live-replacements.js';
+import {element} from './live-elements.js';
 import {HostPublication,paintStatus,statusView} from './live-status.js';
 import {baseKey,memberPath,sessionKey,roomPost} from './live-connection.js';
 import {RecoveryWindow,ReceiptTimer,receiptDelay,validRestoreHead,collectReceipts,acknowledged,type ReplayBatch,type Rejection} from './live-replay.js';
@@ -1448,7 +1449,8 @@ export class LiveBridge implements SharedSession{
     const found=(!part.left||left>0)&&right>=left;
     const dialog=document.createElement('dialog');
     dialog.id='co-redo-review';
-    dialog.innerHTML='<strong>다른 편집이 있어 다시 실행하지 않았습니다</strong><p>비교할 문구를 선택해 복사할 수 있습니다.</p>';
+    dialog.append(element('strong','다른 편집이 있어 다시 실행하지 않았습니다'),
+      element('p','비교할 문구를 선택해 복사할 수 있습니다.'));
     for(const [title,content] of [['이전 문구',part.cut.map(id=>byId.get(id)).join('')],
       [found?'현재 문구':'현재 영역 전체 · 경계 변경',value(found?view.slice(left,right):view)],
       ['재적용 후보',part.text]]){
@@ -1459,6 +1461,24 @@ export class LiveBridge implements SharedSession{
     const close=document.createElement('button');close.textContent='닫기';close.onclick=()=>dialog.close();
     dialog.append(close);dialog.onclose=()=>{dialog.remove();this.input.focus({preventScroll:true})};
     document.body.append(dialog);dialog.showModal();
+  }
+  // Style changes preserve every text offset. Restore only the author's own
+  // bookmark while its entire uninterrupted local style history is available.
+  // Peer changes, input, rebasing and reconnects use normal range projection.
+  private styleBookmark(edit:EditorAction,history:Action[],flow:Flow):Selection|undefined{
+    if(edit.actor!==this.actor||edit.base<this.joinedAt||edit.pin||edit.batch||edit.hostReceipt||
+        this.reselectRequired||history[edit.base]?.id!==edit.id||
+        (edit.kind!=='caret'&&edit.kind!=='text'))return;
+    for(let i=edit.base;i<history.length;i++){
+      const action=history[i],cmd=this.model.commands.get(action.group);
+      if(action.actor!==this.actor||!cmd||cmd.actor!==this.actor||cmd.batch||cmd.hostReceipt||
+          (cmd.command.type!=='style'&&cmd.command.type!=='style-manage'))return;
+    }
+    if(!flow.byName.has(edit.target))return;
+    const focus=flow.point(edit.target,edit.offset);
+    if(edit.kind==='caret')return {kind:'caret',focus};
+    if(edit.anchor&&flow.byName.has(edit.anchor.target))
+      return {kind:'text',focus,anchor:flow.point(edit.anchor.target,edit.anchor.offset)};
   }
   travel(redo:boolean){
     if(!this.depth(redo))return;
@@ -1472,7 +1492,10 @@ export class LiveBridge implements SharedSession{
     const edit=this.model.commands.get(op.group);
     if(edit){
       let next:Model;
-      try{next=this.commitFrame(()=>({frame:this.project([...this.journal,...this.pending,op])}),undefined,
+      try{next=this.commitFrame(()=>{
+        const history=[...this.journal,...this.pending,op],frame=this.project(history);
+        return {frame,selection:this.styleBookmark(edit,history,frame.flow)};
+      },undefined,
         edit.actor===this.actor&&!edit.batch&&!edit.hostReceipt?{edit,redo}:undefined)}
       catch{throw Error('다른 참여자의 편집이 남아 있어 표나 서식 변경을 되돌릴 수 없습니다.')}
       this.emit(next,op,{before:'',after:''});return;

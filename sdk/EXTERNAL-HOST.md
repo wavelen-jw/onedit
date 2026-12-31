@@ -53,8 +53,24 @@ try {
 
 일반 임베드는 별도 옵션이 필요 없습니다. 설치 글꼴은 환경 설정에서 사용자가 다시 확인을 누르면 조회합니다. 로컬 글꼴을 허용하는 호스트는 iframe의 기존 allow 정책에 local-fonts를 추가하고 브라우저와 상위 응답 정책에서 허용하세요. 거절하거나 지원하지 않으면 이름 기반 조회와 제공 가능한 대체 글꼴을 사용합니다. 원래 문서의 글꼴 지정은 바뀌지 않습니다. 목록 확인은 취소하거나 닫을 수 있고 15초가 지나면 다시 시도할 수 있습니다. 브라우저 자체의 권한창은 브라우저에서 닫아야 할 수 있습니다.
 
-2.2.5에서는 브라우저가 반환한 계열명·전체 이름·PostScript 이름을 기존 목록 정책에 따라 검색할 수 있습니다. 이름표를 읽을 때는 문서에서 쓰는 계열의 대표 스타일과 직접 지정한 이름을 우선 확인합니다. 설치 목록은 매번 다시 조회합니다. 현재 탭에서 본 글꼴의 계열명·전체 이름·PostScript 이름·스타일이 모두 같으면 검증한 별칭을 다시 사용합니다. 실제 파일을 등록할 때는 별도로 내용과 식별자를 확인합니다. 파일을 교체했는데 네 이름이 그대로이고 지역화 별칭만 바뀌었다면 감지 목록을 초기화한 뒤 다시 확인하세요.
+2.2.18에서는 브라우저가 반환한 계열명·전체 이름·PostScript 이름을 기존 목록 정책에 따라 검색할 수 있습니다. 이름표를 읽을 때는 문서에서 쓰는 계열의 대표 스타일과 직접 지정한 이름을 우선 확인합니다. 설치 목록은 매번 다시 조회합니다. 현재 탭에서 본 글꼴의 계열명·전체 이름·PostScript 이름·스타일이 모두 같으면 검증한 별칭을 다시 사용합니다. 실제 파일을 등록할 때는 별도로 내용과 식별자를 확인합니다. 파일을 교체했는데 네 이름이 그대로이고 지역화 별칭만 바뀌었다면 감지 목록을 초기화한 뒤 다시 확인하세요.
 
 공개판은 사용자가 허용한 로컬 글꼴과 배포용 글꼴을 사용합니다.
 
 클립보드 읽기 거절 시 편집기가 Ctrl+V 또는 ⌘V를 안내합니다. 부모 화면에서 같은 안내를 추가할 필요가 없습니다. SDK, 저장 및 승인 계약은 그대로입니다.
+
+### Optional host document bar (2.2.9)
+
+For a personal editor whose parent already displays the file name, dirty state and Save button, include both tags in the iframe response before startup.
+
+```html
+<meta name="onedit-host-save" content="request-v1">
+<meta name="onedit-host-document-bar" content="external-v1">
+```
+
+Use the normal allowed origin and a granted read/edit/save connection. Keep the existing
+onedit-save-request-v1 listener with origin, frame and session checks. Only the duplicate
+title row and toolbar Save icon disappear in an editable personal session. Exceptional
+file status remains available. Read-only, standalone, disconnected and live workspaces
+keep their normal chrome. Older runtimes ignore the new tag. No SDK method or permission
+changes. The host must continue to handle Ctrl+S, export, acknowledgement and dirty protection.

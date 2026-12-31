@@ -71,7 +71,7 @@ export function mountFormatMenuUI1(root: HTMLDetailsElement,
   const outline=doc.createElement('button');outline.type='button';outline.dataset.formatEntry='outline-dialog';outline.dataset.menuLetter='t';outline.setAttribute('role','menuitem');const outlineKey=doc.createElement('kbd');outlineKey.textContent='Ctrl+K,O';outline.append(doc.createTextNode('개요 번호 모양(T)…'),outlineKey);browserShortcutScope(outlineKey,'search');outline.onclick=()=>{if(!actions.blocked()&&!outline.disabled)actions.openOutline();};panel.append(outline);
   listToggle('Outline','o','개요 적용/해제(O)','Ctrl+Insert');
   separator();live('number-level--1','a','한 수준 증가(A)');live('number-level-1','c','한 수준 감소(C)');
-  separator(); held("s", "스타일(S)…", stylesUnavailable, "F6"); held("y", "스타일마당(Y)…", stylesUnavailable);
+  separator(); live("styles-manage", "s", "문단·글자 스타일(S)…"); held("y", "스타일마당(Y)…", stylesUnavailable);
   separator();
   const object = doc.createElement("button"); object.type = "button"; object.textContent = "개체 속성(P)…";
   object.dataset.formatEntry = "object-properties"; object.dataset.menuLetter = "p";

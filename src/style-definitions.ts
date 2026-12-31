@@ -4,13 +4,13 @@ import { matches } from "./formatting.js";
 
 export type StyleRow = { id: number; name: string; englishName: string; type: number; nextStyleId: number; paraShapeId: number; charShapeId: number };
 export type StyleMutation =
-  | { operation: "create"; baseId: number; name: string; englishName: string; nextStyleId: number; char?: Props; paragraph?: Props }
+  | { operation: "create"; baseId: number; character?: true; name: string; englishName: string; nextStyleId: number; char?: Props; paragraph?: Props }
   | { operation: "update"; id: number; name: string; englishName: string; nextStyleId: number; char?: Props; paragraph?: Props }
   | { operation: "delete"; id: number };
 export const styleCharFields = ["fontFamily", "fontSize", "bold", "italic", "underline", "textColor"] as const;
 export const styleParaFields = ["alignment", "indent", "marginLeft", "marginRight", "spacingBefore", "spacingAfter"] as const;
 export function styleCatalog(a: RhwpAdapter): StyleRow[] {
-  for (const key of ["getStyleList", "getStyleDetail", "createStyle", "updateStyle", "updateStyleShapes", "deleteStyle"] as const)
+  for (const key of ["getStyleList", "getStyleDetail", "createStyle", "updateStyle", "updateStyleShapes", "deleteUnusedStyle", "getStyleReferences"] as const)
     if (typeof a.doc[key] !== "function") throw Error("NOT_SUPPORTED: 이 문서의 스타일을 편집할 수 없습니다.");
   const rows = a.call("getStyleList");
   if (!Array.isArray(rows) || !rows.length || rows.length > 256 || rows.some((s, id) =>
@@ -26,51 +26,31 @@ export function styleDetail(a: RhwpAdapter, row: StyleRow) {
     throw Error("NOT_SUPPORTED: 기본 스타일과 적용된 모양이 달라 이름만 변경할 수 있습니다.");
   return detail;
 }
-// Core deleteStyle does not recursively remap every nested/control list. A full
-// census must be possible before admitting shape propagation or deletion.
-export function styleReferences(a: RhwpAdapter, id: number) {
-  const controls = a.readModel("getControls"), lists = a.readModel("getCursorModel").lists;
-  if (!Array.isArray(controls) || controls.some(c => !["secd", "cold", "tbl"].includes(c.ctrlId)) ||
-      !Array.isArray(lists) || lists.some((l: any) => !l.isCell || l.hostListId !== 0))
-    throw Error("NOT_SUPPORTED: 중첩 표·머리말·각주·개체에 사용된 스타일을 확인할 수 없어 변경하거나 삭제할 수 없습니다.");
-  const body: Position[] = [], cells: Position[] = [];
-  let total = 0;
-  for (let sec = 0; sec < a.doc.getSectionCount(); sec++) {
-    const count = a.doc.getParagraphCount(sec);
-    if (!Number.isSafeInteger(count) || count < 0 || (total += count) > 100000) throw Error("스타일 참조 조회 범위 초과");
-    for (let para = 0; para < count; para++) {
-      const current = a.call("getStyleAt", sec, para);
-      if (!Number.isSafeInteger(current.id)) throw Error("본문 스타일 참조 조회 실패");
-      if (current.id === id) body.push({ kind: "body", sec, para, offset: 0 });
-    }
-  }
-  for (const l of lists) {
-    if (!Number.isSafeInteger(l.paraCount) || l.paraCount < 0 || (total += l.paraCount) > 100000) throw Error("셀 스타일 참조 조회 범위 초과");
-    for (let cellPara = 0; cellPara < l.paraCount; cellPara++) {
-      const current = a.call("getCellStyleAt", l.sectionIndex, l.hostPara, l.controlIndex, l.cellIndex, cellPara);
-      if (!Number.isSafeInteger(current.id)) throw Error("셀 스타일 참조 조회 실패");
-      if (current.id === id) cells.push({ kind: "cell", sec: l.sectionIndex, para: l.hostPara, control: l.controlIndex, cell: l.cellIndex, cellPara, offset: 0 });
-    }
-  }
-  return { body, cells };
+// The native scan returns all owners affected by propagation or renumbering.
+// Opaque lists, a used definition, and inaccessible cells fail before History.
+export function styleReferences(a: RhwpAdapter, id: number, deleting = false) {
+  const rows = a.call("getStyleReferences", id, deleting);
+  if (!Array.isArray(rows)) throw Error("스타일 참조 조회 실패");
+  return rows.map(([sec, para, path]): Position => {
+    const p: Position = path.length ? a.fromPath(sec, para, path.map(
+      ([controlIndex,cellIndex,cellParaIndex]) => ({controlIndex,cellIndex,cellParaIndex}),
+    ), 0) : {kind:"body", sec, para, offset:0};
+    a.assertEditable(p);
+    return p;
+  });
 }
 export function styleDeleteReason(a: RhwpAdapter, row: StyleRow, rows = styleCatalog(a)) {
   try {
     if (row.id === 0) throw Error("바탕글 스타일은 삭제할 수 없습니다.");
-    if (row.type !== 0) throw Error("글자 스타일 관리는 미지원입니다.");
-    if (row.id !== rows.length - 1) throw Error("NOT_SUPPORTED: 다른 스타일 ID의 재매핑을 피하기 위해 마지막 스타일만 삭제할 수 있습니다.");
     if (rows.some(s => s.id !== row.id && s.nextStyleId === row.id)) throw Error("다른 스타일의 다음 스타일 참조가 있어 삭제할 수 없습니다.");
-    const refs = styleReferences(a, row.id);
-    if (refs.body.length || refs.cells.length) throw Error("사용 중인 스타일은 삭제할 수 없습니다. 미사용 마지막 스타일만 지원합니다.");
+    styleReferences(a, row.id, true);
     return "";
   } catch (e) { return String(e); }
 }
 export function styleShapeReason(a: RhwpAdapter, row: StyleRow) {
   try {
     styleDetail(a, row);
-    const refs = styleReferences(a, row.id);
-    if (refs.cells.length) throw Error("NOT_SUPPORTED: 표 셀에 적용된 스타일은 여기에서 모양을 변경할 수 없습니다.");
-    for (const p of refs.body) a.assertEditable(p);
+    styleReferences(a, row.id);
     return "";
   } catch (e) { return String(e); }
 }
@@ -102,15 +82,21 @@ export function prepareStyleMutation(a: RhwpAdapter, request: StyleMutation): ((
   const rows = styleCatalog(a), create = request.operation === "create";
   const id = create ? request.baseId : request.id;
   const row = rows[id];
-  if (!Number.isSafeInteger(id) || !row || row.type !== 0) throw Error("문단 스타일만 관리할 수 있습니다.");
+  if (!Number.isSafeInteger(id) || !row) throw Error("잘못된 스타일입니다.");
   if (request.operation === "delete") {
     const reason = styleDeleteReason(a, row, rows); if (reason) throw Error(reason);
     return () => {
-      if (!a.doc.deleteStyle(id)) throw Error("Core 스타일 삭제 실패");
-      const after = styleCatalog(a); if (after.length !== rows.length - 1 || JSON.stringify(after) !== JSON.stringify(rows.slice(0, -1))) throw Error("스타일 삭제 후 다른 참조가 변경되었습니다.");
+      if (!a.doc.deleteUnusedStyle(id)) throw Error("Core 스타일 삭제 실패");
+      const expected = rows.filter(s => s.id !== id).map((s,i) => ({
+        ...s,id:i,nextStyleId:s.nextStyleId > id ? s.nextStyleId-1 : s.nextStyleId,
+      }));
+      const after = styleCatalog(a);
+      if (JSON.stringify(after) !== JSON.stringify(expected)) throw Error("스타일 삭제 후 다른 참조가 변경되었습니다.");
       return 0;
     };
   }
+  const type = create && request.character === true ? 1 : row.type;
+  if (type === 1 && request.paragraph) throw Error("글자 스타일은 문단 모양을 포함할 수 없습니다.");
   const metadata = { name: !create && request.name === row.name ? row.name : name(request.name), englishName: !create && request.englishName === row.englishName ? row.englishName : name(request.englishName, true), nextStyleId: request.nextStyleId };
   if (!Number.isSafeInteger(metadata.nextStyleId) || !rows[metadata.nextStyleId] || ((create || metadata.nextStyleId !== row.nextStyleId) && rows[metadata.nextStyleId].type !== 0)) throw Error("다음 문단 스타일을 선택하세요.");
   if ((create || metadata.name !== row.name) && rows.some(s => s.name === metadata.name && (create || s.id !== id))) throw Error("같은 이름의 스타일이 있습니다.");
@@ -127,7 +113,7 @@ export function prepareStyleMutation(a: RhwpAdapter, request: StyleMutation): ((
   if (!create && !metadataChanged && !Object.keys(charDelta).length && !Object.keys(paraDelta).length) return;
   if (!create && (Object.keys(charDelta).length || Object.keys(paraDelta).length)) { const reason = styleShapeReason(a,row); if (reason) throw Error(reason); }
   return () => {
-    const target = create ? a.doc.createStyle(JSON.stringify({ ...metadata, type: 0, baseCharShapeId: row.charShapeId, baseParaShapeId: row.paraShapeId })) : id;
+    const target = create ? a.doc.createStyle(JSON.stringify({ ...metadata, type, baseCharShapeId: row.charShapeId, baseParaShapeId: row.paraShapeId })) : id;
     if (!Number.isSafeInteger(target) || target !== (create ? rows.length : id)) throw Error("Core 스타일 생성 ID 불일치");
     if (!create && metadataChanged && !a.doc.updateStyle(id, JSON.stringify(metadata))) throw Error("Core 스타일 이름 편집 실패");
     const coreChar = { ...charDelta };
@@ -139,7 +125,7 @@ export function prepareStyleMutation(a: RhwpAdapter, request: StyleMutation): ((
     }
     if ((Object.keys(charDelta).length || Object.keys(paraDelta).length) && !a.doc.updateStyleShapes(target, JSON.stringify(coreChar), JSON.stringify(paraDelta))) throw Error("Core 스타일 모양 편집 실패");
     const actual = styleCatalog(a)[target];
-    if (Object.entries(metadata).some(([k,v]) => actual[k as keyof StyleRow] !== v)) throw Error("스타일 메타데이터 반영 실패");
+    if (actual.type !== type || Object.entries(metadata).some(([k,v]) => actual[k as keyof StyleRow] !== v)) throw Error("스타일 메타데이터 반영 실패");
     const observed = (create || hasShape) ? styleDetail(a,actual) : undefined;
     for (const [kind, props, raw] of [["char",charDelta,observed?.charProps],["paragraph",paraDelta,observed?.paraProps]] as const)
       for (const [k,v] of Object.entries(props)) if (!matches(kind,raw,k,v,props)) throw Error("스타일 기본 모양 반영 실패: " + k);

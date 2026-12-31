@@ -11,6 +11,25 @@ export type MarkdownBlock = { kind: 'paragraph'; runs: MarkdownRun[]; role: 'bod
 export type MarkdownPlan = { version: 1; mode: MarkdownMode; blocks: MarkdownBlock[]; diagnostics: MarkdownDiagnostic[]; ready: boolean; preview: string; clipboardSource?: string; legacyClipboardPagination?: true; latex?: 'literal'|'converted'; renderedHtml?: boolean; trailingParagraphBreaks?: number };
 export type MarkdownRequest = { source: string; mode?: MarkdownMode; acceptedDiagnostics?: string[]; fitShortLastLine?:boolean };
 export const markdownLimits = Object.freeze({ characters: 100000, blocks: 500, cells: 1000, columns: 12, depth: 8 });
+// Check nested list items and table cells before rendering even a comparison preview.
+export function boundedMarkdown(source:string, options:MarkedOptions, limit = 10000) {
+  const tokens = Lexer.lex(source, options);
+  function visit(nodes:readonly unknown[], depth:number) {
+    if (depth > 48) throw Error("Markdown 중첩 한도 초과");
+    for (const item of nodes) {
+      if (--limit < 0) throw Error("Markdown 토큰 한도 초과");
+      const node = item as {type?:string, header?: unknown[], rows?: unknown[][], items?: unknown[], tokens?: unknown[]};
+      if (node.type === 'table') {
+        visit(node.header!, depth+1);
+        for (const row of node.rows!) visit(row, depth+1);
+      }
+      if (node.type === 'list') visit(node.items!, depth+1);
+      if (node.tokens?.length) visit(node.tokens, depth+1);
+    }
+  }
+  visit(tokens,0);
+  return tokens;
+}
 export function decodeMarkdownFile(bytes: Uint8Array): string {
   if (bytes.byteLength > 400000) throw Error('Markdown 파일은 UTF-8 400,000 bytes 이하만 지원합니다.');
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -67,8 +86,17 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
     }} : {}),
   });
   const diagnostics: MarkdownDiagnostic[] = [], blocks: MarkdownBlock[] = [];
+  // Diagnostics can arrive out of order for nested blocks. Reuse the
+  // source offsets instead of repeatedly slicing and splitting the prefix.
+  const starts:number[]=[];
   const diagnostic = (code:string, offset:number, raw:string, message:string, severity:'error'|'confirm'='confirm', treatment='원문 Markdown 기호·주소를 문자 그대로 보존') => {
-    const before = normalized.slice(0,Math.max(0,offset)), line=before.split('\n').length, column=before.length-(before.lastIndexOf('\n')+1)+1;
+    const pos=Math.min(normalized.length,Math.max(0,offset));
+    let lo=0,hi=starts.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(starts[mid]<=pos)lo=mid+1;else hi=mid;
+    }
+    const line=lo,column=pos-starts[lo-1]+1;
     const id=`${code}:${offset}:${diagnostics.length}`;
     diagnostics.push({id,code,line,column,source:raw,message,severity,treatment});
   };
@@ -86,6 +114,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
   };
   const lines=normalized.split('\n'); let inFence:string|undefined, lineOffset=0;
   for(let i=0;i<lines.length;i++) {
+    starts.push(lineOffset);
     const line=lines[i]; const fence=/^ {0,3}(`{3,}|~{3,})/.exec(line);
     if(fence){if(!inFence)inFence=fence[1][0];else if(fence[1][0]===inFence)inFence=undefined;}
     if(!inFence && line.includes('|') && splitRow(line).every(c=>/^\s*:?-{3,}:?\s*$/.test(c)) && i>0){
@@ -244,7 +273,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
       if(blocks.length>blockLimit)tooLarge('문단/블록');
     }
   };
-  const tokens=Lexer.lex(normalized,gfm());
+  const tokens=boundedMarkdown(normalized,gfm(),tokenLimit);
   if(Object.keys(tokens.links).length){
     const definition=/^ {0,3}\[[^\]]+\]:/m.exec(normalized);
     diagnostic('REFERENCE_DEFINITIONS',definition?.index??0,definition?.[0]??'', '참조형 링크 정의의 원문 위치·주소 보존은 아직 지원하지 않습니다. 인라인 링크로 직접 변경한 뒤 다시 확인하세요.','error','차단');

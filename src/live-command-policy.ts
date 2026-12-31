@@ -1,5 +1,6 @@
 // Admission is evaluated on both replicas. Never accept a native style ID,
 // object address or post-commit witness from an editing socket.
+import { validStyle } from './live-styles.js';
 import { wholeBodySection } from './body-selection.js';
 import { transferable, type TransferIntent } from './command-transfer.js';
 import { validPayload } from './live-objects.js';
@@ -129,6 +130,9 @@ export function allowed(c: TransferIntent) {
   // Unlike the root/field grammar, these are the actual shared resource
   // limits and constraints on open-ended property dictionaries.
   switch (c.type) {
+    case 'style':
+    case 'style-manage':
+      return validStyle(c,propsOk);
     case 'cell':
       return cellStyle(c);
     case 'paragraph-list':

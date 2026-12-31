@@ -16,7 +16,7 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  const publishedAssets=path.join(published,'assets');
  const {version}=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
  if(typeof version!=='string'||!version.trim())throw Error('Missing Onedit release version');
- const result=await esbuild.build({define:{__ONEDIT_VERSION__:JSON.stringify(version)},absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
+ const options={define:{__ONEDIT_VERSION__:JSON.stringify(version)},absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
   name:'exact-private-core',setup(build){
    // A canonical virtual module path keeps chunk identities independent of the
    // temporary tsc/output directory while consuming the exact checked JS emit.
@@ -30,6 +30,11 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
    });
    build.onLoad({filter:/.*/,namespace:'rhwp-compiled'},async args=>{
     let contents=await fs.readFile(path.join(out,args.path.slice(1)),'utf8');
+    if(args.path==='/src/inspection.js'){
+     const before='"./inspection-worker.js"';
+     if(!contents.includes(before))throw Error('Inspection worker URL contract changed');
+     contents=contents.replace(before,JSON.stringify('./'+source+'-inspection.js'));
+    }
     if(args.path==='/src/core-runtime.js'){
      const before="new URL('../development/core/rhwp.js', import.meta.url)";
      if(!contents.includes(before))throw Error('Private Core glue URL contract changed');
@@ -38,8 +43,12 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
     return{contents,loader:'js'};
    });
   }
- }]});
- for(const file of result.outputFiles){
+ }]};
+ const result=await esbuild.build(options);
+ const worker=await esbuild.build({...options,splitting:false,entryPoints:{inspection:"rhwp-entry:inspection-worker"},entryNames:source+"-[name]"});
+ Object.assign(result.metafile.outputs,worker.metafile.outputs);
+ Object.assign(result.metafile.inputs,worker.metafile.inputs);
+ for(const file of [...result.outputFiles,...worker.outputFiles]){
   if(path.dirname(file.path)!==publishedAssets)throw Error('Unexpected bundle output: '+file.path);
   await fs.writeFile(path.join(assets,path.basename(file.path)),file.contents,{flag:'wx'});
  }

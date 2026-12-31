@@ -1,6 +1,7 @@
 import { editorFeedbackText } from "./editor-feedback-text.js";
 import { bindModalNavigation, closeEditorDialog, closeForDialogAction, focusEditorAfterPopup, showDocumentEditingDialog } from "./editor-popup-focus.js";
-import {analyzeMarkdown,decodeMarkdownFile,markdownLimits,type MarkdownPlan} from './markdown-import.js';
+import {inspectMarkdown} from "./inspection.js";
+import {decodeMarkdownFile,markdownLimits,type MarkdownPlan} from './markdown-import.js';
 import type {FileLifecycle} from './file-lifecycle.js';
 import type {NextHostAdapter} from './host.js';
 import {formatInputGuard,sameFormatTarget} from './integration/a-format-input-guard.js';
@@ -71,12 +72,19 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
         else if(currentReturn?.() && !files.busy)focusEditorAfterPopup(doc);
       }
     };
-    const select=(text:string)=>{
+    let parsing:AbortController|undefined;
+    const select=async(text:string)=>{
       if(busy)return;
       try{
         if(!current())throw Error('문서가 변경되었습니다. 다시 가져오세요.');
         if(text.length>markdownLimits.characters)throw Error('마크다운은 100,000자 이하만 지원합니다.');
-        const plan=analyzeMarkdown({source:text,mode:'report'}),error=plan.diagnostics.find(d=>d.severity==='error');if(error)throw Error(error.message);
+        parsing=new AbortController();
+        lock(true);cancel.disabled=false;
+        let plan:MarkdownPlan;
+        try { plan=await inspectMarkdown({source:text,mode:'report'},false,false,parsing.signal); }
+        finally { parsing=undefined;lock(false); }
+        if (!dialog.open || !current() || source.value!==text) return;
+        const error=plan.diagnostics.find(d=>d.severity==='error');if(error)throw Error(error.message);
         const presentation=new Set(['HEADING_PRESENTATION','LITERAL_LIST_MARKERS','REPORT_PRESENTATION','RULE_LITERAL']);
         if(plan.diagnostics.some(d=>!presentation.has(d.code))){
           choice={source:text,plan};confirm.hidden=false;
@@ -105,8 +113,8 @@ export function installMarkdownImport(host:NextHostAdapter,files:FileLifecycle){
     });
     dialog.addEventListener('drop',e=>{const files=e.dataTransfer?.files;if(!files?.length)return;e.preventDefault();e.stopPropagation();if(busy)return;if(files.length!==1){message('마크다운 파일을 하나만 선택하세요.');return;}void acceptFile(files[0]);});
     confirm.onclick=()=>{if(choice&&source.value===choice.source)void create(choice.source,choice.plan);};
-    guard.bindCancel(cancel,()=>{parkedSource=undefined;closeEditorDialog(dialog);},()=>!busy);
-    dialog.addEventListener('close',()=>{guard.dispose();dialog.remove();},{once:true});
+    guard.bindCancel(cancel,()=>{parsing?.abort();parkedSource=undefined;closeEditorDialog(dialog);},()=>!busy||!!parsing);
+    dialog.addEventListener('close',()=>{parsing?.abort();guard.dispose();dialog.remove();},{once:true});
     doc.body.append(dialog);
     guard.open();
     doc.querySelectorAll('#main-menu details[open]').forEach(d=>d.removeAttribute('open'));showDocumentEditingDialog(dialog);source.focus();

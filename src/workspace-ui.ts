@@ -10,7 +10,6 @@ import { mountWorkspaceChrome } from "./workspace-chrome.js";
 import { mountToolsMenuUI1 } from "./tools-menu-ui1.js";
 import { localMenuLetter, mountDropdownKeys, mountMainMenuNavigation } from "./workspace-menu-navigation.js";
 import { fileAccessShortcuts } from "./file-access-shortcuts.js";
-import { stylesUnavailable } from "./style-availability.js";
 import { mountStatusNavigation } from "./status-navigation.js";
 import { unavailableMenuButton } from "./menu-scope.js";
 import { WorkspaceAccess, menuAccessKeys } from "./workspace-access.js";
@@ -260,8 +259,6 @@ export function mountWorkspaceUI(
   input.p.append(unavailableMenuButton(doc, 'I35', '메모 넣기', memoReason));
   if (!doc.querySelector('[data-view-panel] [data-menu-scope-id="V07"]'))
     doc.querySelector('[data-view-panel]')?.append(unavailableMenuButton(doc, 'V07', '메모 표시', memoReason));
-  const style = doc.getElementById("style-menu");
-  if (style) (doc.querySelector("[data-format-extensions]") ?? doc.querySelector("[data-format-panel]"))!.prepend(style);
   const unsupported = (title: string, names: readonly (string | readonly [string, string, string?])[]) => {
     const entry = make("workspace-" + groups.indexOf(title), title);
     for (const item of names) {
@@ -413,8 +410,6 @@ export function mountWorkspaceUI(
   const formatbar = doc.createElement("div");
   formatbar.id = "format-bar";
   formatbar.setAttribute("aria-label", "서식 도구 상자");
-  const styleNotice = doc.createElement("span"); styleNotice.className = "style-unavailable";
-  styleNotice.textContent = "스타일 미제공"; styleNotice.title = stylesUnavailable; formatbar.append(styleNotice);
   for (const [selector, label] of [
     ["#selection-font", "글꼴"],
     ["#selection-font-size", "크기"],

@@ -68,6 +68,12 @@ export class EditGraph {
     }
   }
   object(sec:number,para:number,control:number){return this.objects.get(ownerKey(sec,para,control))}
+  // A control index is local to its owning paragraph. In particular, a
+  // picture at index zero in a cell is not the table at body index zero.
+  objectAt(p:Position,control:number){
+    if(p.kind==='body')return this.object(p.sec,p.para,control);
+    if(!p.textbox)return this.paragraph(p)?.children.find(c=>c.slot===control&&c.kind==='i');
+  }
   paragraph(p:Position){return this.paragraphs.get(pointKey(p))}
   register(e:Entity,id:string){
     must(id&&!this.ids.has(id),'DUPLICATE_ENTITY');
@@ -111,7 +117,7 @@ export function inspectEntities(doc:Doc,frame:FrameView){
 }
 
 function endpoint(graph:EditGraph,s:Selection,p:Position){
-  const item=s.kind==='object'?graph.object(p.sec,p.para,s.control):
+  const item=s.kind==='object'?graph.objectAt(p,s.control):
     s.kind==='objects'?graph.object(p.sec,p.para,s.members[0].control):graph.paragraph(p);
   must(item,'STALE_TARGET');
   return item;

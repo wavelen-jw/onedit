@@ -2,6 +2,7 @@ import { admissionLease, checkedGrant, checkRedemption } from './live-admission.
 import { installLiveInput } from './live-input.js';
 import {mountHostView} from './live-host-view.js';
 import {mountWorkspacePanel} from './live-panel.js';
+import { element, named } from './live-elements.js';
 // One installation per editor. The same event listeners follow the current
 // bridge as an owner moves between private editing and successive rooms.
 import type { Interaction } from './interaction.js';
@@ -401,10 +402,23 @@ export function installWorkspace(
   document.addEventListener('freeze', () => live.suspend());
   document.addEventListener('resume', () => live.resume());
   window.addEventListener('focus', () => live.resume());
-  const identity = document.createElement('dialog');
-  identity.id = 'co-alias';
-  identity.innerHTML =
-    '<form method="dialog"><label for="co-label">내 표시 이름</label><input id="co-label" maxlength="14" autocomplete="off" placeholder="이 창에서 쓸 이름" autofocus><p>한글·영문·숫자 등 14자까지 입력할 수 있습니다. 이름은 문서에 저장되지 않습니다.</p><footer><button value="back" type="button">취소</button><button value="ok">적용</button></footer></form>';
+  const alias = named('input', 'co-label'), aliasLabel = element('label', '내 표시 이름');
+  aliasLabel.htmlFor = alias.id;
+  alias.maxLength = 14;
+  alias.autocomplete = 'off';
+  alias.placeholder = '이 창에서 쓸 이름';
+  alias.autofocus = true;
+  const cancelAlias = element('button', '취소'), applyAlias = element('button', '적용');
+  cancelAlias.type = 'button';
+  cancelAlias.value = 'back';
+  applyAlias.value = 'ok';
+  const aliasForm = element('form',
+    aliasLabel, alias,
+    element('p', '한글·영문·숫자 등 14자까지 입력할 수 있습니다. 이름은 문서에 저장되지 않습니다.'),
+    element('footer', cancelAlias, applyAlias),
+  );
+  aliasForm.method = 'dialog';
+  const identity = named('dialog', 'co-alias', aliasForm);
   css.textContent += `#co-bar #co-user{max-width:142px;text-overflow:ellipsis;overflow:hidden;background:#f3f7fb;color:#254b77;padding:0 8px;border:none}
   #co-alias{border:1px solid #cfdaec;border-radius:12px;padding:22px;width:min(330px,80vw);color:#1c3354;font:14px/1.6 system-ui,sans-serif}
   #co-alias::backdrop{background:#15243f5c}#co-alias label{font-size:17px;font-weight:700}
@@ -417,14 +431,13 @@ export function installWorkspace(
   #co-peers span:after{white-space:nowrap}
   `;
   document.body.append(identity);
-  const alias = identity.querySelector('input')!;
   byId('co-user').onclick = () => {
     alias.setCustomValidity('');
     alias.value = sessionStorage.getItem(sessionKey() + '/alias') || '';
     identity.showModal();
     alias.select();
   };
-  identity.querySelector('button')!.onclick = () => identity.close();
+  cancelAlias.onclick = () => identity.close();
   alias.oninput = () =>
     alias.setCustomValidity(
       /^[\p{L}\p{N} ._-]{0,14}$/u.test(alias.value)
@@ -439,10 +452,14 @@ export function installWorkspace(
       : sessionStorage.getItem(baseKey + '/launcher');
   if (owner && launcher?.startsWith('workspace=')) {
     byId('co-new').hidden = mode === 'workspace';
-    const panel = document.createElement('dialog');
-    panel.id = 'co-library';
-    panel.innerHTML =
-      '<h2>내 공동 문서</h2><p>이 작업 공간에서 공유한 문서입니다. 새 창에서 열립니다.</p><div></div><form method="dialog"><button autofocus>닫기</button></form>';
+    const list = element('div'), close = element('button', '닫기');
+    close.autofocus = true;
+    const form = element('form', close);
+    form.method = 'dialog';
+    const panel = named('dialog', 'co-library',
+      element('h2', '내 공동 문서'), element('p', '이 작업 공간에서 공유한 문서입니다. 새 창에서 열립니다.'),
+      list, form,
+    );
     css.textContent += `#co-library {font:14px/1.6 system-ui,sans-serif;color:#1b355c;width:min(520px,86vw);max-height:68vh;border:1px solid #b9cee9;border-radius:12px;padding:22px 26px}
       #co-library h2{margin:0;font-size:19px} #co-library::backdrop{background:#142a4340}
       #co-library button{background:white;border:1px solid #c8d8ee;border-radius:6px;padding:9px 14px;color:#124896;cursor:pointer;font:inherit}
@@ -460,7 +477,6 @@ export function installWorkspace(
     const library = byId('co-rooms');
     library.hidden = false;
     library.onclick = async () => {
-      const list = panel.querySelector('div')!;
       list.textContent = '목록을 불러오는 중입니다.';
       panel.showModal();
       try {

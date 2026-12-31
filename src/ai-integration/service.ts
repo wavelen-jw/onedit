@@ -1,3 +1,4 @@
+import {exportThumbnail} from './export-thumbnail.js';
 import {memos,memoSelection,makeMemo,type ReviewMemo,type MemoChange} from '../review-memo.js';
 import {confirmMemo} from '../review-memo-ui.js';
 import {publishView,takeView} from './view-transfer.js';
@@ -16,7 +17,7 @@ import type {PageFit,SelectionReason,SelectionStatus} from '../ai-host-v1/wire.j
 import {assertMarkdownSafety,composeDocumentPlan,composeSdkDocument,measureBlocks} from '../markdown-compose.js';
 import {AiNativeRange,AiNativeError} from '../ai-native-range.js';
 import {assertSafeHwpxEntryNames} from '../hwpx-open-boundary.js';
-import {analyzeMarkdown} from '../markdown-import.js';
+import {inspectMarkdown} from '../inspection.js';
 import {coreRuntimeIdentity,isCheckedExternalSibling} from '../core-runtime.js';
 import type {HwpDocument} from '../../development/core/rhwp.js';
 import {openApprovalDigest,OpenRefusal,sniffFile,validOpenName,type HostOpenGate,type OpenApproval,type OpenMetadata,type OpenedSource} from '../ai-host-v1/open.js';
@@ -521,7 +522,7 @@ export class AIService {
    return {contractVersion,methods:Object.keys(methods).filter(k=>(k!=='openDocument'||open.length>0)&&this.permissions.includes(methods[k as Method])),
     formats:{open,export:this.openFeature&&this.openedSource()?.scope==='readonly'?[]:['hwpx']},
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
-    notes:[...(this.hostV1?['document-name-v1','selection-status-v1']:[]),
+    notes:[...(this.hostV1&&this.permissions.includes('save')&&this.openedSource()?.scope!=='readonly'?['export-thumbnail-v1']:[]),...(this.hostV1?['document-name-v1','selection-status-v1']:[]),
      ...(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('save')?['saved-match-v1']:[]),...(this.canDiscoverTargets()?['exact-text-target-v1']:[]),
      ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','inline-latex-symbols-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
@@ -677,7 +678,8 @@ export class AIService {
      need(typeof p.markdown==='string','INVALID_SPEC','지원되는 Markdown 범위를 확인하세요.');
      const source=p.markdown as string;
      try{
-      const analysis=analyzeMarkdown({source,mode:'report'},true,report);
+      const analysis=await inspectMarkdown({source,mode:'report'},true,report);
+      checkSource();
       // Only approved presentation changes and inert text fallbacks.
       // Surface them in the reviewed preview, but never accept content/structure diagnostics.
       const presentation=new Set(['HEADING_PRESENTATION','LITERAL_LIST_MARKERS','REPORT_PRESENTATION','QUOTE_PRESENTATION','RULE_LITERAL','ENTITY_LITERAL']);
@@ -854,12 +856,16 @@ export class AIService {
     const r=await h.route(method,current(h));return {changed:(r as {changed:boolean}).changed,state:this.state(),...this.refresh()};
    }
    case 'exportDocument':{
-    const p=fields(['format']);need(p.format==='hwpx','UNSUPPORTED_EXPORT_FORMAT','HWPX 저장만 지원합니다.');
+    const p=fields(['format'],this.hostV1&&!this.live?['thumbnail']:[]);
+    need(p.thumbnail===undefined||p.thumbnail==='first-page-top','INVALID_REQUEST','지원하지 않는 미리보기 형식입니다.');
+    need(p.format==='hwpx','UNSUPPORTED_EXPORT_FORMAT','HWPX 저장만 지원합니다.');
     need(this.exports.size<4,'BUSY','먼저 기존 저장 결과를 확인하세요.');
     const out=await h.route('exportHwpx',current(h)) as {bytes:Uint8Array;sha256:string;saveId:string};
     try{this.alive();need(out.bytes.byteLength<=limits.fileBytes,'CONTENT_LIMIT_EXCEEDED','내보낸 파일 크기 한도입니다.');
+     const thumbnail=p.thumbnail?await exportThumbnail(h.a,out.bytes):undefined;
+     this.alive();
      const exportId=crypto.randomUUID();this.exports.set(exportId,{binding:b,saveId:out.saveId,sha256:out.sha256});
-     return {format:'hwpx',exportId,binding:b,exportRevision:b.mutationRevision,sha256:out.sha256,bytes:out.bytes,warnings:[]};
+     return {format:'hwpx',exportId,binding:b,exportRevision:b.mutationRevision,sha256:out.sha256,bytes:out.bytes,warnings:[],...(thumbnail?{thumbnail}:{})};
     }catch(e){void h.route('releaseExport',{saveId:out.saveId}).catch(()=>{});throw e}
    }
   }

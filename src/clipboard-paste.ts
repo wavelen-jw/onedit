@@ -1,9 +1,11 @@
 import { symbolPaste } from "./clipboard-symbols.js";
 import type { Interaction } from "./interaction.js";
 import { sameContainer } from "./model.js";
-import { clipboardMarkdown, hasMarkdownSyntax } from "./clipboard-markdown.js";
+import { hasMarkdownSyntax, parseClipboardInput, type ClipboardInput } from "./clipboard-analysis.js";
+import { inspect } from "./inspection.js";
+import { OpenWork } from "./open-work.js";
+import { parseClipboardFragment } from "./clipboard-fragment.js";
 import { markdownLimits } from "./markdown-import.js";
-import { marked } from "./vendor/marked.js";
 import { readClipboard, readNativePaste, type ClipboardRead, type NativePastePayload } from "./clipboard-transport.js";
 import { hancomFragmentRequested, readHancomQaHwpx } from "./hancom-native-qa.js";
 import { encodeHancomNativeRange } from "./clipboard.js";
@@ -20,41 +22,78 @@ function carriesNativePaste(data: ClipboardRead) {
   return data.structured || data.image || data.mixedPicture || hasClipboardMarker(data.html);
 }
 
-export function clipboardMarkdownPlan(data: ClipboardRead, plain: boolean) {
+function markdownInput(data: ClipboardRead, plain: boolean): ClipboardInput|undefined {
   if (plain || carriesNativePaste(data)) return;
-  if (data.markdown || !data.html) return clipboardMarkdown(data.text, data.markdown);
+  if (data.markdown || !data.html) return {text:data.text, explicit:data.markdown};
   if (data.html.length > 2_000_000 || data.text.length > markdownLimits.characters ||
       hasHancomClipboardMetadata(data.html)) return;
   const probe = data.text.replace(/^\uFEFF/u, "").replace(/\r\n?/g, "\n");
   if (probe && !hasMarkdownSyntax(probe)) return;
   const source = literalMarkdownHtml(data.html, data.text);
-  if (source !== undefined) return clipboardMarkdown(source, undefined, !/<(?:pre|code)\b/i.test(data.html));
+  if (source !== undefined) return {text:source,symbols:!/<(?:pre|code)\b/i.test(data.html)};
   // A response copy can offer literal Markdown as plain text and its
   // formatted equivalent as HTML. Compare structure before choosing Markdown.
-  if (probe) {
-    try {
-      const rendered = canonicalMarkdownHtml(data.html);
-      if (rendered && rendered === canonicalMarkdownHtml(marked.parse(probe, { async: false, gfm: true })))
-        return clipboardMarkdown(data.text);
-    } catch {
-      // Keep the normal rich HTML validation for unsupported input.
-    }
+  if (probe) return {text:data.text,probe};
+}
+
+function matching(data:ClipboardRead,input:ClipboardInput,result:Partial<ReturnType<typeof parseClipboardInput>>) {
+  if (input.probe) {
+    const rendered=canonicalMarkdownHtml(data.html!);
+    if (!rendered || !result.html || rendered!==canonicalMarkdownHtml(result.html)) return;
+  }
+  return result.plan;
+}
+
+export function clipboardMarkdownPlan(data: ClipboardRead, plain: boolean) {
+  const input=markdownInput(data,plain);
+  if (!input) return;
+  try { return matching(data,input,parseClipboardInput(input)); }
+  catch(error) { if (!input.probe) throw error; }
+}
+
+export async function inspectClipboardMarkdown(data:ClipboardRead,plain:boolean,fallback=false) {
+  const input=fallback?fallbackInput(data):markdownInput(data,plain);
+  if (!input) return;
+  if (!input.explicit && !input.probe) {
+    const probe=input.text.slice(0,markdownLimits.characters).replace(/^\uFEFF/u,"").replace(/\r\n?/g,"\n");
+    // Preserve the plain-text route for long copies without Markdown.
+    if (!hasMarkdownSyntax(probe)) return;
+  }
+  try {
+    if ((input.explicit || input.text).length>markdownLimits.characters)
+      throw Error("Markdown 입력 한도 초과");
+    const payload=input.explicit ? {text:"",explicit:input.explicit} : input;
+    const result=await inspect({kind:"clipboard",input:payload},new OpenWork(()=>true,undefined,15000));
+    const plan=matching(data,input,result);
+    return fallback ? singleLine(plan) : plan;
+  } catch (error) {
+    if (input.probe || fallback) return;
+    throw new PasteFormatUnavailable(error instanceof Error?error.message:"마크다운 분석 실패",input.explicit||input.text);
   }
 }
 
 // A selected code line may carry an app's browser styling even when the HTML
 // importer refuses it. Only recover a matching literal Markdown line.
-export function clipboardMarkdownFallback(data: ClipboardRead) {
+function fallbackInput(data: ClipboardRead): ClipboardInput|undefined {
   if (!data.html || !data.text || carriesNativePaste(data) ||
       data.html.length > 2_000_000 || data.text.length > markdownLimits.characters ||
       /[\r\n]/u.test(data.text.trimEnd()) || !hasMarkdownSyntax(data.text.replace(/^\uFEFF/u, "")) ||
       hasHancomClipboardMetadata(data.html) || !literalMarkdownHtml(data.html, data.text, true)) return;
+  return {text:data.text,symbols:!/<(?:pre|code)\b/i.test(data.html)};
+}
+
+function singleLine(plan:ReturnType<typeof clipboardMarkdownPlan>) {
+  const first = plan?.blocks[0];
+  if (plan?.blocks.length === 1 && first?.kind === "paragraph" && (
+      first.role === "heading" || first.role === "body" &&
+      first.runs.some(run => run.bold || run.italic || run.strikethrough || run.code))) return plan;
+}
+
+export function clipboardMarkdownFallback(data: ClipboardRead) {
+  const input=fallbackInput(data);
+  if (!input) return;
   try {
-    const plan = clipboardMarkdown(data.text, undefined, !/<(?:pre|code)\b/i.test(data.html));
-    const first = plan?.blocks[0];
-    if (plan?.blocks.length === 1 && first?.kind === "paragraph" && (
-        first.role === "heading" || first.role === "body" &&
-        first.runs.some(run => run.bold || run.italic || run.strikethrough || run.code))) return plan;
+    return singleLine(parseClipboardInput(input).plan);
   } catch (e) {
     if (!(e instanceof PasteFormatUnavailable)) throw e;
   }
@@ -63,8 +102,7 @@ export function clipboardMarkdownFallback(data: ClipboardRead) {
 // Compare inert trees without copying source markup into the editor.
 // Keep semantic elements, emphasis, table boundaries and inline whitespace.
 function canonicalMarkdownHtml(html: string): string | undefined {
-  const fragment = document.createElement("template");
-  fragment.innerHTML = html;
+  const fragment = parseClipboardFragment(html);
   const tags = new Set("p h1 h2 h3 h4 h5 h6 strong b em i del s pre code br ol ul li blockquote table thead tbody tr th td hr div span section".split(" "));
   const aliases: Record<string,string> = { b: "strong", i: "em", s: "del" };
   const tokens: string[] = [];
@@ -114,7 +152,7 @@ function canonicalMarkdownHtml(html: string): string | undefined {
     if (!wrapper) tokens.push("</" + tag + ">");
     return true;
   }
-  for (const child of fragment.content.childNodes) if (!visit(child, 0, false)) return;
+  for (const child of fragment.childNodes) if (!visit(child, 0, false)) return;
   return tokens.join("");
 }
 
@@ -127,9 +165,7 @@ function literalMarkdownHtml(html: string, text: string, fallback = false): stri
     if (starts.length !== 1 || ends.length !== 1 || starts[0].index >= ends[0].index) return;
     html = html.slice(starts[0].index + starts[0][0].length, ends[0].index);
   }
-  const inert = document.createElement("template");
-  inert.innerHTML = html;
-  const root = inert.content;
+  const root = parseClipboardFragment(html, text);
   const elements = root.querySelectorAll<HTMLElement>("*");
   if (elements.length > 40_000) return;
   const markdownLanguage = /^(?:markdown|gfm|md)$/i;

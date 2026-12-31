@@ -1,3 +1,5 @@
+import {pairDestination,pairMode} from "./clipboard-envelope.js";
+import {pairRanges} from "./clipboard-pair.js";
 import {tabularPaste} from "./tabular-paste.js";
 import type {Interaction} from "./interaction.js";
 import type {RoutedCommand} from "./command-route.js";
@@ -73,6 +75,15 @@ function prepareGrid(editor: Interaction, s: Selection, grid: string, mode: Excl
 function prepareTableOrRange(editor: Interaction, command: Paste, s: Selection): Write | undefined {
   const a = editor.adapter;
   const focus = s.focus;
+  const modePair = pairMode(command.structured);
+  if (modePair && command.structured) {
+    if (command.cellPasteMode || command.nativeHancomRange || command.hancomMixedBody || command.html ||
+        command.markdown || command.mixedPicture || command.responseSpacing)
+      throw Error("텍스트와 그림의 붙여넣기 형식을 확인하세요.");
+    const wire = command.structured, destination=pairDestination(wire);
+    const ranges=pairRanges(editor,s,destination);
+    return () => ({kind:"caret",focus:editor.clipboard.pastePair(a,ranges,wire,command.text,modePair,destination==="split")});
+  }
   if (command.cellPasteMode === "content" && !command.structured && !command.html && !command.markdown)
     return tabularPaste(editor,s,command.text).apply;
   if (!command.cellPasteMode && !command.nativeHancomRange && focus.kind === "cell" &&

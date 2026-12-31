@@ -2,10 +2,23 @@ import { HU_PER_CSS_PX } from "./layout-units.js";
 import {bodyParagraphOwners} from './body-paragraph-owners.js';
 import type { RhwpAdapter } from './adapter.js';
 import { copy, ordered, sameContainer, paraIndex, withPara, type Selection } from './model.js';
-import { inlineCellPicture } from './inline-cell-picture.js';
+import { assertPictureOwners, prepareObjectCut, selectedCellPictureForRemoval, selectedFragmentObject } from './object-clipboard.js';
 import { isBodyTextWrap } from './body-text-wrap.js';
-export const cellPictureSizeNote='일반셀 단일 인라인 그림의 크기만 변경합니다. 배치·교체·삭제·설명문·자르기 편집은 이 입구에서 지원하지 않습니다. 미변경 값과 원본 자원은 유지합니다.';
-export const cellPicturePropertiesHold=cellPictureSizeNote;
+export const cellPictureSizeNote='선택한 셀 그림에만 적용합니다. 그림을 교체해도 크기·배치와 기존 자르기·회전·대칭을 유지합니다.';
+export function pictureEditOptions(p:Record<string, any>) {
+  return {
+    resize: !p.locked && !p.sizeProtect,
+    replace: !p.locked && p.externalPath === undefined,
+    description: !p.locked && typeof p.description==='string',
+    placement: !p.locked,
+  };
+}
+// At 45° (+ quarter turns) an enclosing frame must stay square. Drag
+// and dialog edits both keep its aspect ratio, while rotated pictures
+// using a legacy rectangular frame retain their independent axes.
+export function squareRotationFrame(p:Record<string,any>) {
+  return Math.abs(p.rotationAngle)%90===45 && p.width===p.height;
+}
 export type PictureFile = { bytes: Uint8Array; extension: 'png'|'jpg'; naturalWidth: number; naturalHeight: number };
 export function pictureInitialSize(
   file: Pick<PictureFile, 'naturalWidth' | 'naturalHeight'>,
@@ -65,23 +78,17 @@ export function pictureCatalog(a:RhwpAdapter) {
  const body=bodyParagraphOwners(a);
   return (a.readModel('getControls') as any[]).filter(c=>c.list===0&&c.ctrlId==='gso').flatMap(c=>{
     const p=body[c.para];if(!p)return [];
-    try {const props=a.call('getPictureProperties',p.sec,p.para,c.controlIndex);return [{...p,control:c.controlIndex,props,locked:!!c.props?.Lock}];}catch{return [];}
+    try {const props=a.call('getPictureProperties',p.sec,p.para,c.controlIndex);return [{...p,control:c.controlIndex,props,locked:!!c.props?.Lock||!!props.locked}];}catch{return [];}
   });
 }
 export function selectedPicture(a:RhwpAdapter,s:Selection) {
-  if(s.kind==='object'&&s.focus.kind==='cell'&&!s.focus.ancestors?.length){
-    // The existing scalar-empty, single inline picture owner only.
-    const row=inlineCellPicture(a,s.focus);
-    if(row&&row.control===s.control){
-      const p=row.props;
-      const info=a.readModel('getCellInfo',s.focus.sec,s.focus.para,s.focus.control,s.focus.cell);
-      if(info.rowSpan!==1||info.colSpan!==1)throw Error('병합 셀 그림의 속성 변경은 이 입구에서 지원하지 않습니다. 원본을 유지합니다.');
-      if(p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||p.hasCaption)
-        throw Error('회전·자르기·캡션 셀 그림의 속성 변경은 미검증입니다. 원본을 유지합니다.');
-      return {...row,cellPath:row.path};
-    }
+  if(s.kind==='object'&&s.focus.kind==='cell'){
+    const row=selectedFragmentObject(a,s);
+    if(row.kind!=='그림'||row.focus.kind!=='cell')throw Error('셀 안의 그림을 다시 선택하세요.');
+    assertPictureOwners(a,s);
+    return {...row,cellPath:row.path};
   }
-  if(s.kind!=='object'||s.focus.kind!=='body')throw Error('본문 그림 한 개를 선택하세요. 셀·중첩·그룹 그림 편집은 미지원입니다.');
+  if(s.kind!=='object'||s.focus.kind!=='body')throw Error('본문 또는 표 셀의 그림 한 개를 선택하세요.');
   const row=pictureCatalog(a).find(r=>r.sec===s.focus.sec&&r.para===s.focus.para&&r.control===s.control);
   if(!row)throw Error('선택한 그림이 현재 문서에 없습니다. 다시 선택하세요.');
   if(row.locked)throw Error('보호된 그림은 변경할 수 없습니다.');
@@ -100,14 +107,33 @@ export function pictureCanvasPlacement(p:Record<string,any>) {
   return {supported:handles||columnSquare,click:columnSquare||handles&&p.textWrap!=='BehindText',handles};
 }
 export type PictureLayoutBox = {page:number;x:number;y:number;w:number;h:number;sec:number;para:number;control:number;click:boolean};
+// Layout reports an unrotated frame. For rotated objects select only
+// its intersection with the painted rectangle, using Core's SVG centre.
+// Mirroring either local axis preserves that rectangle.
+export function withinPictureRotation(
+  box: {x:number;y:number;w:number;h:number},
+  rotation:number,
+  point: {x:number;y:number},
+) {
+  // The painter already interchanges local axes at quarter turns.
+  // In that case the full page control frame is covered by the image.
+  if(!rotation||rotation%90===0)return true;
+  const angle=rotation*Math.PI/180, dx=point.x-box.x-box.w/2, dy=point.y-box.y-box.h/2;
+  const u=dx*Math.cos(angle)+dy*Math.sin(angle), v=dy*Math.cos(angle)-dx*Math.sin(angle);
+  return Math.abs(u)<box.w/2&&Math.abs(v)<box.h/2;
+}
 // The same verified body-picture geometry supplies the canvas and selected-object
 // input/reveal anchor. A picture selection is not a text caret in its empty owner.
-export function pictureLayoutBoxes(a:RhwpAdapter,page:number):PictureLayoutBox[] {
+export function pictureLayoutBoxes(a:RhwpAdapter,page:number,hit?:{x:number;y:number}):PictureLayoutBox[] {
   const catalog=pictureCatalog(a);
   return (a.readModel('getPageControlLayout',page).controls??[]).flatMap((c)=>{
     const row=catalog.find(r=>r.sec===c.secIdx&&r.para===c.paraIdx&&r.control===c.controlIdx),p=row?.props;
     if(!Array.isArray(c.stableIndex)||c.stableIndex.length!==3||c.stableIndex.some((v:number,i:number)=>v!==[c.secIdx,c.paraIdx,c.controlIdx][i]))return [];
-    if(c.type!=='image'||!p||!pictureCanvasPlacement(p).supported||p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom||c.cellPath?.length||c.path?.length||c.headerFooter||c.noteRef||c.missing)return [];
+    if(c.type!=='image'||!p||!pictureCanvasPlacement(p).supported||c.cellPath?.length||c.path?.length||c.headerFooter||c.noteRef||c.missing)return [];
+    // Size handles use the verified page frame (hp:sz). A rotated
+    // bitmap still has to pass the pointer hit test before selection.
+    if(!hit&&!p.rotationAngle&&(p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom))return [];
+    if(hit&&!withinPictureRotation(c,p.rotationAngle,hit))return [];
     if(!p.treatAsChar&&c.wrap!==({Square:'square',TopAndBottom:'topAndBottom',BehindText:'behindText',InFrontOfText:'inFrontOfText'} as Record<string,string>)[p.textWrap])return [];
     if(![c.x,c.y,c.w,c.h].every(Number.isFinite)||c.w<=0||c.h<=0||Math.abs(c.w-p.width/HU_PER_CSS_PX)>.11||Math.abs(c.h-p.height/HU_PER_CSS_PX)>.11)return [];
     return [{page,x:c.x,y:c.y,w:c.w,h:c.h,sec:row.sec,para:row.para,control:row.control,click:pictureCanvasPlacement(p).click}];
@@ -174,8 +200,10 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
       return next;};
   }
   const r=selectedPicture(a,s),p=r.props;
-  if(r.cellPath&&change.action!=='properties')throw Error(cellPicturePropertiesHold+' 다른 개체 명령은 기존 경로를 사용하세요.');
+  const options=pictureEditOptions(p);
+  if(r.cellPath&&change.action==='resize-frame')throw Error('셀 그림의 기준 위치를 이동할 수 없습니다. 오른쪽·아래쪽 손잡이를 사용하세요.');
   if(change.action==='delete') {
+    if(r.cellPath)return prepareObjectCut(a,s,selectedCellPictureForRemoval(a,s));
     const before = s.focus;
     let offset = 0;
     if (before.kind === "body" && p.treatAsChar) {
@@ -192,15 +220,28 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
   }
   if(change.action==='replace') {
     pictureFile(change.file);const f=change.file;
-    // Existing assign API resets crop: only the uncropped, untransformed frame is safe here.
-    if(p.rotationAngle||p.horzFlip||p.vertFlip||p.cropLeft||p.cropTop||p.cropRight||p.cropBottom)throw Error('자르기·회전·대칭이 있는 그림 교체는 미지원입니다. 원본을 유지합니다.');
-    const old=a.doc.getControlImageData(r.sec,r.para,'[]',r.control), original=imageDimensions(old);
-    if(original.width!==f.naturalWidth||original.height!==f.naturalHeight)throw Error('현재 교체는 원본 픽셀 크기가 같은 그림만 지원합니다. 다른 크기는 별도로 삽입하세요.');
+    // Core retains the source crop plane. Re-read every property including
+    // rotation, flips and all four crop insets before committing the edit.
+    if(!options.replace)throw Error('보호되거나 외부 파일에 연결된 그림은 교체할 수 없습니다.');
+    const path=r.cellPath??'[]';
+    const old=a.doc.getControlImageData(r.sec,r.para,path,r.control);
     if(old.length===f.bytes.length&&old.every((v,i)=>v===f.bytes[i]))return;
-    return ()=>{a.call('assignPictureImage',r.sec,r.para,'[]',r.control,f.bytes,f.naturalWidth,f.naturalHeight,f.extension);
-      const bytes=a.doc.getControlImageData(r.sec,r.para,'[]',r.control), after=selectedPicture(a,s).props;
-      if(bytes.length!==f.bytes.length||bytes.some((v,i)=>v!==f.bytes[i])||after.width!==p.width||after.height!==p.height)throw Error('그림 교체 재조회 실패');return copy(s);};
+    return ()=>{
+      a.call('assignPictureImage',r.sec,r.para,path,r.control,f.bytes,f.naturalWidth,f.naturalHeight,f.extension);
+      const bytes=a.doc.getControlImageData(r.sec,r.para,path,r.control), after=selectedPicture(a,s).props;
+      if(bytes.length!==f.bytes.length||bytes.some((v,i)=>v!==f.bytes[i])||
+        Object.keys(p).some(key=>after[key]!==p[key]))
+        throw Error('그림 교체 후 내용이나 배치가 달라져 취소했습니다.');
+      a.exportChecked();
+      return copy(s);
+    };
   }
+  const verifyRetained= (requested:Record<string,unknown>, after:Record<string,unknown>)=>{
+    if(Object.entries(requested).some(([key,value])=>after[key]!==value) ||
+       ((r.cellPath||p.rotationAngle) && Object.keys(p).some(key=>!Object.hasOwn(requested,key)&&after[key]!==p[key])))
+      throw Error('그림 속성이나 기존 배치를 유지할 수 없어 변경을 취소했습니다.');
+    if(r.cellPath||p.rotationAngle)a.exportChecked();
+  };
   if(change.action==='resize-frame'){
     const {box,width,height,dx,dy}=change;
     dimension(width);dimension(height);
@@ -219,7 +260,8 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
       a.call('setPictureProperties',r.sec,r.para,r.control,JSON.stringify(next));
       const props=selectedPicture(a,s).props;
       const painted=pictureLayoutBoxes(a,box.page).find(b=>b.sec===r.sec&&b.para===r.para&&b.control===r.control);
-      if(Object.entries(next).some(([key,value])=>props[key]!==value)||!painted
+      verifyRetained(next,props);
+      if(!painted
         ||Math.abs(painted.x-box.x-dx/HU_PER_CSS_PX)>.11||Math.abs(painted.y-box.y-dy/HU_PER_CSS_PX)>.11)
         throw Error('그림의 표시 위치가 요청과 달라 원래 크기와 위치를 복원했습니다.');
       return copy(s);
@@ -229,7 +271,8 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
   const props:Record<string,unknown>={};
   for(const [key,value]of Object.entries(change)){
     if(key==='action')continue;
-    if(r.cellPath&&!['width','height'].includes(key))throw Error('일반셀 그림의 배치·교체 변경은 이 창에서 지원하지 않습니다. 원본을 유지합니다.');
+    if(!options.placement&&!['description','width','height'].includes(key))
+      throw Error('보호된 그림의 배치를 변경할 수 없습니다.');
     const isMargin = ['outerMarginLeft','outerMarginRight','outerMarginTop','outerMarginBottom'].includes(key);
     if(isMargin && (typeof value!=='number' || !Number.isInteger(value) || value<0 || value>32767))throw Error('그림 바깥 여백 값을 확인하세요.');
     const coordinate = key==='horzOffset' || key==='vertOffset';
@@ -240,7 +283,7 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
       if(choice && !(picturePositionChoices[key as keyof typeof picturePositionChoices] as readonly unknown[]).includes(value))throw Error('그림 위치 기준을 확인하세요.');
     }
     if(!isMargin && !coordinate && !choice && !['width','height','treatAsChar','textWrap','description'].includes(key))throw Error('지원하지 않는 그림 속성입니다.');
-    if(key==='width'||key==='height'){dimension(value as number);if(p.sizeProtect||p.rotationAngle)throw Error('크기 보호·회전 그림의 크기 변경은 미지원입니다.');}
+    if(key==='width'||key==='height'){dimension(value as number);if(!options.resize)throw Error('크기가 보호된 그림입니다.');}
     if(key==='treatAsChar'&&typeof value!=='boolean')throw Error('잘못된 그림 배치입니다.');
     if(key==='textWrap'&&!isBodyTextWrap(value))throw Error('지원하지 않는 본문 배치입니다.');
     if(key==='description'){
@@ -250,8 +293,10 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
     if(p[key]!==value)props[key]=value;
   }
   if(!Object.keys(props).length)return;
-  if(r.cellPath)return ()=>{a.call('setCellPicturePropertiesByPath',r.sec,r.para,r.cellPath,r.control,JSON.stringify(props));const after=selectedPicture(a,s).props;
-    if(Object.entries(props).some(([k,v])=>after[k]!==v))throw Error('셀 그림 크기 재조회가 일치하지 않습니다.');return copy(s);};
-  return ()=>{a.call('setPictureProperties',r.sec,r.para,r.control,JSON.stringify(props));const after=selectedPicture(a,s).props;
-    if(Object.entries(props).some(([k,v])=>after[k]!==v))throw Error('그림 속성 재조회가 일치하지 않습니다.');return copy(s);};
+  return ()=>{
+    if(r.cellPath)a.call('setCellPicturePropertiesByPath',r.sec,r.para,r.cellPath,r.control,JSON.stringify(props));
+    else a.call('setPictureProperties',r.sec,r.para,r.control,JSON.stringify(props));
+    verifyRetained(props,selectedPicture(a,s).props);
+    return copy(s);
+  };
 }

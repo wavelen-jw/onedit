@@ -27,13 +27,22 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
  const eventName=(v:string)=>v.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());
  const origins=new Set(options.origins.filter(validOrigin));
  if(win.parent===win||!origins.size)return ()=>{};
- let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;watchSelection?:boolean;seq:number;lastLive?:string;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
+ let active:{port:MessagePort;service:AIService;sessionId:string;read:boolean;editable:boolean;watchSelection?:boolean;seq:number;lastLive?:string;lastSelection?:string;last?:ReturnType<AIService['state']>}|undefined;
  let shared:LiveBridge|undefined;
  let pending=false,closed=false;
  let admitting:AbortController|undefined;
  const requestOpen=win.document.querySelector('meta[name="onedit-host-open"][content="request-v1"]');
  let clearOpen:(()=>void)|undefined;
  const requestSave=win.document.querySelector('meta[name="onedit-host-save"][content="request-v1"]');
+ // Presentation only. The host still needs the normal origin, session and save grants.
+ const externalBar=requestSave && !hostRoom && win.document.querySelector(
+   'meta[name="onedit-host-document-bar"][content="external-v1"]');
+ function syncDocumentBar(state:ReturnType<AIService['state']>|undefined){
+  if(!externalBar)return;
+  const enabled=!!saveHandler && !!state && !state.readonly && state.source?.scope!=='readonly' &&
+    !!active?.editable && !shared;
+  win.document.body.toggleAttribute('data-host-document-bar',enabled);
+ }
  let saveHandler:(()=>void)|undefined;
  const save=()=>saveHandler?.();
  if(requestSave)win.document.addEventListener('onedit:host-save',save);
@@ -49,6 +58,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   const a=active;if(!a)return;active=undefined;
   clearOpen?.();clearOpen=undefined;
   saveHandler=undefined;
+  syncDocumentBar(undefined);
   setPrintGrant(win.document);
   win.document.body.removeAttribute('data-live-host-save');
   try{a.port.postMessage({type:'event',event:eventName('sessionClosed'),sequence:++a.seq,sessionId:a.sessionId,...wire})}catch{}
@@ -67,6 +77,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
    return;
   }
   const {last:state,lastSelection,lastLive}=snapshot??a.service.notification(source),last=a.last;
+  if(state.readonly!==last?.readonly||state.source?.scope!==last?.source?.scope)syncDocumentBar(state);
   if(a.service.printEnabled)win.document.dispatchEvent(new Event('onedit:print-state'));
   const selectionChanged=!last||last.composition!==state.composition||last.hasSelection!==state.hasSelection||
    a.lastSelection!==undefined&&a.lastSelection!==lastSelection;
@@ -146,7 +157,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
   service.live=shared;
   if(!shared)service.presentation=options.presentation;
   const read=permissions.includes('read');
-  const connection={port,service,sessionId,read,seq:0,
+  const connection={port,service,sessionId,read,editable:permissions.includes('edit'),seq:0,
    ...(read?service.notification():{})};
   active=connection;
   if(h.memos===true&&read){
@@ -182,6 +193,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
     win.parent.postMessage({type:'onedit-save-request-v1',sessionId},event.origin);
    };
   }
+  syncDocumentBar(connection.last);
   let suspended=false;
   port.onmessage=async ({data})=>{
    if(active!==connection||data?.sessionId!==sessionId)return;

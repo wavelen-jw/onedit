@@ -34,7 +34,7 @@ function single(t,bytes){
   return {d,a,i};
 }
 
-function compare(t,bytes,select,command){
+function compare(t,bytes,select,command,verify){
   const source=inspectFile(bytes),frame=startFrame(source),s=select(frame.flow);
   const local=single(t,bytes),client=single(t,bytes);
   local.i.finishSelection(structuredClone(s));
@@ -69,6 +69,7 @@ function compare(t,bytes,select,command){
     const saved=room.verify();
     assert.equal(saved.sha,expected,'room commit');
     const copy=single(t,saved.bytes);
+    verify?.(copy);
     assert.equal(copy.d.pageCount(),local.d.pageCount());
     for(let p=0;p<copy.d.pageCount();p++)assert.equal(copy.d.getPageText(p),local.d.getPageText(p));
     submit({type:'undo',actor:'A',id:'A.2',base:1,group:op.group,target:op.target});
@@ -134,24 +135,114 @@ for(const reverse of [false,true]){
       compare(t,sections(t),select,cmd));
 }
 
-// Public editing currently holds both style entry points. A hold must
-// leave the original intact, and is not counted as successful coverage.
-for(const cmd of [{type:'style',id:1},{type:'style-manage',request:{operation:'delete',id:1}}]){
-  test('personal and shared both hold '+cmd.type,t=>{
-    const frame=startFrame(inspectFile(original)),s=caret(body,3)(frame.flow);
+// N08 paragraph styles use the ordinary editor's transaction and permissions.
+// Require durable positive evidence for both roots, not a successful refusal.
+const createStyle = {type:'style-manage',request:{operation:'create',baseId:0,
+  name:'현장 보고',englishName:'Field report',nextStyleId:0,char:{bold:true,fontSize:1350},paragraph:{alignment:'center'}}};
+for(const cmd of [{type:'style',id:1},{type:'style',id:2,resetDirect:true},createStyle]){
+  test('paragraph style parity '+cmd.type+' '+(cmd.id??'create'),t=>compare(t,original,bodyText,cmd));
+}
+for(const operation of ['update','delete']){
+  test('paragraph style parity '+operation,t=>{
+    const {i,a,d}=single(t,original);
+    i.execute(createStyle);a.completeLocalBodyFlow();
+    const id=a.call('getStyleList').length-1;
+    assert.equal(a.call('getStyleList')[id].name,createStyle.request.name);
+    const request=operation==='delete'?{operation,id}:{operation,id,name:'현장 기록',englishName:'',
+      nextStyleId:0,char:{italic:true}};
+    compare(t,checkedExport(d),caret(body,1),{type:'style-manage',request});
+  });
+}
+test('cell paragraph style parity including saved shape reference',t=>{
+  compare(t,original,cellText,{type:'style',id:1,resetDirect:true},({a})=>{
+    assert.equal(a.call('getCellStyleAt',0,5,0,4,0).id,1);
+    const p=cellText(startFrame(inspectFile(original)).flow).anchor;
+    assert.equal(a.paraProps(p).paraShapeId,a.call('getStyleList')[1].paraShapeId);
+  });
+});
+const characterStyle = {type:'style-manage',request:{operation:'create',baseId:0,character:true,
+  name:'검토 강조',englishName:'Emphasis',nextStyleId:0,char:{bold:true,fontSize:1250}}};
+test('character style creation parity',t=>compare(t,original,bodyText,characterStyle,
+  ({a})=>assert.equal(a.call('getStyleList').at(-1).type,1)));
+for(const [scope,select] of [['body',range(body,1,3)],['cell',range(cell,1,2)]])
+  test('character style parity '+scope,t=>{
+    const {a,d,i}=single(t,original);
+    const s=select(startFrame(inspectFile(original)).flow);
+    i.finishSelection(s);
+    const untouched={...s.anchor,offset:0};
+    const prior=a.charProps(untouched).charShapeId;
+    i.execute(characterStyle);
+    const row=a.call('getStyleList').at(-1);
+    assert.notEqual(row.charShapeId,prior);
+    compare(t,checkedExport(d),select,{type:'style',id:row.id},copy=>{
+      assert.equal(copy.a.charProps(s.anchor).charShapeId,row.charShapeId);
+      assert.equal(copy.a.charProps(untouched).charShapeId,prior);
+    });
+  });
+test('unused middle style reindexes live cells and next style references',t=>{
+  const {a,d,i}=single(t,original);
+  const s=cellText(startFrame(inspectFile(original)).flow);
+  i.finishSelection(s);
+  i.execute({type:'style',id:2,resetDirect:true});
+  const rows=a.call('getStyleList');
+  compare(t,checkedExport(d),bodyText,{type:'style-manage',request:{operation:'delete',id:1}},copy=>{
+    const current=copy.a.call('getCellStyleAt',0,5,0,4,0);
+    assert.equal(current.id,1);
+    assert.equal(current.name,rows[2].name);
+    assert.equal(copy.a.call('getStyleList')[1].nextStyleId,1);
+    assert.equal(copy.a.paraProps(s.anchor).paraShapeId,a.paraProps(s.anchor).paraShapeId);
+  });
+});
+test('live styles require semantic references and exact current definitions',t=>{
+  const frame=startFrame(inspectFile(original)),s=caret(body,3)(frame.flow);
+  for(const cmd of [{type:'style',id:1},createStyle]){
+    const {i,d}=single(t,original);
+    i.finishSelection(s);
+    const before=sha(checkedExport(d));
+    assert(!allowed(cmd),'native style identifiers must not cross the wire');
+    const op=wire(editAction(i,s,cmd,frame,'A','A.1'));
+    assert(!Object.hasOwn(op.command,'id'));
+    if(cmd.type==='style-manage'){
+      assert(!Object.hasOwn(op.command.request,'baseId')&&!Object.hasOwn(op.command.request,'nextStyleId'));
+      const altered=wire(op.command);altered.request.char.fontSize=100000;
+      assert(!allowed(altered));
+    }
+    op.command.source.stamp='0'.repeat(64);
+    assert.throws(()=>executeEdit(d,frame,op),/STALE_TARGET/);
+    assert.equal(sha(checkedExport(d)),before);
+  }
+});
+for(const [description,select,cmd,referenced] of [
+  ['unknown style',bodyText,{type:'style',id:257}],
+  ['referenced definition',caret(body,3),{type:'style-manage',request:{operation:'delete',id:1}},true],
+  ['base definition',caret(body,3),{type:'style-manage',request:{operation:'delete',id:0}}],
+  ['character style on collapsed range',caret(body,3),{type:'style',id:12}],
+  ['duplicate name',bodyText,{type:'style-manage',request:{...createStyle.request,name:'바탕글'}}],
+]){
+  test('personal and shared both reject '+description,t=>{
+    let bytes=original;
+    if(referenced){
+      // The fixture only uses style 0. Apply #1 to a real cell so the
+      // rejection is about a reference, not the deleted row's position.
+      const {i,d}=single(t,original);
+      i.finishSelection(cellText(startFrame(inspectFile(original)).flow));
+      i.execute({type:'style',id:1,resetDirect:true});
+      bytes=checkedExport(d);
+      assert.equal(JSON.parse(d.getCellStyleAt(0,5,0,4,0)).id,1);
+    }
+    const frame=startFrame(inspectFile(bytes)),s=select(frame.flow);
     for(const shared of [false,true]){
-      const {i,a,d}=single(t,original);
+      const {i,a,d}=single(t,bytes);
       i.finishSelection(s);
       const before=sha(checkedExport(d));
       if(shared)assert.throws(()=>{
         const op=wire(editAction(i,s,cmd,frame,'A','A.1'));
         executeEdit(d,frame,op);
-      },/스타일 기능은 제공하지 않습니다|공동편집에서 이 명령을 적용할 수 없습니다/);
-      else assert.throws(()=>i.execute(cmd),/스타일 기능은 제공하지 않습니다/);
+      },/스타일|INVALID_STYLE/);
+      else assert.throws(()=>i.execute(cmd),/스타일/);
       assert.equal(a.revision,0);
       assert.equal(sha(checkedExport(d)),before);
     }
-    cover(cmd.type,'held');
   });
 }
 

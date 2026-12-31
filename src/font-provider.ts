@@ -1,3 +1,4 @@
+import {escapeSvgText, quoteSvgAttribute} from './svg-parse.js';
 import { fontFamilyKey } from './font-name.js';
 import {fontFamilyValues} from './font-family-values.js';
 import {finishResponsiveWork,yieldToBrowser} from './responsive-work.js';
@@ -419,7 +420,7 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
       }
     } catch { /* Keep the complete preload for ambiguous content. */ }
   }
-  await Promise.all(names.map(async name=>{
+  const faces = Promise.all(names.map(async name=>{
     const service=serviceFont(name);
     const usesBold=usage?.get(familyKey(name));
     if(usage&&usesBold===undefined&&optionalBundledFace(name)&&!service&&!alternates?.has(name)&&
@@ -444,7 +445,9 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
         await ensureFont(fallbackFamily(name));
     }
   }));
-  await document.fonts.ready;
+  await (work ? work.wait(faces) : faces);
+  if (work) await work.wait(document.fonts.ready);
+  else await document.fonts.ready;
   // The detached document cannot be edited by the UI. If an installed face
   // changes during the read, discard the mixed result and sample again.
   try{
@@ -456,7 +459,10 @@ export async function loadOpenFonts(a:RhwpAdapter,work?:import("./open-work.js")
     } while(generation!==localSourceGeneration);
     publishUnknownCoverage(a,unknown);
     openingSymbolProbe.set(a.doc,{generation,misses});
-    if(misses?.size)await loadSymbolTrialAsset();
+    if(misses?.size) {
+      const trial = loadSymbolTrialAsset();
+      await (work ? work.wait(trial) : trial);
+    }
   }catch{/* Unknown coverage or asset integrity failure: keep existing display. */}
 }
 export function prepareLocalOpenDisplay(a:RhwpAdapter){
@@ -1090,7 +1096,7 @@ function printWebAliases(svg:string,loaded:typeof faces):{svg:string;eliminated:
             const target=aliases.get(family);if(!target)return part;
             changed=true;return `'${target}'`;
           });
-          if(valid&&changed)next='"'+mapped.join(',').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')+'"';
+          if(valid&&changed)next=quoteSvgAttribute(mapped.join(','));
         }else complete=false;
         values.set(quoted,next);
       }
@@ -1106,7 +1112,7 @@ export function fontSvgForPrint(svg:string):string{
   const rules=loaded.filter(f=>!print.eliminated.has(f.family)&&svg.includes(f.family)).map(f=>`@font-face{font-family:${css(f.family)};font-weight:${f.weight};font-style:normal;src:${printSource(f.src)};}`).join('');
   // Inert SVG image contexts do not inherit document FontFace registrations.
   // Embed supplied bytes, not remote URLs. local aliases stay local, no extraction.
-  return svg.replace(/(<svg\b[^>]*>)/,(_,tag)=>tag+'<style>'+rules.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</style>');
+  return svg.replace(/(<svg\b[^>]*>)/,(_,tag)=>tag+'<style>'+escapeSvgText(rules)+'</style>');
 }
 
 // One print document has one FontFaceSet. Supply the same verified sources and

@@ -45,6 +45,9 @@ const {Flow,info,fieldKey:keyOf,rich,change,row,read,cellTextGaps,fieldText,shap
 const {controlRequiresReadOnly}=await import(srcPath+'core-model-reads.js');
 export {keyOf};
 const {RhwpAdapter}=await import(srcPath+'adapter.js');
+const {pictureCatalog,pictureCanvasPlacement,pictureEditOptions}=await import(srcPath+'pictures.js');
+const {selectedClipboardObject}=await import(srcPath+'object-clipboard.js');
+const {EditGraph}=await import(srcPath+'edit-entities.js');
 const {memos,memoSelection,exactMemo}=await import(srcPath+'review-memo.js');
 const {UnsupportedTableOwner}=await import(srcPath+'adapter-core.js');
 const {verifyReopenedDocument}=await import(srcPath+'adapter-save.js');
@@ -77,6 +80,24 @@ function hasReviewTarget(d){
    a.assertEditable(p);
  }
  return exactMemo(a,range)?.id===m.id;
+}
+// An inline image can be the only editable object. Confirm the existing
+// drawing command's owner, lock, media and anchor without authorizing text
+// splices on the skipped paragraph or creating a synthetic flow.
+function hasPictureTarget(d,controls){
+ if(!controls.some(c=>c.list===0&&c.ctrlId==='gso'&&c.userDesc==='그림'&&!c.props?.Lock))return false;
+ const display=j(d.referencedPictureDisplaySummary());
+ if(display.unavailable!==0||display.sampled!==0)return false;
+ const a=new RhwpAdapter(d);
+ const row=pictureCatalog(a).find(({sec,para,control,props:p,locked})=>
+   !locked&&!p.sizeProtect&&!p.hasCaption&&p.externalPath===undefined&&
+   pictureEditOptions(p).description&&pictureCanvasPlacement(p).supported&&
+   d.getParagraphLength(sec,para)<=2048&&['image/png','image/jpeg'].includes(d.getControlImageMime(sec,para,'[]',control)));
+ if(!row)return false;
+ const {sec,para,control}=row,focus={kind:'body',sec,para,offset:0};
+ a.assertEditable(focus);
+ const target=selectedClipboardObject(a,{kind:'object',focus,control});
+ return target.kind==='picture'&&new EditGraph(d).object(sec,para,control)?.kind==='i';
 }
 export function discover(d,continued){
  const keys={},meta={},seed={},skipped={},counts={sections:d.getSectionCount(),pages:d.pageCount(),paragraphs:0,body:0,physical:0,merged:0,selectableCells:0,selectableMerged:0,empty:0,nested:0,mixed:0,multi:0};
@@ -150,7 +171,7 @@ export function discover(d,continued){
    skip('cellAnchor');
  }
  counts.tables=grids.size;
- if(!Object.keys(keys).length&&!hasReviewTarget(d))throw Error('NO_SAFE_TARGET');
+ if(!Object.keys(keys).length&&!hasReviewTarget(d)&&!hasPictureTarget(d,controls))throw Error('NO_SAFE_TARGET');
  return {keys,meta,counts,skipped,seed};
 }
 export function inspectFile(bytes,continuation){
@@ -401,9 +422,16 @@ function* contentChecks(d,checkEdits=false,index=initialMap,model){
    }
  }
  if(inherited){
-   let resize=false;
-   for(const [id,op] of model.commands)if(!model.inactive.has(id)&&op.command?.type==='resize'){resize=true;break}
-   if(!resize)throw Error('CELL_FIT');
+   // Reconciliation also refreshes cells when a style is created, applied
+   // or renumbered. Only an exact proof against the admitted document can
+   // exempt a pre-existing edge; any changed run, owner or glyph still fails.
+   let rechecked=false;
+   for(const [id,op] of model.commands){
+     if(!model.inactive.has(id)&&['resize','style','style-manage'].includes(op.command?.type)){
+       rechecked=true;break;
+     }
+   }
+   if(!rechecked)throw Error('CELL_FIT');
    checkInherited(d,inherited);
  }
  return {...(inherited?{inherited:new Set(inherited.keys())}:{}),texts:out,grid:hash(grid),remaining:hash(other),pages:d.pageCount(),sec,para};

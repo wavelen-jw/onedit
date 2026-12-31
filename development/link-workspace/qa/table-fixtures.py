@@ -2,12 +2,15 @@
 import os, copy, re, zipfile
 from pathlib import Path
 import xml.etree.ElementTree as et
+from defusedxml.ElementTree import fromstring
 base = Path(os.environ.get('ONEDIT_TABLE_FIXTURES', '.'))
 with zipfile.ZipFile(os.environ['ONEDIT_FILE']) as z:
+    section = z.read('Contents/section0.xml')
+    original = fromstring(section, forbid_dtd=True)
+    for k, v in re.findall('xmlns:(\\w+)="([^"]+)"', section.decode()):
+        et.register_namespace(k, v)
     for name in ['nested', 'protect', 'deep']:
-        for k, v in re.findall('xmlns:(\\w+)="([^"]+)"', z.read('Contents/section0.xml').decode()):
-            et.register_namespace(k, v)
-        root = et.fromstring(z.read('Contents/section0.xml'))
+        root = copy.deepcopy(original)
         tbl = root.find('.//{*}tbl')
         template = copy.deepcopy(tbl)
 

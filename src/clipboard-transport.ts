@@ -1,5 +1,5 @@
 import {checkPasteWork} from "./paste-work.js";
-import { clipboardPicture, hancomMixedPicture, imageOnly, type HancomMixedPicture } from "./clipboard-image.js";
+import { clipboardPictures, maxMixedPictures, clipboardPicture, hancomMixedPicture, imageOnly, type HancomMixedPicture } from "./clipboard-image.js";
 import { hasHancomClipboardMetadata } from "./external-text-format.js";
 import { PasteFormatUnavailable } from "./paste-format-fallback.js";
 import type { ClipboardData } from "./clipboard.js";
@@ -137,9 +137,19 @@ export async function writeClipboard(
   await bounded(navigator.clipboard.write([new ClipboardItem(types)]));
   return custom ? "구조화된 OS 클립보드" : format;
 }
-function validateImageOnly(html: string, text: string, fileName?: string) {
+function validateImageOnly(html: string, text: string, image: Blob, fileName?: string) {
   try { imageOnly(html, text, fileName); }
-  catch (e) { throw new PasteFormatUnavailable(e instanceof Error ? e.message : String(e), text); }
+  catch (e) {
+    // A companion raster has no reliable insertion point. Let the user
+    // choose it explicitly, without ever resolving an HTML source or
+    // reading the system clipboard again after the dialog.
+    const offerImage = text.trim() && !hasHancomClipboardMetadata(html) &&
+      !/<\s*img\b/i.test(html) && /^image\/(png|jpeg)$/i.test(image.type) &&
+      image.size > 0 && image.size <= 20 * 1024 * 1024;
+    throw new PasteFormatUnavailable(e instanceof Error ? e.message : String(e), text,
+      offerImage ? () => bounded(clipboardPicture(image)) : undefined,
+      !!offerImage && !html.trim() && image.size <= MAX_CLIPBOARD_BYTES);
+  }
 }
 async function readHancomMixed(html: string, text: string, images: readonly Blob[], fileName?: string): Promise<ClipboardRead | undefined> {
   if (!hasHancomClipboardMetadata(html) || !/<img\b/i.test(html)) return;
@@ -171,9 +181,16 @@ async function choosePasteFormat(
   const mixed = await readHancomMixed(html, text, images, fileName);
   if (mixed) return mixed;
   if (image) {
-    if (images.length !== 1)
-      throw new PasteFormatUnavailable("그림 파일 한 개만 붙여넣을 수 있습니다.", text);
-    validateImageOnly(html, text, fileName);
+    if (images.length !== 1) {
+      // Only independent plain text and actual raster files have a user-
+      // selectable ordering. HTML slots or file paths do not establish one.
+      const multiple = text.trim() && !html.trim() && images.length <= maxMixedPictures &&
+        images.every(b => b.size && /^image\/(png|jpeg)$/i.test(b.type)) &&
+        images.reduce((sum,b) => sum+b.size,0) <= MAX_CLIPBOARD_BYTES;
+      throw new PasteFormatUnavailable("텍스트와 함께 붙일 그림 원본을 모두 확인할 수 없습니다.", text,
+        undefined, !!multiple, multiple ? () => bounded(clipboardPictures(images)) : undefined);
+    }
+    validateImageOnly(html, text, image, fileName);
     return { text: "", html: "", image: await bounded(clipboardPicture(image, html)) };
   }
   if (missingImageReason) throw new PasteFormatUnavailable(missingImageReason, text);
@@ -183,7 +200,14 @@ async function choosePasteFormat(
   if (!html && !text && !markdown)
     throw new PasteFormatUnavailable("붙일 수 있는 클립보드 내용이 없습니다.");
   const responseSpacing: ResponseTableSpacing[] = [];
-  const content = renderedResponseHtml(html, text, responseSpacing) ?? html;
+  let content: string;
+  try {
+    content = renderedResponseHtml(html, text, responseSpacing) ?? html;
+  } catch (error) {
+    // A separate Markdown flavor has its own limits and takes precedence.
+    if (!(error instanceof PasteFormatUnavailable) || !markdown) throw error;
+    return { text: text || markdown, html: "", markdown };
+  }
   return { text: text || markdown || "", html: content, markdown, ...(responseSpacing.length ? { responseSpacing } : {}) };
 }
 
@@ -246,7 +270,29 @@ async function readClipboardContents(plainOnly: boolean): Promise<ClipboardRead>
     throw Error("이 브라우저는 클립보드 읽기를 지원하지 않습니다.");
   await permission("clipboard-read");
   const items = await bounded(navigator.clipboard.read());
-  if (items.length !== 1) throw Error("클립보드 항목은 하나만 지원합니다.");
+  if (items.length !== 1) {
+    // Separate ClipboardItems can be separate files. Different image MIME
+    // representations of the *same* item must never become extra pictures.
+    const textItems = items.filter(item=>item.types.includes("text/plain"));
+    if (items.length > maxMixedPictures+1 || textItems.length!==1 ||
+        items.some(item=>item.types.some(t=>!["text/plain","image/png","image/jpeg"].includes(t))))
+      throw Error("클립보드에서 한 가지 일반 텍스트와 그림 파일을 선택하세요.");
+    const text = await readItemText(textItems[0],"text/plain");
+    if (plainOnly) return plainPaste(text);
+    return choosePasteFormat("", text, async()=>{
+      const images:Blob[]=[];
+      let remaining=MAX_CLIPBOARD_BYTES;
+      for (const item of items) {
+        const type=item.types.find(t=>t.startsWith("image/"));
+        if (!type) continue;
+        const image=await bounded(item.getType(type));
+        if ((remaining-=image.size)<0 || images.length>=maxMixedPictures)
+          throw new PasteFormatUnavailable("혼합 붙여넣기의 그림 크기 제한을 초과했습니다.",text);
+        images.push(image);
+      }
+      return images;
+    },()=>undefined);
+  }
   const item = items[0];
   const read = (type: string) => readItemText(item, type);
   if (plainOnly) {

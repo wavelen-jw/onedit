@@ -1,3 +1,4 @@
+import { socketProtocol } from './live-origin.js';
 export const baseKey = 'onedit.link.v3';
 export let memberPath = location.search.match(/^\?room=([a-f0-9]{36})$/)?.[1] ?? '';
 export const sessionKey = () => baseKey + '/' + (memberPath || 'local');
@@ -10,7 +11,7 @@ export function setRoom(id: string) {
   memberPath = id;
 }
 export const pageUrl = () => location.origin + '/' + (memberPath ? '?room=' + memberPath : '');
-const isLoopback = location.hostname === '127.0.0.1';
+const isLoopback = location.hostname === '127.0.0.1' && !!socketProtocol();
 // Only the direct editor has a browser-owned workspace. Never import its
 // library credential from a URL, an invitation or a tab's launch parameters.
 export const directWorkspace =
@@ -20,7 +21,7 @@ export const directWorkspace =
     (isLoopback && document.querySelector('meta[name=onedit-browser-workspace]') !== null));
 export function workspaceSession() {
   if (directWorkspace && !memberPath) return '';
-  if (window !== window.parent || !(isLoopback || location.protocol === 'https:')) return '';
+  if (window !== window.parent || !socketProtocol()) return '';
   if (location.search && !memberPath) return '';
   const ticket = location.hash.match(/^#((?:lab|start|share|workspace)=[a-f0-9]{36})$/)?.[1];
   if (ticket) {

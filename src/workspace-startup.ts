@@ -1,4 +1,4 @@
-import {installReportUI} from './diagnostics/report-ui.js';
+import {installLocalDiagnostics} from './diagnostics/report-ui.js';
 import {freezeDiagnostic} from './diagnostics/runtime.js';
 import {startupMark} from './startup-timing.js';
 import {startRootCoreLoad} from './core-module-loading.js';
@@ -6,7 +6,7 @@ import {reportFrameEntry} from './entry-metrics.js';
 import {hostRoom} from './live-host.js';
 startupMark('entry');
 startRootCoreLoad();
-try { installReportUI(document); } catch { /* Optional reporting must never prevent editor startup or report itself. */ }
+try { installLocalDiagnostics(window); } catch { /* Local diagnostics must never prevent startup. */ }
 // Initial HTML retains source controls for existing owners. Publish them only
 // after the same UI bootstrap has finished; no editable legacy fallback.
 if (!hostRoom) {

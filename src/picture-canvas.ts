@@ -1,7 +1,9 @@
+import { acquireEditorPointerFocus } from "./editor-popup-focus.js";
 import { huPerPixel } from "./layout-units.js";
 import { paintedAboveDrawing } from './object-hit-point.js';
 import type { Interaction } from './interaction.js';
-import { selectedPicture, pictureCanvasPlacement, pictureLayoutBoxes, type PictureLayoutBox } from './pictures.js';
+import { cellPictureBoxes } from "./inline-cell-picture.js";
+import { selectedPicture, pictureEditOptions, squareRotationFrame, pictureCanvasPlacement, pictureLayoutBoxes, type PictureLayoutBox } from './pictures.js';
 import { isCurrentPointerTarget } from './integration/a-format-input-guard.js';
 import { pagePoint, pageScale } from './integration/a-view-menu.js';
 import type { Selection } from './model.js';
@@ -13,12 +15,12 @@ export function pictureCanvasBoxes(editor:Interaction,page:number):Box[] {
 }
 export function pictureCanvasHit(editor:Interaction,page:number,x:number,y:number):Box|undefined {
   const contains=(c:{x:number;y:number;w:number;h:number})=>x>=c.x&&x<=c.x+c.w&&y>=c.y&&y<=c.y+c.h;
-  const candidates=pictureCanvasBoxes(editor,page).filter(b=>b.click&&contains(b));
+  const candidates=pictureLayoutBoxes(editor.adapter,page,{x,y}).filter(b=>b.click&&contains(b));
   if(candidates.length!==1)return;
   const b=candidates[0];
   // Preserve existing behavior for tables, tied planes and ambiguous owners.
   const layout=editor.adapter.readModel('getPageControlLayout',page).controls??[];
-  const owner=layout.find((c:any)=>c.type==='image'&&c.secIdx===b.sec&&c.paraIdx===b.para&&c.controlIdx===b.control);
+  const owner=layout.find((c:any)=>c.type==='image'&&!c.cellPath?.length&&!c.path?.length&&!c.headerFooter&&!c.noteRef&&c.secIdx===b.sec&&c.paraIdx===b.para&&c.controlIdx===b.control);
   if(!owner)return;
   const others=layout.filter((c:any)=>c!==owner&&!paintedAboveDrawing(owner,c));
   if(others.some((c:any)=>[c.x,c.y,c.w,c.h].every(Number.isFinite)&&contains(c)))return;
@@ -40,6 +42,7 @@ type CanvasTarget = {
   box: Box;
   props: Record<string,any>;
   shape?: ShapeTarget;
+  cell?: boolean;
   handles: boolean;
   canReposition: boolean;
   unitsPerPixel: number;
@@ -74,11 +77,11 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
       handle.style.top=(b.h+position.y*Math.max(b.h,32))/2+'px';
     }
   };
-  const draw=({box:b,canReposition,handles,shape}:CanvasTarget)=>{
+  const draw=({box:b,canReposition,handles,shape,cell}:CanvasTarget)=>{
     const page=pages.querySelector<HTMLElement>(`[data-page="${b.page}"]`);
     if(!page)return;
     const name=shape?'글상자':'그림';
-    frame=doc.createElement('div');frame.className=shape?'textbox-selection':'picture-selection';frame.setAttribute('aria-label',`선택한 본문 ${name}`);
+    frame=doc.createElement('div');frame.className=shape?'textbox-selection':'picture-selection';frame.setAttribute('aria-label',`선택한 ${cell?'셀':'본문'} ${name}`);
     Object.assign(frame.style,{position:'absolute',border:'1px solid #087bbf',boxSizing:'border-box',pointerEvents:'none',zIndex:shape?'6':'3'});
     for(const {name,x,y,cursor,label} of pictureHandles){
       if(!handles)break;
@@ -92,6 +95,9 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
       handle.title=`드래그하여 ${x&&y?(shape?'너비와 높이 변경':'비율 유지'):x?'너비만 변경':'높이만 변경'} · Esc 취소`;
       Object.assign(handle.style,{position:'absolute',transform:'translate(-50%,-50%)',width:'12px',height:'12px',padding:'0',
         border:'1px solid #087bbf',background:'white',pointerEvents:'auto',touchAction:'none',cursor});
+      // Toolbar button minimums can otherwise overlap the next handle or
+      // hide the border of a small inline picture.
+      if(!shape)Object.assign(handle.style,{minWidth:'0',minHeight:'0',boxSizing:'border-box'});
       frame.append(handle);
     }
     registerPageChrome(page,frame);page.append(frame);paint(b);
@@ -105,10 +111,26 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     const s:Selection=fromText
       ? {kind:'object', focus:{kind:'body',sec:focus.sec,para:focus.para,offset:0},control:focus.control}
       : current;
-    if(s.kind!=='object'||s.focus.kind!=='body')return;
+    if(s.kind!=='object')return;
     const a=editor.adapter;
     a.assertEditable(s.focus);
     const pageIndices=Array.from(pages.querySelectorAll<HTMLElement>('.page')).map(p=>Number(p.dataset.page));
+    if(s.focus.kind==='cell'){
+      // The cell path and the final object slot must match. Never use a
+      // body control with the same numeric index or infer an anchor from a
+      // point inside the table. Cell edges stay fixed at their layout anchor.
+      const row=selectedPicture(a,s);
+      if(!row.cellPath || !pictureEditOptions(row.props).resize)return;
+      const {sec,para,control,props}=row;
+      const matches=cellPictureBoxes(a,{sec,para,control,path:row.cellPath},pageIndices);
+      if(matches.length!==1)return;
+      const {pageIndex:page,x,y,width:w,height:h}=matches[0];
+      const unitsPerPixel=huPerPixel(a.presentationDpi());
+      if(Math.abs(w-props.width/unitsPerPixel)>.11||Math.abs(h-props.height/unitsPerPixel)>.11)return;
+      return {box:{page,x,y,w,h,sec,para,control,click:true},props,cell:true,
+        handles:true,canReposition:false,unitsPerPixel};
+    }
+    if(s.focus.kind!=='body')return;
     const shape=selectedBodyTextbox(a,s);
     if(shape){
       if(shape.reason)return;
@@ -128,8 +150,11 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
     const {props}=selectedPicture(a,s);
     const matches=pageIndices.flatMap(page=>pictureCanvasBoxes(editor,page))
       .filter(b=>b.sec===s.focus.sec&&b.para===s.focus.para&&b.control===s.control);
-    if(matches.length===1&&!props.sizeProtect)return {box:matches[0],props,
-      handles:pictureCanvasPlacement(props).handles,canReposition:!props.treatAsChar,unitsPerPixel:75};
+    if(matches.length===1&&pictureEditOptions(props).resize){
+      const placement=pictureCanvasPlacement(props);
+      return {box:matches[0],props,handles:placement.handles||!!props.rotationAngle,
+        canReposition:!props.treatAsChar&&placement.handles,unitsPerPixel:75};
+    }
   };
   const release=()=>{
     const current=drag;drag=undefined;
@@ -154,8 +179,13 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
   const pointerFrame=(e:PointerEvent,d:Drag):Resize=>{
     const p=pagePoint(d.page,e.clientX,e.clientY);
     const {props,unitsPerPixel,shape}=d.object;
-    return resizeFrame(props.width,props.height,(p.x-d.start.x)*unitsPerPixel,
+    const next=resizeFrame(props.width,props.height,(p.x-d.start.x)*unitsPerPixel,
       (p.y-d.start.y)*unitsPerPixel,d.handle,!shape);
+    if(!shape&&squareRotationFrame(props)){
+      if(!d.handle.x)next.width=next.height;
+      if(!d.handle.y)next.height=next.width;
+    }
+    return next;
   };
   const validDimensions=(d:Drag,{width,height}:Resize)=>{
     const {shape,props}=d.object, min=shape?200:100;
@@ -189,11 +219,13 @@ export function mountPictureCanvas(pages:HTMLElement,editor:Interaction,actions:
       if(!handle){
         const s=selection(b);
         selectedPicture(editor.adapter,s);editor.adapter.assertEditable(s.focus);
-        editor.finishSelection(s);(actions.selectionChanged??actions.changed)();actions.focus();return;
+        editor.finishSelection(s);acquireEditorPointerFocus(doc,e);
+        (actions.selectionChanged??actions.changed)();actions.focus();return;
       }
       const direction=pictureHandles.find(item=>item.name===(handle.dataset.pictureHandle??handle.dataset.textboxHandle));
       if(!object?.handles||!direction||Number(page.dataset.page)!==b.page||
           (!object.canReposition&&(direction.x<0||direction.y<0)))return;
+      acquireEditorPointerFocus(doc,e);
       drag={id:e.pointerId,page,object,target:editor.capture(),start:point,handle:direction,scale:pageScale(page)};
       pages.setPointerCapture(e.pointerId);
     }catch(error){stop(error);}

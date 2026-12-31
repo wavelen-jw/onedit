@@ -5,7 +5,7 @@ export const excludedMenuIds: readonly string[] = Object.freeze([
   'E06','E12','E13','E14','E15','E17','E18',
   'V11','V12','V13','V14','V15','V16','V17','V18','V19','V20',
   'I03','I04','I05','I07','I09','I11','I13','I14','I15','I17','I18','I20','I21','I27','I28','I29','I30','I31','I32','I34','I36','I37','I38',
-  'N08','N09','L02','L14','L15','L16','L17','T06','T30','O25','O26',
+  'N09','L02','L14','L15','L16','L17','T06','T30','O25','O26',
   'S02','S03','S04','S05','S06','R01','R02','R03','R04','R05','R06',
   'U01','U02','U03','U04','U05','U06','U07','U08','U09','U10','U11','U12','U13','U14','U15','U16','U18','U19','U20','U23',
 ]);
@@ -21,7 +21,7 @@ export function menuScope(id: string, part?: ScopePart): 'excluded' | 'retained'
   if (excludedMenuIds.includes(id) || manuallyExcludedMenuIds.includes(id)) return 'excluded';
   // 2026-10-19 08:35 explicit inclusion of this existing editor command only.
   // The 272-choice source ID is not asserted from an absent catalog row.
-  return ['R07','I35','V07','format-copy'].includes(id) ? 'retained' : 'unclassified';
+  return ['R07','I35','V07','N08','format-copy'].includes(id) ? 'retained' : 'unclassified';
 }
 export function excludedMenuReason(id: string, part?: ScopePart): string {
   return menuScope(id, part) === 'excluded'

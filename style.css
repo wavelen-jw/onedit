@@ -352,3 +352,14 @@ button[aria-pressed="mixed"] {
 @keyframes document-caret-blink { 0%,100% { opacity:1; } 50% { opacity:0; } }
 
 #pages[data-caret-active][data-caret-composing] .caret { animation:none;opacity:1; }
+
+/* Cross-origin clipping can reduce the visible viewport without reducing
+   clientHeight. Supply only the missing scroll travel outside the paper. */
+@media screen {
+  #viewport[data-caret-scroll-tail]::after {
+    content: "";
+    display: block;
+    height: var(--caret-scroll-tail);
+    pointer-events: none;
+  }
+}

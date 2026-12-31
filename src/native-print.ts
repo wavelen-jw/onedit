@@ -1,5 +1,7 @@
 import {printGrant,type PrintGrant} from './embedded-print.js';
+import type { Selection } from "./model.js";
 import type { RhwpAdapter } from "./adapter.js";
+import { mountPictureDisplayNotice, pictureDisplayMessage } from "./picture-display-notice.js";
 import { printSnapshot } from "./print-preview.js";
 import { createPrintSurface } from "./print-surface.js";
 import { allFontSupply } from "./font-provider.js";
@@ -25,11 +27,13 @@ function paperRangeLabel(pages: Pages) {
 }
 
 /** Direct browser print settings with a range fallback for mixed paper. */
-export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () => void, error: (e: unknown) => void) {
+export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () => void, error: (e: unknown) => void, visit: (s: Selection) => void) {
+  const removePictureNotice = mountPictureDisplayNotice(doc, adapter, visit, done);
   const status = doc.createElement("div");
   status.id = "native-print-status";
   status.hidden = true;
   const label = doc.createElement("span");
+  label.id = "native-print-message";
   label.setAttribute("role", "status");
   const picker = doc.createElement("select");
   picker.setAttribute("aria-label", "인쇄할 구간");
@@ -41,8 +45,15 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
   printAll.textContent = "전체 인쇄";
   const cancel = doc.createElement("button");
   cancel.type = "button";
+  const proceed = doc.createElement("button");
+  proceed.type = "button";
+  proceed.hidden = true;
+  proceed.dataset.pictureProceed = "";
+  proceed.textContent = "계속 인쇄";
+  proceed.setAttribute("aria-describedby", label.id);
+  cancel.setAttribute("aria-describedby", label.id);
   const controls = doc.createElement("div");
-  controls.append(picker, printRange, printAll, cancel);
+  controls.append(picker, printRange, printAll, cancel, proceed);
   status.append(label, controls);
   const stage = doc.createElement("div");
   stage.setAttribute("aria-hidden", "true");
@@ -69,7 +80,7 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
     groups = [];
     picker.replaceChildren();
     clearSurface();
-    status.hidden = true;
+    status.hidden = proceed.hidden = true;
     done();
   };
   const showGroups = (restoreFocus: boolean) => {
@@ -138,6 +149,35 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
     if (identity !== currentIdentity()) { release(); return; }
     void runGroup(groups.flat(), ++generation);
   };
+  const prepare = async (ticket: number) => {
+    cancel.textContent = "준비 취소";
+    label.textContent = "인쇄 자료 준비 중…";
+    try {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      if (disposed || ticket !== generation) return;
+      if (!stillAllowed() || identity !== currentIdentity()) { release(); return; }
+      groups = groupByPaper(printSnapshot(adapter, "").pages);
+      if (groups.length === 1 || (grant && CSS.supports('page','sheet0'))) {
+        if(grant && groups.length>1)groups=[groups.flat()];
+        await runGroup(groups[0], ticket);
+      } else {
+        picker.replaceChildren(...groups.map(pages => {
+          const option = doc.createElement("option");
+          option.textContent = paperRangeLabel(pages);
+          return option;
+        }));
+        showGroups(true);
+      }
+    } catch (e) {
+      if (ticket === generation && !disposed) { release(); error(e); }
+    }
+  };
+  proceed.onclick = () => {
+    if (proceed.hidden || !identity || disposed) return;
+    if (!stillAllowed() || identity !== currentIdentity()) { release(); return; }
+    proceed.hidden = true;
+    void prepare(generation);
+  };
   cancel.onclick = release;
   const esc = (e: KeyboardEvent) => {
     if (identity && !cancel.hidden && e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
@@ -146,11 +186,15 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       release();
     }
   };
+  const sync = () => {
+    if (identity && (!stillAllowed() || identity !== currentIdentity())) release();
+  };
   doc.addEventListener("keydown", esc, true);
+  doc.addEventListener("rhwp:editor-state", sync);
 
   return {
     get busy() { return identity !== undefined; },
-    sync() { if (identity && (!stillAllowed() || identity !== currentIdentity())) release(); },
+    sync,
     async print(admission?:PrintGrant) {
       if (disposed || identity) return;
       grant=admission;
@@ -158,32 +202,22 @@ export function mountNativePrint(doc: Document, adapter: RhwpAdapter, done: () =
       identity = currentIdentity();
       status.hidden = cancel.hidden = false;
       picker.hidden = printRange.hidden = printAll.hidden = true;
-      cancel.textContent = "준비 취소";
-      label.textContent = "인쇄 자료 준비 중…";
-      try {
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-        if (disposed || ticket !== generation) return;
-        if (identity !== currentIdentity()) { release(); return; }
-        groups = groupByPaper(printSnapshot(adapter, "").pages);
-        if (groups.length === 1 || (grant && CSS.supports('page','sheet0'))) {
-          if(grant && groups.length>1)groups=[groups.flat()];
-          await runGroup(groups[0], ticket);
-        } else {
-          picker.replaceChildren(...groups.map(pages => {
-            const option = doc.createElement("option");
-            option.textContent = paperRangeLabel(pages);
-            return option;
-          }));
-          showGroups(true);
-        }
-      } catch (e) {
-        if (ticket === generation && !disposed) { release(); error(e); }
+      const warning = pictureDisplayMessage(adapter);
+      if (warning) {
+        label.textContent = warning + " 인쇄물과 PDF에도 이 상태로 나옵니다. 계속 인쇄할까요?";
+        proceed.hidden = false;
+        cancel.textContent = "취소";
+        cancel.focus({preventScroll:true});
+        return;
       }
+      await prepare(ticket);
     },
     dispose() {
       disposed = true;
       doc.removeEventListener("keydown", esc, true);
+      doc.removeEventListener("rhwp:editor-state", sync);
       release();
+      removePictureNotice();
       status.remove();
       stage.remove();
     },

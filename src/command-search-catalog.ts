@@ -2,7 +2,6 @@ import { pageBreakLabels } from "./page-break.js";
 import {activeWorkset} from "./active-workset.js";
 import { cellDialogMode, type CellDialogMode } from "./cell-dialog-command.js";
 import { formatMenuItems } from "./integration/a-format-menu.js";
-import { stylesUnavailable } from "./style-availability.js";
 import type { CatalogCommand } from "./integration/a-format-menu.js";
 export type SearchCommand = {
   id:string; label:string; group:string; aliases?:string; command?:CatalogCommand;
@@ -22,7 +21,7 @@ const buildSearchCommands=():SearchCommand[]=>[
     ["edit-redo","다시 실행","편집","redo 다시 실행","#redo"],
   ]).map(([id,label,group,aliases,entrance])=>({id,label,group,aliases,entrance,selector:entrance})),
   ...formatMenuItems.filter(x=>x.command||x.dialog==="char"||x.dialog==="paragraph").map(x=>({id:x.id,label:x.label,group:x.group,aliases:aliases[x.id],command:x.command,dialog:x.dialog==="char"||x.dialog==="paragraph"?x.dialog:undefined,selector:`[data-format-action="${x.id}"]`,groupTab:x.dialogGroup,unavailable:x.unsupported})),
-  {id:"styles",label:"문단 스타일",group:"서식",aliases:"스타일 제목 본문",unavailable:stylesUnavailable},
+  {id:"styles",label:"문단·글자 스타일",group:"서식",aliases:"문단 스타일 글자 스타일 제목 본문",selector:'[data-format-action="styles-manage"]',entrance:'[data-format-action="styles-manage"]'},
   {id:"cell-properties",label:"셀 테두리·배경…",group:"표",aliases:"셀 색 배경 채우기 선 테두리",dialog:"cell",cellDialog:"border-properties",groupTab:"테두리·배경",selector:"#cell-format"},
   {id:"insert-table",label:"표 만들기…",group:"표",aliases:"표 테이블 행 열",insertion:"table",selector:'#table-menu [data-table-insert-entry], #table-menu [data-studio-command="table:create"]'},
   {id:"insert-picture",label:"그림 넣기…",group:"입력",aliases:"사진 이미지 picture image",insertion:"picture",selector:"[data-insert-entry=picture]"},
@@ -58,7 +57,7 @@ export function collectSupportedMenuCommands(doc:Document){
   for(const b of doc.querySelectorAll<HTMLButtonElement>('#main-menu button')){
     if(!b.onclick||b.closest('#style-menu,[data-menu-excluded]')||b.matches('[data-menu-scope-id],[data-table-held],[data-edit-held]')||
       b.dataset.tableAction&&['auto-fit','table-properties'].includes(b.dataset.tableAction))continue;
-    const source=canonical(b);if(b.title===stylesUnavailable||(source as HTMLElement).title===stylesUnavailable||source.matches("#style,#style-manager-open")||known.has(b)||known.has(source))continue;
+    const source=canonical(b);if(source.matches("#style,#style-manager-open")||known.has(b)||known.has(source))continue;
     const label=b.cloneNode(true) as HTMLElement;for(const n of label.querySelectorAll('kbd,small,[data-format-state-note]'))n.remove();
     const name=label.textContent?.trim().replace(/\s+/g,' ');if(!name)continue;
     const id=`menu-${searchCommands.length}`;b.dataset.searchEntrance=id;

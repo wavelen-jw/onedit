@@ -3,11 +3,11 @@ import {lstat, readFile, readdir, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 
 const fixed = [
-  'tsconfig.json', 'package.json', 'package-lock.json', 'index.html', 'style.css', 'workspace-ui.css',
+  'tsconfig.json', 'package.json', 'package-lock.json', 'package-lock.sha256', 'index.html', 'style.css', 'workspace-ui.css',
   'development-runtime.json', 'scripts/build-inputs.mjs', 'scripts/build-development.mjs',
-  'scripts/command-contract.mjs', 'scripts/core-runtime-selection.mjs', 'scripts/bundle-development.mjs', 'scripts/prepare-build-tools.mjs',
+  'scripts/command-contract.mjs', 'scripts/core-runtime-selection.mjs', 'scripts/bundle-development.mjs', 'scripts/lock-policy.mjs', 'scripts/prepare-build-tools.mjs',
   'scripts/static-asset-policy.mjs', 'scripts/browser-runtime-inventory.mjs', 'scripts/candidate-runtime.mjs',
-  'server/report-collector/interfaces.d.ts', 'build-tools/package.json', 'build-tools/package-lock.json',
+  'server/report-collector/interfaces.d.ts', 'build-tools/package.json', 'build-tools/package-lock.json', 'build-tools/package-lock.sha256',
 ];
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

@@ -4,7 +4,9 @@ import type { RhwpAdapter } from "./adapter.js";
 import { hftPaintFamilies } from "./font-provider.js";
 import { renderHftSvg } from "./hft-paint.js";
 import {hasPageLayers} from './page-layers.js';
-import { createPageSvg } from "./svg-page.js";
+import { forgetSvgTextSource } from "./svg-text-region.js";
+import { releasePaintedGlyphs } from "./selection-display.js";
+import { createPageSvg, forgetPageTemplates } from "./svg-page.js";
 import { projectControlLabels } from "./control-label-presentation.js";
 import { updateHangulSvgText } from "./svg-text-update.js";
 import { updateSvgTextRegion } from './svg-text-region.js';
@@ -23,6 +25,17 @@ type RenderedPage = {
   paragraphOnly: boolean; controlCodes: boolean; width: number; height: number;
   svg: SVGSVGElement; observer: MutationObserver; dirty: boolean; receipt?: ScreenPageReceipt;
 };
+
+// Allocate the observer outside renderPage. Its callback must not share
+// a lexical environment with the previous page, its proof or its DOM.
+function observePage(surface: Omit<RenderedPage, "observer">): RenderedPage {
+  const entry: RenderedPage = {
+    ...surface,
+    observer: new MutationObserver(() => { entry.dirty = true; }),
+  };
+  entry.observer.observe(entry.svg, { attributes: true, childList: true, characterData: true, subtree: true });
+  return entry;
+}
 
 // Supplied only for currently visible pages in the established complete-layout
 // ordinary SVG pass. No geometry, selection or editing permission is conveyed.
@@ -77,7 +90,7 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
       div!.style.removeProperty("content-visibility");
       div!.style.removeProperty("visibility"); delete div!.dataset.renderPending;
       const current = pages.children[page];
-      if (current !== div) { if (current) pages.replaceChild(div!, current); else pages.append(div!); }
+      if (current !== div) { mount(div!, current); }
       return;
     }
     const cached = div && renderedPages.get(div);
@@ -160,12 +173,10 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
       overlay.className = "overlay";
       div.append(overlay);
       if (reusePages) {
-        const entry: RenderedPage = {
+        const entry = observePage({
           doc: adapter.doc, documentId: adapter.documentId, page, fontRevision,
           markup, paragraphOnly, controlCodes, width: info.width, height: info.height, svg, dirty: false,
-          observer: new MutationObserver(() => { entry.dirty = true; }),
-        };
-        entry.observer.observe(svg, { attributes: true, childList: true, characterData: true, subtree: true });
+        });
         renderedPages.set(div, entry);
       }
     }
@@ -186,8 +197,7 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
     // list on each IME update invalidates layout even for unchanged pages.
     const current = pages.children[page];
     if (current !== div) {
-      if (current) pages.replaceChild(div, current);
-      else pages.append(div);
+      mount(div, current);
     }
     // Publish only after successful original SVG rendering/sanitization and
     // attachment, with exact document/layout/view provenance still in scope.
@@ -198,9 +208,30 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
     }
     });
 }
+  function mount(next: HTMLElement, previous?: Element) {
+    if (!previous) return pages.append(next);
+    pages.replaceChild(next, previous);
+    // Keep the old surface intact until the new surface is attached.
+    if (previous instanceof HTMLElement) discard(previous);
+  }
+  function discard(div:HTMLElement) {
+    const entry=renderedPages.get(div);
+    entry?.observer.disconnect();
+    renderedPages.delete(div);
+    // Chrome can retain the detached SVG root in its document extensions.
+    // Release text spans and the large descendant tree independently.
+    for (const svg of div.querySelectorAll<SVGSVGElement>(":scope > svg")) {
+      forgetSvgTextSource(svg);
+      forgetPageTemplates(svg);
+      releasePaintedGlyphs(svg);
+      invalidateSelectionSvg(svg);
+      svg.replaceChildren();
+      svg.remove();
+    }
+  }
   function release(div:HTMLElement) {
     const entry=renderedPages.get(div);
-    if(entry){entry.observer.disconnect();invalidateSelectionSvg(entry.svg);renderedPages.delete(div);}
+    discard(div);
     const child=div.firstChild;
     if(!entry && child instanceof HTMLDivElement && !child.nextSibling && !child.firstChild &&
         child.className==='overlay' && child.attributes.length===1)return;
@@ -212,5 +243,5 @@ export function createPagePresenter({adapter, document, pages, invalidateSelecti
       entry.width===info.width && entry.height===info.height && !entry.dirty &&
       !div.hasAttribute('data-render-pending') && hasPageLayers(div,entry.svg);
   }
-  return {renderPage,release,samePaper};
+  return {renderPage,discard,release,samePaper};
 }

@@ -24,8 +24,7 @@ import { cellDialogFor } from "./cell-dialog-command.js";
 import { editMenuState } from "./integration/a-edit-menu.js";
 import {screenSelection,visibleSelectionPages as readVisibleSelectionPages} from './screen-selection-projection.js';
 import type {OwnerProjection} from './owner-projection.js';
-import {configureReporting,declareReportingRuntime} from './diagnostics/report-ui.js';
-import {freezeDiagnostic,freezeDiagnosticFor,knownDiagnosticError} from './diagnostics/runtime.js';
+import {freezeDiagnostic,freezeDiagnosticFor,knownDiagnosticError,setDiagnosticScope} from './diagnostics/runtime.js';
 import {hasIncompleteFontStyles} from './font-provider.js';
 import {mountTypingFormatPresentation,keepTypingFormatPresentation,checkpointFormatPresentation,withFormatPresentationRead,readFormatPresentation} from './typing-format-presentation.js';
 import { connectConfiguredAIHost } from "./ai-integration/channel.js";
@@ -66,7 +65,7 @@ import { InlineTableRecoveryRequired } from "./inline-table-recovery.js";
 import { mountInlineTableRecoveryDialog } from "./inline-table-recovery-dialog.js";
 import { mountObjectDeleteConfirmation } from "./inline-picture-delete.js";
 import { mountNativeClipboardInput } from "./native-clipboard-input.js";
-import { loadCoreRuntime,coreRuntimeSha256,coreRuntimeIdentity } from "./core-runtime.js";
+import { loadCoreRuntime,coreRuntimeIdentity } from "./core-runtime.js";
 import type { LiveComposition } from "./live-composition.js";
 import { RhwpAdapter } from "./adapter.js";
 import { ClippedTextEdit, Interaction } from "./interaction.js";
@@ -90,7 +89,6 @@ const input = $<HTMLTextAreaElement>("input"),
 mountCaretVisibility(input,pages);
 startupMark('ui-start');
 startFontSupply(!hostRoom);
-declareReportingRuntime(coreRuntimeSha256);
 // Recovery is standalone-only. Start it alongside the runtime on that
 // surface and keep its storage/UI module out of both embedded boot graphs.
 const [core, recoveryUI] = await Promise.all([
@@ -200,28 +198,7 @@ function projectSaveNotice() {
   panel.toggleAttribute("hidden", !message || routineDownload || viewerRestriction);
   projectText("file-status", panel.hidden ? "" : message);
 }
-const reportSaveState = {
-  preparing: "start", "awaiting-file": "waiting_ack", completed: "success", failed: "fail", canceled: "cancel",
-} as const;
-configureReporting({
-  scope: () => adapter.documentId,
-  wasmDeclared: coreRuntimeSha256,
-  wasmObserved: () => coreRuntimeIdentity(adapter.doc)?.sha256 ?? null,
-  state: () => {
-    const { selection } = editor, request = files.state().request;
-    const save = request?.documentId === adapter.documentId && request.status !== "superseded"
-      ? reportSaveState[request.status] : undefined;
-    return {
-      revision: adapter.revision, undoCount: editor.history.undoDepth,
-      redoCount: editor.history.redoDepth, dirty: files.dirty, save,
-      selection: selection.kind === "caret" ? "caret" : selection.kind === "text" ? "range"
-        : selection.kind === "object" || selection.kind === "objects" ? "object" : "cell",
-      // Counting a cell block or text range would require an additional Core query.
-      selectionCount: selection.kind === "objects" ? selection.members.length
-        : selection.kind === "caret" || selection.kind === "object" ? 1 : 0,
-    };
-  },
-});
+setDiagnosticScope(() => adapter.documentId);
 mountTypingFormatPresentation(editor,input,
   () => `${fontSupplyRevision()}:${devicePixelRatio}:${adapter.presentationDpi()}`,
   () => files.busy || clipboardBusy || hasOpenDialog(document));
@@ -628,7 +605,7 @@ function render(request: RenderRequest = {}): void {
         if (div.style.width !== `${infos[page].width}px`) div.style.width = `${infos[page].width}px`;
         if (div.style.height !== `${infos[page].height}px`) div.style.height = `${infos[page].height}px`;
       }
-      while (pages.children.length > infos.length) pages.lastElementChild!.remove();
+      while (pages.children.length > infos.length) discardLastPage();
       if (worksetPresentation && paperSizes) paperBoxes.remember(paperSizes.runs, paperSizes.sizes);
     }
     const bounds = viewport.getBoundingClientRect();
@@ -716,7 +693,7 @@ function render(request: RenderRequest = {}): void {
       throw error;
     }
   }
-  while (pages.children.length > pageCount) pages.lastElementChild!.remove();
+  while (pages.children.length > pageCount) discardLastPage();
   if (previous) {
     viewport.scrollTop = previous.top;
     viewport.scrollLeft = previous.left;
@@ -762,7 +739,7 @@ function render(request: RenderRequest = {}): void {
     // generation. Re-render once without page receipt reuse; never redo Apply.
     if(!repairCellFrame)
       return withQaReadPhase(adapter.doc,"cell-frame-repair",()=>render({repairCellFrame: true}));
-    pages.replaceChildren();
+    while (pages.lastElementChild) discardLastPage();
     renderedDocument=undefined;
     throw Error("Current cell display could not be verified after rerender");
   }
@@ -798,6 +775,12 @@ function render(request: RenderRequest = {}): void {
 type ActivePageProof={doc:typeof adapter.doc;id:string;revision:number;generation:number;
   native:number;fonts:number;environment:string;dpi:number;zoom:string;svg:Element};
 const activePageProofs=new WeakMap<HTMLElement,ActivePageProof>();
+function discardLastPage() {
+  const div = pages.lastElementChild as HTMLElement;
+  div.remove();
+  activePageProofs.delete(div);
+  pagePresenter.discard(div);
+}
 function hideWorksetPage(div:HTMLElement){
   if(div.style.contentVisibility!=='hidden')div.style.contentVisibility='hidden';
   if(div.style.visibility!=='hidden')div.style.visibility='hidden';

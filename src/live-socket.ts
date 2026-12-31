@@ -1,3 +1,4 @@
+import { liveSocketUrl } from './live-origin.js';
 import type { Payload } from './live-frames.js';
 import { LivePoll } from './live-poll.js';
 
@@ -15,16 +16,12 @@ export class LiveSocket {
 
   constructor(private readonly path: string) {
     if (!/^\/(?:r\/[a-f0-9]{36}\/)?live$/.test(path)) throw Error('BAD_PATH');
-    const secure = location.protocol === 'https:';
-    const eligible =
-      secure ||
-      (location.protocol === 'http:' &&
-        ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
+    const url = liveSocketUrl(path);
     let ws: WebSocket;
     try {
-      ws = new WebSocket((secure ? 'wss://' : 'ws://') + location.host + path);
+      ws = new WebSocket(url);
     } catch (error) {
-      if (!eligible || (error instanceof DOMException && error.name === 'SecurityError'))
+      if (error instanceof DOMException && error.name === 'SecurityError')
         throw error;
       queueMicrotask(() => this.fallback());
       return;
@@ -39,11 +36,11 @@ export class LiveSocket {
     };
     ws.onclose = ({ code }) => {
       if (this.native !== ws) return;
-      if (eligible && this.readyState === 0 && code === 1006) this.fallback();
+      if (this.readyState === 0 && code === 1006) this.fallback();
       else this.finish(code);
     };
     if (ws.readyState === 1) this.open();
-    else if (eligible)
+    else
       this.timer = setTimeout(() => {
         // The native socket may have transitioned before its event was delivered.
         if (ws.readyState === 0 && this.native === ws) this.fallback();

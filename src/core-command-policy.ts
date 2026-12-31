@@ -61,7 +61,7 @@ const rules: readonly (readonly [CommandPolicy, readonly CoreCommand[]])[] = [
     "getCellParaFormatRangeByPath", "getCellParagraphCount", "getCellParagraphCountByPath",
     "getCellParagraphLength", "getCellParagraphLengthByPath", "getCellParagraphPaths",
     "getCellPicturePropertiesByPath", "getCellProperties", "getCellPropertiesByPath",
-    "getCellShapePropertiesByPath", "getCellShapeSet", "getCellStyleAt", "getCellTextDirection", "getCellZoneProperties",
+    "getCellShapePropertiesByPath", "getCellShapeSet", "getCellStyleAt", "getCellStyleAtByPath", "getStyleReferences", "getCellTextDirection", "getCellZoneProperties",
     "getCharPropertiesInHeaderFooter", "getCharShapeSet", "getChartData", "getChartDataByIndex",
     "getClickHereProps", "getClipboardTarget", "getClipboardText", "getControlImageData",
     "getControlImageMime", "getCurFieldState", "getCursorRectByPath", "getCursorRectByPathNear",

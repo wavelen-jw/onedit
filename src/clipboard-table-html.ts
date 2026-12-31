@@ -1,3 +1,4 @@
+import {parseClipboardFragment as parse} from './clipboard-fragment.js';
 import type {RhwpAdapter} from './adapter.js';
 import type {Position} from './model.js';
 
@@ -6,8 +7,7 @@ import type {Position} from './model.js';
 export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
  const controls=a.readModel('getControls').filter(c=>c.list===0&&!['secd','cold'].includes(c.ctrlId));
  if(!controls.some(c=>c.ctrlId==='tbl')||controls.some(c=>c.ctrlId!=='tbl'))return;
- const htmlDoc=new DOMParser().parseFromString('<!doctype html><body></body>','text/html');
- const parse=(html:string)=>new DOMParser().parseFromString(html,'text/html').body;
+ const htmlDoc=document.implementation.createHTMLDocument();
  const point=(n:number)=>{if(!Number.isFinite(n))throw Error('클립보드의 실제 길이 값을 확인할 수 없습니다.');return `${n}pt`;};
  const paragraph=(element:HTMLElement,p:Position)=>{
   const list=p.kind==='cell'?a.list(p).listId:0,para=p.kind==='cell'?p.cellPara:p.para;
@@ -27,7 +27,13 @@ export function tableFragmentHTML(a:RhwpAdapter):string|undefined {
  for(let para=0;para<a.doc.getParagraphCount(0);para++){
   const owner={kind:'body' as const,sec:0,para,offset:0},text=a.text(owner),length=Array.from(text).length;
   const tables=controls.filter(c=>c.para===para),positions=a.readModel('getControlTextPositions',0,para);
-  if(!tables.length){root.insertAdjacentHTML('beforeend',a.doc.exportSelectionHtml(0,para,0,para,length).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,''));continue;}
+  if(!tables.length){
+   const body=parse(a.doc.exportSelectionHtml(0,para,0,para,length).replace(/<\/?(?:html|body)[^>]*>|<!--(?:Start|End)Fragment-->/gi,''));
+   if(Array.from(body.children).some(node=>node.tagName!=='P'))
+    throw Error('클립보드 본문 문단 구조가 다릅니다.');
+   root.append(body);
+   continue;
+  }
   const group=htmlDoc.createElement('div');let start=0,style:string|undefined;
   const appendText=(end:number)=>{
    if(end===start)return;

@@ -9,7 +9,7 @@ import {setImmediate as settled} from 'node:timers/promises';
 const sockets=[];
 class Socket {
   readyState=1;
-  constructor(){sockets.push(this)}
+  constructor(url){this.url=String(url);sockets.push(this)}
   close(){this.readyState=3}
   deliver(data){this.onmessage({data:JSON.stringify(data)})}
 }
@@ -206,4 +206,30 @@ test('close a group early when the next key would miss the fixed deadline',t=>{
   tick(120);assert.deepEqual(sent,[]);
   assert(c.defer({...write,id:'A.3'}));
   tick(200);assert.deepEqual(sent,[560]);
+});
+
+test('only the HTTP loopback lab may use a cleartext link socket', t=>{
+  const original=globalThis.location;
+  t.after(()=>{globalThis.location=original});
+  for(const url of ['http://editor.invalid/', 'file:///editor/index.html']){
+    globalThis.location=new URL(url);
+    const {transport,events}=setup(t,()=>{});
+    const before=sockets.length;
+    transport.warm();
+    assert.equal(sockets.length,before);
+    assert.throws(()=>transport.connect(),/DENIED/);
+    assert.deepEqual(events,[]);
+    assert.equal(sockets.length,before);
+  }
+  for(const [origin,expected] of [
+    ['https://editor.invalid:8443','wss://editor.invalid:8443/live'],
+    ['https://127.0.0.1:8201','wss://127.0.0.1:8201/live'],
+    ['http://127.0.0.1:8202','ws://127.0.0.1:8202/live'],
+  ]){
+    globalThis.location=new URL(origin+'/?unrelated=1#fragment');
+    const {transport}=setup(t,()=>{});
+    transport.warm();
+    assert.equal(sockets.at(-1).url,expected);
+    transport.close();
+  }
 });

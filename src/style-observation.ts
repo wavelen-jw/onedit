@@ -1,11 +1,11 @@
 import type { RhwpAdapter } from "./adapter.js";
-import { type Position, nested } from "./model.js";
+import { type Position } from "./model.js";
 
 // Callers own selection admission. Style commands and outline steps have
 // different selection scopes but share the same paragraph owner checks.
 function target(a: RhwpAdapter, p: Position) {
   a.validate(p);
-  if (nested(p)) throw Error("중첩 셀 스타일 적용은 미지원입니다");
+  if (p.kind === "cell" && p.textbox) throw Error("글상자에는 문단 스타일을 적용할 수 없습니다.");
 }
 export function styleAt(
   a: RhwpAdapter,
@@ -14,7 +14,7 @@ export function styleAt(
   target(a, p);
   return p.kind === "body"
     ? a.call("getStyleAt", p.sec, p.para)
-    : a.call("getCellStyleAt", p.sec, p.para, p.control, p.cell, p.cellPara);
+    : a.call("getCellStyleAtByPath", p.sec, p.para, a.path(p));
 }
 export function observeStyle(a: RhwpAdapter, p: Position) {
   const binding = { documentId: a.documentId, revision: a.revision };
@@ -93,26 +93,17 @@ export function applyStyleAt(
 ) {
   target(a, p);
   a.assertEditable(p);
-  const setter = p.kind === "body" ? "setParaShapeId" : "setCellParaShapeId";
-  const charSetter = p.kind === "body" ? "setCharShapeId" : "setCharShapeIdInCell";
-  if (resetDirect && (typeof a.doc[setter] !== "function" || typeof a.doc[charSetter] !== "function"))
-    throw Error("NOT_SUPPORTED: 현재 문서에서는 스타일 연결을 복원할 수 없습니다.");
   if (p.kind === "body") a.call("applyStyle", p.sec, p.para, id);
-  else
-    a.call("applyCellStyle", p.sec, p.para, p.control, p.cell, p.cellPara, id);
+  else a.call("applyCellStyleByPath", p.sec, p.para, a.path(p), id, resetDirect);
   let actual = observeStyle(a, p);
   if (resetDirect) {
-    // Use existing definition IDs, not a lossy conversion of display values.
-    if (!actual.paragraphMatchesDefault) {
-      const shapeId = actual.defaults.paragraph.paraShapeId;
-      if (p.kind === "body") a.call("setParaShapeId", p.sec, p.para, shapeId);
-      else a.call("setCellParaShapeId", p.sec, p.para, p.control, p.cell, p.cellPara, shapeId);
-    }
-    if (actual.differingCharacterRuns) {
-      const length = Array.from(a.text(p)).length;
-      const charId = actual.defaults.character.charShapeId;
-      if (p.kind === "body") a.call("setCharShapeId", p.sec, p.para, 0, length, charId);
-      else a.call("setCharShapeIdInCell", p.sec, p.para, p.control, p.cell, p.cellPara, 0, length, charId);
+    // Body reset uses existing definition IDs. Cell reset is part of the
+    // same Core operation as assignment to avoid reflowing the cell twice.
+    if (p.kind === "body") {
+      if (!actual.paragraphMatchesDefault)
+        a.call("setParaShapeId", p.sec, p.para, actual.defaults.paragraph.paraShapeId);
+      if (actual.differingCharacterRuns)
+        a.call("setCharShapeId", p.sec, p.para, 0, Array.from(a.text(p)).length, actual.defaults.character.charShapeId);
     }
     actual = observeStyle(a, p);
     if (!actual.paragraphMatchesDefault || actual.differingCharacterRuns)
@@ -121,4 +112,40 @@ export function applyStyleAt(
   if (actual.style.id !== id)
     throw Error("선택한 스타일 ID가 실제 문단에 반영되지 않았습니다.");
   return actual;
+}
+
+// HWPX runs refer to charPr, not to the name of a character style. Never
+// relabel a paragraph or rewrite other runs that happen to share these IDs.
+export function prepareCharacterStyle(a:RhwpAdapter, targets:{p:Position;end:number}[], id:number) {
+  const shape = a.call("getStyleDetail",id).charProps.charShapeId;
+  if (!Number.isSafeInteger(shape) || shape < 0) throw Error("잘못된 글자 스타일입니다.");
+  const ranges = targets.flatMap(({p,end})=>{
+    target(a,p);
+    a.assertEditable(p);
+    const start=a.textOffset(p), stop=a.textOffset(p,end);
+    if (start >= stop) return [];
+    const matches=()=>{
+      const runs = p.kind==="body" ? a.readModel("getCharShapeRuns", p.sec, p.para, start, stop) :
+        a.readModel("getCharShapeRunsInCellByPath", p.sec, p.para, a.path(p), start, stop);
+      let next=start;
+      for (const r of runs) {
+        if (next!==r.startOffset || r.endOffset<=next || r.endOffset>stop)
+          throw Error("글자 스타일 적용 범위 확인 실패");
+        next=r.endOffset;
+      }
+      if (next!==stop) throw Error("글자 스타일 적용 범위 누락");
+      return runs.every(r=>r.charShapeId===shape);
+    };
+    return [{p,start,stop,matches}];
+  });
+  if (!ranges.length) throw Error("스타일을 적용할 글자를 먼저 선택하세요.");
+  const changed=ranges.filter(r=>!r.matches());
+  if (!changed.length) return;
+  return ()=>{
+    for (const {p,start,stop,matches} of changed) {
+      if (p.kind==="body") a.call("setCharShapeId",p.sec,p.para,start,stop,shape);
+      else a.call("setCharShapeIdInCellByPath",p.sec,p.para,a.path(p),start,stop,shape);
+      if (!matches()) throw Error("선택한 글자 서식이 적용되지 않았습니다.");
+    }
+  };
 }

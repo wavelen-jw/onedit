@@ -1,3 +1,4 @@
+import { assertPairContent, retainInlineObjects } from "./clipboard-pair.js";
 import { shapeRuns, restoreShapeRuns } from "./char-shape-runs.js";
 import {wholeInlineCellBlock,tableCaptureRefusal,tableObjectAccess,UnsupportedTableOperation} from './table-capability.js';
 import { fragmentForDocument, siblingDocument } from "./core-runtime.js";
@@ -11,7 +12,7 @@ import {PasteFormatUnavailable} from './paste-format-fallback.js';
 import {
   clipboardEnvelope, replaceClipboardHTMLWire, wrapClipboardHTML,
   decodeEnvelope, envelopeFromHTML, hasClipboardMarker, singleCellBlockContent,
-  type ClipboardFragmentMetadata, type ClipboardParagraphMode,
+  type ClipboardFragmentMetadata, type ClipboardParagraphMode, type PairMode,
 } from "./clipboard-envelope.js";
 export {
   CLIPBOARD_MIME, MAX_CLIPBOARD_BYTES, encodeClipboardBytes, decodeEnvelope, envelopeFromHTML,
@@ -32,12 +33,15 @@ function packageFragment(bytes: Uint8Array, text: string, html: string, metadata
   return Object.freeze({ text, structured, html: wrapClipboardHTML(structured, html) });
 }
 
-function assertFragmentScope(a:RhwpAdapter,fragment:{toFragmentBytes():Uint8Array}){
+function assertFragmentScope(a:RhwpAdapter,fragment:{toFragmentBytes():Uint8Array},
+  inspect?: (source:RhwpAdapter["doc"])=>void){
   // Inspect only a Core-validated bounded graph, never the untrusted ZIP.
   const source=siblingDocument(a.doc,fragment.toFragmentBytes());
-  try{if(JSON.parse(source.listCharts()).length||JSON.parse(source.getControls()).some((c:any)=>c.userDesc==='차트'))
-    throw Error('표차트는 사용자 제외 범위입니다. 원문을 보존합니다.');}
-  finally{source.free();}
+  try {
+    if(JSON.parse(source.listCharts()).length||JSON.parse(source.getControls()).some((c:any)=>c.userDesc==='차트'))
+      throw Error('표차트는 사용자 제외 범위입니다. 원문을 보존합니다.');
+    inspect?.(source);
+  } finally {source.free();}
 }
 function withHancomFragment<T>(a: RhwpAdapter, wire: string,
   apply: (fragment: ReturnType<typeof fragmentForDocument>) => T): T {
@@ -566,30 +570,58 @@ export class StructuredClipboard {
       return next;
     });
   }
+  pastePair(a: RhwpAdapter, ranges: [Position,Position][], wire:string, text:string, mode:PairMode, split:boolean) {
+    const fragment = fragmentForDocument(a.doc, decodeEnvelope(wire, true));
+    try {
+      let next: Position | undefined;
+      assertFragmentScope(a,fragment,source=>{
+        assertPairContent(new RhwpAdapter(source),text,mode,ranges.length,split);
+        for (const [index,[from,to]] of ranges.entries()) {
+          const part = split ? source.captureBodyClipboard(0,index,0,index,source.getLogicalLength(0,index)) : fragment;
+          try { next=this.applyRange(a,from,to,part,false,true); }
+          finally { if (part!==fragment) part.free(); }
+        }
+      });
+      if (!next) throw Error("붙여넣기 대상이 없습니다.");
+      a.exportChecked();
+      return next;
+    } finally { fragment.free(); }
+  }
   pasteHancomRange(a: RhwpAdapter, from: Position, to: Position, wire: string, nestedCellBlock = false): Position {
     return withHancomFragment(a, wire, fragment => {
-      let next: Position;
-      if (from.kind === "cell" && to.kind === "cell") {
-        const target = a.clipboardTarget(from);
-        const restoreSuffix = preserveSuffixRuns(a, to);
-        const paste = (value: typeof fragment) => a.call("pasteCapturedCellRange", value,
-          JSON.stringify({...target, after: false}), from.offset, to.cellPara, to.offset);
-        const result = nestedCellBlock && JSON.parse(wire).cellGrid === true
-          ? pasteAsNewCellTable(a, fragment, paste) : paste(fragment);
-        next = {...from, cellPara: result.cellParaIdx, offset: result.charOffset};
-        restoreSuffix?.(next);
-      } else if (from.kind === "body" && to.kind === "body") {
-        const result = a.call("replaceCapturedBodyRetainingOwners", fragment, from.sec, from.para,
-          from.offset, to.para, to.offset);
-        next = {...from, para: result.paraIdx, offset: result.bodyLogicalOffset};
-      } else {
-        throw Error("한/글 조각의 붙여넣기 대상이 바뀌었습니다.");
-      }
-      if (!sameContainer(from, next)) throw Error("붙여넣기 후 편집 대상이 바뀌었습니다.");
-      a.validate(next);
+      const next=this.applyRange(a,from,to,fragment,nestedCellBlock && JSON.parse(wire).cellGrid === true,false);
       a.exportChecked();
       return next;
     });
+  }
+  private applyRange(a:RhwpAdapter, from:Position, to:Position, fragment:ReturnType<typeof fragmentForDocument>,
+      nestedCellBlock:boolean, pair:boolean):Position {
+    let next: Position;
+    if (from.kind === "cell" && to.kind === "cell") {
+      const target = a.clipboardTarget(from);
+      const restoreSuffix = preserveSuffixRuns(a, to);
+      const paste = (value: typeof fragment) => a.call("pasteCapturedCellRange", value,
+        JSON.stringify({...target, after: false, retainInlineObjects:pair ? retainInlineObjects(a,from) : undefined}), from.offset, to.cellPara, to.offset);
+      const result = nestedCellBlock
+        ? pasteAsNewCellTable(a, fragment, paste) : paste(fragment);
+      next = {...from, cellPara: result.cellParaIdx, offset: result.charOffset};
+      restoreSuffix?.(next);
+    } else if (pair && from.kind === "body" && to.kind === "body" && from.para === to.para) {
+      const restoreSuffix = preserveSuffixRuns(a, to);
+      if (from.offset !== to.offset) a.remove(from, to);
+      const result = a.call("pasteCapturedBodyRetainingOwner", fragment, from.sec, from.para, from.offset);
+      next = {...from, para: result.paraIdx, offset: result.bodyLogicalOffset};
+      restoreSuffix?.(next);
+    } else if (from.kind === "body" && to.kind === "body") {
+      const result = a.call("replaceCapturedBodyRetainingOwners", fragment, from.sec, from.para,
+        from.offset, to.para, to.offset);
+      next = {...from, para: result.paraIdx, offset: result.bodyLogicalOffset};
+    } else {
+      throw Error("한/글 조각의 붙여넣기 대상이 바뀌었습니다.");
+    }
+    if (!sameContainer(from, next)) throw Error("붙여넣기 후 편집 대상이 바뀌었습니다.");
+    a.validate(next);
+    return next;
   }
   paste(a: RhwpAdapter, p: Position, html: string, wire?: string, allowObject = true, nativeHancomRange = false): Position {
     if (p.kind !== "body") throw Error("본문 블록은 본문 위치에 붙여넣으세요.");

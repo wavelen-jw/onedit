@@ -20,11 +20,31 @@ export const encodeClipboardBytes = (bytes: Uint8Array) => {
     text += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(text);
 };
-export type ClipboardParagraphMode = "retain-target-for-inline-text" |
+export type PairMode = "pair-text-first" | "pair-image-first";
+// A number is a row-major ordinal *within* the selected physical cells.
+// No wire value can name an arbitrary document cell.
+export type PairDestination = number | "repeat" | "split";
+function checkedDestination(value:unknown):PairDestination | undefined {
+  if (value === undefined || value === "repeat" || value === "split" ||
+      typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  throw Error("혼합 붙여넣기의 대상 셀을 확인할 수 없습니다.");
+}
+export function pairDestination(wire: string) {
+  return checkedDestination(JSON.parse(wire).pairDestination);
+}
+const isPairMode = (mode: unknown): mode is PairMode => mode === "pair-text-first" || mode === "pair-image-first";
+// This is routing metadata only. The native fragment and actual text/picture
+// order are validated independently on the author, server and each replica.
+export function pairMode(wire: unknown): PairMode | undefined {
+  if (typeof wire !== "string" || wire.length > MAX_CLIPBOARD_BYTES * 1.4 || !wire.includes('"pair-')) return;
+  const mode = JSON.parse(wire)?.paragraphMode;
+  return isPairMode(mode) ? mode : undefined;
+}
+export type ClipboardParagraphMode = PairMode | "retain-target-for-inline-text" |
   "retain-target-at-body-end" | "retain-target-for-native-range";
 
 export type ClipboardFragmentMetadata = { scope: "nested"; tableGrid?: true; cellGrid?: true } |
-  { paragraphMode: ClipboardParagraphMode; completeParagraph?: true } | { tableGrid: true };
+  { paragraphMode: ClipboardParagraphMode; completeParagraph?: true; pairDestination?: PairDestination } | { tableGrid: true };
 
 export function clipboardEnvelope(
   bytes: Uint8Array,
@@ -78,7 +98,12 @@ export function decodeEnvelope(wire: string, nativeHancomRange = false) {
     typeof data.payload !== "string"
   )
     throw Error("지원하지 않거나 손상된 RHWP 클립보드 형식입니다.");
-  if (data.paragraphMode !== undefined &&
+  if (checkedDestination(data.pairDestination) !== undefined && !isPairMode(data.paragraphMode))
+    throw Error("혼합 붙여넣기 외에는 대상 셀을 지정할 수 없습니다.");
+  if (isPairMode(data.paragraphMode) && Object.keys(data).some(key =>
+      !["format","version","encoding","paragraphMode","payload","pairDestination"].includes(key)))
+    throw Error("텍스트와 그림을 함께 붙일 조각에 다른 형식이 포함되어 있습니다.");
+  if (data.paragraphMode !== undefined && !isPairMode(data.paragraphMode) &&
       data.paragraphMode !== "retain-target-at-body-end" && data.paragraphMode !== "retain-target-for-inline-text" && (data.paragraphMode !== "retain-target-for-native-range" || !nativeHancomRange))
     throw Error("지원하지 않는 클립보드 문단 결합 방식입니다.");
   if (data.completeParagraph !== undefined && (data.completeParagraph !== true ||

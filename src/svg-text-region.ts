@@ -9,6 +9,8 @@ const exceptionalXml = (value: string) => value.includes('<!') || value.includes
 // Capture references before the existing screen-only space-marker projection.
 // The source has already passed the complete XML/sanitizer/resource pipeline.
 // This metadata neither owns a document nor survives the SVG's lifetime.
+export function forgetSvgTextSource(svg: SVGSVGElement) { sources.delete(svg); }
+
 export function rememberSvgTextSource(svg: SVGSVGElement, markup: string): void {
   if (exceptionalXml(markup)) return;
   const spans = [...markup.matchAll(textPattern)];

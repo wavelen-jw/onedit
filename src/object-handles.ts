@@ -90,7 +90,7 @@ export function activeHandleObjects(editor:Interaction):Item[]{
 
 function sourceReason(editor:Interaction,item:Item){
   const p=item.selection.focus;
-  if(item.selection.kind==='object'&&p.kind==='cell'&&!item.inline)return '셀 안의 떠 있는 그림은 전체 선택만 지원합니다. 기존 셀 배치 위치 이동 계약이 필요합니다.';
+  if(item.selection.kind==='object'&&p.kind==='cell'&&!item.inline)return '셀 안의 떠 있는 그림은 그림 속성에서 위치를 변경하세요.';
   try{
     editor.adapter.assertEditable(p);
     if(item.selection.kind==='object')selectedCutObject(editor.adapter,item.selection);

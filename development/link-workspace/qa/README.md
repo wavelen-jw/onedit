@@ -1,5 +1,9 @@
 # 공동편집 서버 회귀 검사
 
+합성 문서를 생성할 때는 프로젝트 가상 환경에서 `python3 -m pip install --require-hashes -r requirements.txt`로
+고정된 XML 파서를 설치하세요. 조립한 검사 폴더에서는 같은 목록이 `qa/requirements.txt`에 있습니다.
+공동편집 서버를 실행할 때는 이 Python 도구를 사용하지 않습니다.
+
 일반 편집과 공동편집에 같은 명령을 실행해 보려면 저장소 루트에서 `ONEDIT_BUILD=<빌드된 런타임 절대 경로> node tests/command-transaction.test.mjs`를 실행합니다. 이 검사는 실제 Core를 사용하고 전송과 결과 검증만 대체해 실패 시 원문 복구, 이중 적용 방지, 한글 조합과 커서 위치를 확인합니다. `npm run check:candidate`에도 포함됩니다.
 
 저장소 루트에서 `node development/link-workspace/assemble.mjs <빌드된 런타임 폴더> <새 검사 폴더>`를 실행하고 새 검사 폴더로 이동합니다. 서버 실행 ZIP에는 시험용 장애 주입 모듈이 들어가지 않습니다.

@@ -1,3 +1,4 @@
+import {keyboardCaretReveal, endContextHeights} from './caret-reveal.js';
 import {recordDiagnosticCommand} from "./diagnostics/runtime.js";
 import { openEditorSearch } from "./integration/a-search.js";
 import { ResizeKeyHold } from "./resize-key-hold.js";
@@ -42,6 +43,9 @@ type KeyboardInputContext = {
 // Prefixes and held-key admission are private to this one existing receiver.
 export function mountKeyboardInput(context: KeyboardInputContext) {
   const {input, pages, viewport, dialog, document, window, editor, adapter, files, $, render, focus, revealCursor, safe, updateView, format, save, clipboardAction} = context;
+  const checkCaret = keyboardCaretReveal(viewport,pages);
+  const ownsCaret = (selection:Interaction['selection']) => editor.selection===selection &&
+    !files.busy && !dialog.open && document.activeElement===input && !adapter.transientEdit;
   const platform = shortcutPlatform();
   const nativeWindows = platform === 'windows';
   // The desktop screen move keeps 20 document pixels of the previous view
@@ -436,23 +440,20 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
               {
                 const destination = editor.selection;
                 requestAnimationFrame(() => {
-                  if (editor.selection === destination && !files.busy && !dialog.open &&
-                      viewport.isConnected) {
+                  if (ownsCaret(destination) && viewport.isConnected) {
                     revealCursor();
-                    // A virtual page can move after font/layout and scroll anchoring.
-                    // Correct only this jump while the same caret still owns input.
-                    const scroll=viewport.scrollTop;
-                    requestAnimationFrame(()=>{
-                      if(editor.selection!==destination||files.busy||dialog.open||
-                         document.activeElement!==input||viewport.scrollTop!==scroll)return;
-                      const caret=pages.querySelector<HTMLElement>('.caret')?.getBoundingClientRect();
-                      if(!caret?.height)return;
-                      const view=viewport.getBoundingClientRect();
-                      const bottom=Math.min(window.innerHeight,view.bottom)-16;
-                      const top=Math.max(0,view.top)+16;
-                      if(caret.bottom>bottom)viewport.scrollTop+=caret.bottom-bottom;
-                      else if(caret.top<top)viewport.scrollTop-=top-caret.top;
-                    });
+                    let contextHeights = 0;
+                    const end = destination.kind === "caret" ? destination.focus : undefined;
+                    if (route.key === "End" && end?.kind === "body") {
+                      try {
+                        const current = editor.cursorRect();
+                        contextHeights = endContextHeights(current, end, adapter.runs(current.pageIndex));
+                      } catch {
+                        // Layout for surrounding text is optional. The native
+                        // insertion point remains the navigation target.
+                      }
+                    }
+                    checkCaret(()=>ownsCaret(destination),true,contextHeights);
                   }
                 });
               }
@@ -522,6 +523,11 @@ export function mountKeyboardInput(context: KeyboardInputContext) {
         if (route.kind === "view" && ["document", "paragraph-start", "paragraph-end", "page-start", "word", "paragraph"].includes(route.operation))
           document.dispatchEvent(new CustomEvent("rhwp:reveal-selection"));
         focus();
+        if (!screenScrolled && route.kind==='view' && route.operation!=='document' &&
+            editor.selection.kind==='caret') {
+          const destination=editor.selection;
+          checkCaret(()=>ownsCaret(destination),false);
+        }
       }
     }
   });

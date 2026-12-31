@@ -1,3 +1,4 @@
+import {pairMode} from './clipboard-envelope.js';
 import {styleSources} from './live-replacement.js';
 import {bodyRangeEdit,inheritLastGlyph,maxWriteLines,validAtomText} from './command-transaction.js';
 import type {Command, Props} from "./model.js";
@@ -36,12 +37,12 @@ export type EditorAction = Base & {type:'edit',hostReceipt?:string,fitColumn?:tr
   edge?:{owner:Address,end?:Address,page:number,boundary:number,axis:'column'|'row',
     intent:import('./table-track-receipt.js').BoundaryIntent,preview?:true}};
 export type Action = Write | EditorAction | (Base & {type:'undo'|'redo'});
-// A text-only operation inside an anchored paragraph can use the native
-// transaction when the paragraph and all of its objects are independently
-// verified. A clipboard with rich content is a different kind of operation.
+// An anchored host can accept one text run and, only for an explicit pair,
+// a run of additional inline pictures. The native splice rechecks content and the
+// shared transaction checks the identities and stamps of all old objects.
 export function hostText(c:{type:string;text?:unknown;html?:unknown;structured?:unknown;markdown?:unknown;cellPasteMode?:unknown}){
   if(c.type==='delete')return true;
-  if(c.type==='paste'&&(c.html||c.structured||c.markdown||c.cellPasteMode))return false;
+  if(c.type==='paste'&&(c.html||c.markdown||c.cellPasteMode||c.structured&&!pairMode(c.structured)))return false;
   return (c.type==='insert'||c.type==='paste')&&typeof c.text==='string'&&!/[\r\n]/.test(c.text);
 }
 // A carrier is not a text flow. Its paragraph and all descendants are
@@ -52,7 +53,8 @@ export function anchoredEdit(op:Action){
     op.target==='@body'&&!!op.pin&&(op.kind==='text'&&bodyRangeEdit(op.command)||
       (op.kind==='text'||op.kind==='caret')&&hostText(op.command))||
     op.target==='@carrier'&&!!op.pin&&(op.kind==='table'||op.kind==='cells'||
-      op.kind==='caret'&&op.command.type==='delete'&&op.command.confirmedCellTable!==undefined));
+      op.kind==='caret'&&(op.command.type==='delete'&&op.command.confirmedCellTable!==undefined||
+        op.command.type==='paste'&&!!pairMode(op.command.structured))));
 }
 export function submission(action:Action):Action {
   if(action.type!=='edit'||!action.committed)return action;

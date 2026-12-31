@@ -60,7 +60,7 @@ async function check(runtime,path,marker,legacy=false,standalone=false){
    const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
    const {app}=JSON.parse(await readFile(resolve(runtime,'asset-manifest.json'),'utf8'));
    assert.equal(await f.locator('#status-build-version').count(),0);
-   assert.equal(await f.locator('#reporting-open').count(),standalone?1:0);
+   assert.equal(await f.locator('#reporting-open,#reporting-control,#reporting-status').count(),0);
    const product=await f.locator('#product-info .product-build').textContent();
    assert(product.includes('온편집 버전 '+version));
    assert(product.includes('이 탭의 빌드 '+app.slice(0,12)));
@@ -69,6 +69,8 @@ async function check(runtime,path,marker,legacy=false,standalone=false){
    if(marker || standalone) for(const width of [320,390,1180]){
      await page.setViewportSize({width,height:780});
      await f.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true)))));
+     assert.equal(await f.getByRole('button',{name:'문제 제보'}).count(),0);
+     assert(await f.locator('#status-zoom').isVisible());
      if(width!==320)await checkArrowPicker(f);
      const tabs=await f.locator('#main-menu > details > summary').evaluateAll(items=>items.map(el=>{
        const r=el.getBoundingClientRect();

@@ -6,7 +6,6 @@ export const excludedMenuBindings: readonly { ids: readonly string[]; selector: 
   {ids:['V11'], selector:'[data-view-held="c"]'},
   {ids:['V16'], selector:'[data-outline-toggle]'},
   {ids:['HK087'], selector:'[data-view-held="a"]'},
-  {ids:['N08'], selector:'#style-menu, .style-unavailable, [data-format-held="s"], [data-table-context-format="styles"], [data-format-action="styles-manage"]'},
   {ids:['N09'], selector:'[data-format-held="y"]'},
   {ids:['I03'], selector:'#picture-menu [data-insert-held="r"], [data-picture-context-action="register"], [data-shape-context-action="register"]'},
   {ids:['I04'], selector:'#picture-menu [data-insert-held="p"]'},

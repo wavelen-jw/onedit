@@ -1,3 +1,4 @@
+import { MAX_CLIPBOARD_BYTES } from "./clipboard-envelope.js";
 import { cssLengthInHu, HU_PER_CSS_PX } from "./layout-units.js";
 import { decodePictureBytes, imageDimensions, pictureFile, pictureInitialSize, type PictureFile } from './pictures.js';
 export type ClipboardPicture = PictureFile & {displaySize?:{width:number;height:number}};
@@ -154,4 +155,33 @@ export async function clipboardPicture(blob: Blob, html=''): Promise<ClipboardPi
 
 export function clipboardPictureSize(file: ClipboardPicture): {width:number;height:number} {
   return pictureInitialSize(file, file.displaySize);
+}
+
+// Charge every occurrence, including reused binary IDs and repeats across
+// selected cells. The Core fragment manifest admits up to 64 image entries.
+export const maxMixedPictures = 64;
+export function mixedPictureBudget(copies = 1) {
+  let bytes = MAX_CLIPBOARD_BYTES, pixels = 40_000_000, entries = maxMixedPictures;
+  return (file: Uint8Array) => {
+    const size = imageDimensions(file);
+    if ((entries -= copies) < 0 || (bytes -= copies * file.length) < 0 ||
+        (pixels -= copies * size.width * size.height) < 0)
+      throw Error("셀에 반복할 그림을 포함해 한 번에 64개, 8 MiB, 4천만 화소까지 붙일 수 있습니다.");
+  };
+}
+
+export async function clipboardPictures(images: readonly Blob[]) {
+  if (!images.length || images.length > maxMixedPictures ||
+      images.reduce((size,b) => size + b.size, 0) > MAX_CLIPBOARD_BYTES)
+    throw Error("혼합 붙여넣기의 그림 크기 제한은 8 MiB입니다.");
+  const charge=mixedPictureBudget(), result: ClipboardPicture[]=[];
+  for (const image of images) {
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    charge(bytes);
+    const file = await decodePictureBytes(bytes);
+    if (image.type.toLowerCase() !== (file.extension === "jpg" ? "image/jpeg" : "image/png"))
+      throw Error("그림의 MIME 형식이 원본과 다릅니다.");
+    result.push(file);
+  }
+  return result;
 }

@@ -3351,6 +3351,9 @@
           "properties": {
             "format": {
               "const": "hwpx"
+            },
+            "thumbnail": {
+              "const": "first-page-top"
             }
           },
           "required": [

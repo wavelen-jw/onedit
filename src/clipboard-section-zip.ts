@@ -1,3 +1,4 @@
+import type {OpenWork} from "./open-work.js";
 // A bounded ZIP32 editor for one XML member in a Core-generated HWPX.
 import {openLimits, assertSafeHwpxEntryNames} from "./hwpx-open-boundary.js";
 const decoder = new TextDecoder("utf-8", {fatal:true});
@@ -41,17 +42,17 @@ export async function rewriteHwpxXmlMember(
 
 // Hancom uses ZIP deflate option flags on native saves. Accept those flags
 // only in this read-only path, never when rewriting an archive.
-export async function readHwpxXmlMember(bytes: Uint8Array, member: XmlMember): Promise<Document> {
+export async function readHwpxXmlMember(bytes: Uint8Array, member: XmlMember, work?:OpenWork): Promise<Document> {
   let parsed: Document | undefined;
-  await processMember(bytes, member, xml => { parsed = xml; return false; }, true);
+  await processMember(bytes, member, xml => { parsed = xml; return false; }, true,work);
   if (!parsed) invalid();
   return parsed;
 }
 
 // Local recovery for an invalid optional thumbnail only. Copy all other
 // entries verbatim, never inflate the image, and revalidate the whole copy.
-export function withoutInvalidThumbnail(bytes: Uint8Array) {
-  return processMember(bytes, "Preview/PrvImage.png", () => false, false);
+export function withoutInvalidThumbnail(bytes: Uint8Array, work?:OpenWork) {
+  return processMember(bytes, "Preview/PrvImage.png", () => false, false,work);
 }
 
 // Some legacy mask DIBs use the implicit black/white palette supported by
@@ -93,8 +94,8 @@ function explicitMaskPalette(data: Uint8Array) {
   return out;
 }
 
-export async function normalizeLocalWmf(bytes: Uint8Array) {
-  const result=await processMember(bytes,"wmf",()=>false,false);
+export async function normalizeLocalWmf(bytes: Uint8Array, work?:OpenWork) {
+  const result=await processMember(bytes,"wmf",()=>false,false,work);
   return processMember(result,"Contents/content.hpf",xml=>{
     let changed=false;
     for (const item of xml.getElementsByTagNameNS("*","item")) {
@@ -104,15 +105,15 @@ export async function normalizeLocalWmf(bytes: Uint8Array) {
       }
     }
     if (!changed) return false;
-  },false);
+  },false,work);
 }
 
 // Only an isolated, read-only view may substitute an unreadable later
 // section. Never decode the corrupt XML in Core or persist the placeholder.
 type PartialView = { unreadable?: number };
-export async function partialLocalView(bytes: Uint8Array) {
+export async function partialLocalView(bytes: Uint8Array, work?:OpenWork) {
   const view: PartialView = {};
-  const display = await processMember(bytes, view, () => false, false);
+  const display = await processMember(bytes, view, () => false, false,work);
   if (!view.unreadable) invalid();
   return { display, section: view.unreadable };
 }
@@ -127,7 +128,7 @@ function sectionPlaceholder(view: PartialView, name: string, data: Uint8Array) {
 }
 
 async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/PrvImage.png" | "wmf" | "Contents/content.hpf" | PartialView,
-  edit: (xml:Document)=>void | false, readOnly: boolean): Promise<Uint8Array> {
+  edit: (xml:Document)=>void | false, readOnly: boolean, work?:OpenWork): Promise<Uint8Array> {
   // Only private repair operations can take desktop archives. The amount we
   // actually inflate stays bounded independently of untouched binary members.
   const repair = typeof member === "object" || member === "wmf" ||
@@ -146,6 +147,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
   let c=centralAt, outputAt=0, inputAt=0, changed=false;
   let foundMember=false, remaining:number=openLimits.repairInflatedBytes;
   for (let i=0;i<count;i++) {
+    if ((i&63)===0) work?.charge(0);
     if (c+46>eocd || u32(c)!==0x02014b50 || u16(c+34)!==0) invalid();
     const flags=u16(c+8);
     const allowed = (repair ? 0x800 : 0) | ((repair || readOnly) && u16(c+10)===8 ? 6 : 0);
@@ -171,6 +173,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
       const size=u32(c+24);
       if ((remaining-=size)<0 || size>(member==="settings.xml" ? 16384 : openLimits.repairInflatedBytes) || (u16(c+10)!==0 && u16(c+10)!==8)) invalid();
       if (packed > openLimits.repairInflatedBytes) invalid();
+      work?.charge(size+packed);
       const compressed=bytes.slice(content,end);
       let data: Uint8Array = compressed;
       if (u16(c+10)===8) {
@@ -179,14 +182,20 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
         let at=0;
         try {
           for (;;) {
-            const next=await reader.read();
+            work?.charge(0);
+            const next=await (work ? work.wait(reader.read()) : reader.read());
+            work?.charge(0);
             if (next.done) break;
             if (at+next.value.length>size) invalid();
             data.set(next.value,at);at+=next.value.length;
           }
           if (at!==size) invalid();
-        } finally { await reader.cancel(); }
+        } finally {
+          // A stalled cancellation must not keep the document transition busy.
+          void reader.cancel().catch(()=>{});
+        }
       }
+      work?.charge(0);
       if (data.length!==size || crc(data)!==u32(c+16)) invalid();
       const replacement = typeof member==="object" ? sectionPlaceholder(member,name,data) : member==="wmf" ? explicitMaskPalette(data) : editXml(decoder.decode(data), edit);
       if (!replacement) {
@@ -215,6 +224,7 @@ async function processMember(bytes: Uint8Array, member: XmlMember | "Preview/Prv
   view(tail).setUint16(8,central.length,true);
   view(tail).setUint16(10,central.length,true);
   view(tail).setUint32(12,directorySize,true);
+  work?.charge(outputAt+directorySize+22);
   const out=new Uint8Array(outputAt+directorySize+22);
   let at=0;
   for (const chunk of [...chunks,...central,tail]){out.set(chunk,at);at+=chunk.length;}

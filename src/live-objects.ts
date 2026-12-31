@@ -1,17 +1,18 @@
+import {portableStyle,bindStyle} from './live-styles.js';
 import {portablePaste,bindPaste,validPaste,portableFormat,bindFormat} from './command-clipboard.js';
 import type {TransferIntent} from './command-transfer.js';
-import type {Flow} from './live-flow.js';
+import {cellAccess,type Flow} from './live-flow.js';
 // Address the logical drawing, never a catalogue slot. Find its current
 // physical owner and check its authored state again on every replica.
 import {samePosition, type Selection} from './model.js';
 import type {LiveCommand as Command} from './live-model.js';
 import type {RhwpAdapter} from './adapter.js';
 import {bodyClipboardObjects,selectedCutObject} from './object-clipboard.js';
-import {pictureFile} from './pictures.js';
+import {pictureFile,selectedPicture} from './pictures.js';
 import {textboxView} from './textbox-edit.js';
 import {maxEncoded} from './command-payload.js';
 import {MAX_CLIPBOARD_BYTES,encodeClipboardBytes} from './clipboard-envelope.js';
-import type {EditGraph} from './edit-entities.js';
+import type {EditGraph,Entity} from './edit-entities.js';
 import {must,type EditorAction} from './live-model.js';
 
 const invalid='INVALID_OBJECT';
@@ -21,6 +22,24 @@ const only=(v:object,names:string)=>plain(v)&&Object.keys(v).every(k=>names.spli
 export const drawingTarget='@drawing';
 export type DrawingAddress={items:{id:string,kind:string,page:number,stamp:string}[],
   text?:{paragraph:number,anchor:number,offset:number}};
+
+// The native path, text anchor and access checks come from each replica.
+// Bind a submitted command to the picture and its containing cells/tables.
+// A shifted body paragraph alone does not invalidate a surviving picture.
+function cellDrawing(a:RhwpAdapter,e:Entity|undefined,local?:Extract<Selection,{kind:'object'}>){
+  const p=e?.parent?.position;
+  must(e?.kind==='i'&&p?.kind==='cell'&&!p.textbox,'STALE_TARGET');
+  must(cellAccess(a.doc,p),'PROTECTED_CELL');
+  a.assertEditable(p);
+  const row=selectedPicture(a,{kind:'object',focus:p,control:e.slot});
+  must(row.cellPath&&'focus' in row&&(!local||samePosition(row.focus,local.focus)),'STALE_TARGET');
+  const selection={kind:'object' as const,focus:row.focus,control:e.slot};
+  const chain=[];
+  for(let node:Entity|undefined=e;node&&node.position?.kind!=='body';node=node.parent)
+    chain.push([node.id,node.stamp]);
+  const stamp=a.doc.workspaceChangeDigest(JSON.stringify(chain));
+  return {selection,item:{id:e.id,kind:'cell-picture',page:0,stamp}};
+}
 export function drawingAddress(a:RhwpAdapter,g:EditGraph,s:Selection):DrawingAddress|undefined{
   if((s.kind==='caret'||s.kind==='text')&&s.focus.kind==='cell'&&s.focus.textbox){
     const {sec,para,control,cellPara,offset}=s.focus;
@@ -31,6 +50,11 @@ export function drawingAddress(a:RhwpAdapter,g:EditGraph,s:Selection):DrawingAdd
     return {...address,text:{paragraph:cellPara,anchor:anchor.offset,offset}};
   }
   if(s.kind!=='object'&&s.kind!=='objects')return;
+  if(s.kind==='object'&&s.focus.kind==='cell'){
+    must(!s.textbox,invalid);
+    const {item}=cellDrawing(a,g.objectAt(s.focus,s.control),s);
+    return {items:[item]};
+  }
   const all=bodyClipboardObjects(a);
   const points=s.kind==='object'?[{...s.focus,control:s.control,page:0}]:s.members;
   must(s.focus.kind==='body',invalid);
@@ -48,7 +72,13 @@ export function drawingAddress(a:RhwpAdapter,g:EditGraph,s:Selection):DrawingAdd
 export function drawingSelection(a:RhwpAdapter,g:EditGraph,op:EditorAction):Selection{
   must(op.target===drawingTarget&&op.offset===0&&op.drawing&&
     (op.kind!=='objects'||op.command.type==='object-group'),invalid);
-  return resolveDrawing(a,g,op.kind,op.drawing);
+  const selection=resolveDrawing(a,g,op.kind,op.drawing);
+  if(selection.kind==='object'&&selection.focus.kind==='cell'){
+    const c=op.command;
+    must(c.type==='cut-object'||c.type==='delete'||c.type==='picture'&&
+      ['properties','replace','delete'].includes(c.change.action),invalid);
+  }
+  return selection;
 }
 // A remote operation may move a picture, its containing paragraph, or the
 // whole selection. Resolve the same IDs locally. Only a passive selection
@@ -59,6 +89,14 @@ export function followDrawing(a:RhwpAdapter,g:EditGraph,kind:Selection['kind'],a
 function resolveDrawing(a:RhwpAdapter,g:EditGraph,kind:Selection['kind'],v:DrawingAddress,passive=false):Selection{
   must(only(v,'items text')&&
     Array.isArray(v.items)&&v.items.length>0&&v.items.length<=128,'STALE_TARGET');
+  const item=v.items[0];
+  if(item?.kind==='cell-picture'){
+    must(kind==='object'&&v.items.length===1&&!v.text&&
+      only(item,'id kind page stamp')&&item.page===0,invalid);
+    const resolved=cellDrawing(a,g.ids.get(item.id));
+    must(passive||resolved.item.stamp===item.stamp,'STALE_TARGET');
+    return resolved.selection;
+  }
   const all=bodyClipboardObjects(a),seen=new Set<string>();
   const members=v.items.map(item=>{
     const {id,kind,page,stamp}=item;
@@ -116,12 +154,14 @@ export function packCommand(c:Command,a:RhwpAdapter,graph:()=>EditGraph,flow:Flo
     const {target,...change}=c.change;
     return {type:'shape-size',change};
   }
+  if(c.type==='style'||c.type==='style-manage')return portableStyle(a,c);
   if(c.type==='paste')return portablePaste(c);
   if(c.type==='format-copy')return portableFormat(a,c.sample,graph(),flow);
   return c;
 }
 export function unpackCommand(a:RhwpAdapter,c:TransferIntent,s:Selection,graph:EditGraph,flow:Flow):Command{
   if(c.type==='replace-matches')return {...c,matches:bindMatches(c,graph,flow)};
+  if(c.type==='style'||c.type==='style-manage')return bindStyle(a,c);
   if(c.type==='paste')return bindPaste(c);
   if(c.type==='format-copy')return bindFormat(a,c,graph,flow);
   if(c.type==='picture'&&'file' in c.change){

@@ -62,7 +62,7 @@ import { authoringShortcut, searchShortcut } from "./keyboard.js";
 import { afterShortcutRelease, commandSelection, isProcessKey, shortcutKeyInput, shortcutLetter } from "./shortcut-letter.js";
 import { mountShapes } from "./shape-ui.js";
 import { formatUIBlockReason } from "./format-ui-state.js";
-import { stylesUnavailable } from "./style-availability.js";
+import { mountStyleManager } from "./style-manager.js";
 import { initializeStaticToolbar, cellToolbarAlreadyPainted, cellToolbarContext, projectToolbarAdmission, syncCommandToolbar } from "./command-state-integration.js";
 import {printGrant} from './embedded-print.js';
 import { mountNativePrint } from "./native-print.js";
@@ -446,7 +446,15 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   host.after(clipboardInfo);
   roots.push(clipboardInfo);
   let printDisposed = false;
-  const nativePrint = mountNativePrint(doc, editor.adapter, () => { if (!printDisposed) { sync(); focus(); } }, e=>files.ui.error(e));
+  const nativePrint = mountNativePrint(doc, editor.adapter, () => { if (!printDisposed) { sync(); focus(); } }, e=>files.ui.error(e), s => {
+    if (unavailable()) return;
+    try {
+      editor.adapter.validate(s.focus);
+      editor.finishSelection(s);
+      changed();
+      focus();
+    } catch (e) { files.ui.error(e); }
+  });
   const directPrintButton=doc.createElement('button');directPrintButton.type='button';directPrintButton.id='print-button';directPrintButton.textContent='인쇄';
   directPrintButton.setAttribute('aria-keyshortcuts','Control+P Meta+P Alt+P');documentTools!.append(directPrintButton);roots.push(directPrintButton);
   const showPrint = (shortcut?: KeyboardEvent) => {
@@ -836,7 +844,8 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     const key = shortcutKeyInput(event, commandSelection(selection.kind));
     if (isProcessKey(key) || key.isComposing || key.altGraph || key.ctrlKey || key.metaKey || key.altKey || key.shiftKey) return;
     const letter = shortcutLetter(key);
-    const object = selection.kind === "object" && selection.focus.kind === "body" && letter === "p";
+    const object = selection.kind === "object" && letter === "p" &&
+      (selection.focus.kind === "body" || (selection.focus.kind === "cell" && !objectProperties.reason()));
     const cells = (selection.kind === "cells" || selection.kind === "table") && ["p", "l", "c"].includes(letter);
     if (!object && !cells) return;
     event.preventDefault();
@@ -874,8 +883,16 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   };
   for(const dialog of propertyDialogs)dialog.addEventListener("close",restoreObjectHandles);
   const shapeContext=mountShapeContext(doc,editor,{busy:unavailable,selectionChanged:()=>files.ui.change(false),focus,properties:objectProperties,line:lineProperties,edit:objectEdits,error:e=>files.ui.error(e)});
-  // Current product policy: no style application/manager UI; stored styles are untouched.
-  const showStyleManager = () => files.ui.error(stylesUnavailable);
+  const styleManager = mountStyleManager(doc.body, editor, {
+    busy: () => busy() || !!doc.querySelector("dialog[open]:not(#style-manager)"),
+    execute: (command, captured) => editor.execute(command, captured),
+    changed,
+  });
+  roots.push(styleManager.dialog);
+  const showStyleManager = () => {
+    if(unavailable())return;
+    try { styleManager.show(); } catch(error) { files.ui.error(error); }
+  };
   const numberManager = mountNumberManager(doc.body, editor, {
     busy: () => busy() || !!doc.querySelector("dialog[open]:not(#number-manager)"),
     execute: (command, captured) => editor.execute(command, captured),
@@ -1083,9 +1100,6 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     },
     (message) => files.ui.error(message),
   );
-  const styleMenu = menu("style-menu", "스타일 (제공 안 함)", "data-style-panel");
-  const styleNotice = doc.createElement("p"); styleNotice.textContent = stylesUnavailable;
-  styleMenu.querySelector("[data-style-panel]")!.append(styleNotice);
   let tableContext: ReturnType<typeof mountTableContext> | undefined;
   let toolboxView: ReturnType<typeof mountToolboxView> | undefined;
   let quickFormat: ReturnType<typeof mountQuickFormat> | undefined;
@@ -1834,6 +1848,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
     printDisposed = true; printObserver.disconnect(); nativePrint.dispose();
     for(const dialog of propertyDialogs)dialog.removeEventListener("close",restoreObjectHandles);
     shapes.dispose();
+    styleManager.dispose();
     syncFormat.dispose();
     toolbarOverflow?.dispose();compactToolbar?.dispose();homeToolbar?.dispose();
     syncEdit.dispose();

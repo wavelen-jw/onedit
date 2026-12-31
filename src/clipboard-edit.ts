@@ -8,6 +8,8 @@ import { captureParentTableCut } from "./parent-table-cut.js";
 import { captureCellBlockObjectCut } from "./cell-block-cut.js";
 import { adoptPreparedHancomPaste } from "./hancom-paste-adoption.js";
 import { clipboardPictureSize } from "./clipboard-image.js";
+import type { PairDestination } from "./clipboard-envelope.js";
+import { clipboardPair, pairRange } from "./clipboard-pair.js";
 
 type Capture = ReturnType<Interaction["capture"]>;
 type PasteSource = Awaited<ReturnType<typeof prepareClipboardPaste>>;
@@ -108,14 +110,16 @@ export function clipboardPasteTarget(
     if (adapter.scope !== "edit" || adapter.documentLocked) throw Error(message);
   }
 
-  function validateAlternative() {
+  function validateAlternative(pair = false) {
     const { selection } = target.assertCurrent();
+    if (pair) { if (!editor.hasMultipleSelectedCells(selection)) pairRange(editor, selection); return; }
     if (selection.kind !== "caret" && selection.kind !== "text")
       throw Error("텍스트를 붙일 위치에 커서를 두거나 텍스트를 선택하세요.");
     for (const { p } of editor.targets(selection)) {
       adapter.assertEditable(p);
       adapter.assertTextOnly(p);
-      if (selection.kind === "text" && p.kind === "body" && adapter.hasBodyLayoutObject(p))
+      if (selection.kind === "text" && (p.kind === "body" ? adapter.hasBodyLayoutObject(p)
+          : adapter.readModel("getControlTextPositions",p.sec,p.para,adapter.path(p)).length))
         throw Error("개체를 피해서 텍스트를 붙일 위치를 선택하세요.");
     }
   }
@@ -124,6 +128,18 @@ export function clipboardPasteTarget(
     nativeDoc,
     assertCurrent: target.assertCurrent,
     validateAlternative,
+    canInsertPair() {
+      target.assertCurrent();
+      try { validateAlternative(true); return true; }
+      catch { return false; } // Fall back to the original, separately guarded choices.
+    },
+    insertPair(text: string, images: NonNullable<ClipboardRead["image"]>[], order: "text-first" | "image-first",
+        destination?:PairDestination) {
+      validateAlternative(true);
+      const structured = clipboardPair(editor, text, images, order, destination);
+      target.apply((capture) => editor.execute({type: "paste", text, html: "", structured}, capture));
+      return structured;
+    },
     insertPicture(image: NonNullable<ClipboardRead["image"]>) {
       const size = clipboardPictureSize(image);
       target.apply((capture) =>

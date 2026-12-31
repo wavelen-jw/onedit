@@ -7,6 +7,7 @@ import type {GripMove} from './live-model.js';
 import {commandRoots,grammar} from './command-contract.generated.js';
 
 type Wire<C extends Command> =
+  C extends {type:'style'|'style-manage'} ? import('./live-styles.js').PortableStyle :
   C extends {type:'replace-matches'} ? Omit<C,'matches'> & {matches:{owner:string; offsets:number[]}[]} :
   C extends {type:'resize'} ? Omit<C,'nativeEdge'|'nativeEdgePlan'> :
   C extends {type:'cut-object'} ? Pick<C,'type'> :

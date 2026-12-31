@@ -49,7 +49,7 @@ export type Prepared={fileName?:string;candidateId:string;previewDigest:string;e
 export type Proposal={proposalId:string;previewDigest:string;expiresAt:number;targetId:string;before:string;after:string;
  sourceSha256:string;formatDigest:string;
  layout:{beforePages:number;afterPages:number;overflow:boolean}};
-export type Export=FileTransfer&{format:'hwpx';exportId:string;binding:Binding;exportRevision:number;warnings:string[]};
+export type Export=FileTransfer&{thumbnail?:{mime:'image/png';width:480;height:number;base64:string};format:'hwpx';exportId:string;binding:Binding;exportRevision:number;warnings:string[]};
 export type ReadSelection={segmentKey:string;text:string;format:{bold:boolean;italic:boolean;underline:boolean;fontSize:number|null};
  context?:{before:string;after:string;readOnly:true;truncatedBefore:boolean;truncatedAfter:boolean}};
 export type Receipt={ok:false;error:ErrorBody}|{ok:true;result:{state:State;displayRefreshed:boolean;applied?:boolean}};
@@ -77,7 +77,7 @@ export type Input={
  readSelection:{snapshotId:string;context?:{before:number;after:number}};
  previewEdits:{snapshotId:string;targetId:string;replacement:string};applyProposal:{proposalId:string;approval?:Approval};
  discardProposal:{proposalId:string};releaseSnapshot:{snapshotId:string};getOperation:{operationId:string};
- cancelOperation:{operationId:string};undo:{operationId?:string};redo:{};exportDocument:{format:'hwpx'};releaseExport:{exportId:string};
+ cancelOperation:{operationId:string};undo:{operationId?:string};redo:{};exportDocument:{format:'hwpx';thumbnail?:'first-page-top'};releaseExport:{exportId:string};
  acknowledgeSave:{fileName?:string;exportId:string;sha256:string;hostVersion:string;proof:string};
 };
 export type Output={
@@ -161,7 +161,7 @@ const methodFields:Record<Method,Schema>={
  previewEdits:obj({snapshotId:id,targetId:id,replacement:str(2*16384)}),
  applyProposal:obj({proposalId:id,approval},['approval']),discardProposal:obj({proposalId:id}),releaseSnapshot:obj({snapshotId:id}),
  getOperation:obj({operationId:id}),cancelOperation:obj({operationId:id}),undo:obj({operationId:id},['operationId']),redo:none,
- exportDocument:obj({format:literal('hwpx')}),releaseExport:obj({exportId:id}),acknowledgeSave:obj({fileName,exportId:id,sha256:sha,hostVersion:id,proof:str(2048,1)},['fileName']),
+ exportDocument:obj({format:literal('hwpx'),thumbnail:literal('first-page-top')},['thumbnail']),releaseExport:obj({exportId:id}),acknowledgeSave:obj({fileName,exportId:id,sha256:sha,hostVersion:id,proof:str(2048,1)},['fileName']),
 };
 const adopt=obj({state,displayRefreshed:b}),apply=obj({state,displayRefreshed:b,applied:b});
 const receipt=one(obj({ok:literal(true),result:one(adopt,apply)}),obj({ok:literal(false),error}));
@@ -194,7 +194,7 @@ const resultFields:Record<Method,Schema>={
   layout:obj({beforePages:int(),afterPages:int(),overflow:b})}),
  applyProposal:apply,discardProposal:obj({discarded:b}),releaseSnapshot:obj({released:b}),getOperation:op,cancelOperation:op,
  undo:obj({changed:b,state,displayRefreshed:b}),redo:obj({changed:b,state,displayRefreshed:b}),
- exportDocument:obj({...transfer,format:literal('hwpx'),exportId:id,binding,exportRevision:int(),warnings:warning}),
+ exportDocument:obj({...transfer,format:literal('hwpx'),exportId:id,binding,exportRevision:int(),warnings:warning,thumbnail:obj({mime:literal('image/png'),width:literal(480),height:{...int(240),minimum:1},base64:str(349528,1)})},['thumbnail']),
  releaseExport:obj({released:b}),acknowledgeSave:obj({state,savedRevision:int(),displayRefreshed:b}),
 };
 const header=Object.fromEntries(Object.entries(version).map(([k,v])=>[k,literal(v)]));

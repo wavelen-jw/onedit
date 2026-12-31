@@ -2,10 +2,11 @@ import { operationNotice } from "./editor-operation-notice.js";
 import { clipboardPasteTarget, prepareClipboardWrite } from "./clipboard-edit.js";
 import { hasHancomClipboardMetadata, pasteCompletion } from "./external-text-format.js";
 import { latexSymbols } from "./latex-symbols.js";
-import { clipboardMarkdownFallback, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
+import { inspectClipboardMarkdown, clipboardMarkdownPlan, prepareClipboardPaste } from "./clipboard-paste.js";
 import { hasClipboardMarker } from "./clipboard-envelope.js";
+import { pairChoices } from "./clipboard-pair.js";
 import { tabularPaste } from "./tabular-paste.js";
-import { confirmTabularPaste, confirmPreviousClipboard, offerPlainPaste, PasteFormatUnavailable } from "./paste-format-fallback.js";
+import { confirmTabularPaste, confirmPreviousClipboard, choosePasteAlternative, PasteFormatUnavailable } from "./paste-format-fallback.js";
 import { chooseCellPaste, type CellPasteMode } from "./cell-paste-dialog.js";
 import { nestedTablePastePosition } from "./clipboard.js";
 import {
@@ -39,11 +40,11 @@ type ClipboardUI = {
 
 // Never reinterpret a stale destination, permission failure or arbitrary
 // editor error as a request to paste text. Preserve native clipboard priority.
-function pasteAlternative(error: unknown, data: ClipboardRead, plain: boolean, markdown: boolean) {
+async function pasteAlternative(error: unknown, data: ClipboardRead, plain: boolean, markdown: boolean) {
   if (plain) throw error;
   const rich = data.html || data.structured || markdown;
   if (error instanceof PasteFormatUnavailable && (rich || error.alternativeText))
-    return { refused: error, fallback: markdown ? undefined : clipboardMarkdownFallback(data) };
+    return { refused: error, fallback: markdown ? undefined : await inspectClipboardMarkdown(data,false,true) };
   if (rich && error instanceof UnsupportedTableOperation &&
       ["clipboard-target-scope", "clipboard-owner-width", "clipboard-body-oversized-table"].includes(error.code))
     return { refused: new PasteFormatUnavailable(error.message), fallback: undefined };
@@ -179,7 +180,8 @@ export function createClipboardAction(ui: ClipboardUI) {
           }
         } else if (data) {
           try {
-            markdown = clipboardMarkdownPlan(data, plain);
+            markdown = await inspectClipboardMarkdown(data, plain);
+            target.assertCurrent();
             const plan = await source.plan(markdown);
             let cellPasteMode: CellPasteMode | undefined;
             if (plan.sourceGrid) {
@@ -193,7 +195,8 @@ export function createClipboardAction(ui: ClipboardUI) {
             target.insert(plan, cellPasteMode, next => files.ui.prepareDisplay?.(next, true));
             nativeTableApplied = cellPasteMode === "nested";
           } catch (e) {
-            const alternative = pasteAlternative(e, data, plain, !!markdown);
+            const alternative = await pasteAlternative(e, data, plain, !!markdown);
+            target.assertCurrent();
             refused = alternative.refused;
             const { fallback } = alternative;
             if (fallback) {
@@ -217,7 +220,17 @@ export function createClipboardAction(ui: ClipboardUI) {
             $("clipboard-status").textContent = "붙여넣지 않음";
             return;
           }
-          if (!hancomFile) target.validateAlternative();
+          // Never offer a partial group if one captured file fails validation.
+          let images: NonNullable<ClipboardRead["image"]>[] | undefined;
+          if (!hancomFile && refused.canCombine && target.canInsertPair()) {
+            try {
+              if (refused.alternativeImages) images = await refused.alternativeImages();
+              else if (refused.alternativeImage) images = [await refused.alternativeImage()];
+            } catch { /* The independent plain text choice is still available. */ }
+          }
+          const pair = !!images;
+          const options = images && text ? pairChoices(editor,text,images) : undefined;
+          if (!hancomFile) target.validateAlternative(pair);
           $("clipboard-status").textContent = "";
           fallbackDialog = true;
           restoreTarget = captured;
@@ -226,15 +239,30 @@ export function createClipboardAction(ui: ClipboardUI) {
             // Selection and unsaved work are handled by the existing file open.
             openControl.click();
           } } : undefined;
-          if (!await offerPlainPaste(document, markdown || data?.mixedPicture || refused.alternativeText && !data?.html ? editorFeedbackText(refused) : undefined, fileOption)) {
-            return canceled();
+          const choice = await choosePasteAlternative(document,
+            markdown || data?.mixedPicture || refused.alternativeText && !data?.html ? editorFeedbackText(refused) : undefined,
+            fileOption, images ? images.length>1 ? "group" : "both" : refused.alternativeImage ? "image" : false, options);
+          if (choice === "cancel") return canceled();
+          target.validateAlternative(pair);
+          if (choice !== "text") {
+            if (choice === "image") {
+              if (!refused.alternativeImage) return canceled();
+              const image = images?.[0] ?? await refused.alternativeImage();
+              target.insertPicture(image);
+              data = { text: "", html: "", image };
+            } else {
+              if (!images || !text || (options?.cells && options.selected===undefined)) return canceled();
+              const structured = target.insertPair(text, images, choice, options?.selected);
+              data = { text, html: "", structured };
+              distributed = "텍스트와 그림 붙여넣기 완료";
+            }
+          } else {
+            if (!text) return;
+            plain = true;
+            data = {text, html: ""};
+            pasteResult.start(true);
+            target.insertText(text);
           }
-          if (!text) return;
-          target.validateAlternative();
-          plain = true;
-          data = {text, html: ""};
-          pasteResult.start(true);
-          target.insertText(text);
         }
         if (!data) return;
         pasteApplied = adapter.revision !== captured.revision;

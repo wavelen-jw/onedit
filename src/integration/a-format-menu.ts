@@ -8,7 +8,6 @@ import {selectedGroup} from '../object-ungroup.js';
 import { linePositionItems } from "../line-position.js";
 import { relativeCharacterMenuItems } from "../character-increments.js";
 import { listGroup, paragraphListItems } from "../paragraph-lists.js";
-import { stylesUnavailable } from "../style-availability.js";
 import { paragraphAdjustmentItems, paragraphAdjustmentGroup, hangingIndentCommand, paragraphAlignments, paragraphAlignmentCommand, paragraphAdjustmentCommand } from "../paragraph-adjustments.js";
 import type { FormatMenuRead } from "../menu-read.js";
 import type { Interaction } from "../interaction.js";
@@ -144,7 +143,7 @@ export const formatMenuItems: Item[] = [
   ...paragraphListItems.map((item): Item => ({...item, group: listGroup, kind: "paragraph", property: "headType"})),
   ...["스타일 관리", "문단 번호·글머리표", "문단 테두리·배경"].map(
     (label, n): Item => n === 0 ? {
-      id: "styles-manage", label: "스타일 관리 (제공 안 함)", group: "모양", kind: "char", unsupported: stylesUnavailable,
+      id: "styles-manage", label: "문단·글자 스타일…", group: "모양", kind: "paragraph", dialog: "styles",
     } : n === 1 ? {
       id: "numbers-manage", label: "사용자 번호·개요 관리…", group: "문단 번호·글머리표", kind: "paragraph", dialog: "numbers",
     } : ({
@@ -214,6 +213,8 @@ export function formatMenuState(
           editor.adapter.paragraphListCatalog();
         } catch (error) { reason = editorFeedbackText(error); }
       }
+      if (!reason && item.id === "styles-manage" && editor.selection.focus.kind === "cell" && editor.selection.focus.textbox)
+        reason = "글상자에는 스타일을 적용할 수 없습니다.";
       if (!reason && item.id === "numbers-manage") {
         try {
           if (editor.selection.focus.kind === "cell" && editor.selection.focus.ancestors?.length)

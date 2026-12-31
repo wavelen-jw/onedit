@@ -5,6 +5,17 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {initSync,HwpDocument} from '../../development/core/rhwp.js';
 import {OpenWork} from '../../src/open-work.ts';
+const clock = globalThis.performance;
+try {
+  let elapsed = 0;
+  globalThis.performance = {now: () => elapsed};
+  const bounded = new OpenWork(()=>true);
+  elapsed = 120000;
+  bounded.charge(0);
+  elapsed++;
+  assert.throws(()=>bounded.charge(0),/검사 시간/);
+  new OpenWork(()=>true).charge(0);
+} finally { globalThis.performance = clock; }
 let current=true;
 const work=new OpenWork(()=>current);
 for(let i=0;i<3000;i++)work.charge(8192);

@@ -1,6 +1,14 @@
 // Only build-listed, content-verified versioned bytes get immutable caching.
 // HTML, metadata, raw legacy module paths and documents remain no-store.
 import {createHash} from 'node:crypto';
+// Apply before routing so errors, redirects and authorization responses
+// also get conservative defaults. Verified immutable assets override no-store.
+export function setEditorResponseDefaults(res){
+ res.setHeader('Cache-Control','no-store');
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('Referrer-Policy','no-referrer');
+ res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+}
 export function staticAssetPolicy(relative,bytes,manifest){
  if(!/^assets\/[a-f0-9]{64}[-.]/.test(relative)||!manifest?.files||!Object.hasOwn(manifest.files,relative))return'no-store';
  const expected=manifest.files[relative];

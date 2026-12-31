@@ -2173,6 +2173,7 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 #document-info dd { margin:0; overflow-wrap:anywhere; }
 
 #native-print-status { position:fixed; z-index:1200; left:50%; bottom:48px; transform:translateX(-50%); max-width:calc(100vw - 32px); padding:10px 14px; border:1px solid #b8c8db; border-radius:8px; background:#fff; color:#20364f; box-shadow:0 2px 10px #0002; }
+#native-print-status:has(button[data-picture-proceed]:not([hidden])) { width:min(440px, calc(100vw - 32px)); max-height:calc(100vh - 64px); overflow:auto; }
 #native-print-status > div { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
 #native-print-status select { max-width:100%; }
 /* Object handles are screen controls, never part of Core SVG/export/print. */
@@ -2421,6 +2422,11 @@ body[data-host-view-footer] > #toolbar { max-height:150px; }
 .workspace-modern #status-navigation-form input { width:75px; height:30px; margin-left:6px; }
 .workspace-modern #status-view-note:empty { display:none; }
 .workspace-modern #status-view-note { flex:0 0 100%; max-width:none; min-width:0; white-space:normal; color:#8d371d; }
+.workspace-modern #workspace-status-notice-body:has(> #picture-display-notice:not([hidden])) {
+  top:auto;
+  pointer-events:none;
+}
+.workspace-modern #workspace-status-notice-body > :not(#picture-display-notice) { pointer-events:auto; }
 .workspace-modern #workspace-status-notice-body { position:fixed; z-index:3; right:12px; bottom:45px; width:auto; max-width:min(540px,calc(100vw - 24px)); max-height:35vh; overflow:auto; padding:0; background:white; border:0; box-shadow:none; }
 .workspace-modern #workspace-status-notice-body > :not([hidden]):not(:empty) { display:block; border:1px solid var(--ui-line); border-radius:8px; padding:8px 12px; margin:3px 0; font-size:12px; }
 .workspace-modern #workspace-status-notice-body > [hidden] { display:none; }
@@ -2809,31 +2815,6 @@ header .product-brand::before { content:none; }
 #product-info .product-links { display:flex; gap:6px 16px; flex-wrap:wrap; margin:12px 0; }
 #product-info .product-links a { color:#245ddd; }
 
-/* One-click diagnostics in the desktop status bar. */
-#reporting-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-inline-size: 0;
-  margin-inline-end: 3px;
-}
-#reporting-open {
-  flex: none;
-  padding: 3px 7px;
-  border-color: transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-}
-#reporting-open:hover { background: #e5edf7; }
-#reporting-open[aria-disabled="true"] { cursor: progress; }
-#reporting-status { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#reporting-status:empty { display: none; }
-@media (pointer: coarse) and (max-width: 900px), print {
-  #reporting-control { display: none; }
-}
 #ui1-file-panel :is(#download-confirm, #download-cancel)[hidden] { display: none; }
 
 /* Progressive overflow uses original field/icon nodes and native form ownership.
@@ -4249,6 +4230,13 @@ body.workspace-classic dialog[open] :is(form, #fields, #table-insert-form) label
 html:has(meta[name="onedit-host-save"][content="request-v1"]) .workspace-modern
   #workspace-save-state:is([data-state=clean],[data-state=dirty]) { display:none; }
 
+/* Only a connected personal editor may delegate its document bar.
+   Keep exceptional file status visible and retain the original save command. */
+body.workspace-modern[data-host-document-bar] > header.workspace-main-titlebar:not(:has(#workspace-save-state:is([data-state=busy],[data-state=pending],[data-state=error]))),
+body.workspace-modern[data-host-document-bar] #format-bar #save {
+  display:none !important;
+}
+
 /* An embedded window follows the containing iframe's color-scheme.
    Keep paper, native drawing, printed output, colour samples and previews intact. */
 @media screen and (prefers-color-scheme:dark) and (forced-colors:none) {
@@ -4370,3 +4358,21 @@ html:has(meta[name="onedit-host-save"][content="request-v1"]) .workspace-modern
 #format-tools-overflow-panel button:is([data-align],#quick-shade,#text-color-apply)::after {
   content:attr(title); font:12px system-ui; white-space:nowrap; color:inherit;
 }
+
+/* Picture display warnings remain reachable after the transient notice expires. */
+#picture-review-button { flex:none; font-size:12px; padding:2px 6px; min-height:23px; border-radius:5px; color:var(--ui-accent,#194b88); }
+#picture-display-review { box-sizing:border-box; width:min(490px,calc(100vw - 24px)); max-height:85dvh; overflow:auto; padding:20px; }
+#picture-display-review h2 { margin:0 0 12px; font-size:17px; }
+#picture-display-review p { line-height:1.5; font-size:13px; }
+#picture-display-review .picture-locations { max-height:38dvh; overflow:auto; display:grid; gap:5px; }
+#picture-display-review .picture-locations button { padding:8px; text-align:left; white-space:normal; }
+#picture-display-review > div:last-child { display:flex; justify-content:flex-end; gap:6px; margin-top:14px; }
+#picture-display-review button[hidden], #picture-review-button[hidden] { display:none!important; }
+
+#style-manager { inline-size:min(26rem,calc(100vw - 24px)); }
+#style-manager form > section { display:grid; gap:.65rem; padding:1rem; }
+#style-manager :is(fieldset, label) { display:grid; gap:.5rem; }
+#style-manager label { grid-template-columns:auto minmax(0,1fr); align-items:center; }
+#style-manager :is(select,input:not([type=checkbox])) { justify-self:end; inline-size:12rem; min-inline-size:0; }
+#style-manager [role=alert] { color:var(--error-color,#bd3535); }
+#style-manager p { margin:0; line-height:1.5; }

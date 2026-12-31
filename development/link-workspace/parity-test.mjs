@@ -14,7 +14,7 @@ const {RhwpAdapter}=await import(src+'adapter.js');
 const {Interaction}=await import(src+'interaction.js');
 const dir=process.env.ONEDIT_TABLE_FIXTURES??'.';
 function pair(t,file){
- const bytes=readFileSync(file?join(dir,file+'.hwpx'):process.env.ONEDIT_FILE);
+ const bytes=file instanceof Uint8Array?file:readFileSync(file?join(dir,file+'.hwpx'):process.env.ONEDIT_FILE);
  const source=inspectFile(bytes),folder=mkdtempSync(join(tmpdir(),'parity-'));
  const room=createDocument(folder,{credentials:freshCredentials(2),source,expires:Date.now()+60000});
  const d=open(bytes),a=new RhwpAdapter(d),i=new Interaction(a);
@@ -135,11 +135,11 @@ test('floating insertion preserves placement and adjacent body flows',t=>{
 });
 
 const {startFrame,editAction,executeEdit}=await import(src+'live-edit.js');
-const {bodyClipboardObjects}=await import(src+'object-clipboard.js');
+const {bodyClipboardObjects,fragmentClipboardObjects}=await import(src+'object-clipboard.js');
 const {shapeCatalog}=await import(src+'shapes.js');
-function graphics(t){
- const q=pair(t),{source,room,send,a,i,compare}=q;
- const shadow=open(readFileSync(process.env.ONEDIT_FILE));
+function graphics(t,file){
+ const q=pair(t,file),{source,room,send,a,i,compare}=q;
+ const shadow=open(source.bytes);
  t.after(()=>shadow.free());
  let frame=startFrame(source);
  const at=(para=6,offset=2)=>({kind:'caret',focus:{kind:'body',sec:0,para,offset}});
@@ -180,6 +180,52 @@ test('floating picture moves by ordinary control units',t=>{
  const {at,selected,image,run}=graphics(t);
  run(image('InFrontOfText'),at());
  run({type:'control-offset',dx:100,dy:100},selected(),'B');
+});
+// Keep a body picture and an identical cell picture at control index zero.
+// The server must address the selected child, never the table or a twin.
+for(const kind of ['regular','merged','nested','mixed'])test(kind+' cell picture ownership, replay and stale guard',t=>{
+ const {a,i,image,selected,source,at}=graphics(t,kind==='nested'?'nested':undefined);
+ i.finishSelection(at());i.execute(image());
+ const clip=i.copyClipboard(selected());
+ const p=source.keys[kind==='nested'?'c0_5_0_0_0_0_0':'c0_5_0_1'];
+ if(kind==='merged'){
+   i.finishSelection({kind:'cells',phase:2,anchor:p,focus:{...p,cell:2}});
+   i.execute({type:'table-edit',operation:'merge'});
+ }
+ i.finishSelection({kind:'text',anchor:p,focus:{...p,offset:a.length(p)}});
+ i.execute({type:'delete',backward:false});
+ i.finishSelection({kind:'caret',focus:p});
+ i.execute({type:'paste',text:clip.text,structured:clip.structured});
+ if(kind==='mixed')a.doc.insertTextInCell(p.sec,p.para,p.control,p.cell,p.cellPara,0,'앞');
+ const q=graphics(t,a.exportChecked().bytes);
+ const cell=()=>fragmentClipboardObjects(q.a).find(r=>r.focus.kind==='cell');
+ const {focus,control}=cell();
+ assert.equal(focus.offset,kind==='mixed'?1:0);
+ assert.equal(focus.ancestors?.length??0,kind==='nested'?1:0);
+ if(kind==='merged')assert.equal(JSON.parse(q.d.getCellInfo(p.sec,p.para,p.control,p.cell)).colSpan,2);
+ const selection={kind:'object',focus,control};
+ const zero=q.room.verify().sha;
+ const op=q.run({type:'picture',change:{action:'properties',width:1800,height:1600}},selection,'B');
+ assert.equal(cell().props.width,1800);assert.equal(cell().props.height,1600);
+ assert.equal(bodyClipboardObjects(q.a)[0].props.width,2400);
+ assert.equal(q.room.log.length,1);
+ const before=q.room.verify().sha;
+ assert.throws(()=>q.send({...op,id:'B.2',group:'B.2',base:1},'B'),/STALE_TARGET/);
+ assert.equal(q.room.log.length,1);assert.equal(q.room.verify().sha,before);
+ q.send({type:'undo',target:op.target,group:op.group},'B');
+ assert.equal(q.room.verify().sha,zero);
+ q.send({type:'redo',target:op.target,group:op.group},'B');
+ assert.equal(q.room.verify().sha,before);
+ if(kind==='nested'){
+   // Same path in a document whose outer cell has become protected.
+   const {controlIndex,cellIndex}=p.ancestors[0];
+   a.doc.setCellProperties(p.sec,p.para,controlIndex,cellIndex,JSON.stringify({cellProtect:true}));
+   const blocked=pair(t,checkedExport(a.doc));
+   assert.equal(JSON.parse(blocked.d.getCellOwnProperties(p.sec,p.para,controlIndex,cellIndex)).cellProtect,true);
+   const initial=blocked.room.verify().sha;
+   assert.throws(()=>blocked.send(op,'B'),/PROTECTED_CELL|EDIT_REFUSED/);
+   assert.equal(blocked.room.log.length,0);assert.equal(blocked.room.verify().sha,initial);
+ }
 });
 test('textbox accepts peer text and a native size change with locally captured identifiers',t=>{
  const {at,run,a,d}=graphics(t);

@@ -84,3 +84,13 @@ export function parseSvgMarkup(markup: string, previous?: SvgTextTemplates): { p
   }
   return { parsed, templates };
 }
+
+// Print embeds CSS in XML text and font lists in double-quoted attributes.
+// Preserve CSS quotes in text and never emit the XML delimiter ]]> verbatim.
+export function escapeSvgText(value: string): string {
+  return value.replace(/[&<>]/g, c => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+}
+
+export function quoteSvgAttribute(value: string): string {
+  return '"' + escapeSvgText(value).replace(/"/g, "&quot;") + '"';
+}
