@@ -13,13 +13,13 @@ import {documentFontNames, isSubstitutedFont} from './font-provider.js';
 import {fontChoiceGroups} from './integration/a-font-availability.js';
 import {readFormatPresentation, readPassiveFormatPresentation} from './typing-format-presentation.js';
 import { mountTextColorSplit } from "./text-color-split.js";
-import { fontActionFailure, fontSupply, ensureFont } from "./font-provider.js";
+import { fontActionFailure, prepareFontChoice } from "./font-provider.js";
 import { fontRecoveryAction } from "./font-recovery-action.js";
 import type { Interaction } from "./interaction.js";
 import type { Props } from "./model.js";
 import { languages, toCoreCharacter, toCoreParagraph, type FormatState } from "./formatting.js";
 import { formatMenuItems, formatMenuState, type CatalogCommand } from "./integration/a-format-menu.js";
-import { fontSuggestions, fontStatus } from "./integration/a-font-availability.js";
+import { fontSuggestions } from "./integration/a-font-availability.js";
 import { editTarget } from "./edit-target.js";
 import { formatInputGuard, sameFormatTarget } from "./integration/a-format-input-guard.js";
 import { formatValueState, formatValueHint, markFormatValue, formatToggleState, markFormatToggle } from "./format-value-state.js";
@@ -322,8 +322,8 @@ export function mountQuickFormat(doc: Document, editor: Interaction, busy: () =>
   size.addEventListener("blur", commitSize);
   tracking.addEventListener("change", () => { if (!tracking.closest('[data-ui-relocating]')) requestEditorSubmit(form); });
   font.addEventListener("change", () => {const chosen=font.value; if(!chosen||font.closest('[data-ui-relocating]'))return;
-    void ensureFont(chosen).then(()=>{if(font.value!==chosen||!toolbarFormContains(form,doc.activeElement))return;
-      if(fontStatus(chosen).status!=='loaded'){note.textContent=fontActionFailure(chosen);return;}requestEditorSubmit(form);});
+    void prepareFontChoice(chosen).then(ready=>{if(font.value!==chosen||!toolbarFormContains(form,doc.activeElement))return;
+      if(!ready){note.textContent=fontActionFailure(chosen);return;}requestEditorSubmit(form);});
   });
   const colorLabel = color.closest("label")!;
   colorSplit = mountTextColorSplit(doc, editor, color, {busy,readBusy,focus:restoreFocus,

@@ -1,5 +1,9 @@
 # Onedit Host SDK changelog
 
+## 2.2.22
+
+- 개인 편집에서 mixed-paragraph-edit-v1 및 cell-question-v1 기능을 지원합니다.
+
 ## 2.2.18
 
 - 내보내기 시 첫 쪽 상단 미리보기와 개인 임베드 표시 옵션을 지원합니다.

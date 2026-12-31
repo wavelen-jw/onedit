@@ -1,3 +1,4 @@
+import {noticeInputs} from './build-inputs.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -16,7 +17,22 @@ export async function bundleDevelopment(root,out,source,runtime,published=out){
  const publishedAssets=path.join(published,'assets');
  const {version}=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
  if(typeof version!=='string'||!version.trim())throw Error('Missing Onedit release version');
- const options={define:{__ONEDIT_VERSION__:JSON.stringify(version)},absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
+ // Embed legal text in the running bundle. Hosts need not expose filesystem paths.
+ const marked=(await fs.readFile(path.join(root,'src/vendor/marked.js'),'utf8')).match(/marked v([0-9.]+) /)?.[1];
+ if(!marked)throw Error('Missing Marked version');
+ const notices={marked};
+ for(const file of noticeInputs){
+   const text=await fs.readFile(path.join(root,file),'utf8');
+   if(!text.trim())throw Error('Empty notice: '+file);
+   if(file==='licenses/WASM-DEPENDENCY-NOTICES.json'){
+     const packages=JSON.parse(text);
+     const core=packages.find(d=>d.name==='rhwp');
+     if(!core?.version||core.declaredLicense!=='MIT')throw Error('Check RHWP notice');
+     notices.rhwp=core.version;
+     notices[file]=packages.map(d=>d.name+' '+d.version+' · '+d.declaredLicense).join('\n');
+   }else notices[file]=text;
+ }
+ const options={define:{__ONEDIT_NOTICES__:JSON.stringify(notices),__ONEDIT_VERSION__:JSON.stringify(version)},absWorkingDir:root,entryPoints:Object.fromEntries(entries.map(name=>[name,'rhwp-entry:'+name])),bundle:true,splitting:true,format:'esm',platform:'browser',target:'es2022',outdir:publishedAssets,entryNames:source+'-[name]-[hash]',chunkNames:source+'-chunk-[hash]',minifyWhitespace:true,minifySyntax:true,keepNames:true,sourcemap:false,metafile:true,write:false,legalComments:'none',plugins:[{
   name:'exact-private-core',setup(build){
    // A canonical virtual module path keeps chunk identities independent of the
    // temporary tsc/output directory while consuming the exact checked JS emit.

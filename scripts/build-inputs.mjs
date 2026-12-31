@@ -2,7 +2,14 @@ import {createHash} from 'node:crypto';
 import {lstat, readFile, readdir, realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 
+export const noticeInputs = [
+  'licenses/CORE-MIT.txt', 'licenses/MARKED-MIT.md',
+  'licenses/WASM-DEPENDENCY-NOTICES.json',
+  'public/fonts/HCR-NOTICE.md', 'public/fonts/OFL.txt',
+  'public/fonts/NotoSerifKR-OFL.txt', 'public/fonts/NotoSansSymbols2-OFL.txt',
+];
 const fixed = [
+  ...noticeInputs.filter(file => !file.startsWith('public/')),
   'tsconfig.json', 'package.json', 'package-lock.json', 'package-lock.sha256', 'index.html', 'style.css', 'workspace-ui.css',
   'development-runtime.json', 'scripts/build-inputs.mjs', 'scripts/build-development.mjs',
   'scripts/command-contract.mjs', 'scripts/core-runtime-selection.mjs', 'scripts/bundle-development.mjs', 'scripts/lock-policy.mjs', 'scripts/prepare-build-tools.mjs',

@@ -90,6 +90,7 @@ const aliases = [
   ['함초롬바탕','함초롬 바탕','HCR Batang','HCRBatang'],
   ['함초롬돋움','함초롬 돋움','HCR Dotum','HCRDotum'],
   ['맑은 고딕','맑은고딕','Malgun Gothic'],
+  ['나눔고딕','나눔 고딕','NanumGothic','Nanum Gothic'],
   ['함초롬바탕 확장','HCR Batang Ext','HCRBatangExt'],
   ['함초롬바탕 확장B','HCR Batang ExtB','HCRBatangExtB'],
   ['함초롬돋움 확장','HCR Dotum Ext','HCRDotumExt'],
@@ -97,14 +98,14 @@ const aliases = [
 // User-selected startup families. Other definitions stay demand-loaded.
 const startupFamilies = ['함초롬바탕','함초롬돋움','맑은 고딕'];
 // Offering a configured name is not evidence that its bytes or local face loaded.
-export const configuredFontFamilies:readonly string[]=[...startupFamilies,...catalog.flatMap(f=>[f.family,...f.aliases]),...testServiceFonts.map(f=>f.family)];
+export const configuredFontFamilies:readonly string[]=[...startupFamilies,'나눔고딕',...catalog.flatMap(f=>[f.family,...f.aliases]),...testServiceFonts.map(f=>f.family)];
 const configuredFamilyNames = new Map<string,string>();
 for (const family of catalog) for (const name of [family.family,...family.aliases])
   configuredFamilyNames.set(fontFamilyKey(name),family.family);
 for (const family of aliases) for (const name of family)
   configuredFamilyNames.set(fontFamilyKey(name),family[0]);
 export const configuredFontFamily = (name:string) => configuredFamilyNames.get(fontFamilyKey(name))??name;
-const localHcrVariants=aliases.slice(3).map(group=>group[0]);
+const localHcrVariants=aliases.map(group=>group[0]).filter(name=>name.startsWith('함초롬바탕 확장'));
 const hcrCycleFamilies=new Set([...startupFamilies.slice(0,2),...localHcrVariants]);
 let pendingHcrVariants: Promise<void> | undefined;
 let checkedHcrVariants = false;
@@ -125,6 +126,7 @@ const records=new Map<string,FontSupply>(),pending=new Map<string,Promise<void>>
 type PrintFontSource = string | {bytes:Uint8Array<ArrayBuffer>;format:'woff'|'woff2'|'truetype'|'opentype'};
 const faces:{family:string;weight:string;src:PrintFontSource;face:FontFace}[]=[];
 const scopedFamilies=[
+  ['나눔고딕','나눔 고딕','NanumGothic','Nanum Gothic'],
   ['맑은 고딕','맑은고딕','Malgun Gothic'],
   ['함초롬바탕','함초롬 바탕','HCR Batang','HCRBatang'],
   ['함초롬돋움','함초롬 돋움','HCR Dotum','HCRDotum'],
@@ -787,7 +789,20 @@ export function fontDisplayDescription(family:string){
   return r?.status==='loaded'?`${family} — ${r.label}`:r?.status==='unavailable'?`원본 ${family} → 대체 후보 ${display??'시스템 글꼴(실제 face 미확인)'} · ${r.label}; 원본 지정 유지`:`${family} — ${r?.status==='loading'?'로딩 중':'사용 가능 여부 미확인'} · 실제 대체 미판정; 원본 지정 유지`;
 }
 /** User-facing only for an actionable failure. Details remain in diagnostics. */
-export function fontActionFailure(family:string){return !usesHanyangFallback(family)&&fontSupply(family)?.status==='unavailable'?'글꼴을 불러오지 못했습니다. 다른 글꼴을 선택하거나 다시 불러오세요.':'';}
+// An absent system face may be authored by name. Never register the substitute under that name.
+export async function prepareFontChoice(family:string){
+  await ensureFont(family);
+  const supply=fontSupply(family);
+  if(supply?.status==='loaded')return true;
+  if(supply?.status!=='unavailable'||!/^맑은고딕$|^malgungothic$|^나눔고딕$|^nanumgothic$/i.test(family.replaceAll(' ','')))return false;
+  await ensureFont(fallbackFamily(family));
+  return !!displayFont(family);
+}
+export function fontActionFailure(family:string){
+  const shown=displayFont(family);
+  if(shown&&fontSupply(family)?.status==='unavailable'&&!usesHanyangFallback(family))
+    return `${family} 지정 유지 · 화면에는 ${shown} 대체 표시`;
+  return !usesHanyangFallback(family)&&fontSupply(family)?.status==='unavailable'?'글꼴을 불러오지 못했습니다. 다른 글꼴을 선택하거나 다시 불러오세요.':'';}
 export function requestPageFonts(a:RhwpAdapter,pages:HTMLElement,presentedOnly=false, changedPages?: readonly HTMLElement[]){
   // Source names come from the source-facing Core query, not mapped paint CSS.
   // Re-read only after document edits/replacement, including explicit font edits.

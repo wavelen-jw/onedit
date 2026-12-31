@@ -1,5 +1,6 @@
 import { closeEditorDialog, showUtilityDialog } from "./editor-popup-focus.js";
 import { mountFeatureUsage } from "./feature-usage.js";
+declare const __ONEDIT_NOTICES__: Record<string,string>;
 declare const __ONEDIT_VERSION__: string;
 const sha256 = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -32,22 +33,59 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   tab.textContent = tabSource ? '이 탭의 빌드 ' + tabSource.slice(0, 12) : '이 탭의 빌드: 확인할 수 없음';
   if (tabSource) tab.title = tabSource;
   server.setAttribute('role', 'status');
-  buildBox.append(version, tab, server);
+  buildBox.append(version, tab);
   const technical = doc.createElement('details'), technicalSummary = doc.createElement('summary'), fingerprint = doc.createElement('pre');
-  technicalSummary.textContent = '빌드 정보'; technical.append(technicalSummary, fingerprint);
-  const productLicense = doc.createElement('details'), licenseSummary = doc.createElement('summary'), licenseText = doc.createElement('pre');
-  licenseSummary.textContent = '오픈소스 및 글꼴 라이선스';
-  licenseText.textContent = "MIT License\n\nCopyright (c) 2026 RHWP Studio Next contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n";
-  const core = doc.createElement('p'); core.textContent = '문서 엔진: RHWP Core · MIT License · Copyright (c) 2025–2026 Edward Kim';
-  const links = doc.createElement('div'); links.className = 'product-links';
-  const source = doc.createElement('a'); source.href = 'https://github.com/edwardkim/rhwp'; source.textContent = 'RHWP 원본 출처';
-  const fonts = doc.createElement('a'); fonts.href = new URL('../public/fonts/STUDIO-THIRD-PARTY-LICENSES.md', import.meta.url).href; fonts.textContent = '동봉 글꼴 라이선스';
-  for (const link of [source, fonts]) { link.target = '_blank'; link.rel = 'noopener noreferrer'; links.append(link); }
-  productLicense.append(licenseSummary, core, links, licenseText);
+  technicalSummary.textContent = '빌드 정보'; technical.append(technicalSummary, server, fingerprint);
+  buildBox.append(technical);
+  const thanks = doc.createElement('p');
+  thanks.className = 'product-thanks';
+  thanks.textContent = '온편집은 RHWP를 바탕으로 만들었습니다. 한글 문서 편집 기술을 함께 나눠 주신 Edward Kim 님과 RHWP 기여자 여러분께 감사드립니다.';
+  const notices = __ONEDIT_NOTICES__;
+  const licenses = doc.createElement('section');
+  const title = doc.createElement('h3');
+  title.textContent = '오픈소스 라이브러리';
+  licenses.append(title);
+  function notice(caption:string, terms:string, purpose:string, ...files:string[]) {
+    const group = doc.createElement('details'), summary = doc.createElement('summary');
+    const name = doc.createElement('strong'), badge = doc.createElement('span'), description = doc.createElement('span');
+    name.textContent = caption;
+    badge.className = 'product-terms';
+    badge.textContent = terms;
+    description.className = 'product-purpose';
+    description.textContent = purpose;
+    summary.append(name, badge, description);
+    group.append(summary);
+    licenses.append(group);
+    for (const file of files) {
+      const label = doc.createElement('p'), pre = doc.createElement('pre');
+      label.textContent = file;
+      pre.dataset.notice = file;
+      pre.tabIndex = 0;
+      pre.setAttribute('aria-label',file);
+      pre.textContent = notices[file];
+      group.append(label,pre);
+    }
+  }
+  notice('RHWP '+notices.rhwp, 'MIT', 'HWP·HWPX 문서 읽기, 편집 및 조판', 'licenses/CORE-MIT.txt');
+  notice('Marked '+notices.marked, 'MIT', '마크다운의 제목, 목록, 표 분석', 'licenses/MARKED-MIT.md');
+  const packages = 'licenses/WASM-DEPENDENCY-NOTICES.json';
+  notice('문서 엔진 의존성', notices[packages].split('\n').length+'개 항목', '압축, XML 분석, 그림 처리 및 빌드 도구', packages);
+  const extra = doc.createElement('p');
+  extra.textContent = '패키지별 버전과 라이선스입니다. Rust 상세 고지는 배포본의 runtime/licenses 폴더에서 확인할 수 있습니다.';
+  licenses.lastElementChild!.append(extra);
+  const fonts = doc.createElement('h3');
+  fonts.textContent = '글꼴';
+  licenses.append(fonts);
+  notice('Noto', 'SIL OFL 1.1', '한글·기호 표시 · Sans KR, Serif KR, Sans Symbols 2',
+    'public/fonts/OFL.txt','public/fonts/NotoSerifKR-OFL.txt','public/fonts/NotoSansSymbols2-OFL.txt');
+  notice('함초롬바탕·함초롬돋움', '한컴 별도 조건', '한글 문서의 글꼴과 조판 재현', 'public/fonts/HCR-NOTICE.md');
+  licenses.append(fontNotice);
   const close = doc.createElement('button'); close.type = 'button'; close.textContent = '닫기';
   close.onclick = () => closeEditorDialog(d);
   const usage = doc.createElement('div');
-  d.append(h, intro, fontNotice, buildBox, technical, usage, productLicense, close); doc.body.append(d);
+  const content = doc.createElement('div'); content.className = 'product-content';
+  content.append(h, intro, buildBox, thanks, licenses, usage);
+  d.append(content, close); doc.body.append(d);
   mountFeatureUsage(doc, usage, busy);
   d.addEventListener('keydown', event => {
     if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing ||
@@ -64,13 +102,14 @@ export function mountProductInfo(doc: Document, panel: HTMLElement, busy: () => 
   button.onclick = () => {
     if (busy() || doc.querySelector('dialog[open]')) return;
     doc.querySelectorAll('#main-menu details[open]').forEach(e => e.removeAttribute('open'));
-    showUtilityDialog(d, button); technicalSummary.focus();
+    showUtilityDialog(d, button); technicalSummary.focus({preventScroll:true}); content.scrollTop=0;
     server.textContent = '서버 빌드 확인 중…';
     fingerprint.textContent = tabSource ? '이 탭 Source ' + tabSource : '';
     void fetch(new URL('../asset-manifest.json', import.meta.url), {cache: 'no-store'})
       .then(r => { if (!r.ok) throw Error(); return r.json(); })
       .then(m => {
         if (m.version !== 1 || !sha256(m.app)) throw Error();
+        if(tabSource && tabSource !== m.app)technical.open = true;
         server.textContent = '서버 빌드 ' + m.app.slice(0, 12) +
           (tabSource && tabSource !== m.app ? ' · 이 탭과 다릅니다. 문서를 저장한 뒤 새로고침하세요.' : '');
         const ui = uiPath ? m.files?.[uiPath] : undefined;

@@ -229,6 +229,11 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
      if(!reply.data.ok)loading.metrics.failures++;
     }
     if(data.method==='getState'&&reply.data.ok&&data.params?.selectionStatus===true)active.watchSelection=true;
+    if(data.method==='applyProposal'&&reply.data.ok&&'result' in reply.data&&
+       (reply.data.result as {applied?:boolean}).applied&&connection.editable&&!options.busy()){
+     // Move the keyboard only on a confirmed edit, before the parent receives its receipt.
+     try{win.document.getElementById('input')?.focus({preventScroll:true});}catch{/* Focus cannot invalidate an applied receipt. */}
+    }
     port.postMessage(reply.data,reply.transfer);
     let snapshot:ReturnType<AIService['notification']>|undefined;
     if(reply.data.ok){

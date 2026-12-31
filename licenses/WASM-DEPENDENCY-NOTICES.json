@@ -1,0 +1,1346 @@
+[
+  {
+    "name": "adler2",
+    "version": "2.0.1",
+    "declaredLicense": "0BSD OR MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-0BSD": "rust/861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17",
+      "LICENSE-APACHE": "rust/8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "aead",
+    "version": "0.6.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/b1cf9a3333ca78152b859012cd4a804156e5243e9ca20ad1df7327ba5ea7405c",
+      "LICENSE-MIT": "rust/33b32a251d445c5c03a634e64c53314c55540fc367fabdd45d9b6c8f260c028c"
+    }
+  },
+  {
+    "name": "aes",
+    "version": "0.9.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/25f77efa393854f7c15eaf6a2589a2071db2d7337642742763adb12bdecf0445"
+    }
+  },
+  {
+    "name": "argon2",
+    "version": "0.6.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88"
+    }
+  },
+  {
+    "name": "arrayvec",
+    "version": "0.7.8",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871"
+    }
+  },
+  {
+    "name": "autocfg",
+    "version": "1.5.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/27995d58ad5c1145c1a8cd86244ce844886958a35eb2b78c6b772748669999ac"
+    }
+  },
+  {
+    "name": "base64",
+    "version": "0.23.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+    }
+  },
+  {
+    "name": "base64ct",
+    "version": "1.8.3",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d"
+    }
+  },
+  {
+    "name": "bitflags",
+    "version": "2.13.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+  },
+  {
+    "name": "blake2",
+    "version": "0.11.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/3721e5764ca384059a3521d84c0fb40373894a099d8246fe76bf0d7418041846"
+    }
+  },
+  {
+    "name": "blake3",
+    "version": "1.8.7",
+    "declaredLicense": "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception",
+    "notices": {
+      "LICENSE_A2": "rust/00fcc7a934ddbc9ece2a7cc063ac788e284b703b1d705ccbba72d462aa97921e",
+      "LICENSE_A2LLVM": "rust/a5695f57ea0c221e0e8b7d784ff774c35e88c3d3270353646a925880bb3492cc",
+      "LICENSE_CC0": "rust/a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    }
+  },
+  {
+    "name": "block-buffer",
+    "version": "0.12.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
+    }
+  },
+  {
+    "name": "block-padding",
+    "version": "0.4.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
+    }
+  },
+  {
+    "name": "bumpalo",
+    "version": "3.20.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/65f94e99ddaf4f5d1782a6dae23f35d4293a9a01444a13135a6887017d353cee"
+    }
+  },
+  {
+    "name": "bytemuck",
+    "version": "1.25.2",
+    "declaredLicense": "Zlib OR Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb",
+      "LICENSE-MIT": "rust/9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2",
+      "LICENSE-ZLIB": "rust/84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    }
+  },
+  {
+    "name": "bytemuck_derive",
+    "version": "1.12.0",
+    "declaredLicense": "Zlib OR Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb",
+      "LICENSE-MIT": "rust/9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2",
+      "LICENSE-ZLIB": "rust/84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    }
+  },
+  {
+    "name": "byteorder",
+    "version": "1.5.0",
+    "declaredLicense": "Unlicense OR MIT",
+    "notices": {
+      "COPYING": "rust/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "LICENSE-MIT": "rust/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    }
+  },
+  {
+    "name": "byteorder-lite",
+    "version": "0.1.0",
+    "declaredLicense": "Unlicense OR MIT",
+    "notices": {
+      "LICENSE-MIT": "rust/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    }
+  },
+  {
+    "name": "cbc",
+    "version": "0.2.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68"
+    }
+  },
+  {
+    "name": "cc",
+    "version": "1.4.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "cfb",
+    "version": "0.15.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/ebaac853b53fec0ed475796f533ce676912a4df9ad9d8a621fa76d5060591e10"
+    }
+  },
+  {
+    "name": "cfg-if",
+    "version": "1.0.4",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "chacha20",
+    "version": "0.10.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+    }
+  },
+  {
+    "name": "chacha20poly1305",
+    "version": "0.11.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+    }
+  },
+  {
+    "name": "cipher",
+    "version": "0.5.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5"
+    }
+  },
+  {
+    "name": "cmov",
+    "version": "0.5.4",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+    }
+  },
+  {
+    "name": "codepage",
+    "version": "0.1.3",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+    }
+  },
+  {
+    "name": "console_error_panic_hook",
+    "version": "0.1.7",
+    "declaredLicense": "Apache-2.0/MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/353b508bbc50274d47a23729f568bab2618e3d0eaa10208616f5fd475255b896",
+      "LICENSE-MIT": "rust/77674336af8ded214dc3ae07da631c7dd35cc8205f39298474ba98a889e57272"
+    }
+  },
+  {
+    "name": "const-oid",
+    "version": "0.10.2",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+    }
+  },
+  {
+    "name": "constant_time_eq",
+    "version": "0.4.2",
+    "declaredLicense": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-CC0": "rust/a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+      "LICENSE-MIT0": "rust/9a3aeb3f63659c4c6302d315e1d98784d1e8559858a47ff9562e091bb922d28d"
+    }
+  },
+  {
+    "name": "cpubits",
+    "version": "0.1.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0"
+    }
+  },
+  {
+    "name": "crc32fast",
+    "version": "1.5.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "LICENSE-MIT": "rust/61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+    }
+  },
+  {
+    "name": "crypto-common",
+    "version": "0.2.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963"
+    }
+  },
+  {
+    "name": "ctutils",
+    "version": "0.4.4",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae"
+    }
+  },
+  {
+    "name": "curve25519-dalek",
+    "version": "5.1.0",
+    "declaredLicense": "BSD-3-Clause",
+    "notices": {
+      "LICENSE": "rust/9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077"
+    }
+  },
+  {
+    "name": "des",
+    "version": "0.9.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/15b3f2c71c37b46995aaa90362fe18bff234e6bb3037746319013aaf4174ec5c",
+      "LICENSE-MIT": "rust/39bec22df7525380b392c7ead6f098e8bce157600a020150955fd8aa86d63afb"
+    }
+  },
+  {
+    "name": "digest",
+    "version": "0.11.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad"
+    }
+  },
+  {
+    "name": "ed25519",
+    "version": "3.0.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+      "LICENSE-MIT": "rust/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466"
+    }
+  },
+  {
+    "name": "ed25519-dalek",
+    "version": "3.0.0",
+    "declaredLicense": "BSD-3-Clause",
+    "notices": {
+      "LICENSE": "rust/7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3"
+    }
+  },
+  {
+    "name": "embedded-io",
+    "version": "0.7.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/47674f8b7d98c232c6f81346c4cfe48933d913a9e257d7a522ad9f42e3dd61e1"
+    }
+  },
+  {
+    "name": "encoding_rs",
+    "version": "0.8.42",
+    "declaredLicense": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c",
+      "LICENSE-WHATWG": "rust/838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50"
+    }
+  },
+  {
+    "name": "equivalent",
+    "version": "1.0.2",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349"
+    }
+  },
+  {
+    "name": "fax",
+    "version": "0.2.7",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/7101390b4c8edd752f4c0de47f35d61b44d9cf0ee8dd032115e25644e277cfff"
+    }
+  },
+  {
+    "name": "fdeflate",
+    "version": "0.3.7",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "rust/c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3"
+    }
+  },
+  {
+    "name": "find-msvc-tools",
+    "version": "0.1.11",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "flate2",
+    "version": "1.1.10",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+    }
+  },
+  {
+    "name": "fnv",
+    "version": "1.0.7",
+    "declaredLicense": "Apache-2.0 / MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/65fdb6c76cd61612070c066eec9ecdb30ee74fb27859d0d9af58b9f499fd0c3e"
+    }
+  },
+  {
+    "name": "font-types",
+    "version": "0.12.5",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0",
+      "LICENSE-MIT": "rust/7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+    }
+  },
+  {
+    "name": "futures-core",
+    "version": "0.3.34",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "rust/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+  },
+  {
+    "name": "futures-task",
+    "version": "0.3.34",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "rust/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+  },
+  {
+    "name": "futures-util",
+    "version": "0.3.34",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "rust/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+  },
+  {
+    "name": "getrandom",
+    "version": "0.4.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "LICENSE-MIT": "rust/523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b"
+    }
+  },
+  {
+    "name": "half",
+    "version": "2.7.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+      "LICENSE-MIT": "rust/508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+    }
+  },
+  {
+    "name": "harfrust",
+    "version": "0.12.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/3a7c3f0b887abb7c638faf022d29257418458614c6724b120ceeffb279f9c7d2"
+    }
+  },
+  {
+    "name": "hashbrown",
+    "version": "0.17.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+    }
+  },
+  {
+    "name": "heck",
+    "version": "0.5.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    }
+  },
+  {
+    "name": "hmac",
+    "version": "0.13.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    }
+  },
+  {
+    "name": "hybrid-array",
+    "version": "0.4.14",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+    }
+  },
+  {
+    "name": "image",
+    "version": "0.25.10",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "rust/c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3"
+    }
+  },
+  {
+    "name": "indexmap",
+    "version": "2.14.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
+    }
+  },
+  {
+    "name": "inout",
+    "version": "0.2.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c"
+    }
+  },
+  {
+    "name": "itoa",
+    "version": "1.0.18",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "js-sys",
+    "version": "0.3.104",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "keccak",
+    "version": "0.2.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b"
+    }
+  },
+  {
+    "name": "kem",
+    "version": "0.3.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/f25e815326bb6e7efb7baf7eeca7f096cd05bc1af9bb7c408984db61bd69e304",
+      "LICENSE-MIT": "rust/d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963"
+    }
+  },
+  {
+    "name": "kurbo",
+    "version": "0.13.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e"
+    }
+  },
+  {
+    "name": "log",
+    "version": "0.4.34",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+  },
+  {
+    "name": "memchr",
+    "version": "2.8.3",
+    "declaredLicense": "Unlicense OR MIT",
+    "notices": {
+      "COPYING": "rust/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "LICENSE-MIT": "rust/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    }
+  },
+  {
+    "name": "miniz_oxide",
+    "version": "0.8.9",
+    "declaredLicense": "MIT OR Zlib OR Apache-2.0",
+    "notices": {
+      "LICENSE": "rust/4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b",
+      "LICENSE-APACHE.md": "rust/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT.md": "rust/799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
+      "LICENSE-ZLIB.md": "rust/0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    }
+  },
+  {
+    "name": "miniz_oxide",
+    "version": "0.9.1",
+    "declaredLicense": "MIT OR Zlib OR Apache-2.0",
+    "notices": {
+      "LICENSE": "rust/4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b",
+      "LICENSE-APACHE.md": "rust/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT.md": "rust/799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d",
+      "LICENSE-ZLIB.md": "rust/0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    }
+  },
+  {
+    "name": "ml-dsa",
+    "version": "0.1.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/391a7404ef6f0ad2b21e5270dd0b95c69ed09dc03be45252442542c010c9a9f6",
+      "LICENSE-MIT": "rust/4621bda86773a67b5645bbd25cf1bf8b6820d4fcec3885b23b9ceec612007f63"
+    }
+  },
+  {
+    "name": "ml-kem",
+    "version": "0.3.2",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad"
+    }
+  },
+  {
+    "name": "module-lattice",
+    "version": "0.2.3",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/d0fb27c23e807f1fc6f506d161984b294a1f05c9888ae31f056d1712685948ad"
+    }
+  },
+  {
+    "name": "moxcms",
+    "version": "0.8.1",
+    "declaredLicense": "BSD-3-Clause OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE.md": "rust/90bf2d659c43045111b65c733ab2a6d4cbcb422a098368c8c58a9ba3db4ed0c5",
+      "LICENSE.md": "rust/2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff"
+    }
+  },
+  {
+    "name": "multiversion_no_op",
+    "version": "1.0.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+    }
+  },
+  {
+    "name": "num-traits",
+    "version": "0.2.19",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+  },
+  {
+    "name": "once_cell",
+    "version": "1.21.4",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "pastey",
+    "version": "0.2.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "pbkdf2",
+    "version": "0.13.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5"
+    }
+  },
+  {
+    "name": "pcx",
+    "version": "0.2.5",
+    "declaredLicense": "MIT OR Apache-2.0 OR WTFPL",
+    "notices": {
+      "LICENSE-APACHE": "rust/5b84b39973ba67fda9a3c7c250a44796d11fcc78f66b9b8da8804fac6d3d17da",
+      "LICENSE-MIT": "rust/e7a802f43199c31aa0d75029f4154eee5b28beabb93b01f0b462dd406801718f",
+      "LICENSE-WTFPL": "rust/8c4f4d1c80a18de985fa3ff384d6439f566cddfb6c4004fd7edeb8edca3bfc78"
+    }
+  },
+  {
+    "name": "pin-project-lite",
+    "version": "0.2.17",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "png",
+    "version": "0.18.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652"
+    }
+  },
+  {
+    "name": "poly1305",
+    "version": "0.9.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/b67acfaaf787b346e1d3bf7654b4fabfd20360fdeb4351cc5e9d624147824527"
+    }
+  },
+  {
+    "name": "polycool",
+    "version": "0.4.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e"
+    }
+  },
+  {
+    "name": "proc-macro2",
+    "version": "1.0.107",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "pxfm",
+    "version": "0.1.30",
+    "declaredLicense": "BSD-3-Clause OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE.md": "rust/90bf2d659c43045111b65c733ab2a6d4cbcb422a098368c8c58a9ba3db4ed0c5",
+      "LICENSE.md": "rust/2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff"
+    }
+  },
+  {
+    "name": "quick-error",
+    "version": "2.0.1",
+    "declaredLicense": "MIT/Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "LICENSE-MIT": "rust/058f01fe181608d027fcde7e528fc03ea3cf90f30903c407644b0a9bbc54f500"
+    }
+  },
+  {
+    "name": "quick-xml",
+    "version": "0.42.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE-MIT.md": "rust/f0cf9b1c62bbe3bd3a69f5f79c7158f513f612b4940a0a812d1db39d605318bc"
+    }
+  },
+  {
+    "name": "quote",
+    "version": "1.0.47",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "rand_core",
+    "version": "0.10.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51",
+      "LICENSE-MIT": "rust/8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0"
+    }
+  },
+  {
+    "name": "read-fonts",
+    "version": "0.41.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0",
+      "LICENSE-MIT": "rust/7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+    }
+  },
+  {
+    "name": "rhwp",
+    "version": "0.8.7",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/1c3a7d5643b163a3ead4965e1bea33b832caee5bfca265efe42afcd7bc696b5b"
+    }
+  },
+  {
+    "name": "rhwp-contracts",
+    "version": "0.1.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "ROOT_MIT_REFERENCE": "CORE-MIT.txt"
+    }
+  },
+  {
+    "name": "rhwp-font-support",
+    "version": "0.1.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "ROOT_MIT_REFERENCE": "CORE-MIT.txt"
+    }
+  },
+  {
+    "name": "rhwp-ooxml-chart",
+    "version": "0.1.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "ROOT_MIT_REFERENCE": "CORE-MIT.txt"
+    }
+  },
+  {
+    "name": "rhwp-password-crypto",
+    "version": "0.1.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "ROOT_MIT_REFERENCE": "CORE-MIT.txt"
+    }
+  },
+  {
+    "name": "roxmltree",
+    "version": "0.21.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/fffe218c1e349e1d482a05677f2ce850502f88298174d77f6ac7c04821db7899"
+    }
+  },
+  {
+    "name": "rustc_version",
+    "version": "0.4.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    }
+  },
+  {
+    "name": "rustversion",
+    "version": "1.0.23",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "scopeguard",
+    "version": "1.2.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
+    }
+  },
+  {
+    "name": "semver",
+    "version": "1.0.28",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "serde",
+    "version": "1.0.229",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "serde_core",
+    "version": "1.0.229",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "serde_derive",
+    "version": "1.0.229",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "serde_json",
+    "version": "1.0.157",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "sha1",
+    "version": "0.11.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
+    }
+  },
+  {
+    "name": "sha2",
+    "version": "0.11.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
+    }
+  },
+  {
+    "name": "sha3",
+    "version": "0.11.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/6462612d92b861384dcd378168a7a0ef3ef28876d3d380d382cb5a3091e360b8"
+    }
+  },
+  {
+    "name": "shake",
+    "version": "0.1.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/083cb05a34eb9c78faf69aa49674ec30d1eadbdc2042473644992786e6c8249b"
+    }
+  },
+  {
+    "name": "shlex",
+    "version": "2.0.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583",
+      "LICENSE-MIT": "rust/4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1"
+    }
+  },
+  {
+    "name": "signature",
+    "version": "3.0.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466"
+    }
+  },
+  {
+    "name": "simd-adler32",
+    "version": "0.3.10",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE.md": "rust/42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+    }
+  },
+  {
+    "name": "siphasher",
+    "version": "1.0.3",
+    "declaredLicense": "MIT/Apache-2.0",
+    "notices": {
+      "COPYING": "rust/c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365"
+    }
+  },
+  {
+    "name": "skrifa",
+    "version": "0.44.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/eba684204073ed715c4abb48129acdfd2bff8ae48339e6a7da3b341d3027b7f0",
+      "LICENSE-MIT": "rust/7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
+    }
+  },
+  {
+    "name": "slab",
+    "version": "0.4.12",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18"
+    }
+  },
+  {
+    "name": "smallvec",
+    "version": "1.15.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
+    }
+  },
+  {
+    "name": "snafu",
+    "version": "0.9.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/53231f493e357180e66a7f5c5c6e5027726976bc5dbb75abcff37b4710fe0133",
+      "LICENSE-MIT": "rust/7003375a1162b7510d6f053c4a505a0771bbc38d674c4d0687ff6063c000b175"
+    }
+  },
+  {
+    "name": "snafu-derive",
+    "version": "0.9.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/53231f493e357180e66a7f5c5c6e5027726976bc5dbb75abcff37b4710fe0133",
+      "LICENSE-MIT": "rust/7003375a1162b7510d6f053c4a505a0771bbc38d674c4d0687ff6063c000b175"
+    }
+  },
+  {
+    "name": "sponge-cursor",
+    "version": "0.1.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/083cb05a34eb9c78faf69aa49674ec30d1eadbdc2042473644992786e6c8249b"
+    }
+  },
+  {
+    "name": "strum",
+    "version": "0.28.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/8bce3b45e49ecd1461f223b46de133d8f62cd39f745cfdaf81bee554b908bd42"
+    }
+  },
+  {
+    "name": "strum_macros",
+    "version": "0.28.0",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/8bce3b45e49ecd1461f223b46de133d8f62cd39f745cfdaf81bee554b908bd42"
+    }
+  },
+  {
+    "name": "subtle",
+    "version": "2.6.1",
+    "declaredLicense": "BSD-3-Clause",
+    "notices": {
+      "LICENSE": "rust/d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b"
+    }
+  },
+  {
+    "name": "svgtypes",
+    "version": "0.16.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/f3c9fe731c701ed77fd5fbaac573872af04dc5869385eb9bd5e3c73c42713814"
+    }
+  },
+  {
+    "name": "syn",
+    "version": "2.0.119",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "syn",
+    "version": "3.0.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "tiff",
+    "version": "0.11.3",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/20c097d0de27e2adc179140a3d542091951a030699c7e1c78655f2a2d08d4e3e"
+    }
+  },
+  {
+    "name": "typed-path",
+    "version": "0.12.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "typenum",
+    "version": "1.20.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE": "rust/db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "LICENSE-APACHE": "rust/516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406",
+      "LICENSE-MIT": "rust/a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    }
+  },
+  {
+    "name": "unicode-ident",
+    "version": "1.0.24",
+    "declaredLicense": "(MIT OR Apache-2.0) AND Unicode-3.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE-UNICODE": "rust/f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+    }
+  },
+  {
+    "name": "unicode-properties",
+    "version": "0.1.4",
+    "declaredLicense": "MIT/Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    }
+  },
+  {
+    "name": "unicode-segmentation",
+    "version": "1.13.3",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    }
+  },
+  {
+    "name": "unicode-width",
+    "version": "0.2.2",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    }
+  },
+  {
+    "name": "universal-hash",
+    "version": "0.6.1",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "rust/efa52eb70a774b62c50cf50f5e57e2625c29d375d09b91132f4f020e47b9944e"
+    }
+  },
+  {
+    "name": "uuid",
+    "version": "1.24.1",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d"
+    }
+  },
+  {
+    "name": "wasm-bindgen",
+    "version": "0.2.127",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "wasm-bindgen-macro",
+    "version": "0.2.127",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "wasm-bindgen-macro-support",
+    "version": "0.2.127",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "wasm-bindgen-shared",
+    "version": "0.2.127",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "web-sys",
+    "version": "0.3.104",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "rust/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+  },
+  {
+    "name": "web-time",
+    "version": "1.1.0",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/54a744942eb3fa63a74d8d359989ed6962c04f3f10ff20cfa08ff8aa7efbe4e6",
+      "LICENSE-MIT": "rust/f428305bbf2e70fbd807af0f3c7ac1b7acfb95311640f451e9d2e48db6d7e96b"
+    }
+  },
+  {
+    "name": "weezl",
+    "version": "0.1.12",
+    "declaredLicense": "MIT OR Apache-2.0",
+    "notices": {
+      "LICENSE-APACHE": "rust/769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb",
+      "LICENSE-MIT": "rust/573f5227db835cd30bbdd3aed3f82615f80119a4d5c82b4daf642dbfe2b6afde"
+    }
+  },
+  {
+    "name": "zerocopy",
+    "version": "0.8.56",
+    "declaredLicense": "BSD-2-Clause OR Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+      "LICENSE-BSD": "rust/83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+      "LICENSE-MIT": "rust/1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    }
+  },
+  {
+    "name": "zerocopy-derive",
+    "version": "0.8.56",
+    "declaredLicense": "BSD-2-Clause OR Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+      "LICENSE-BSD": "rust/83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+      "LICENSE-MIT": "rust/1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    }
+  },
+  {
+    "name": "zeroize",
+    "version": "1.9.0",
+    "declaredLicense": "Apache-2.0 OR MIT",
+    "notices": {
+      "LICENSE-APACHE": "rust/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "rust/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b"
+    }
+  },
+  {
+    "name": "zip",
+    "version": "9.0.5",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE": "rust/58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79"
+    }
+  },
+  {
+    "name": "zlib-rs",
+    "version": "0.6.7",
+    "declaredLicense": "Zlib",
+    "notices": {
+      "LICENSE": "rust/e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
+    }
+  },
+  {
+    "name": "zmij",
+    "version": "1.0.23",
+    "declaredLicense": "MIT",
+    "notices": {
+      "LICENSE-MIT": "rust/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  {
+    "name": "zopfli",
+    "version": "0.8.3",
+    "declaredLicense": "Apache-2.0",
+    "notices": {
+      "COPYING": "rust/018b1cb87efdf7a04c2fcc13d57ed63f62149113fb207b27ea13430d64f13513"
+    }
+  },
+  {
+    "name": "zune-core",
+    "version": "0.5.3",
+    "declaredLicense": "MIT OR Apache-2.0 OR Zlib",
+    "notices": {
+      "LICENSE-APACHE": "rust/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "LICENSE-MIT": "rust/d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745",
+      "LICENSE-ZLIB": "rust/d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c"
+    }
+  },
+  {
+    "name": "zune-jpeg",
+    "version": "0.5.15",
+    "declaredLicense": "MIT OR Apache-2.0 OR Zlib",
+    "notices": {
+      "LICENSE-APACHE": "rust/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "LICENSE-MIT": "rust/d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745",
+      "LICENSE-ZLIB": "rust/d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c"
+    }
+  }
+]

@@ -560,7 +560,9 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,{fitShortLines
           if(a.text(p)!==prefix+text)throw Error('기본블록 입력 내용이 일치하지 않습니다.');
           editor.point(end);
           if(prefix)alignReportPrefix(editor,prefix);
-          if(publicReport&&(block.role==='heading'||prefix.trim()==='□'||role==='section'||role==='subsection'))headings.add(p.para);
+          if(publicReport&&(block.role==='heading'||prefix.trim()==='□'||role==='section'||role==='subsection'||role==='subtitle')){
+            headings.add(p.para);
+          }
           locations.push({kind:'paragraph',paragraph:p.para,text:prefix+text});
         }else{
           const level = block.level ?? 1;
@@ -629,6 +631,9 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,{fitShortLines
       if(index<plan.blocks.length-1)execute({type:'break'});
       if(detached)yield;
     }
+    // Set after splitting paragraphs so the following body cannot inherit the heading flag.
+    for(const para of headings)if(para<locations[locations.length-1].paragraph)
+      a.paragraph({kind:'body',sec:0,para,offset:0},{keepWithNext:true});
     if(!plan.legacyClipboardPagination)yield* paginateDraft(a,locations,headings);
     assertMarkdownSafety(a);
     return {plan,locations,lineFit,tableFit};

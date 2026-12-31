@@ -665,13 +665,26 @@ export class AiNativeRange {
   }
   // Use the same native owner, grapheme, length, control and shape checks as
   // capture. A status query must not retain a range or consume a capture slot.
+  questionCell(p:Extract<Position,{kind:"cell"}>,length:number){
+    const a=this.editor.adapter;
+    editable(a);
+    const props=a.cellProps(p);
+    need(props.cellProtect===false&&!props.fieldName&&!props.editableInForm&&!props.textDirection,
+      "UNSUPPORTED_RANGE","PROTECTED_OR_FORM_CELL");
+    need(a.length(p)===length,"UNSUPPORTED_RANGE","CELL_CONTROL");
+    if(!length)return "";
+    const range=inspectParagraph(a,{kind:"text",anchor:p,focus:{...p,offset:length}},true);
+    need(!range.memo,"UNSUPPORTED_RANGE","EXPLICIT_MEMO_SELECTION_REQUIRED");
+    return range.text;
+  }
   inspectForHost(allowMemo:boolean) {
     const r=this.#inspectSelection(undefined,true,allowMemo);
     return {source:r.text,mixed:(r.segments??[r]).some(part=>!!part.shapes&&!part.memo)};
   }
-  async capture(target?: Selection, live=false, allowMemo=false, questionOnly=false) {
+  async capture(target?: Selection, live=false, allowMemo=false, questionOnly=false, allowMixed=false) {
     const a = this.editor.adapter, doc = a.doc, lifetime = this.#lifetime;
-    const range = this.#inspectSelection(target,live||questionOnly,allowMemo);
+    const range = this.#inspectSelection(target,live||questionOnly||allowMixed,allowMemo);
+    if(allowMixed&&!live&&!questionOnly)need(!range.segments?.some(s=>s.shapes),'UNSUPPORTED_RANGE','MIXED_PARAGRAPHS');
     const encoder = new TextEncoder();
     const [sourceHash, formatDigest] = await Promise.all([
       sha(encoder.encode(range.text)),
@@ -724,10 +737,17 @@ export class AiNativeRange {
   /** Same primitive on an isolated checked sibling. Never restore the live document
    * to make a preview. Core-normalized ordinals are used only to map to cold owner
    * candidates; inspect revalidates the cold native owner, source and formatting. */
-  previewDetached(rangeId: string, replacement: string, existingHwpx = false) {
+  previewDetached(rangeId: string, replacement: string, existingHwpx = false, preserveRuns = false) {
     const r = this.#get(rangeId),
       live = this.editor.adapter;
     replacementParts(r, replacement);
+    if(preserveRuns&&r.shapes&&!r.memo){
+      // Require every original style transition to survive the same mapping
+      // used by apply. A shorter or ambiguous replacement must be reselected.
+      const runs=(shape:number[])=>shape.filter((v,i)=>i===0||v!==shape[i-1]);
+      const projected=styleSources(r.text,replacement).map(i=>r.shapes![i]);
+      need(equal(runs(projected),runs(r.shapes)),"UNSUPPORTED_RANGE","STYLE_BOUNDARY_LOST");
+    }
     const existingLayout = existingHwpx || r.memo
       ? existingHwpxLayoutProof(live,!!r.memo)
       : undefined;

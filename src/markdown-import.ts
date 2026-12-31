@@ -125,22 +125,22 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
     lineOffset+=line.length+1;
   }
   let count=0, cellCount=0, quoteSequence=0;
-  const inline=(tokens:any[],base:number,depth=0,style:Omit<MarkdownRun,'text'>={},keepBreaks=false):MarkdownRun[]=>{
+  const inline=(tokens:any[],base:number,depth=0,style:Omit<MarkdownRun,'text'>={},keepBreaks=false,inCell=false):MarkdownRun[]=>{
     if(depth>markdownLimits.depth)throw Error('Markdown 인라인 중첩 한도 초과');
     const runs:MarkdownRun[]=[];let at=base;
     for(const t of tokens){
       if(++count>tokenLimit)tooLarge('Markdown 토큰');
       const where=normalized.indexOf(t.raw??'',at);const offset=where<0?at:where;at=offset+(t.raw?.length??0);
-      if(t.type==='strong'||t.type==='em'||t.type==='del') runs.push(...inline(t.tokens,offset,depth+1,{...style,[t.type==='strong'?'bold':t.type==='em'?'italic':'strikethrough']:true},keepBreaks));
+      if(t.type==='strong'||t.type==='em'||t.type==='del') runs.push(...inline(t.tokens,offset,depth+1,{...style,[t.type==='strong'?'bold':t.type==='em'?'italic':'strikethrough']:true},keepBreaks,inCell));
       else if(t.type==='math-literal') {
         latex=t.text===t.raw ? latex??'literal' : 'converted';
         runs.push({...style,text:t.text});
       }
       else if(t.type==='codespan') runs.push({...style,text:t.text,code:true});
-      else if(t.type==='br') runs.push({...style,text:'\n'});
+      else if(t.type==='br'||sdkReport&&inCell&&t.type==='html'&&/^<br[ \t]*\/?>$/i.test(t.raw)) runs.push({...style,text:'\n'});
       else if(t.type==='escape') runs.push({...style,text:t.text});
       else if(t.type==='text') {
-        if(t.tokens)runs.push(...inline(t.tokens,offset,depth+1,style,keepBreaks));
+        if(t.tokens)runs.push(...inline(t.tokens,offset,depth+1,style,keepBreaks,inCell));
         else {
           if (/&(?!(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-f]+);)[a-z][a-z0-9]+;/i.test(t.text)) diagnostic('ENTITY_LITERAL',offset,t.raw,'이 HTML named entity는 해석하지 않고 원문 표기를 보존합니다.');
           if(t.text.includes('\t')) diagnostic('TEXT_TAB',offset,t.raw,'일반 본문 탭의 정지점 변환은 이번 범위에서 지원하지 않습니다.','error','차단');
@@ -263,7 +263,7 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
         let rowOffset=offset;
         blocks.push({kind:'table',rows:rows.map((r:any[],ri:number)=>{
           const line=rawRows[ri===0?0:ri+1]??'',parts=splitRow(line);let cellAt=rowOffset;
-          const rendered=r.map((c:any,ci:number)=>{const start=normalized.indexOf(parts[ci]?.trim()??'',cellAt);const at=start<0?cellAt:start;cellAt=at+(parts[ci]?.trim().length??0)+1;return inline(c.tokens,at);});
+          const rendered=r.map((c:any,ci:number)=>{const start=normalized.indexOf(parts[ci]?.trim()??'',cellAt);const at=start<0?cellAt:start;cellAt=at+(parts[ci]?.trim().length??0)+1;return inline(c.tokens,at,0,{},false,true);});
           rowOffset+=line.length+1+(ri===0?(rawRows[1]?.length??0)+1:0);return rendered;
         }),align:t.align});
       } else {
@@ -308,6 +308,10 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
           continue;
         }
         const level = b.level ?? 1;
+        if(publicReport&&level>1&&/^□\s+\S/u.test(textOf(b.runs))){
+          stripPrefix(b.runs,/^□\s*/u);
+          b.reportRole='subtitle';b.prefix='□ ';continue;
+        }
         b.reportRole = level === 1 ? "title" : level === 2 ? "section"
           : level === 3 && numberedSection !== undefined ? "subsection" : "subtitle";
         if (level <= 2) symbolReport = false;
@@ -349,6 +353,8 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
             b.prefix = child[2] + ". ";
           } else if (suppliedNumber) {
             b.prefix = suppliedNumber + " ";
+          } else if (publicReport && /^\d+(?:년|월|일|분기|차|회|주)(?:\s|$)/u.test(textOf(b.runs))) {
+            b.prefix = "□ ";
           } else if (beginsWithDigit(b.runs)) {
             b.prefix = "";
           } else if (marker) {
@@ -364,7 +370,8 @@ export function analyzeMarkdown(request: MarkdownRequest,sdkReport=false,publicR
         const level=Math.min(4,(b.level??1)+(informalParent&&(b.level??1)===1?1:0));
         b.reportRole = nestedDash ? 'symbolDetail'
           : marker==='*'?'reference1':marker==='※'?'reference2':level===1?'body1':level===2?'body2':level===3?'reference1':'reference2';
-        if(/^\d+[.)]/u.test(marker))b.prefix=b.prefix?.trimStart();
+        if(sdkReport&&/^[-+*]\s+\[[ xX]\]$/.test(marker))b.prefix=marker+' ';
+        else if(/^\d+[.)]/u.test(marker))b.prefix=b.prefix?.trimStart();
         else if((b.reportRole==='body1'||b.reportRole==='body2'||b.reportRole==='symbolDetail')&&/^\s*\d+[.)]\s/u.test(textOf(b.runs)))b.prefix='';
         else delete b.prefix;
       }else if(b.role==='body'){

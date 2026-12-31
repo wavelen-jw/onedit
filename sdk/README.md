@@ -1,4 +1,4 @@
-# 온편집 Host SDK 2.2.18
+# 온편집 Host SDK 2.2.22
 
 This workspace contains the TypeScript client entry and implementation, versioned request/response schemas, contract tests and a loopback sample. The release SDK archive is a separate installable package. This workspace does not contain the editor or its Core binaries.
 

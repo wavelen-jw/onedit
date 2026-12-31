@@ -143,11 +143,33 @@ export class AIService {
   const a=this.engine.a,e=this.engine.editor;return {binding:this.binding(),dirty:a.revision!==a.savedRevision,pageCount:a.pageCount,
   ...(this.hostV1?{selectionRevision:this.observeSelection(selection)}:{}),
   ...(this.openFeature&&this.openedSource()?{source:this.openedSource()}:{}),
-  hasSelection:!!this.live&&(e.selection.kind==='cells'||e.selection.kind==='table')||e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
+  hasSelection:(!!this.live||this.hostV1)&&(e.selection.kind==='cells'||e.selection.kind==='table')||e.selection.kind==='text'&&JSON.stringify(e.selection.focus)!==JSON.stringify(e.selection.anchor),composition:!!a.transientEdit,
    ...(this.live?{live:live??this.live.hostState()}:{}),
   readonly:this.live?.hostRole==='viewer'||!!this.live?.idleBlocked||!!this.live?.terminal||a.scope!=='edit'||a.documentLocked,canUndo:this.live?this.live.canTravel(false):e.history.undoDepth>0,canRedo:this.live?this.live.canTravel(true):e.history.redoDepth>0};}
  private liveBlock(s:Selection){
   return !!this.live&&(s.kind==='cells'||s.kind==='table'||s.kind==='text'&&s.focus.kind==='cell'&&!!s.focus.ancestors?.length);
+ }
+ private questionCells(){
+  const {a,editor}=this.engine,s=editor.selection;
+  need(this.hostV1&&!this.live&&s.kind==='cells'&&!s.focus.ancestors?.length&&
+    a.scope==='edit'&&!a.documentLocked&&!a.viewerOnlyReason&&!a.transientEdit,'UNSUPPORTED_SELECTION','일반 표의 셀 블록을 선택하세요.');
+  if(s.kind!=='cells')throw Error('CELL_BLOCK');
+  const cells=editor.cells(s).sort((x,y)=>x.row-y.row||x.col-y.col);
+  need(cells.length>0&&cells.length<=64,'CONTENT_LIMIT_EXCEEDED','셀을 64개 이내로 선택하세요.');
+  let length=0;
+  const lines=cells.map(c=>{
+   const p={...s.focus,cell:c.cellIdx,cellPara:0,offset:0};
+   a.assertEditable(p);
+   need(a.doc.getCellParagraphCount(p.sec,p.para,p.control,p.cell)===1,'UNSUPPORTED_SELECTION','단일 문단 셀만 질문할 수 있습니다.');
+   const n=a.doc.getCellParagraphLength(p.sec,p.para,p.control,p.cell,0);
+   length+=n+1;
+   need(length<=limits.selection+1,'CONTENT_LIMIT_EXCEEDED','선택 범위를 줄여 주세요.');
+   const text=this.native.questionCell(p,n);
+   need([...text].length===n&&!/[\r\n\t]/u.test(text),'UNSUPPORTED_SELECTION','셀의 원문을 확인할 수 없습니다.');
+   return text;
+  });
+  need(lines.some(t=>t.trim()),'NO_SELECTION','본문이 있는 셀을 선택하세요.');
+  return {text:lines.join('\n'),boxes:cells.map(c=>({row:c.row+1,column:c.col+1,rowSpan:c.rowSpan,columnSpan:c.colSpan}))};
  }
  private async selectionStatus(source:RequestSource){
   const b=this.binding(),a=this.engine.a;
@@ -175,6 +197,7 @@ export class AIService {
    if(s.kind==='caret'||s.kind==='text'&&JSON.stringify(s.anchor)===JSON.stringify(s.focus))return finish('NO_SELECTION');
    this.prune();
    if(this.captures.size>=16)return finish('BUSY');
+   if(!this.live&&this.hostV1&&s.kind==='cells'){this.questionCells();return finish('OK','MULTIPLE_CELLS')}
    if(this.liveBlock(s))await this.live!.hostBlock();
    else{
     const inspected=this.native.inspectForHost(this.memoEnabled);
@@ -196,10 +219,9 @@ export class AIService {
    }
    return finish(multiCell?'MULTIPLE_CELLS':multiPara?'MULTIPLE_PARAGRAPHS':'UNSUPPORTED');
   }
-  // A mixed native run can be read, but a personal write still needs
-  // uniform formatting (or an existing exact memo). Live has its own proof.
+  // A single paragraph can project the selected native styles onto its replacement.
   return finish('OK',!this.permissions.includes('edit')?'PERMISSION_DENIED':
-    mixed&&!this.live?'MIXED_FORMAT':this.proposals.size>=16?'BUSY':'OK');
+    mixed&&!this.live&&(!this.hostV1||multiPara)?'MIXED_FORMAT':this.proposals.size>=16?'BUSY':'OK');
  }
  private compareSequence=0;
  // A comparison is a presentation hint only. Never acknowledge an export,
@@ -524,7 +546,7 @@ export class AIService {
     ...(this.openFeature?{openPolicy:{availability:open.length?'guarded':'unavailable',scopes:open.length?(this.permissions.includes('edit')?['edit','readonly']:['readonly']):[],editRequiresCheckedExport:true,hwpOverwrite:false}}:{}),selection:'continuous text in one body or top-level cell (including merged cells); uniform selected character style; preserve paragraph count with LF',limits,
     notes:[...(this.hostV1&&this.permissions.includes('save')&&this.openedSource()?.scope!=='readonly'?['export-thumbnail-v1']:[]),...(this.hostV1?['document-name-v1','selection-status-v1']:[]),
      ...(this.hostV1&&this.permissions.includes('read')&&this.permissions.includes('save')?['saved-match-v1']:[]),...(this.canDiscoverTargets()?['exact-text-target-v1']:[]),
-     ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','inline-latex-symbols-v1','fit-one-page-v1','cell-info-v1']:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
+     ...(this.hostV1&&this.permissions.includes('read')?['diagnostics-v1']:[]),...(this.memoEnabled?['memo-v1','memo-range-edit-v1']:[]),...(this.openRequestEnabled?['host-open-request-v1']:[]),...(this.printEnabled?['embed-print-v1']:[]),...(this.hostV1?['view-handoff-v1','public-report-v1','supersede-public-report-v1','gfm-blockquote-v1','inline-latex-symbols-v1','fit-one-page-v1','cell-info-v1',...(!this.live?['cell-question-v1','mixed-paragraph-edit-v1']:[])]:[]),'HWP original write and SWP unavailable','Exact local-font registration and native Hancom roundtrip not certified']};
   }
   need(isBinding(e.binding),'INVALID_REQUEST','문서 바인딩이 필요합니다.');
   const b=e.binding!;
@@ -780,13 +802,22 @@ export class AIService {
     if(previous||options.tableEdit||options.skipUnavailable||options.extendedBlock||combined||options.includeCellTextParts)
       need((s.kind==='table'||s.kind==='cells')&&!(options.tableEdit&&(previous&&!combined||options.skipUnavailable&&!combined)),
         'UNSUPPORTED_SELECTION','셀 블록을 선택하세요. 제외 셀이 있는 구조 변경은 일괄 편집에서 지정하세요.');
+    if(questionOnly&&!this.live&&s.kind==='cells'){
+     const {text,boxes}=this.questionCells(),sourceHash=await sha256(new TextEncoder().encode(text)),formatDigest=await digest(boxes);
+     checkSource();checkSelection();
+     const c={id:crypto.randomUUID(),rangeId:crypto.randomUUID(),targetId:crypto.randomUUID(),source:text,paragraph:text,
+       sourceHash,formatDigest,start:0,end:[...text].length,format:{},expiresAt:this.clock()+limits.snapshotMs};
+     this.captures.set(c.id,{...c,binding:b,version,questionOnly:true});
+     return {selectionSnapshotId:c.id,rangeId:c.rangeId,expiresAt:c.expiresAt,binding:b,cellBlock:boxes,
+       selectionRevision:this.selectionRevision,start:0,end:c.end,targetId:c.targetId,sourceSha256:sourceHash,formatDigest};
+    }
     const special=this.live&&this.liveBlock(s)
       ?await this.live.hostBlock(previous?.liveRange,!!options.skipUnavailable,!!options.extendedBlock,options.tableEdit as LiveRange["tableEdit"],combined,options.tableSteps as LiveRange["tableSteps"],!!options.includeCellTextParts):undefined;
     const c:Capture=special?{
       id:crypto.randomUUID(),targetId:crypto.randomUUID(),rangeId:crypto.randomUUID(),
       source:special.text,sourceHash:await sha256(new TextEncoder().encode(special.text)),formatDigest:special.range.stamp,
       paragraph:special.text,format:special.format,start:0,end:[...special.text].length,expiresAt:this.clock()+limits.snapshotMs
-    }:await captureRange(h,this.native,this.clock(),target?.selection,!!this.live,this.hostV1&&this.memoEnabled,questionOnly);
+    }:await captureRange(h,this.native,this.clock(),target?.selection,!!this.live,this.hostV1&&this.memoEnabled,questionOnly,this.hostV1&&!this.live&&!target&&options.selectionRevision!==undefined);
     let details,liveRange;
     try{
      liveRange=special?.range??await this.live?.hostRange(c.source);
@@ -826,7 +857,7 @@ export class AIService {
         const layout=this.live.previewLive(c!.liveRange!,c!.source,replacement);
         intent={rangeId:c!.rangeId,targetId:c!.targetId,sourceHash:c!.sourceHash,formatDigest:c!.formatDigest,
           before:c!.source,replacement,layout};
-      }else intent=this.native.previewDetached(c!.rangeId,replacement,this.openedSource()?.format==='hwpx');
+      }else intent=this.native.previewDetached(c!.rangeId,replacement,this.openedSource()?.format==='hwpx',this.hostV1&&!this.live);
     }
     catch(e){
      if(e instanceof AiNativeError&&map[e.code]&&e.code!=='PRESERVATION_FAILED')throw e;
