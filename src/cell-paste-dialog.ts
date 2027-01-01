@@ -90,7 +90,7 @@ export async function chooseCellPaste(doc: Document, canNest: boolean): Promise<
     radio.type = "radio";
     radio.name = "cell-paste-mode";
     radio.checked = mode === "overwrite";
-    radio.autofocus = radio.checked;
+    if (radio.checked) radio.dataset.dialogInitial = "";
     radio.disabled = mode === "nested" && !canNest;
     radio.setAttribute("aria-label", label);
     radio.setAttribute("aria-keyshortcuts", "Alt+" + key);

@@ -1697,7 +1697,7 @@ queueMicrotask(() => {
   mountMenuLabels(document);
 });
 render();
-focus();
+if (window.parent === window) focus();
 // Read-only inspection for assertions. Tests may observe, never drive edits through this surface.
 Object.defineProperty(window, "studioNext", {
   value: Object.freeze({

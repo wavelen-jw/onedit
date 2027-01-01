@@ -1,5 +1,9 @@
 # Onedit Host SDK changelog
 
+## 2.2.27
+
+- 구조화된 표의 가로 정렬 옵션을 지원합니다.
+
 ## 2.2.22
 
 - 개인 편집에서 mixed-paragraph-edit-v1 및 cell-question-v1 기능을 지원합니다.

@@ -20,7 +20,7 @@ export function mountObjectDeleteConfirmation(document: Document, editor: Intera
       <h2 id="inline-picture-delete-title">지우기</h2>
       <p id="inline-picture-delete-question">[그림]을 지울까요?</p>
       <menu>
-        <button type="submit" class="popup-destructive" autofocus>지움</button>
+        <button type="submit" class="popup-destructive" data-dialog-initial>지움</button>
         <button type="button">취소</button>
       </menu>
     </form>`;

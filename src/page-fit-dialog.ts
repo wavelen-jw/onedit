@@ -7,7 +7,7 @@ import { captureDocumentVersion } from './document-version.js';
 const reasons: Record<NonNullable<PageFit['reason']>, string> = {
   MIXED_SPACING: '문단마다 줄 간격이 달라 한 가지 값으로 조정할 수 없습니다.',
   NON_PERCENT: '모든 문단의 줄 간격이 ‘글자에 따라 (%)’인 문서에서 사용할 수 있습니다.',
-  COMPLEX_STRUCTURE: '표·개체·여러 구역·다단이 있는 문서는 일괄 조정할 수 없습니다.',
+  COMPLEX_STRUCTURE: '한 구역·한 단의 일반 본문과 별도 문단에 글자처럼 넣은 표만 지원합니다.',
   EXPLICIT_BREAK: '직접 지정한 쪽 나눔이나 단 나눔을 유지했습니다.',
   MINIMUM_REACHED: '최소 줄 간격으로도 한 쪽에 들어가지 않습니다.',
   LAYOUT_UNSAFE: '내용이 영역을 벗어나지 않는 한 쪽 배치를 찾을 수 없습니다.',
@@ -29,7 +29,7 @@ export function mountPageFit(
   dialog.id = 'page-fit-dialog';
   dialog.setAttribute('aria-labelledby', 'page-fit-title');
   dialog.innerHTML = `<h2 id="page-fit-title">한 쪽 맞춤</h2>
-    <p class="fit-scope">문서 전체의 줄 간격만 조정합니다. 최소 ${pageFitMinimum}%</p>
+    <p class="fit-scope">일반 본문의 줄 간격만 조정합니다. 표와 표가 있는 문단은 유지합니다. 최소 ${pageFitMinimum}%</p>
     <output role="status" aria-live="polite"></output>
     <div class="fit-sheets" hidden>
       <figure><figcaption></figcaption><canvas aria-label="현재 문서"></canvas>
@@ -37,7 +37,7 @@ export function mountPageFit(
       </figure>
       <figure><figcaption></figcaption><canvas aria-label="조정 미리보기"></canvas></figure>
     </div>
-    <footer><button type="button" data-cancel autofocus>취소</button>
+    <footer><button type="button" data-cancel data-dialog-initial>취소</button>
       <button type="button" data-apply class="primary">적용</button></footer>`;
   doc.body.append(dialog);
   const status = dialog.querySelector('output')!,
@@ -140,7 +140,7 @@ export function mountPageFit(
       prev.onclick = () => move(-1);
       next.onclick = () => move(1);
       status.textContent =
-        '적용하면 모든 문단의 줄 간격이 ' + resultPercent + '%로 바뀝니다. 한 번에 실행 취소할 수 있습니다.';
+        '적용하면 일반 본문의 줄 간격이 ' + resultPercent + '%로 바뀝니다. 한 번에 실행 취소할 수 있습니다.';
       sheets.hidden = false;
       apply.disabled = false;
       apply.onclick = () => {

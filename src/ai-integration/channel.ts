@@ -189,7 +189,7 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
    saveHandler=()=>{
     if(active!==connection)return;
     const live=shared?.hostState();
-    if(live&&(live.status!=='online'||live.pending||live.role!=='editor'))return;
+    if(live&&(live.status!=='online'||live.pending||live.role!=='editor'||options.busy()||service.engine.a.transientEdit))return;
     win.parent.postMessage({type:'onedit-save-request-v1',sessionId},event.origin);
    };
   }
@@ -232,7 +232,15 @@ export function connectAIHost(win:Window,host:NextHostAdapter,options:Options){
     if(data.method==='applyProposal'&&reply.data.ok&&'result' in reply.data&&
        (reply.data.result as {applied?:boolean}).applied&&connection.editable&&!options.busy()){
      // Move the keyboard only on a confirmed edit, before the parent receives its receipt.
-     try{win.document.getElementById('input')?.focus({preventScroll:true});}catch{/* Focus cannot invalidate an applied receipt. */}
+     try{
+      const doc=win.document;
+      const policy=(doc as Document & {featurePolicy?:{features():string[];allowsFeature(name:string):boolean}}).featurePolicy;
+      const feature='focus-without-user-activation';
+      // A delayed receipt can arrive after the frame lost transient activation.
+      if(doc.hasFocus() || win.navigator.userActivation?.isActive ||
+         (policy?.features().includes(feature) && policy.allowsFeature(feature)))
+       doc.getElementById('input')?.focus({preventScroll:true});
+     }catch{/* Focus cannot invalidate an applied receipt. */}
     }
     port.postMessage(reply.data,reply.transfer);
     let snapshot:ReturnType<AIService['notification']>|undefined;

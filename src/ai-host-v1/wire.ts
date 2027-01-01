@@ -131,8 +131,8 @@ const spec=obj({...template,blocks:arr(one(
  obj({kind:literal('heading'),styleId:pick('title','subtitle'),text:documentText}),
  obj({kind:literal('paragraph'),styleId:literal('body'),text:documentText}),
  obj({kind:literal('list'),styleId:literal('bullet'),items:arr(documentText,reportBudget.blocks,1)}),
- obj({kind:literal('table'),styleId:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1)}),
- obj({kind:literal('table'),styleId:literal('table'),grid}),
+ obj({kind:literal('table'),styleId:literal('table'),rows:arr(arr(documentText,limits.columns,1),limits.cells,1),alignment:pick('left','center','right')},['alignment']),
+ obj({kind:literal('table'),styleId:literal('table'),grid,alignment:pick('left','center','right')},['alignment']),
 ),reportBudget.blocks,1)});
 const pageOrNull=one({...int(),minimum:1},literal(null));
 const blockLines=arr(obj({index:int(reportBudget.markdownBlocks-1),lineCount:pageOrNull,

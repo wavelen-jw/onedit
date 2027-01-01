@@ -951,7 +951,7 @@ export function connectMenuIntegration(files: FileLifecycle, doc: Document) {
   levelFooter.className = "dialog-actions";
   const levelCancel = doc.createElement("button");
   levelCancel.type = "button";
-  levelCancel.autofocus = true;
+  levelCancel.dataset.dialogInitial = "";
   levelCancel.textContent = "취소";
   const levelApply = doc.createElement("button");
   levelApply.type = "submit";

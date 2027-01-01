@@ -990,7 +990,7 @@ export class LiveBridge implements SharedSession{
     if(msg.sealed)this.lockInvite();
     else if(msg.invite)this.updateInvite({invite:msg.invite,generation:msg.generation,expires:msg.expires});
     else if(this.expires)byId('co-expiry').textContent='링크 만료 '+new Date(this.expires).toLocaleString('ko-KR');
-    if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first)this.input.focus({preventScroll:true});
+    if(!first&&diagnostics)diagnostics.metrics.reconnects++;this.trace('ready',{head:msg.head});this.status();if(first && (window.parent === window || document.hasFocus()))this.input.focus({preventScroll:true});
   }
   private async receive(msg:RoomMessage,current:()=>boolean,moreText:boolean){
     if(this.issue)return;

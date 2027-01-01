@@ -650,6 +650,9 @@ export class FileLifecycle {
       document.dispatchEvent(new Event('onedit:host-save'));
       return Promise.resolve(false);
     }
+    // Embedded rooms export through the host's authenticated server path.
+    // A missing save listener must never fall back to a direct shared/save.
+    if (!this.ui.standalone && this.editor.liveText) return Promise.resolve(false);
     return this.run(() => this.prepareSave(as));
   }
   get canDownloadOriginal() {

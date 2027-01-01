@@ -127,7 +127,9 @@ export function paintStatus(s: Display, view: ReturnType<typeof statusView>, res
     list.replaceChildren(
       ...[...s.others].sort().map((actor) => {
         const icon = document.createElement('span');
-        icon.textContent = actor;
+        const name = s.aliases[actor] || actor;
+        icon.textContent = s.host ? name : actor;
+        if (s.host) icon.ariaLabel = actor === s.actor ? '나 · ' + name : name;
         icon.title = (actor === s.actor ? '나 · ' : '참여자 ' + actor + ' · ') + (s.aliases[actor] || actor);
         icon.style.backgroundColor = inks[actor.charCodeAt(0) - 65];
         return icon;

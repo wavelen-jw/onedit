@@ -1032,6 +1032,13 @@
                                 },
                                 "maxItems": 1000,
                                 "minItems": 1
+                              },
+                              "alignment": {
+                                "enum": [
+                                  "left",
+                                  "center",
+                                  "right"
+                                ]
                               }
                             },
                             "required": [
@@ -1113,6 +1120,13 @@
                                   "cells"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "alignment": {
+                                "enum": [
+                                  "left",
+                                  "center",
+                                  "right"
+                                ]
                               }
                             },
                             "required": [

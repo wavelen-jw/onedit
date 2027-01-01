@@ -40,12 +40,20 @@ export async function appendCheckedHwpx(HwpDocument, inputs) {
   }
   let dest, reopened;
   const pages = [];
+  // A visual match alone cannot detect an unused margin or binding change.
+  function sectionSignature(doc, index) {
+    const def = JSON.parse(doc.getPageDef(index));
+    if (!def || !['width','height','marginLeft','marginRight','marginTop','marginBottom',
+        'marginHeader','marginFooter','marginGutter'].every(k => Number.isSafeInteger(def[k])))
+      throw Error("구역의 용지 또는 여백 확인 실패");
+    return JSON.stringify([doc.getParagraphCount(index), Object.entries(def).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)]);
+  }
   const sections = [];
   const staged = [];
   async function verify(doc, stage) {
     if (doc.getSectionCount() !== sections.length ||
-        sections.some((length, i) => doc.getParagraphCount(i) !== length) || doc.pageCount() !== pages.length)
-      throw Error(stage + " 구역 또는 쪽 수 불일치");
+        sections.some((expected, i) => sectionSignature(doc, i) !== expected) || doc.pageCount() !== pages.length)
+      throw Error(stage + " 구역, 용지, 여백 또는 쪽 수 불일치");
     for (let i = 0; i < pages.length; i++) {
       const got = await page(doc, i, 0), ref = pages[i];
       if (ref.visual !== got.visual || ref.text !== got.text || ref.layout !== got.layout)
@@ -62,7 +70,7 @@ export async function appendCheckedHwpx(HwpDocument, inputs) {
         source = open(bytes);
         const count = source.getSectionCount(), base = sections.length;
         if (!count) throw Error("구역이 없습니다.");
-        for (let s = 0; s < count; s++) sections.push(source.getParagraphCount(s));
+        for (let s = 0; s < count; s++) sections.push(sectionSignature(source, s));
         for (let i = 0; i < source.pageCount(); i++)
           pages.push({input:index+1, page:i+1, ...await page(source, i, base)});
         if (!dest) { dest = source; source = undefined; continue; }

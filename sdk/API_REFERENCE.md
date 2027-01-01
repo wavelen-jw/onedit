@@ -1,6 +1,6 @@
 # 온편집 외부 Host API 1.0
 
-패키지 버전은 `2.1.19`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
+패키지 버전은 `2.2.27`이며 wire 버전은 `onedit-host / 2 / 1.0`입니다. 설치용 SDK의 `METADATA.json`에 정확한 온편집·WASM과 빌드 지문이 있습니다.
 
 - ESM: `import { OneditHostClient, openApprovalDigest } from 'onedit-ai-host-sdk'`. 설치용 SDK의 `dist/index.d.ts`에서 `Input`, `Output`, `Binding`, `Snapshot`, `Prepared`, `Proposal` 등을 제공합니다. `createFromChat`과 `revisePinnedSelection`은 SDK 편의 함수입니다.
 - JSON Schema 2020-12: [요청](schema/request.schema.json), [응답·이벤트](schema/response.schema.json), [scope·오류·한도](schema/surface.json). `x-transferable`은 구조화 복제의 `ArrayBuffer`를 뜻합니다. 파일 길이·SHA·네이티브 검사와 승인은 스키마 외에 실제 코드에서 확인합니다.
@@ -102,7 +102,7 @@ const draft = await client.request('prepareDocument', {
 
 ## 한 쪽 맞춤으로 공공보고서 생성하기
 
-온편집 Host SDK `2.1.19`은 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 항목을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
+온편집 개발 키트는 Host 1.0, wire 2의 기존 메서드·권한·승인 절차를 유지합니다. 편집기에서는 **쪽 → 한 쪽 맞춤(줄 간격만)…** 을 선택합니다. 현재 문서 전체를 사본에서 검토한 후 **적용**해야 편집 이력 한 건이 생깁니다. 미리보기 중 문서가 바뀌면 다시 실행하세요. 일반 저장과 다시 열기는 자동 맞춤을 실행하지 않습니다.
 
 여러 문서를 취합할 때는 첫 장 요약을 별도로 생성하고 그 요약에만 맞춤을 요청하세요. 각 제출본과 이미 합친 문서에는 옵션을 생략합니다. Host는 생성용 Markdown에만 옵션을 지정할 수 있습니다. 기존 작업본을 임베드에서 직접 조정하려면 동일한 편집기 메뉴를 사용하세요.
 
@@ -142,11 +142,11 @@ async function prepareSummary(client: OneditHostClient, destination: Destination
 |---|---|---|
 | `unchanged` | `null` | 이미 안전한 한 쪽이므로 원래 서식 유지 |
 | `fitted` | `null` | 원래 값보다 작은 정수 중 가장 큰 안전한 한 쪽 후보. 아직 미적용 |
-| `unsupported` | `MIXED_SPACING`, `NON_PERCENT`, `COMPLEX_STRUCTURE`, `EXPLICIT_BREAK`, `LAYOUT_UNSAFE` | 혼합 간격, 고정 등 비율 이외 간격, 표·개체·여러 구역·다단, 명시적 쪽·단 나눔, 영역 초과 등으로 원본 유지 |
+| `unsupported` | `MIXED_SPACING`, `NON_PERCENT`, `COMPLEX_STRUCTURE`, `EXPLICIT_BREAK`, `LAYOUT_UNSAFE` | 혼합 간격, 고정 등 비율 이외 간격, 떠 있는 표·기타 개체·여러 구역·다단, 명시적 쪽·단 나눔, 영역 초과 등으로 원본 유지 |
 | `unfit` | `MINIMUM_REACHED`, `LAYOUT_UNSAFE` | 하한에 도달했거나 안전하게 한 쪽에 들어가지 않아 원본 유지 |
 | `unstable` | `REOPEN_MISMATCH`, `PRESERVATION_FAILED` | 저장·재열기 배치 또는 내용·서식 보존을 확인할 수 없어 원본 유지 |
 
-한 쪽의 정상 원고는 구조와 무관하게 먼저 그대로 둡니다. 조정 대상은 한 구역·한 단에 있는 일반 본문입니다. 제목, 기호, 강조와 빈 문단도 모두 포함합니다. 하나의 백분율로 표시할 수 없는 경우, 표 등 전체 문단을 확인하지 않는 경우 두 비율은 `null`입니다. 자동 하한은 130%입니다. 수동 입력 하한과 구분하며 원래 값이 더 작으면 올리지 않습니다. 문서 전체에 같은 비율을 적용하고 줄 간격 외 속성 및 본문 변경을 검사합니다. 요청별로 새 쪽 나눔을 추가하거나 삭제하지 않습니다. 공공보고서의 기존 생성 규칙은 맞춤 이전에 적용됩니다.
+한 쪽의 정상 원고는 구조와 무관하게 먼저 그대로 둡니다. 조정 대상은 한 구역·한 단에 있는 일반 본문입니다. 제목, 기호, 강조와 빈 문단도 모두 포함합니다. 하나의 백분율로 표시할 수 없는 경우, 지원하지 않는 구조인 경우 두 비율은 `null`입니다. 자동 하한은 이 개발본의 정책값 130%입니다. 수동 입력 하한과 구분하며 원래 값이 더 작으면 올리지 않습니다. 별도 문단에 글자처럼 배치한 표는 표 문단과 셀 내부를 그대로 둡니다. 일반 본문에 같은 비율을 적용하고 줄 간격 외 속성 및 본문 변경을 검사합니다. 요청별로 새 쪽 나눔을 추가하거나 삭제하지 않습니다. 공공보고서의 기존 생성 규칙은 맞춤 이전에 적용됩니다.
 
 `resultPages`, `resultPercent`, `layout.pageCount`, `blockLines`, `overflow`와 `bytesHash`는 실제 승인 대상에 대응합니다. 맞춤이 불가능하면 보통대로 생성한 원래 보고서가 승인 후보입니다. `overflow`는 쪽 수 초과가 아닌 조판 영역 넘침입니다. 한 쪽이 필수이면 `fitted` 또는 `unchanged`이고 `pageCount === 1 && overflow === false`인지 확인하세요. 다른 상태라면 사유와 원래 쪽 수를 보여주고 전달을 멈추세요. 원문을 수정해 다시 준비할 때 기존 `supersedesPreparedId` 계약을 사용합니다.
 
@@ -173,7 +173,7 @@ Host SDK의 `checked-open-v1`은 HWPX에 내장된 PNG와 JPEG를 실제 형식�
 
 HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변은 최대 12,288픽셀, 그 외에는 최대 4,096픽셀이고 디코더 할당 한도는 32 MiB입니다. 400만 화소가 넘는 그림은 디코딩 결과와 RGBA8 표시 크기 중 큰 값이 2,000만 바이트를 넘거나, 그 값과 압축 원본의 합이 32 MiB를 넘으면 원래 해상도로 표시하지 않습니다.
 
-2.1.19부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
+2.2.27부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
 
 2.2.14부터 검사에 실패한 HWPX의 선택적 PNG 미리보기(`Preview/PrvImage.png`)는 본문과 분리합니다. PNG 형식이 식별되고 정책 및 자원 검사를 통과한 경우에 한해 손상된 미리보기를 버리고 저장 시 안전한 기본 그림을 기록합니다. 본문 그림(`BinData/`)은 별도로 처리합니다. PNG의 구조와 크기를 확인했으나 디코더 초기화에서 실패한 경우에도 대체 표시하며, HWPX 저장 시 원본 바이트를 유지합니다.
 
@@ -223,7 +223,7 @@ Host SDK의 `checked-open-v1`은 HWPX에 내장된 PNG와 JPEG를 실제 형식�
 
 HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변은 최대 12,288픽셀, 그 외에는 최대 4,096픽셀이고 디코더 할당 한도는 32 MiB입니다. 400만 화소가 넘는 그림은 디코딩 결과와 RGBA8 표시 크기 중 큰 값이 2,000만 바이트를 넘거나, 그 값과 압축 원본의 합이 32 MiB를 넘으면 원래 해상도로 표시하지 않습니다.
 
-2.1.19부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
+2.2.27부터 HWPX 본문에 내장된 PNG·JPEG가 표시 한도를 초과하면 원본을 분리해 보관합니다. 제한된 범위에서 축소 표시하며 처리 예산을 초과하거나 디코딩에 실패하면 회색 가위표로 표시합니다. 이 경우 화면·인쇄 결과는 원본과 다를 수 있습니다. HWPX 저장은 원본 그림 바이트를 사용합니다. 사용자가 해당 그림을 삭제하거나 교체한 경우는 제외합니다. 전체 파일·압축 해제·경로·참조·메타데이터·형식 검사는 그대로 적용하며 형식을 확인할 수 없거나 컨테이너가 깨진 자료는 거부할 수 있습니다.
 
  열기 실패 시 `UNSUPPORTED_UNSAFE_FILE`과 함께 제공되는 `message`에서 손상과 자원 한도 초과를 구분할 수 있습니다. 독립 편집기에서 사용자가 직접 선택한 HWPX는 별도 검사 기준을 적용합니다.
 
@@ -231,8 +231,9 @@ HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변�
 
 전용 공동편집 서버에서 실행한 편집기에 연결한 뒤 getCapabilities()로 지원 기능을 확인합니다. 서버 소유자 자격과 사용자에게 발급하는 일회성 입장권을 분리합니다. 선택 수정 승인과 공유본 내보내기는 현재 방과 판본에 결속됩니다. 개인 편집기 URL에서는 공동편집 기능을 요청하지 마세요.
 
-[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.1.19/development/link-workspace/EMBED.md)
+[임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.2.27/development/link-workspace/EMBED.md)
 
+저장소의 `development/append-checked-hwpx.mjs` 또는 같은 버전으로 별도 제공되는 취합 모듈에서 `await appendCheckedHwpx(HwpDocument, inputs)`를 호출합니다. 승인된 HWPX 바이트 배열을 원래 순서로 넣으면 검증 후 `{bytes,pages}`를 반환합니다. 같은 버전의 Core를 초기화한 로컬 환경에서 사용합니다. iframe API에 편집기 핸들을 전달하지 않습니다. 다중 구역, 홀짝 쪽과 첫 쪽, 표·그림을 포함한 머리말·꼬리말을 보존 검사합니다. 바탕쪽, 제출본별 전체 쪽수 필드, 본문 책갈피를 지원합니다. 제출본 단위 쪽수와 누락된 줄 배치의 복원 기준은 온편집 확장 속성입니다. 다른 편집기는 이를 무시할 수 있습니다. 자세한 조건은 해당 버전의 인계 문서에 있습니다. 이 함수는 Host RPC가 아니며 SDK 단독 설치에는 포함되지 않을 수 있습니다. 취합 직후와 독립 재열기에서 구역별 용지·여백 및 원래 쪽별 원문·표시·배치를 비교합니다. 실패 시 결과를 저장하거나 다른 경로로 강제 병합하지 마세요.
 
 ### Optional shared editor sync details (2.0.6)
 With matching SDK and runtime, pass `liveSync:true` to OneditHostClient.connect for a shared frame.
@@ -301,7 +302,7 @@ memos 옵션을 협상하고 listMemos에서 현재 작업본의 id와 quote를 
 
 
 개인 편집, 공동편집, 임베드의 문서 열기는 한/글 HWPX의 UTF-16LE 헤더 및 소스 매크로 쌍을 읽기 전용으로 보관합니다. 각 파일은 최대 1 MiB이며 기존 패키지 한도도 적용됩니다. 매크로 실행·수정 요청은 제공하지 않습니다. 문서 사본과 공동편집 참여자가 받는 파일에도 원본 매크로가 남습니다. 다른 프로그램에서 열면 그 프로그램의 실행 설정이 적용될 수 있으므로 신뢰할 수 있는 문서만 공유하세요. HWP 5의 표준 DefaultJScript와 JScriptVersion 스트림도 같은 정책을 적용합니다. HWPX 사본에는 헤더와 소스의 UTF-16LE 원문을 보존합니다. 알 수 없는 스크립트 구조, 손상된 데이터와 용량 초과는 거부합니다.
-# 온편집 2.1.19 진단 계약 · diagnostics-v1
+# 온편집 2.2.27 진단 계약 · diagnostics-v1
 
 Host 1.0 / wire 2. 기존 connect 인자 변경 없음. 인증된 read 권한의 기존 MessagePort에서만 사용. 아래 subscribe 직후 openDocument를 순서대로 보낸다. 한 클라이언트 한 구독. 구버전은 생략한다.
 
@@ -387,3 +388,14 @@ The top crop of page one is at most 240 pixels tall and 256 KiB decoded, without
 It belongs only to that response's binding, exportRevision and HWPX sha256. Cache privately
 only after the corresponding save succeeds. Absence is normal on failure. Never retry a save
 to obtain a thumbnail. Older SDKs must omit the option. Save acknowledgement and release are unchanged.
+
+### 구조화 표 가로 정렬 (table-alignment-v1)
+2.2.26 SDK와 런타임의 개인 생성 경로에서 getCapabilities().notes에 table-alignment-v1이 있을 때만 사용합니다. prepareDocument의 spec.blocks 중 원하는 표 블록에 alignment를 넣습니다. rows 또는 grid와 같은 깊이입니다. left, center, right는 병합 셀과 첫 행을 포함한 표 전체 문단에 적용됩니다. 생략하면 기존 첫 행 가운데, 이후 행 왼쪽 정렬입니다. 표의 위치와 셀 세로 정렬은 바꾸지 않습니다.
+
+    {kind:"table",styleId:"table",alignment:"center",rows:[["구분","시간"],["온라인","10시"]]}
+    {kind:"table",styleId:"table",alignment:"center",grid}
+
+Prepared.blocks는 기존 원문·격자 확인용이며 요청의 정렬 옵션을 반환하지 않습니다. 표시용 설정은 요청에서 유지하고 새 미리보기와 승인 지문을 사용하세요. 구버전에는 필드를 보내지 마세요.
+
+### 제출본 구역 수와 용량 (2.2.27)
+검사 후 열기에서 HWPX는 구분지까지 포함해 최대 128구역, HWP는 종전 최대 64구역입니다. HWPX의 ZIP 항목 수(256), 일반 입력(30 MiB), 압축 해제 누계(24 MiB), XML과 그림 자원 검사를 별도로 적용합니다. 구역 수만으로 수용 여부를 판단할 수 없습니다. exportHwpx가 바이트를 반환한 뒤에도 반드시 검사 후 재열기와 원본 대조를 완료한 경우에만 취합본을 전달하세요. 제출본 단위 취합은 appendCheckedHwpx의 구역 보존 경로를 권장합니다.

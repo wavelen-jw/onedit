@@ -1,3 +1,4 @@
+import { hostRoom } from './live-host.js';
 import type { CoreCursor } from './core-owner-reads.js';
 import type { Interaction } from './interaction.js';
 import type { Flow } from './live-flow.js';
@@ -178,11 +179,20 @@ function paint(viewport: HTMLElement, pages: HTMLElement, marks: Map<Peer, Mark>
       const hidden = cy < view.top || cy+h >= view.bottom || cx < view.left || cx >= view.right;
       if(line.hidden!==hidden)line.hidden=hidden;
       if (!line.hidden) {
-        const x = Math.max(view.left, Math.min(cx-2, view.right-154)), below = cy-view.top < 50;
+        // Names belong in the gutter, never over text. On narrow screens
+        // the color-matched roster below the viewport owns the label.
+        const gutter = sheet.rect.right + 6;
+        const docked = hostRoom && gutter + 154 > view.right - 16;
+        const x = hostRoom ? gutter : Math.max(view.left, Math.min(cx-2, view.right-154));
+        const below = cy-view.top < 50;
         let y = below ? cy+h+5 : cy-29;
         while (labels.some(box => Math.abs(box.x-x)<154 && Math.abs(box.y-y)<19)) y += below ? 19 : -19;
         y = Math.max(view.top, Math.min(y, view.bottom-18));
-        labels.push({x,y});
+        if (hostRoom) {
+          const hide = docked || labels.some(box => Math.abs(box.y-y)<19);
+          if (line.hasAttribute('data-docked') !== hide) line.toggleAttribute('data-docked', hide);
+          if (!hide) labels.push({x,y});
+        } else labels.push({x,y});
         const dx=(x-cx-2)+'px',dy=(y-cy)+'px';
         if(line.style.getPropertyValue?.('--dx')!==dx)line.style.setProperty('--dx',dx);
         if(line.style.getPropertyValue?.('--dy')!==dy)line.style.setProperty('--dy',dy);

@@ -66,10 +66,10 @@ async function offerPasteChoice(doc: Document, heading: string, description: str
   confirm.textContent = action;
   confirm.className = "primary";
   confirm.hidden = fileOption?.canPasteText === false || !!options?.cells;
-  confirm.autofocus = !fileOption && !includeImage && heading === "붙여넣기";
   cancel.value = "cancel";
   cancel.textContent = "취소";
-  cancel.autofocus = !confirm.autofocus;
+  const initial = !confirm.hidden && !fileOption && !includeImage && heading === "붙여넣기" ? confirm : cancel;
+  initial.dataset.dialogInitial = "";
   actions.append(cancel, confirm);
   const imageChoices = new Map<HTMLElement, Choice>();
   if (includeImage) {

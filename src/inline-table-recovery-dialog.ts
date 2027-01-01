@@ -11,7 +11,7 @@ export function mountInlineTableRecoveryDialog(doc: Document, execute: (action: 
       <h2 id="inline-table-recovery-title">잘린 표 복구</h2>
       <p id="inline-table-recovery-description">표를 여러 쪽에 나누려면 ‘글자처럼 취급’을 해제해야 합니다. 복구하면 셀 크기를 그대로 두고 표 앞뒤 본문을 별도 문단에 배치합니다.</p>
       <menu>
-        <button type="button" autofocus>취소</button>
+        <button type="button" data-dialog-initial>취소</button>
         <button type="submit" class="primary">복구</button>
       </menu>
     </form>`;

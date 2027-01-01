@@ -17,14 +17,24 @@ export type PageFitPreview = {
   apply?: (editor: Interaction) => void;
 };
 
+// Table host paragraphs and all cell paragraphs retain their own spacing.
+function tableHosts(a: RhwpAdapter, controls = a.readModel('getControls')) {
+  return new Set(controls.filter(c => c.list === 0 && c.ctrlId === 'tbl').map(c => c.para));
+}
+
 function inspect(a: RhwpAdapter) {
   const d = a.doc,
     sections = d.getSectionCount();
   const controls = a.readModel('getControls');
+  const hosts = tableHosts(a, controls);
   const plain =
     sections === 1 &&
     a.call('getColumnDef', 0).columnCount === 1 &&
-    controls.every((c) => c.list === 0 && c.para === 0 && (c.ctrlId === 'secd' || c.ctrlId === 'cold'));
+    controls.every(c => c.list === 0 && (
+      (c.para === 0 && (c.ctrlId === 'secd' || c.ctrlId === 'cold')) ||
+      (c.ctrlId === 'tbl' && c.props?.TreatAsChar === 1 && !c.props.Lock &&
+        !a.text({kind:'body',sec:0,para:c.para,offset:0}).trim())
+    ));
   let percent: number | undefined,
     mixed = false,
     fixed = false,
@@ -33,6 +43,9 @@ function inspect(a: RhwpAdapter) {
     const count = d.getParagraphCount(sec);
     for (let pi = 0; pi < count; pi++) {
       const p = a.call('getParaPropertiesAt', sec, pi);
+      if (p.pageBreakBefore || d.hasExplicitPageBreak(sec, pi) || d.hasExplicitColumnBreak(sec, pi))
+        explicit = true;
+      if (sec === 0 && hosts.has(pi)) continue;
       const n = p.lineSpacing;
       if (
         p.lineSpacingType !== 'Percent' ||
@@ -44,8 +57,6 @@ function inspect(a: RhwpAdapter) {
         fixed = true;
       else if (percent === undefined) percent = n;
       else if (percent !== n) mixed = true;
-      if (p.pageBreakBefore || d.hasExplicitPageBreak(sec, pi) || d.hasExplicitColumnBreak(sec, pi))
-        explicit = true;
     }
   }
   const reason: Refusal | null = explicit
@@ -65,7 +76,9 @@ function inspect(a: RhwpAdapter) {
 function contents(a: RhwpAdapter) {
   const semantic = a.semantic();
   if (!('body' in semantic) || !semantic.body) throw Error('문서의 편집 가능한 본문을 확인할 수 없습니다.');
-  const body = semantic.body.map((p) => {
+  const hosts = tableHosts(a);
+  const body = semantic.body.map((p, pi) => {
+    if (hosts.has(pi)) return p;
     const { lineSpacing, lineSpacingUnits, ...properties } = p.properties;
     return { ...p, properties };
   });
@@ -101,9 +114,11 @@ function geometry(a: RhwpAdapter) {
 function* uniform(a: RhwpAdapter, percent: number) {
   const count = a.doc.getParagraphCount(0);
   const props = JSON.stringify({ lineSpacingType: 'Percent', lineSpacing: percent });
+  const hosts = tableHosts(a);
   a.call('beginBatch');
   try {
     for (let pi = 0; pi < count; pi++) {
+      if (hosts.has(pi)) continue;
       a.call('applyParaFormat', 0, pi, props);
       yield;
     }

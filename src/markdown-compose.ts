@@ -580,7 +580,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,{fitShortLines
         if(table.kind!=='cell')throw Error('새 병합 격자의 표 소유자가 없습니다.');
         constructFreshMergedGrid(a,table,block,(cell,entry)=>{
           populate(cell,[{text:entry.text}],{fontFamily:'맑은 고딕',fontSize:1200,bold:entry.row===0,italic:false,underline:false,strikethrough:false,textColor:'#000000'});
-          execute({type:'paragraph',props:{alignment:entry.row===0?'center':'left',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0}});
+          execute({type:'paragraph',props:{alignment:block.alignment??(entry.row===0?'center':'left'),marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:160,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0}});
         });
         locations.push({kind:'table',paragraph:table.para,grid:block});
         const host:Position={kind:'body',sec:table.sec,para:table.para,offset:0};
@@ -607,7 +607,7 @@ function* documentPlan(editor:Interaction,plan:NativeDocumentPlan,{fitShortLines
                   fontFamily:gfmTableFont, fontSize:plan.mode==='report'?1200:1000,
                   bold:header || c === 0, italic:false, underline:false, strikethrough:false, textColor:'#000000',
                 };
-                const props:Props={alignment:header?'center':block.align[c]??'left',marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0};
+                const props:Props={alignment:block.alignment??(header?'center':block.align[c]??'left'),marginLeft:0,marginRight:0,indent:0,spacingBefore:0,spacingAfter:0,lineSpacing:140,lineSpacingType:'Percent',headType:'None',numberingId:0,paraLevel:0};
                 const runs=block.rows[r][c];
                 if(simple){texts.push(populateFlat(cell,runs,base,gfmTableFont).text);a.paragraph(cell,props);}
                 else{texts.push(populate(cell,runs,base,{codeFont:gfmTableFont}));execute({type:'paragraph',props});}

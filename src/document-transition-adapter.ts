@@ -74,7 +74,7 @@ export function connectDocumentTransition(files: FileLifecycle, doc: Document) {
         button.dataset.transitionChoice = choice;
         button.textContent = label;
         button.onclick = () => finish(choice);
-        if (choice === "cancel") button.autofocus = true;
+        if (choice === "cancel") button.dataset.dialogInitial = "";
         if (choice === "cancel") footer.prepend(button);
         else if (choice === "save") footer.append(button);
         else alternatives.append(button);

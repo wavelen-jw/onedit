@@ -11,6 +11,7 @@ export type MergedGridCell = Readonly<{
 }>;
 export type MergedGridBlock = Readonly<{
   kind: "merged-grid";
+  alignment?: "left" | "center" | "right";
   rowCount: number;
   colCount: number;
   cells: readonly MergedGridCell[];
@@ -38,7 +39,8 @@ const int = (v: unknown): v is number => Number.isSafeInteger(v);
 
 /** Core-owned semantic admission after A's JSON/permission/schema admission.
  * No text normalization. A owns document-wide budgets and wire versioning. */
-export function validateMergedGrid(input: unknown): MergedGridBlock {
+export function validateMergedGrid(input: unknown, alignment?: MergedGridBlock["alignment"]): MergedGridBlock {
+  requireGrid(alignment === undefined || alignment === "left" || alignment === "center" || alignment === "right", "INVALID_GRID", "ALIGNMENT");
   requireGrid(
     allowed(input, ["rowCount", "colCount", "cells"]),
     "INVALID_GRID",
@@ -114,6 +116,7 @@ export function validateMergedGrid(input: unknown): MergedGridBlock {
   requireGrid(merged, "INVALID_GRID", "USE_ORDINARY_TABLE");
   const result = Object.freeze({
     kind: "merged-grid" as const,
+    ...(alignment === undefined ? {} : {alignment}),
     rowCount,
     colCount,
     cells: Object.freeze(

@@ -154,7 +154,6 @@ export function mountWorkspacePanel(current: () => LiveBridge) {
   }
   const cancel = element('button', '취소'), confirm = named('button', 'co-confirm', '사본으로 시작');
   cancel.value = 'back';
-  cancel.autofocus = true;
   confirm.value = 'yes';
   const form = element('form', cancel, confirm);
   form.method = 'dialog';

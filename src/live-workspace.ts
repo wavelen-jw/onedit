@@ -311,9 +311,31 @@ export function installWorkspace(
     }
   }
   if (hostRoom) {
+    // Keep controls in normal flow, including wrapped recovery actions.
+    // Full names remain available in the participant directory.
+    document.querySelector('body > .layout')?.after(panel);
     css.textContent +=
       'label:has(>#open),body:not([data-live-host-save]) #save,#save-as,#new,#workspace-save-state{display:none!important}#co-bar #co-join,#co-bar #co-user,#co-bar #co-enter{display:none}[data-viewer-disabled]{opacity:.42!important;cursor:not-allowed!important}#co-help{top:auto;bottom:calc(var(--co-height,60px) + 42px);max-width:min(460px,calc(100vw - 48px))}#co-bar{pointer-events:none;top:auto;bottom:34px}#co-bar button{pointer-events:auto}@media(max-width:670px){#co-bar #co-status{display:block}}';
     css.textContent += `
+      @media screen {
+        body > #co-bar, body > #co-bar.co-attention {
+          position:relative; inset:auto; flex:none; box-sizing:border-box;
+          width:100%; max-width:100%; justify-content:flex-end; border-radius:0;
+          pointer-events:auto; box-shadow:none;
+        }
+        body > #co-bar #co-list {
+          display:flex;flex:1 1 0;min-width:0;overflow-x:auto;scrollbar-width:thin;
+          padding:1px;gap:4px;align-items:center;
+        }
+        body > #co-bar #co-list span {
+          display:block;flex:none;width:auto;max-width:12em;overflow:hidden;
+          text-overflow:ellipsis;white-space:nowrap;border-radius:5px;
+          height:20px;line-height:20px;padding:0 6px;
+        }
+        body > #co-bar #co-status {white-space:nowrap}
+        @media(max-width:700px){body > #co-bar #co-near{display:none}}
+        body > #co-peers span[data-docked]::after {content:none}
+      }
       body.workspace-modern #error,
       body.workspace-modern #workspace-status-notice-body {
         bottom: calc(var(--co-height, 60px) + 44px);
@@ -407,7 +429,6 @@ export function installWorkspace(
   alias.maxLength = 14;
   alias.autocomplete = 'off';
   alias.placeholder = '이 창에서 쓸 이름';
-  alias.autofocus = true;
   const cancelAlias = element('button', '취소'), applyAlias = element('button', '적용');
   cancelAlias.type = 'button';
   cancelAlias.value = 'back';
@@ -453,7 +474,6 @@ export function installWorkspace(
   if (owner && launcher?.startsWith('workspace=')) {
     byId('co-new').hidden = mode === 'workspace';
     const list = element('div'), close = element('button', '닫기');
-    close.autofocus = true;
     const form = element('form', close);
     form.method = 'dialog';
     const panel = named('dialog', 'co-library',

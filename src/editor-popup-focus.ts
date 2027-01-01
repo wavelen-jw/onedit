@@ -318,5 +318,13 @@ export function showEditorDialog(dialog: HTMLDialogElement, returnOnCancel = tru
     openers.set(dialog, dialog.ownerDocument.activeElement);
   }
   dialog.classList.toggle("compact-dialog", dialog.id !== "slash-menu");
+  const opening = !dialog.open;
   dialog.showModal();
+  // Cross-origin frames cannot request HTML autofocus when controls mount.
+  // Choose the intended action only on open, in the active document.
+  if (opening && dialog.ownerDocument.hasFocus()) {
+    const target = dialog.querySelector<HTMLElement>('[data-dialog-initial]:not(:disabled):not([hidden])');
+    if (target && target !== dialog.ownerDocument.activeElement && target.getClientRects().length)
+      target.focus({preventScroll: true});
+  }
 }
