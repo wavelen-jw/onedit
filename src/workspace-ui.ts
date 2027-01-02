@@ -212,6 +212,8 @@ export function mountWorkspaceUI(
   fileHeld("문서마당(T)…", heldFile, "Ctrl+Alt+N", false, "F04");
   fileHeld("문서 시작 도우미(G)", heldFile, "", false, "F05");
   fileLive("o", "불러오기(O)…", doc.getElementById("host-open-button")?"#host-open-button":"#open", fileAccessShortcuts[1].shortcut);
+  if (doc.defaultView === doc.defaultView?.parent)
+    fileLive("combine", "파일 합치기…", "#combine-files");
   fileHeld("PDF를 오피스 문서로 변환하기(D)…", heldFile, "", false, "F06");
   fileHeld("그림을 오피스 문서로 변환하기(H)…", heldFile, "", false, "F07");
   fileSeparator(); fileHeld("XML 문서(M)", heldFile, "", true, "F13"); fileSeparator();

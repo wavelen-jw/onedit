@@ -41,6 +41,33 @@ export function mountFileControls(document: Document, files: FileLifecycle, focu
       return run(() => id === "new" ? files.newDocument() : files.closeDocument());
     };
   const openControl = $<HTMLInputElement>("open");
+  const combine = $<HTMLButtonElement>("combine-files");
+  if (combine && files.ui.standalone && document.defaultView === document.defaultView?.parent) {
+    const sync = () => { combine.disabled = openControl.disabled || !!files.editor.liveText; };
+    sync();
+    new MutationObserver(sync).observe(openControl,{attributes:true,attributeFilter:["disabled"]});
+    combine.title = "HWPX 파일 두 개 이상을 선택하면 한 문서로 합쳐 엽니다.";
+    combine.onclick = () => {
+      if (files.transitionBlockReason || files.editor.liveText || hasOpenDialog(document)) return;
+      const {documentId,revision} = files.adapter;
+      const picker = document.createElement("input");
+      picker.type = "file";
+      picker.accept = ".hwpx";
+      picker.multiple = true;
+      picker.oncancel = () => focus();
+      picker.onchange = async () => {
+        const inputs = Array.from(picker.files ?? []);
+        if (!inputs.length) return focus();
+        if (files.adapter.documentId !== documentId || files.adapter.revision !== revision ||
+            files.editor.liveText || hasOpenDialog(document)) {
+          files.ui.error(Error("현재 문서가 변경되었습니다. 합칠 파일을 다시 선택하세요."));
+          return;
+        }
+        await run(() => files.openCollection(inputs));
+      };
+      picker.click();
+    };
+  }
   const restoreOpenFocus = () => {
     // A chooser cancel has no change event. Restore only its abandoned focus;
     // an opening document/dialog or a newer control must keep its own focus.

@@ -10,7 +10,7 @@ import type { MarkdownPlan } from "./markdown-import.js";
 import { initializeBlankDocument } from './blank-document-defaults.js';
 import { assertSafeHwpxEntryNames } from "./hwpx-open-boundary.js";
 import { inspect } from "./inspection.js";
-import { inspectionModule, isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
+import { checkedExternalSibling, inspectionModule, isCheckedExternalSibling, siblingDocument, localHwp, largeDesktopHwpx } from "./core-runtime.js";
 import { DownloadReceipt, type Download } from "./download-receipt.js";
 import { RhwpAdapter, UnsupportedTableOwner } from "./adapter.js";
 import { controlRequiresReadOnly } from "./core-model-reads.js";
@@ -29,6 +29,7 @@ type SavedFile = Pick<File, "name" | "size" | "arrayBuffer">;
 // The personal Host transfers an independently authorized handle through
 // adoptHostOpen. A host room can never request desktop owner privileges.
 type OpenSource =
+  | {kind: "collection"; inputs: File[]}
   | {kind: "local"}
   | {kind: "recovery"; adopted: () => void}
   | {kind: "link-room"; owner: boolean}
@@ -421,6 +422,11 @@ export class FileLifecycle {
   open(file: SavedFile) {
     return this.openLocal(file, {kind: "local"});
   }
+  openCollection(inputs: File[]) {
+    if (!this.ui.standalone || window !== window.parent || this.editor.liveText)
+      return Promise.resolve(false);
+    return this.openLocal({name:"취합본.hwpx"}, {kind:"collection", inputs:inputs.slice()});
+  }
   openRecovery(name: string, bytes: Uint8Array, adopted: () => void) {
     let filename = "복구한 문서.hwpx";
     try {
@@ -439,9 +445,11 @@ export class FileLifecycle {
       throw Error("현재 문서는 유지했습니다. 새 창에서 공동편집 링크를 여세요.");
     return this.openLocal(file, {kind: "link-room", owner});
   }
-  private openLocal(file: SavedFile, source: OpenSource) {
+  private openLocal(file: SavedFile | {name:string}, source: OpenSource) {
     const hostJoin = source.kind === "host-room";
-    const local = source.kind === "local" && typeof document !== "undefined"
+    const collection = source.kind === "collection";
+    let reflowPage: number | undefined;
+    const local = (collection || source.kind === "local") && typeof document !== "undefined"
       ? new AbortController() : undefined;
     const signal = hostJoin ? source.signal : local?.signal;
     const recovered = source.kind === "recovery" ? source.adopted : undefined;
@@ -466,9 +474,22 @@ export class FileLifecycle {
       if (typeof document !== "undefined" && !module)
         throw Error("검증된 문서 검사 모듈이 없습니다.");
       if (!bytes) {
-        checkOpenSize(file, source, this.ui.standalone, file.size);
-        bytes = new Uint8Array(await work.read(file));
-        checkOpenSize(file, source, this.ui.standalone, bytes.length);
+        if (source.kind === "collection") {
+          const {appendCheckedHwpx} = await import("./append-checked-hwpx.js");
+          const merged = await appendCheckedHwpx({
+            openExternalDocument: (data, format) => {
+              work.charge(0);
+              return checkedExternalSibling(this.adapter.doc, data, format);
+            },
+          }, source.inputs);
+          bytes = merged.bytes;
+          reflowPage = merged.warnings[0]?.firstPage;
+        } else {
+          if (!("size" in file)) throw Error("파일을 확인할 수 없습니다.");
+          checkOpenSize(file, source, this.ui.standalone, file.size);
+          bytes = new Uint8Array(await work.read(file));
+          checkOpenSize(file, source, this.ui.standalone, bytes.length);
+        }
         if (!current())
           throw Error("파일을 읽는 동안 현재 문서가 변경되었습니다. 다시 열기를 선택하세요.");
         work.charge(0);
@@ -549,7 +570,7 @@ export class FileLifecycle {
       finally { document.removeEventListener("keydown",cancel,true); }
     };
     return this.transition(
-      "현재 변경을 닫고 선택한 문서를 여시겠습니까?",
+      collection ? "현재 변경을 닫고 합친 문서를 여시겠습니까?" : "현재 변경을 닫고 선택한 문서를 여시겠습니까?",
       async () => {
         try {
           if (!candidate) await prepare();
@@ -557,9 +578,10 @@ export class FileLifecycle {
           const next = take()!;
           const initial = caret;
           this.adoptCandidate(next, {
-            name: file.name, unsaved: !!recovered, originalBytes: bytes,
+            name: file.name, unsaved: !!recovered || collection, originalBytes: bytes,
             prepareCommands: initial ? () => this.editor.point(initial) : undefined,
           });
+          if (reflowPage) this.notice += " " + reflowPage + "쪽부터 배치가 달라졌습니다. 저장 전에 확인해 주세요.";
           recordDiagnosticCommand("open", "ok");
           recovered?.();
           return true;

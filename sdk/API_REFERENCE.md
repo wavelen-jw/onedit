@@ -233,7 +233,7 @@ HWPX 본문에 내장된 PNG·JPEG를 원래 해상도로 표시할 때 한 변�
 
 [임베드 계약과 실행 조건](https://github.com/wavelen-jw/onedit/blob/v2.2.27/development/link-workspace/EMBED.md)
 
-저장소의 `development/append-checked-hwpx.mjs` 또는 같은 버전으로 별도 제공되는 취합 모듈에서 `await appendCheckedHwpx(HwpDocument, inputs)`를 호출합니다. 승인된 HWPX 바이트 배열을 원래 순서로 넣으면 검증 후 `{bytes,pages}`를 반환합니다. 같은 버전의 Core를 초기화한 로컬 환경에서 사용합니다. iframe API에 편집기 핸들을 전달하지 않습니다. 다중 구역, 홀짝 쪽과 첫 쪽, 표·그림을 포함한 머리말·꼬리말을 보존 검사합니다. 바탕쪽, 제출본별 전체 쪽수 필드, 본문 책갈피를 지원합니다. 제출본 단위 쪽수와 누락된 줄 배치의 복원 기준은 온편집 확장 속성입니다. 다른 편집기는 이를 무시할 수 있습니다. 자세한 조건은 해당 버전의 인계 문서에 있습니다. 이 함수는 Host RPC가 아니며 SDK 단독 설치에는 포함되지 않을 수 있습니다. 취합 직후와 독립 재열기에서 구역별 용지·여백 및 원래 쪽별 원문·표시·배치를 비교합니다. 실패 시 결과를 저장하거나 다른 경로로 강제 병합하지 마세요.
+저장소의 `development/append-checked-hwpx.mjs`(단일 파일로 복사할 때는 구현 파일 `src/append-checked-hwpx.js`를 .mjs로 사용) 또는 같은 버전으로 별도 제공되는 취합 모듈에서 `await appendCheckedHwpx(HwpDocument, inputs)`를 호출합니다. 승인된 HWPX 바이트 배열을 원래 순서로 넣으면 검증 후 `{bytes,pages}`를 반환합니다. 같은 버전의 Core를 초기화한 로컬 환경에서 사용합니다. iframe API에 편집기 핸들을 전달하지 않습니다. 다중 구역, 홀짝 쪽과 첫 쪽, 표·그림을 포함한 머리말·꼬리말을 보존 검사합니다. 바탕쪽, 제출본별 전체 쪽수 필드, 본문 책갈피를 지원합니다. 제출본 단위 쪽수와 누락된 줄 배치의 복원 기준은 온편집 확장 속성입니다. 다른 편집기는 이를 무시할 수 있습니다. 자세한 조건은 해당 버전의 인계 문서에 있습니다. 이 함수는 Host RPC가 아니며 SDK 단독 설치에는 포함되지 않을 수 있습니다. 취합 직후와 독립 재열기에서 구역별 용지·여백 및 원래 쪽별 원문·표시·배치를 비교합니다. 실패 시 결과를 저장하거나 다른 경로로 강제 병합하지 마세요.
 
 ### Optional shared editor sync details (2.0.6)
 With matching SDK and runtime, pass `liveSync:true` to OneditHostClient.connect for a shared frame.
@@ -398,4 +398,12 @@ to obtain a thumbnail. Older SDKs must omit the option. Save acknowledgement and
 Prepared.blocks는 기존 원문·격자 확인용이며 요청의 정렬 옵션을 반환하지 않습니다. 표시용 설정은 요청에서 유지하고 새 미리보기와 승인 지문을 사용하세요. 구버전에는 필드를 보내지 마세요.
 
 ### 제출본 구역 수와 용량 (2.2.27)
-검사 후 열기에서 HWPX는 구분지까지 포함해 최대 128구역, HWP는 종전 최대 64구역입니다. HWPX의 ZIP 항목 수(256), 일반 입력(30 MiB), 압축 해제 누계(24 MiB), XML과 그림 자원 검사를 별도로 적용합니다. 구역 수만으로 수용 여부를 판단할 수 없습니다. exportHwpx가 바이트를 반환한 뒤에도 반드시 검사 후 재열기와 원본 대조를 완료한 경우에만 취합본을 전달하세요. 제출본 단위 취합은 appendCheckedHwpx의 구역 보존 경로를 권장합니다.
+검사 후 열기에서 HWPX는 구역별로 ZIP 항목을 하나씩 계산하며 별도의 128구역 상한은 없습니다. HWP는 종전 최대 64구역입니다. HWPX의 ZIP 항목 수(256), 일반 입력(30 MiB), 압축 해제 누계(24 MiB), XML과 그림 자원 검사를 별도로 적용합니다. 구역 수만으로 수용 여부를 판단할 수 없습니다. exportHwpx가 바이트를 반환한 뒤에도 반드시 검사 후 재열기와 원본 대조를 완료한 경우에만 취합본을 전달하세요. 제출본 단위 취합은 appendCheckedHwpx의 구역 보존 경로를 권장합니다.
+
+`appendCheckedHwpx`는 입력별 용지·여백을 보존합니다. 원문, 표 구조, 그림 및 서식 대조를 통과한 뒤 쪽 수나 배치가 달라지면 결과와 함께 `warnings`에 `LAYOUT_REFLOW`와 단계, 원래 쪽 수, 결과 쪽 수, 첫 차이 쪽을 반환합니다. `pages`는 기존 입력 기준이며 결과 화면 대조는 `savedPages`를 사용하세요. 저장 후 검사 열기 실패나 내용 불일치 시 파일을 반환하지 않습니다.
+
+취합 시 파일명 표시를 위해 브라우저의 File 배열 또는 `[{name:"기획과.hwpx",bytes:buf1},{name:"총무과.hwpx",bytes:buf2}]`를 appendCheckedHwpx에 전달하세요. 기존 Uint8Array 배열은 파일명을 알 수 없어 순번만 표시합니다. 오류의 message를 해당 사용자에게 텍스트로 표시하세요. 경로와 방향 제어 문자는 제거됩니다. 파일명을 공용 로그에 남기지 마세요.
+
+- inputIndex는 0부터, 화면 순번은 1부터 시작합니다. fileName은 선택 값이며 stage는 실패 단계입니다.
+- scope가 input이면 해당 입력 처리 중 실패, comparison이면 최초 차이가 확인된 원본 범위입니다. 원본 파일 손상을 의미하지 않습니다.
+- combined는 취합본 전체 문제입니다. 누적 한도에 도달한 시점의 입력은 별도로 안내하되, 저장·재열기 실패를 마지막 입력 파일 탓으로 표시하지 않습니다.

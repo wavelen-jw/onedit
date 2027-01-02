@@ -62,6 +62,7 @@ console.log(JSON.stringify({status:'PASS', runtime, source, reused:!!prior, WASM
 
 async function writeCandidate(out) {
   execFileSync(process.execPath,['node_modules/typescript/bin/tsc','-p','tsconfig.json','--outDir',path.join(out,'src')],{stdio:'inherit'});
+  await fs.copyFile('src/append-checked-hwpx.js',path.join(out,'src/append-checked-hwpx.js'));
   // Fixed parser and its MIT notice are source-hashed inputs; tsc does not emit JS vendors.
   await fs.mkdir(path.join(out,'src/vendor'),{recursive:true});
   for(const name of ['marked.js','marked.LICENSE.md'])await fs.copyFile(path.join(root,'src/vendor',name),path.join(out,'src/vendor',name));

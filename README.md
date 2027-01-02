@@ -2,7 +2,7 @@
 
 온편집은 브라우저에서 **HWP·HWPX 문서를 열고, 혼자 또는 동료와 함께 편집한 뒤 HWPX로 저장**하는 한글 문서 편집기입니다. PC와 모바일에서 바로 사용할 수 있고, Host SDK로 다른 서비스의 화면에 편집기를 넣을 수도 있습니다.
 
-[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.2.27 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.2.27) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
+[온라인에서 시작하기](https://edit.govpress.cloud/) · [온편집 2.3.0 다운로드](https://github.com/wavelen-jw/onedit/releases/tag/v2.3.0) · [버전별 변경 사항](CHANGELOG.md) · [SDK 시작하기](sdk/QUICKSTART.md)
 
 ## 주요 기능
 
@@ -33,6 +33,8 @@
 
 ### 파일을 열고 저장할 때
 
+독립 편집기에서 **파일 → 파일 합치기**를 선택하고 HWPX 문서 두 개 이상을 고르면 결과가 **취합본.hwpx**로 바로 열립니다. 내용을 확인하고 편집한 뒤 원하는 위치에 저장하세요.
+
 독립 편집기에서 파일을 직접 열 때 크기 상한은 HWP 30 MiB, HWPX 64 MiB입니다. 파일 크기 외에도 압축 해제 후 크기, 그림 처리에 필요한 메모리와 문서 구조를 확인합니다. 편집 결과는 HWPX로 저장합니다.
 
 온편집은 지원하는 HWP 5·HWPX 매크로를 실행하거나 수정하지 않고 저장 사본에 보존합니다. 손상됐거나 안전하게 보존할 수 없는 구조는 열기가 제한될 수 있습니다. **공유한 사본에도 매크로가 남으므로** 다른 프로그램에서 열 때는 해당 프로그램의 실행 설정을 확인하세요.
@@ -51,13 +53,13 @@
 
 ## 용도별 다운로드
 
-[2.2.27 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.2.27)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
+[2.3.0 릴리스](https://github.com/wavelen-jw/onedit/releases/tag/v2.3.0)에서 필요한 파일과 `SHA256SUMS`를 함께 받으세요. 소스에서 빌드하려면 Node.js 22.23.1과 npm 10.9.8을 사용합니다.
 
 | 용도 | 내려받을 파일 |
 |---|---|
 | 내 컴퓨터에서 개인 편집 | `onedit-browser-runtime.tar.gz` |
 | 공동편집 서버 직접 운영 | `onedit-link-workspace.tar.gz` |
-| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.2.27.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
+| 다른 앱에 편집기 연결 | `onedit-ai-host-sdk-2.3.0.tgz`와 `onedit-sdk-editor-runtime.tar.gz` |
 | 브라우저 실행 파일 재빌드 | `onedit-app-source.tar.gz`와 `onedit-browser-runtime.tar.gz` |
 | Core 바이너리 또는 문서만 열람 | `onedit-core-binary.tar.gz`, `onedit-release-documentation.tar.gz` |
 
@@ -96,7 +98,7 @@ node start-workspace.mjs --new
 같은 릴리스의 Host SDK와 SDK용 런타임을 준비합니다. 앱 프로젝트 폴더에 SDK 파일을 놓고 설치와 계약 검사를 실행하세요.
 
 ```bash
-npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.2.27.tgz
+npm install --offline --ignore-scripts ./onedit-ai-host-sdk-2.3.0.tgz
 node node_modules/onedit-ai-host-sdk/tests/contract.test.mjs
 ```
 
