@@ -4394,3 +4394,14 @@ body.workspace-modern[data-host-document-bar] #format-bar #save {
 #style-manager :is(select,input:not([type=checkbox])) { justify-self:end; inline-size:12rem; min-inline-size:0; }
 #style-manager [role=alert] { color:var(--error-color,#bd3535); }
 #style-manager p { margin:0; line-height:1.5; }
+
+/* Keep menus and document actions available in short touch viewports. */
+.workspace-modern #main-menu > #landscape-format-toggle {display:none}
+@media (pointer:coarse) and (orientation:landscape) and (max-width:960px) and (max-height:480px) {
+  .workspace-modern:not([data-landscape-format]) #format-bar {display:none}
+  .workspace-modern #main-menu > #landscape-format-toggle {
+    display:inline-flex; flex:none; align-items:center; justify-content:center;
+    min-height:32px; padding:0 8px; white-space:nowrap; background:var(--ui-soft);
+    border:1px solid var(--ui-line); font:inherit;
+  }
+}

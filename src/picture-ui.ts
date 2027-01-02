@@ -133,6 +133,8 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
       if(mode==='insert'){initial={...pictureInitialSize(next),placement:'inline'};width.value=displayMm(initial.width);height.value=displayMm(initial.height);factor=initial.width/initial.height;}
       draft=next;
       message.textContent=`그림 ${next.naturalWidth} × ${next.naturalHeight}px 준비됨`;
+      if(Math.min(next.naturalWidth,next.naturalHeight)===1)
+        message.textContent+=' · 한 변이 1픽셀인 그림은 한/글에서 확대할 때 흐려질 수 있습니다. 원본은 그대로 저장됩니다.';
     }catch(e){if(own===generation){message.dataset.error='true';message.textContent=editorFeedbackText(e);}}finally{if(own===generation){reading=false;ok.disabled=mode==='insert'&&!draft;if(mode==='insert'){width.disabled=height.disabled=ratio.disabled=!draft;if(draft)pick.textContent='다시 선택…';}}}};
   const displayMm=(hu:number)=>String(Number(huToMm(hu).toFixed(3)));
   const toHu=(value:string,source:number)=>mode==='edit'?objectPointsToHu(value)
@@ -142,7 +144,7 @@ export function mountPictures(host:HTMLElement,editor:Interaction,actions:{execu
     // The command receives one composite operation, never multiple History entries.
     (actions.execute??((command,target)=>editor.execute(command,target)))({type:'picture',change:changes[0]},captured);guard.consume();closeEditorDialog(dialog);actions.changed();};
   form.onsubmit=e=>{e.preventDefault();try{if(reading||!guard.ready())return;const w=toHu(width.value,initial.width),h=toHu(height.value,initial.height);
-    if(mode==='insert'){if(!draft)throw Error('그림 파일을 먼저 선택하세요.');finish([{action:'insert',file:draft,width:w,height:h,placement:placement.value}]);}
+    if(mode==='insert'){if(!draft)throw Error('그림 파일을 먼저 선택하세요.');finish([{action:'insert',file:draft,width:w,height:h,placement:placement.value,...(placement.value==='inline'?{}:{anchorAtParagraph:true as const})}]);}
     else if(draft){if(Object.keys(layout?.layout() ?? {}).length || w!==initial.width||h!==initial.height||placement.value!==initial.placement||description.value!==initialDescription)throw Error('그림 교체와 크기·배치·설명문은 각각 적용하세요. 초안은 유지됩니다.');finish([{action:'replace',file:draft}]);}
     else {const c:Extract<PictureChange,{action:'properties'}>={action:'properties',...layout?.layout()};if(w!==initial.width)c.width=w;if(h!==initial.height)c.height=h;if(placement.value!==initial.placement){c.treatAsChar=placement.value==='inline';if(!c.treatAsChar)c.textWrap=placement.value;}if(!description.disabled&&description.value!==initialDescription)c.description=description.value;finish([c]);}
   }catch(e){message.dataset.error='true';message.textContent=editorFeedbackText(e);}};

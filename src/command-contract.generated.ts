@@ -261,7 +261,7 @@ export const grammar:readonly (readonly unknown[])[]=[
   ["=","jpg"],
   ["|",199,200],
   ["{}",{"bytes":198,"extension":201,"naturalWidth":1,"naturalHeight":1},["bytes","extension","naturalWidth","naturalHeight"],-1],
-  ["{}",{"action":197,"file":202,"width":1,"height":1,"placement":2,"replaceSelection":50},["action","file","width","height"],-1],
+  ["{}",{"action":197,"file":202,"width":1,"height":1,"placement":2,"anchorAtParagraph":50,"replaceSelection":50},["action","file","width","height"],-1],
   ["{}",{"action":165,"file":202},["action","file"],-1],
   ["{}",{"action":158},["action"],-1],
   ["=","resize-frame"],

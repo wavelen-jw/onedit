@@ -10,6 +10,21 @@ export function mountModernWorkspace(doc: Document, files: FileLifecycle, busy: 
     menu = doc.getElementById("main-menu")!, toolbar = doc.getElementById("toolbar")!,
     format = doc.getElementById("format-bar")!, quick = doc.getElementById("workspace-quickbar")!;
   doc.body.classList.add("workspace-modern");
+  // Keep the choice local to this editor. CSS restores the complete desktop
+  // and portrait layout immediately when the viewport leaves phone landscape.
+  const toolsToggle = doc.createElement("button");
+  toolsToggle.id = "landscape-format-toggle";
+  toolsToggle.type = "button";
+  toolsToggle.setAttribute("aria-controls", format.id);
+  const showFormat = (expanded: boolean) => {
+    doc.body.toggleAttribute("data-landscape-format", expanded);
+    toolsToggle.setAttribute("aria-expanded", String(expanded));
+    toolsToggle.textContent = expanded ? "도구 접기" : "도구 펼치기";
+  };
+  showFormat(false);
+  toolsToggle.addEventListener("mousedown", event => event.preventDefault());
+  toolsToggle.addEventListener("click", () => showFormat(!doc.body.hasAttribute("data-landscape-format")));
+  menu.prepend(toolsToggle);
   doc.body.toggleAttribute("data-windows-paper-view", /^Win/.test(doc.defaultView?.navigator.platform ?? ""));
   header.setAttribute("aria-label", "문서 작업");
   const title = doc.getElementById("workspace-document-title")!;

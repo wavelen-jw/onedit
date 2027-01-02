@@ -37,7 +37,7 @@ const picturePositionChoices = {
   horzRelTo:['Paper','Page','Column','Para'], vertRelTo:['Paper','Page','Para'],
   horzAlign:['Left','Center','Right'], vertAlign:['Top','Center','Bottom'],
 } as const;
-export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'resize-frame';box:PictureLayoutBox;width:number;height:number;dx:number;dy:number} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string;outerMarginLeft?:number;outerMarginRight?:number;outerMarginTop?:number;outerMarginBottom?:number;horzRelTo?:string;vertRelTo?:string;horzAlign?:string;vertAlign?:string;horzOffset?:number;vertOffset?:number};
+export type PictureChange = { action:'insert'; file:PictureFile; width:number; height:number; placement?:string; anchorAtParagraph?:true; replaceSelection?:true } | {action:'replace';file:PictureFile} | {action:'delete'} | {action:'resize-frame';box:PictureLayoutBox;width:number;height:number;dx:number;dy:number} | {action:'properties';width?:number;height?:number;treatAsChar?:boolean;textWrap?:string;description?:string;outerMarginLeft?:number;outerMarginRight?:number;outerMarginTop?:number;outerMarginBottom?:number;horzRelTo?:string;vertRelTo?:string;horzAlign?:string;vertAlign?:string;horzOffset?:number;vertOffset?:number};
 export function imageDimensions(b:Uint8Array): {width:number;height:number;extension:'png'|'jpg'} {
   if(b.length>=24&&[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)) {const v=new DataView(b.buffer,b.byteOffset,b.byteLength);return {width:v.getUint32(16),height:v.getUint32(20),extension:'png'};}
   if(b[0]===255&&b[1]===216){let i=2;while(i+4<b.length){if(b[i++]!==255)break;while(b[i]===255)i++;const marker=b[i++];if(marker===217||marker===218)break;const n=(b[i]<<8)|b[i+1];if(n<2||i+n>b.length)break;
@@ -73,6 +73,26 @@ export async function decodePictureBytes(
   } finally {
     bitmap.close();
   }
+}
+// A new floating insertion has no drag coordinates. Use the selected
+// paragraph, not the native low-level default at the paper origin. Only
+// compare objects sharing this coordinate system. Never move existing art.
+function newPictureAnchor(a:RhwpAdapter,sec:number,para:number,width:number,height:number) {
+  const intervals=pictureCatalog(a).filter(r=>r.sec===sec&&r.para===para)
+    .map(r=>r.props).filter(p=>!p.treatAsChar&&p.vertRelTo==='Para'&&p.horzRelTo==='Para'
+      &&p.vertAlign==='Top'&&p.horzAlign==='Left'&&p.horzOffset<width&&p.horzOffset+p.width>0)
+    .sort((x,y)=>x.vertOffset-y.vertOffset);
+  let top=0;
+  for(const p of intervals) {
+    if(top+height<=p.vertOffset) break;
+    top=Math.max(top,p.vertOffset+p.height);
+  }
+  if(top>0) {
+    const page=a.readModel('getPageDef',sec);
+    if(top+height>page.height-page.marginTop-page.marginBottom-page.marginHeader-page.marginFooter)
+      throw Error('이 문단에 그림을 겹치지 않게 넣을 공간이 부족합니다. 다른 문단을 선택하거나 글자처럼 취급을 사용하세요.');
+  }
+  return {horzRelTo:'Para',vertRelTo:'Para',horzOffset:0,vertOffset:top};
 }
 export function pictureCatalog(a:RhwpAdapter) {
  const body=bodyParagraphOwners(a);
@@ -178,6 +198,9 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
     if(!['inline','Square','TopAndBottom','BehindText','InFrontOfText'].includes(placement))throw Error('지원하지 않는 그림 배치입니다.');
     // Interaction owns one snapshot transaction around both operations. All
     // byte/size/target checks above complete before deleting selected text.
+    // Old collaboration journals contain no anchor request and replay unchanged.
+    const anchor=change.anchorAtParagraph&&p.kind==='body'&&placement!=='inline'
+      ?newPictureAnchor(a,p.sec,p.para,change.width,change.height):undefined;
     return ()=>{erase?.();const cell=p.kind==='cell',r=a.call('insertPicture',p.sec,p.para,a.textOffset(p),cell?a.path(p):'[]',f.bytes,cell?change.width:f.naturalWidth*HU_PER_CSS_PX,cell?change.height:f.naturalHeight*HU_PER_CSS_PX,f.naturalWidth,f.naturalHeight,f.extension,'');
       // Core's documented cell path inserts a floating sibling of the host
       // table at that exact cell's paper position. Keep that actual object owner
@@ -187,7 +210,7 @@ export function preparePicture(a:RhwpAdapter,s:Selection,change:PictureChange): 
       // Set it once at insertion. Existing pictures keep their own wrap.
       const textWrap=placement==='inline'?'TopAndBottom':placement;
       if(!cell)a.call('setPictureProperties',p.sec,r.paraIdx,r.controlIdx,JSON.stringify({
-        width:change.width,height:change.height,treatAsChar:placement==='inline',textWrap,
+        width:change.width,height:change.height,treatAsChar:placement==='inline',textWrap,...anchor,
       }));
       const after=selectedPicture(a,next).props;
       if(after.width!==change.width||after.height!==change.height||
